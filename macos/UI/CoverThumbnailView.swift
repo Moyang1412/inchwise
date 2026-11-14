@@ -146,7 +146,7 @@ final class CoverThumbnailView: NSView {
                     para.lineBreakMode = .byTruncatingTail
                     let fontSize = max(9.5, min(12.0, rect.height * 0.30))
                     let attr: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: .bold),
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold),
                         .foregroundColor: primaryFg,
                         .paragraphStyle: para,
                     ]
@@ -207,7 +207,7 @@ final class CoverThumbnailView: NSView {
         if (!compactMode || coverImage != nil), let issue = issueCode, !issue.isEmpty {
             let fontSize: CGFloat = compactMode ? 8 : 9.5
             let attr: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: .semibold),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
                 .foregroundColor: NSColor.white.withAlphaComponent(0.95),
             ]
             let chipText = "#\(issue)"
