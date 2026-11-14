@@ -200,7 +200,7 @@ extension InsightsRulesWorkspaceView {
 
     @objc func importCSVTapped() {
         let panel = NSOpenPanel()
-        panel.title = "选择已发布视频数据文件 (JSON / CSV / TSV)"
+        panel.title = "选择平台导出的发布数据（CSV / JSON）"
         panel.canChooseFiles = true
         panel.allowedContentTypes = []
         if panel.runModal() == .OK, let url = panel.url {
@@ -227,7 +227,7 @@ extension InsightsRulesWorkspaceView {
     @objc func exportTemplateTapped() {
         let jsonText = store.exportIngestTemplateJSON(itemID: store.selectedID)
         let panel = NSSavePanel()
-        panel.title = "导出 video-data-bundle.v1 数据接入模板"
+        panel.title = "导出复盘数据导入模板"
         panel.nameFieldStringValue = "video-data-template.json"
         if panel.runModal() == .OK, let url = panel.url {
             try? jsonText.write(to: url, atomically: true, encoding: .utf8)
@@ -325,8 +325,24 @@ extension InsightsRulesWorkspaceView {
         metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "chart.bar", title: "未选中内容条目", subtitle: "选中一条视频后可导入平台 CSV 或录入过程复盘指标。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
         hypStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "未选中内容条目", subtitle: "选中一条内容后可记录与复盘实验假设。"), to: hypStack)
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "未选中内容条目", subtitle: "选中一条内容后可记录与复盘实验假设。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: hypStack)
         commentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "未选中内容条目", subtitle: "选中一条内容后可提炼评论区洞察。"), to: commentStack)
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "未选中内容条目", subtitle: "选中一条内容后可提炼评论区洞察。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: commentStack)
+    }
+
+    @objc func pickOrCreateItemTapped() {
+        onPickOrCreateItem?()
+    }
+
+    @objc func focusHypInputTapped() {
+        seg.selectedSegment = 1
+        showTab()
+        hypVarField.window?.makeFirstResponder(hypVarField)
+    }
+
+    @objc func focusCommentInputTapped() {
+        seg.selectedSegment = 2
+        showTab()
+        commentInputView.window?.makeFirstResponder(commentInputView)
     }
 }

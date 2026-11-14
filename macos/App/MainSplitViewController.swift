@@ -170,8 +170,19 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         detailController.onNewIdea = { [weak self] in self?.createNewIdea() }
         detailController.onQuickCapture = { [weak self] in self?.presentQuickCaptureSheet() }
         detailController.onScanDirectory = { [weak self] in self?.openScanDirectorySheet() }
+        detailController.onPickOrCreateItem = { [weak self] in
+            guard let self else { return }
+            self.flushAllPendingEdits()
+            if let first = self.store.items.first {
+                self.store.selectedID = first.id
+                self.reloadAll()
+            } else {
+                self.createNewIdea()
+            }
+        }
         detailController.onMutated = { [weak self] in self?.reloadAll() }
         inspectorView.onMutated = { [weak self] in self?.reloadAll() }
+        inspectorView.onNewIdea = { [weak self] in self?.createNewIdea() }
     }
 
     private func flushAllPendingEdits() {

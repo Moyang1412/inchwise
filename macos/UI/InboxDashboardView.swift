@@ -471,12 +471,12 @@ final class InboxDashboardView: NSView {
         guard sender.tag < proposals.count else { return }
         let proposal = proposals[sender.tag]
         let alert = NSAlert()
-        alert.messageText = "拒绝 Agent 提案并写入 Outbox"
-        alert.informativeText = "请填写拒绝或修改要求，方便下游 Agent 根据 outbox 反馈重写："
+        alert.messageText = "拒绝 AI 提案并退回修改"
+        alert.informativeText = "请填写退回原因或修改意见，供协作者按要求重写："
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
         field.placeholderString = "例如：开头 3 秒不够反常识，且字数超出平台限制"
         alert.accessoryView = field
-        alert.addButton(withTitle: "写入 Outbox 并移除提案")
+        alert.addButton(withTitle: "确认退回并移除提案")
         alert.addButton(withTitle: "取消")
         if alert.runModal() == .alertFirstButtonReturn {
             let reason = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)

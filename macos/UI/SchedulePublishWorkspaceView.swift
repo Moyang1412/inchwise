@@ -4,6 +4,7 @@ import AppKit
 
 final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private let store: WorkspaceStore
+    var onPickOrCreateItem: (() -> Void)?
     var onMutated: (() -> Void)?
 
     private let monthLabel = NSTextField(labelWithString: "")
@@ -238,9 +239,13 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             varBodyView.isEditable = false
             counterLabel.stringValue = "无选中条目"
             specStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "calendar.badge.clock", title: "未选中内容条目", subtitle: "请先在左侧选择一条内容后再设置多平台变体与排期。"), to: specStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "calendar.badge.clock", title: "未选中内容条目", subtitle: "请先在左侧选择一条内容后再设置多平台变体与排期。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: specStack)
             itemControls.forEach { $0.isEnabled = false }
         }
+    }
+
+    @objc private func pickOrCreateItemTapped() {
+        onPickOrCreateItem?()
     }
 
     private func loadVariantFields(itemID: String, platform: String) {

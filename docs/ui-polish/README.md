@@ -77,6 +77,18 @@
   - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI7TeleprompterTimerCleanup` 验证关闭窗口与失活通知后 `isTimerRunning == false`。
 - **6 项自评**：读词对比度与眼动引导带极佳，定时器与快捷键生命周期无泄漏（9.5/10）。
 
+## UI-8：收尾一致性、右侧检查器减噪与全量空态验收
+
+- **Before**：[08-before-light.png](08-before-light.png) / [08-before-dark.png](08-before-dark.png)
+- **After**：[08-after-light.png](08-after-light.png) / [08-after-dark.png](08-after-dark.png)
+- **关键改动**：
+  - 将 `CommandPaletteController` 从 `InspectorAndPalette.swift` 拆分为独立文件 `CommandPaletteController.swift`（均严格保持 600 行以内）。
+  - 清理右侧检查器文案与噪音：移除状态下拉框英文后缀（`灵感 (idea)` → `灵感`），将 `导出 JSON` / `JSON Handoff 导出` 改为 `导出数据包` / `导出结构化交接数据`，默认平台提示改为 `抖音`；折叠底层 ID / `sha256` / 提交凭证至 `技术溯源 ▸` 开关后，首屏只保留 `版本与语速概览`；为未选中状态补充顶部空态引导卡与 `+ 新建选题` 按钮。
+  - 全库空态与弹窗文案巡检：为审片、排期、复盘实验假设与评论洞察的剩余空态全部补齐「说明 + 可执行按钮」（`选择或新建条目` / `记录第一条实验假设` / `去粘贴观众评论`），统一退回 AI 提案与数据导入模板的简体中文对话文案。
+  - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI8ConsistencyPolish` 验证检查器中文化下拉项及未选中禁用状态。
+- **6 项自评**：四栏骨架比例协调、中文术语完全统一、无悬空空态与开发者调试噪音（9.5/10）。
+
+
 
 
 

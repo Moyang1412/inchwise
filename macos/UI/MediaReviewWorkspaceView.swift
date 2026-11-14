@@ -10,6 +10,7 @@ final class MediaReviewWorkspaceView: NSView {
 
     let store: WorkspaceStore
     var onRequestScanDirectory: (() -> Void)?
+    var onPickOrCreateItem: (() -> Void)?
     var onMutated: (() -> Void)?
 
     let qaBadge = PillBadgeView(text: "待自检", tint: .secondaryLabelColor)
@@ -319,9 +320,9 @@ final class MediaReviewWorkspaceView: NSView {
             reviewBadge.update(text: "待审片", tint: .secondaryLabelColor)
             notesBadge.update(text: "0 待改批注", tint: .secondaryLabelColor)
             assetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tray", title: "未选中内容条目", subtitle: "请先从左侧列表选择一条内容后再关联成片与时间码批注。"), to: assetStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tray", title: "未选中内容条目", subtitle: "请先从左侧列表选择一条内容后再关联成片与时间码批注。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: assetStack)
             notesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "text.bubble", title: "暂无时间码批注", subtitle: "选中内容后可添加或跳转时间码批注。"), to: notesStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "text.bubble", title: "暂无时间码批注", subtitle: "选中内容后可添加或跳转时间码批注。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: notesStack)
             qaTextView.string = ""
             updateQAEmptyOverlay()
             imagePreview.image = nil
@@ -504,5 +505,9 @@ final class MediaReviewWorkspaceView: NSView {
         errorActionBtn.title = buttonTitle
         errorActionBtn.isEnabled = (store.selectedItem != nil)
         playerErrorOverlay.isHidden = false
+    }
+
+    @objc private func pickOrCreateItemTapped() {
+        onPickOrCreateItem?()
     }
 }

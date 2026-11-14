@@ -5,9 +5,18 @@ import AppKit
 final class InspectorPanelView: ThemedPaneBackgroundView {
     private let store: WorkspaceStore
     var onMutated: (() -> Void)?
+    var onNewIdea: (() -> Void)?
 
     private let stackScroll: NSScrollView
     private let stack: NSStackView
+    private lazy var emptySelectionCard = PanelUI.makeEmptyState(
+        symbol: "sidebar.right",
+        title: "尚未选中内容",
+        subtitle: "在左侧列表点击任意视频，或新建一条选题开始整理属性。",
+        actionTitle: "+ 新建选题",
+        target: self,
+        action: #selector(newIdeaTapped)
+    )
 
     let titleField = SoftTextField()
     let statusPopup = SoftPopupButton()
@@ -18,9 +27,12 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
     private let schedStatusBadge = PillBadgeView(text: "未排期", tint: .secondaryLabelColor)
     private let coverPreview = CoverThumbnailView()
     private let assetsSummaryLabel = PanelUI.makeCaption("")
+    private let speedSummaryLabel = PanelUI.makeCaption("", size: 11.5)
+    private lazy var provenanceToggleBtn = PanelUI.makeActionButton("技术溯源 ▸", target: self, action: #selector(toggleProvenanceTapped))
     private let provenanceLabel = PanelUI.makeCaption("", size: 10.5)
     private let receiptsLabel = PanelUI.makeCaption("", size: 10.5)
 
+    private var showTechnicalDetails = false
     private var lastLoadedItemID: String?
     private var scheduleDirty = false
     private var itemControls: [NSControl] = []
@@ -38,12 +50,14 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
 
     private func buildUI() {
         PanelUI.pinFill(stackScroll, inside: self)
+        PanelUI.addFullWidthRow(emptySelectionCard, to: stack)
+        emptySelectionCard.isHidden = true
 
         // Card 1: Core Attributes
         let attrCard = PanelUI.makeCard(radius: 10)
         titleField.placeholderString = "条目标题"
         for st in statusOptions {
-            statusPopup.addItem(withTitle: "\(PanelUI.statusPresentation(st).label) (\(st))")
+            statusPopup.addItem(withTitle: PanelUI.statusPresentation(st).label)
         }
         platformPopup.addItems(withTitles: ["未指定"] + PlatformSpecRegistry.supportedPlatforms)
         tagsField.placeholderString = "标签（逗号分隔）"
@@ -121,8 +135,8 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         coverRow.alignment = .centerY
         coverRow.spacing = 10
 
-        let expMdBtn = PanelUI.makeActionButton("导出 MD", target: self, action: #selector(exportMdTapped))
-        let expJsonBtn = PanelUI.makeActionButton("导出 JSON", target: self, action: #selector(exportJsonTapped))
+        let expMdBtn = PanelUI.makeActionButton("导出脚本 MD", target: self, action: #selector(exportMdTapped))
+        let expJsonBtn = PanelUI.makeActionButton("导出数据包", target: self, action: #selector(exportJsonTapped))
         let expRow = NSStackView(views: [expMdBtn, expJsonBtn])
         expRow.orientation = .horizontal
         expRow.distribution = .fillEqually
@@ -153,20 +167,30 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         PanelUI.pin(expCol, inside: exportCard, insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
         PanelUI.addFullWidthRow(exportCard, to: stack)
 
-        // Card 3: Low-emphasis Technical Provenance
+        // Card 3: Low-emphasis Collapsible Technical Provenance
         let provCard = PanelUI.makeCard(radius: 10, borderAlpha: 0.25)
+        speedSummaryLabel.textColor = .secondaryLabelColor
         provenanceLabel.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
         provenanceLabel.textColor = .tertiaryLabelColor
+        provenanceLabel.isHidden = true
         receiptsLabel.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
         receiptsLabel.textColor = .tertiaryLabelColor
+        receiptsLabel.isHidden = true
+        let provHeader = NSStackView(views: [PanelUI.makeCaption("版本与语速概览", size: 11.5), NSView(), provenanceToggleBtn])
+        provHeader.orientation = .horizontal
+        provHeader.alignment = .centerY
+        provHeader.spacing = 6
         let provCol = NSStackView(views: [
-            PanelUI.makeCaption("内核版本与提交溯源", size: 11.5),
+            provHeader,
+            speedSummaryLabel,
             provenanceLabel,
             receiptsLabel,
         ])
         provCol.orientation = .vertical
         provCol.alignment = .leading
         provCol.spacing = 6
+        provHeader.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
+        speedSummaryLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
         provenanceLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
         receiptsLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
         PanelUI.pin(provCol, inside: provCard, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
@@ -187,6 +211,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         guard let item = store.selectedItem else {
             lastLoadedItemID = nil
             scheduleDirty = false
+            emptySelectionCard.isHidden = false
             titleField.stringValue = ""
             tagsField.stringValue = ""
             enableScheduleCheck.state = .off
@@ -194,10 +219,12 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
             schedStatusBadge.update(text: "未选中", tint: .secondaryLabelColor)
             coverPreview.configureEmpty()
             assetsSummaryLabel.stringValue = "未选中条目 · 请先在左侧选择或新建内容"
+            speedSummaryLabel.stringValue = "工作区已就绪 · 共 \(store.items.count) 条内容"
             provenanceLabel.stringValue = "state: \(store.snapshot.stateID)\nrev: r\(store.snapshot.revision) | \(store.snapshot.hash.prefix(18))…"
             itemControls.forEach { $0.isEnabled = false }
             return
         }
+        emptySelectionCard.isHidden = true
         itemControls.forEach { $0.isEnabled = true }
         let itemSwitched = (lastLoadedItemID != item.id)
         if itemSwitched { scheduleDirty = false }
@@ -245,9 +272,24 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         } else {
             bindLine = "发布绑定: 尚未绑定外部链接/作品 ID"
         }
-        assetsSummaryLabel.stringValue = "关联素材 \(assets.count) 个 (\(store.formatBytes(item.totalBytes)))\n首素材摘要: \(firstHash)\n目录: \(item.sourceDirectory ?? "工作台内置")\n\(bindLine)"
+        let assetText = assets.isEmpty
+            ? "关联素材 0 个 · 目录：\(item.sourceDirectory ?? "工作台内置")"
+            : "关联素材 \(assets.count) 个 (\(store.formatBytes(item.totalBytes))) · 摘要 \(firstHash)\n目录：\(item.sourceDirectory ?? "工作台内置")"
+        assetsSummaryLabel.stringValue = "\(assetText)\n\(bindLine)"
 
-        provenanceLabel.stringValue = "id: \(item.id)\nobjectRev: r\(item.objectRevision) | storeRev: r\(store.snapshot.revision)\nhash: \(store.snapshot.hash.prefix(20))…\n语速估算: \(item.estimatedDurationSeconds)s @ \(item.wordsPerMinute) 字/分"
+        speedSummaryLabel.stringValue = "第 \(item.objectRevision) 版 · 约 \(item.estimatedDurationSeconds) 秒（\(item.wordsPerMinute) 字/分）"
+        provenanceLabel.stringValue = "条目 ID: \(item.id)\nstoreRev: r\(store.snapshot.revision) | hash: \(store.snapshot.hash.prefix(20))…"
+    }
+
+    @objc private func toggleProvenanceTapped() {
+        showTechnicalDetails.toggle()
+        provenanceLabel.isHidden = !showTechnicalDetails
+        receiptsLabel.isHidden = !showTechnicalDetails
+        provenanceToggleBtn.title = showTechnicalDetails ? "收起技术溯源 ▾" : "技术溯源 ▸"
+    }
+
+    @objc private func newIdeaTapped() {
+        onNewIdea?()
     }
 
     func commitPendingEdits() {
@@ -330,11 +372,11 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
     }
 
     @objc private func exportMdTapped() {
-        showExportSheet(title: "Markdown 交接导出", content: store.exportHandoffText(target: "md", itemID: store.selectedID))
+        showExportSheet(title: "导出脚本与属性", defaultFilename: "script.md", content: store.exportHandoffText(target: "md", itemID: store.selectedID))
     }
 
     @objc private func exportJsonTapped() {
-        showExportSheet(title: "JSON Handoff 导出", content: store.exportHandoffText(target: "json", itemID: store.selectedID))
+        showExportSheet(title: "导出结构化交接数据", defaultFilename: "handoff.json", content: store.exportHandoffText(target: "json", itemID: store.selectedID))
     }
 
     @objc private func uploadCoverTapped() {
@@ -408,8 +450,8 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
 
         let rel = store.releaseRecords(for: item.id).first
         let platField = SoftTextField(frame: NSRect(x: 0, y: 58, width: 320, height: 24))
-        platField.placeholderString = "平台（如 B站 / 抖音 / TikTok / 小红书）"
-        platField.stringValue = (rel?["platform"] as? String) ?? item.platform ?? "TikTok"
+        platField.placeholderString = "平台（如 B站 / YouTube / 抖音 / 小红书）"
+        platField.stringValue = (rel?["platform"] as? String) ?? item.platform ?? "抖音"
         let pidField = SoftTextField(frame: NSRect(x: 0, y: 29, width: 320, height: 24))
         pidField.placeholderString = "平台作品 ID（如 BV号 / aweme_id / video_id）"
         pidField.stringValue = (rel?["platformPostId"] as? String) ?? ""
@@ -435,155 +477,12 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         }
     }
 
-    private func showExportSheet(title: String, content: String) {
+    private func showExportSheet(title: String, defaultFilename: String, content: String) {
         let panel = NSSavePanel()
         panel.title = title
-        panel.nameFieldStringValue = title.contains("JSON") ? "handoff.json" : "script.md"
+        panel.nameFieldStringValue = defaultFilename
         if panel.runModal() == .OK, let url = panel.url {
             try? content.write(to: url, atomically: true, encoding: .utf8)
         }
-    }
-}
-
-// MARK: - Command Palette (⌘K)
-
-struct PaletteAction {
-    let title: String
-    let subtitle: String
-    let shortcut: String
-    let run: () -> Void
-}
-
-final class CommandPaletteController: NSWindowController, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    private let searchField = NSSearchField()
-    private let tableView = NSTableView()
-    private var allActions: [PaletteAction] = []
-    private var filtered: [PaletteAction] = []
-
-    init() {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 360),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.title = "命令面板 (⌘K)"
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.center()
-        super.init(window: panel)
-        buildUI()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func buildUI() {
-        guard let content = window?.contentView else { return }
-        searchField.placeholderString = "输入动作、工作区或内容标题… (Enter 执行)"
-        searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("action"))
-        col.title = "命令"
-        tableView.addTableColumn(col)
-        tableView.headerView = nil
-        tableView.rowHeight = 40
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.target = self
-        tableView.doubleAction = #selector(executeSelected)
-
-        let scroll = NSScrollView()
-        PanelUI.configureScrollView(scroll)
-        scroll.documentView = tableView
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-
-        content.addSubview(searchField)
-        content.addSubview(scroll)
-        NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-            searchField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            searchField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 10),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
-        ])
-    }
-
-    func present(over parentWindow: NSWindow?, actions: [PaletteAction]) {
-        self.allActions = actions
-        self.filtered = actions
-        searchField.stringValue = ""
-        tableView.reloadData()
-        if !filtered.isEmpty { tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
-        if let parentWindow, let win = window {
-            let pf = parentWindow.frame
-            win.setFrameOrigin(NSPoint(x: pf.midX - win.frame.width / 2, y: pf.midY - win.frame.height / 2 + 60))
-        }
-        window?.makeKeyAndOrderFront(nil)
-        window?.makeFirstResponder(searchField)
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        filtered = q.isEmpty ? allActions : allActions.filter {
-            $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q)
-        }
-        tableView.reloadData()
-        if !filtered.isEmpty { tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) { executeSelected(); return true }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) { window?.close(); return true }
-        if commandSelector == #selector(NSResponder.moveDown(_:)) {
-            let next = min(filtered.count - 1, max(0, tableView.selectedRow + 1))
-            if next >= 0 { tableView.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false) }
-            return true
-        }
-        if commandSelector == #selector(NSResponder.moveUp(_:)) {
-            let prev = max(0, tableView.selectedRow - 1)
-            if !filtered.isEmpty { tableView.selectRowIndexes(IndexSet(integer: prev), byExtendingSelection: false) }
-            return true
-        }
-        return false
-    }
-
-    @objc private func executeSelected() {
-        let row = tableView.selectedRow
-        guard row >= 0, row < filtered.count else { return }
-        let action = filtered[row]
-        window?.close()
-        action.run()
-    }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { filtered.count }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let action = filtered[row]
-        let cell = NSTableCellView()
-        let title = NSTextField(labelWithString: action.title)
-        title.font = .systemFont(ofSize: 12.5, weight: .medium)
-        let sub = NSTextField(labelWithString: action.subtitle)
-        sub.font = .systemFont(ofSize: 10.5)
-        sub.textColor = .secondaryLabelColor
-        let sc = NSTextField(labelWithString: action.shortcut)
-        sc.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-        sc.textColor = .tertiaryLabelColor
-        sc.alignment = .right
-        sc.setContentHuggingPriority(.required, for: .horizontal)
-
-        let left = NSStackView(views: [title, sub])
-        left.orientation = .vertical
-        left.alignment = .leading
-        left.spacing = 1
-        let rowStack = NSStackView(views: [left, NSView(), sc])
-        rowStack.orientation = .horizontal
-        rowStack.alignment = .centerY
-        rowStack.spacing = 8
-        PanelUI.pin(rowStack, inside: cell, insets: NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8))
-        return cell
     }
 }

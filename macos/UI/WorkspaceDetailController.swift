@@ -26,6 +26,7 @@ final class WorkspaceDetailController: NSViewController {
     var onNewIdea: (() -> Void)?
     var onQuickCapture: (() -> Void)?
     var onScanDirectory: (() -> Void)?
+    var onPickOrCreateItem: (() -> Void)?
     var onMutated: (() -> Void)?
 
     init(store: WorkspaceStore) {
@@ -92,8 +93,11 @@ final class WorkspaceDetailController: NSViewController {
         inboxView.onMutated = { [weak self] in self?.onMutated?() }
         studioView.onMutated = { [weak self] in self?.onMutated?() }
         reviewView.onRequestScanDirectory = { [weak self] in self?.onScanDirectory?() }
+        reviewView.onPickOrCreateItem = { [weak self] in self?.onPickOrCreateItem?() }
         reviewView.onMutated = { [weak self] in self?.onMutated?() }
+        scheduleView.onPickOrCreateItem = { [weak self] in self?.onPickOrCreateItem?() }
         scheduleView.onMutated = { [weak self] in self?.onMutated?() }
+        insightsView.onPickOrCreateItem = { [weak self] in self?.onPickOrCreateItem?() }
         insightsView.onMutated = { [weak self] in self?.onMutated?() }
         insightsView.onOpenAccounts = { [weak self] in self?.onSelectMode?(.accounts) }
         accountsView.onMutated = { [weak self] in self?.onMutated?() }

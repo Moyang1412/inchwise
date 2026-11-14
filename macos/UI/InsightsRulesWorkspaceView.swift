@@ -4,6 +4,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     let store: WorkspaceStore
     var onMutated: (() -> Void)?
     var onOpenAccounts: (() -> Void)?
+    var onPickOrCreateItem: (() -> Void)?
     var loadedItemID: String?
     var styleDirty = false
     var itemControls: [NSControl] = []
@@ -379,7 +380,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         // Hypotheses
         hypStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if item.hypotheses.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "暂无实验假设记录", subtitle: "在发布前写下你对钩子或封面的判断，发布后对照结果验证。"), to: hypStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "暂无实验假设记录", subtitle: "在发布前写下你对钩子或封面的判断，发布后对照结果验证。", actionTitle: "记录第一条实验假设", target: self, action: #selector(focusHypInputTapped)), to: hypStack)
         } else {
             for (idx, h) in item.hypotheses.enumerated() {
                 let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
@@ -401,7 +402,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         commentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let insights = store.commentInsights(for: item.id)
         if insights.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "尚未提炼评论洞察", subtitle: "粘贴评论区观众质疑或提问后点击提炼，可直接转化成下一期视频选题。"), to: commentStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "尚未提炼评论洞察", subtitle: "粘贴评论区观众质疑或提问后点击提炼，可直接转化成下一期视频选题。", actionTitle: "去粘贴观众评论", target: self, action: #selector(focusCommentInputTapped)), to: commentStack)
         } else {
             for (idx, ins) in insights.enumerated() {
                 let card = PanelUI.makeCard(radius: 8)
