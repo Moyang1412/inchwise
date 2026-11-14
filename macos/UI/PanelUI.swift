@@ -99,8 +99,10 @@ enum PanelUI {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.systemFont(ofSize: size, weight: .semibold)
         label.textColor = .labelColor
+        label.lineBreakMode = .byTruncatingTail
         label.setContentHuggingPriority(.required, for: .vertical)
         label.setContentCompressionResistancePriority(.required, for: .vertical)
+        label.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         return label
     }
 
@@ -110,6 +112,7 @@ enum PanelUI {
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 0
+        label.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         return label
     }
 
@@ -140,6 +143,8 @@ enum PanelUI {
     static func makeScrollStack(spacing: CGFloat = 8, insets: NSEdgeInsets = NSEdgeInsets(top: 4, left: 2, bottom: 4, right: 2)) -> (NSScrollView, NSStackView) {
         let scroll = NSScrollView()
         configureScrollView(scroll)
+        scroll.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        scroll.setContentCompressionResistancePriority(.init(249), for: .vertical)
 
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -173,11 +178,11 @@ enum PanelUI {
         let col = NSStackView()
         col.orientation = .vertical
         col.alignment = .centerX
-        col.spacing = 10
+        col.spacing = 6
 
         let img = NSImageView()
         if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 26, weight: .light)
+            let cfg = NSImage.SymbolConfiguration(pointSize: 22, weight: .light)
             img.image = sym.withSymbolConfiguration(cfg)
         }
         img.contentTintColor = .tertiaryLabelColor
@@ -187,6 +192,8 @@ enum PanelUI {
         titleLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
         titleLbl.textColor = .secondaryLabelColor
         titleLbl.alignment = .center
+        titleLbl.lineBreakMode = .byTruncatingTail
+        titleLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
         let subLbl = NSTextField(labelWithString: subtitle)
         subLbl.font = .systemFont(ofSize: 11.5)
@@ -194,6 +201,7 @@ enum PanelUI {
         subLbl.alignment = .center
         subLbl.lineBreakMode = .byWordWrapping
         subLbl.maximumNumberOfLines = 3
+        subLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
         col.addArrangedSubview(img)
         col.addArrangedSubview(titleLbl)

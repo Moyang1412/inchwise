@@ -465,6 +465,7 @@ final class StudioWorkspaceView: NSView {
                 visualLbl.font = .systemFont(ofSize: 12, weight: .medium)
                 visualLbl.lineBreakMode = .byWordWrapping
                 visualLbl.maximumNumberOfLines = 2
+                visualLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
                 let voiceLbl = PanelUI.makeCaption("口播：\(shot.voice)", size: 11.5)
                 let textCol = NSStackView(views: [visualLbl, voiceLbl])
                 textCol.orientation = .vertical

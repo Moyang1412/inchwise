@@ -7,6 +7,7 @@ final class WorkspaceDetailController: NSViewController {
     private let store: WorkspaceStore
     private let heroCover = CoverThumbnailView()
     private let titleLabel = PanelUI.makeSectionTitle("工作区", size: 19)
+    private var modeViewConstraints: [WorkspaceMode: [NSLayoutConstraint]] = [:]
     private let subtitleLabel = PanelUI.makeCaption("", size: 12)
     private let itemPill = PillBadgeView(text: "就绪", tint: .controlAccentColor)
     private lazy var heroCoverBtn = PanelUI.makeActionButton("更换封面…", target: self, action: #selector(uploadHeroCoverTapped))
@@ -75,9 +76,25 @@ final class WorkspaceDetailController: NSViewController {
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         host.translatesAutoresizingMaskIntoConstraints = false
 
-        [inboxView, studioView, reviewView, scheduleView, insightsView, accountsView].forEach {
-            PanelUI.pinFill($0, inside: host)
+        let pairs: [(WorkspaceMode, NSView)] = [
+            (.inbox, inboxView),
+            (.studio, studioView),
+            (.review, reviewView),
+            (.schedule, scheduleView),
+            (.insights, insightsView),
+            (.accounts, accountsView),
+        ]
+        for (m, v) in pairs {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            host.addSubview(v)
+            modeViewConstraints[m] = [
+                v.topAnchor.constraint(equalTo: host.topAnchor),
+                v.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                v.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+                v.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            ]
         }
+        NSLayoutConstraint.activate(modeViewConstraints[.inbox] ?? [])
 
         inboxView.onSelectItem = { [weak self] id, mode in self?.onJumpItemAndMode?(id, mode) }
         inboxView.onSelectAccount = { [weak self] accountID in
@@ -163,12 +180,16 @@ final class WorkspaceDetailController: NSViewController {
         if mode != .review {
             reviewView.stopPlayback()
         }
+        for (m, constraints) in modeViewConstraints where m != mode {
+            NSLayoutConstraint.deactivate(constraints)
+        }
         inboxView.isHidden = (mode != .inbox)
         studioView.isHidden = (mode != .studio)
         reviewView.isHidden = (mode != .review)
         scheduleView.isHidden = (mode != .schedule)
         insightsView.isHidden = (mode != .insights)
         accountsView.isHidden = (mode != .accounts)
+        NSLayoutConstraint.activate(modeViewConstraints[mode] ?? [])
 
         switch mode {
         case .inbox: inboxView.reload()

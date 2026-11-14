@@ -184,9 +184,9 @@ final class MediaReviewWorkspaceView: NSView {
         }
         previewHost.addSubview(playerStageView)
         let fitWidth = playerStageView.widthAnchor.constraint(equalTo: previewHost.widthAnchor)
-        fitWidth.priority = .defaultHigh
+        fitWidth.priority = .defaultLow
         let fitHeight = playerStageView.heightAnchor.constraint(equalTo: previewHost.heightAnchor)
-        fitHeight.priority = .defaultHigh
+        fitHeight.priority = .defaultLow
         NSLayoutConstraint.activate([
             playerStageView.centerXAnchor.constraint(equalTo: previewHost.centerXAnchor),
             playerStageView.centerYAnchor.constraint(equalTo: previewHost.centerYAnchor),
@@ -232,29 +232,33 @@ final class MediaReviewWorkspaceView: NSView {
 
     private func buildBottomArea() -> (NSView, [NSControl]) {
         let notesCard = PanelUI.makeCard()
-        let notesTitle = PanelUI.makeSectionTitle("时间码审片批注（点击 ▶ 时间码定位播放）")
-        notesTitle.translatesAutoresizingMaskIntoConstraints = false
+        let notesTitle = PanelUI.makeSectionTitle("时间码审片批注")
         let grabTcBtn = PanelUI.makeActionButton("@ 当前时间点", target: self, action: #selector(grabTimecodeTapped))
         let frameCoverBtn = PanelUI.makeActionButton("截当前帧设封面", target: self, action: #selector(captureFrameCoverTapped))
+        let notesHeader = NSStackView(views: [notesTitle, NSView(), grabTcBtn, frameCoverBtn])
+        notesHeader.orientation = .horizontal
+        notesHeader.alignment = .centerY
+        notesHeader.spacing = 6
+        notesHeader.translatesAutoresizingMaskIntoConstraints = false
         tcField.placeholderString = "00:05"
-        tcField.widthAnchor.constraint(equalToConstant: 66).isActive = true
+        tcField.widthAnchor.constraint(equalToConstant: 60).isActive = true
         noteCategory.addItems(withTitles: ["画面", "节奏", "字幕", "音频", "钩子"])
         noteField.placeholderString = "写下具体修改意见…"
         let addNoteBtn = PanelUI.makeActionButton("添加批注", target: self, action: #selector(addNoteTapped), prominent: true)
-        let composer = NSStackView(views: [grabTcBtn, frameCoverBtn, tcField, noteCategory, noteField, addNoteBtn])
+        let composer = NSStackView(views: [tcField, noteCategory, noteField, addNoteBtn])
         composer.orientation = .horizontal
         composer.alignment = .centerY
         composer.spacing = 6
         composer.translatesAutoresizingMaskIntoConstraints = false
         notesScroll.translatesAutoresizingMaskIntoConstraints = false
-        notesCard.addSubview(notesTitle)
+        notesCard.addSubview(notesHeader)
         notesCard.addSubview(composer)
         notesCard.addSubview(notesScroll)
         NSLayoutConstraint.activate([
-            notesTitle.topAnchor.constraint(equalTo: notesCard.topAnchor, constant: 12),
-            notesTitle.leadingAnchor.constraint(equalTo: notesCard.leadingAnchor, constant: 12),
-            notesTitle.trailingAnchor.constraint(equalTo: notesCard.trailingAnchor, constant: -12),
-            composer.topAnchor.constraint(equalTo: notesTitle.bottomAnchor, constant: 8),
+            notesHeader.topAnchor.constraint(equalTo: notesCard.topAnchor, constant: 12),
+            notesHeader.leadingAnchor.constraint(equalTo: notesCard.leadingAnchor, constant: 12),
+            notesHeader.trailingAnchor.constraint(equalTo: notesCard.trailingAnchor, constant: -12),
+            composer.topAnchor.constraint(equalTo: notesHeader.bottomAnchor, constant: 8),
             composer.leadingAnchor.constraint(equalTo: notesCard.leadingAnchor, constant: 12),
             composer.trailingAnchor.constraint(equalTo: notesCard.trailingAnchor, constant: -12),
             notesScroll.topAnchor.constraint(equalTo: composer.bottomAnchor, constant: 8),

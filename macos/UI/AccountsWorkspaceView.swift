@@ -46,33 +46,33 @@ final class AccountsWorkspaceView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func buildUI() {
-        let rootStack = NSStackView()
-        rootStack.orientation = .vertical
-        rootStack.alignment = .leading
-        rootStack.spacing = 10
-        rootStack.translatesAutoresizingMaskIntoConstraints = false
-
         configureHeaderCard()
         configureManualFormCard()
         configureRightStack()
 
-        let splitRow = NSStackView(views: [leftListScroll, rightScroll])
-        splitRow.orientation = .horizontal
-        splitRow.alignment = .top
-        splitRow.spacing = 12
-        splitRow.translatesAutoresizingMaskIntoConstraints = false
+        headerCard.translatesAutoresizingMaskIntoConstraints = false
         leftListScroll.translatesAutoresizingMaskIntoConstraints = false
         rightScroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(headerCard)
+        addSubview(leftListScroll)
+        addSubview(rightScroll)
 
-        rootStack.addArrangedSubview(headerCard)
-        rootStack.addArrangedSubview(splitRow)
-        headerCard.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
-        splitRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
-        leftListScroll.widthAnchor.constraint(equalToConstant: 320).isActive = true
-        leftListScroll.heightAnchor.constraint(equalTo: splitRow.heightAnchor).isActive = true
-        rightScroll.heightAnchor.constraint(equalTo: splitRow.heightAnchor).isActive = true
+        NSLayoutConstraint.activate([
+            headerCard.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            headerCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            headerCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
 
-        PanelUI.pin(rootStack, inside: self, insets: NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4))
+            leftListScroll.topAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: 10),
+            leftListScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            leftListScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            leftListScroll.widthAnchor.constraint(equalToConstant: 320),
+
+            rightScroll.topAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: 10),
+            rightScroll.leadingAnchor.constraint(equalTo: leftListScroll.trailingAnchor, constant: 12),
+            rightScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            rightScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+
         reload()
     }
 
@@ -83,6 +83,7 @@ final class AccountsWorkspaceView: NSView {
         titleCol.orientation = .vertical
         titleCol.alignment = .leading
         titleCol.spacing = 2
+        titleCol.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
         let scanBtn = PanelUI.makeActionButton("扫描 Agent 投递", target: self, action: #selector(scanAgentInboxTapped))
         let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(addAccountTapped), prominent: true)
@@ -93,8 +94,13 @@ final class AccountsWorkspaceView: NSView {
         headerActionsStack.addArrangedSubview(scanBtn)
         headerActionsStack.addArrangedSubview(csvImportBtn)
         headerActionsStack.addArrangedSubview(addAccountBtn)
+        headerActionsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let row = NSStackView(views: [titleCol, NSView(), headerActionsStack])
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+
+        let row = NSStackView(views: [titleCol, spacer, headerActionsStack])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 10
@@ -113,6 +119,11 @@ final class AccountsWorkspaceView: NSView {
 
         accountPopup.target = self
         accountPopup.action = #selector(accountPopupChanged)
+        accountPopup.lineBreakMode = .byTruncatingTail
+        accountPopup.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        for field in [dateField, followersField, viewsField, likesField, worksField] {
+            field.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        }
 
         let row1 = NSStackView(views: [
             PanelUI.makeFormField(label: "目标账号", control: accountPopup),
@@ -142,6 +153,7 @@ final class AccountsWorkspaceView: NSView {
         formErrorLabel.textColor = ThemeTokens.brandCoral
         formErrorLabel.lineBreakMode = .byWordWrapping
         formErrorLabel.maximumNumberOfLines = 2
+        formErrorLabel.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         formErrorLabel.isHidden = true
 
         editingNoteLabel.isHidden = true
@@ -165,6 +177,9 @@ final class AccountsWorkspaceView: NSView {
             host.alignment = .leading
             host.spacing = 8
         }
+
+        detailTitleLabel.lineBreakMode = .byTruncatingTail
+        detailTitleLabel.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
         let detailCol = NSStackView(views: [detailTitleLabel, detailSubtitleLabel])
         detailCol.orientation = .vertical
@@ -247,6 +262,7 @@ final class AccountsWorkspaceView: NSView {
         let nameLbl = NSTextField(labelWithString: acc.displayName)
         nameLbl.font = .systemFont(ofSize: 13, weight: .semibold)
         nameLbl.lineBreakMode = .byTruncatingTail
+        nameLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         let statusBadge = PillBadgeView(
             text: acc.enabled ? "启用" : "停用",
             tint: acc.enabled ? .systemGreen : .secondaryLabelColor

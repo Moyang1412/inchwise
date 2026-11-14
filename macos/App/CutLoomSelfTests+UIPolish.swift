@@ -320,6 +320,84 @@ extension AppDelegate {
         }
         store.selectedID = prevSelected ?? store.items.first?.id
         inspector.reload()
+
+        if let layoutErr = verifyAccountsSwitchWindowBounds() {
+            return layoutErr
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyAccountsSwitchWindowBounds() -> String? {
+        let isoRoot = FileManager.default.temporaryDirectory.appendingPathComponent("cutloom-acc-layout-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: isoRoot) }
+        let testStore = WorkspaceStore(rootOverride: isoRoot)
+        testStore.load()
+        testStore.createItem(title: "十个班，十句“最乱”，问题出在哪？这是一个很长的标题用于验证横向压缩约束", body: "前五秒抛出反常识冲突，用于验证布局不会撑爆。", kind: "video")
+        if let itemID = testStore.selectedID {
+            testStore.addPackagingOption(
+                itemID: itemID,
+                label: "方案 A",
+                title: "标题：每个班都被说“就你们班最乱”，到底哪个班最乱？长标题换行测试",
+                coverText: "就你们班最乱",
+                hookText: "同一句话，每个班都听过",
+                ratio: "3:4"
+            )
+        }
+        if var bAcc = testStore.account(byID: "acct_modian_bilibili") {
+            bAcc.notes = "uid 602666692 · 截至 2026-11-13 粉丝 13,454 (导入验证长备注测试)"
+            bAcc.url = "https://space.bilibili.com/602666692"
+            _ = testStore.updateAccount(bAcc)
+        }
+        _ = testStore.recordAccountSnapshot(accountId: "acct_modian_bilibili", date: "2026-11-13", followers: 13_454, source: "manual")
+
+        let split = MainSplitViewController(store: testStore, persistLayout: false)
+        let win = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 1120, height: 700),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.toolbarStyle = .unified
+        win.minSize = NSSize(width: 1120, height: 700)
+        win.contentViewController = split
+        win.toolbar = split.makeToolbar()
+        win.layoutIfNeeded()
+
+        split.switchMode(.studio)
+        split.setInspectorCollapsed(false)
+        win.layoutIfNeeded()
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        split.switchMode(.accounts)
+        win.layoutIfNeeded()
+        let elapsed = CFAbsoluteTimeGetCurrent() - t0
+
+        let detailVC = split.detailItem.viewController as? WorkspaceDetailController
+        let accountsView = detailVC?.accountsView
+        accountsView?.reload()
+        accountsView?.reload()
+        win.layoutIfNeeded()
+
+        let heightLeaks = accountsView?.trendChartView.constraints.filter {
+            $0.firstAttribute == .height && $0.secondItem == nil && $0.isActive
+        }.count ?? 0
+
+        let splitHeight = split.view.frame.height
+        let layoutHeight = win.contentLayoutRect.height
+        win.close()
+
+        guard elapsed < 2.0 else {
+            return "UI-9 studio->accounts switch took too long: \(elapsed)s"
+        }
+        guard splitHeight <= layoutHeight + 1.0 else {
+            return "UI-9 split.view overflowed contentLayoutRect: splitH=\(splitHeight) layoutH=\(layoutHeight)"
+        }
+        guard heightLeaks <= 1 else {
+            return "UI-9 duplicate active height constraints leaked on trendChartView: \(heightLeaks)"
+        }
         return nil
     }
 }

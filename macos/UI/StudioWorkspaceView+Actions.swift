@@ -172,6 +172,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         titleLbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLbl.lineBreakMode = .byWordWrapping
         titleLbl.maximumNumberOfLines = 2
+        titleLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         let coverLbl = PanelUI.makeCaption("封面大字：\(opt.coverText.isEmpty ? "未填写" : opt.coverText)", size: 11.5)
         coverLbl.maximumNumberOfLines = 2
         let hookLbl = PanelUI.makeCaption("副标钩子：\(opt.hookText.isEmpty ? "未填写" : opt.hookText)", size: 11)

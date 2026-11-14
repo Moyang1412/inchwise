@@ -273,6 +273,7 @@ extension AccountsWorkspaceView {
         noticeLbl.textColor = summary.hasDateMismatch ? .systemOrange : .secondaryLabelColor
         noticeLbl.lineBreakMode = .byWordWrapping
         noticeLbl.maximumNumberOfLines = 2
+        noticeLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
         let col = NSStackView(views: [hdr, totalLbl, breakdownLbl, noticeLbl])
         col.orientation = .vertical
@@ -299,7 +300,9 @@ extension AccountsWorkspaceView {
         trendChartView.chartTitle = "\(acc.brand) · \(PanelUI.displayPlatformName(acc.platform)) 粉丝趋势（\(activeAsc.count) 个生效节点）"
         trendChartView.points = activeAsc.map { AccountTrendChartView.Point(date: $0.date, followers: $0.followers) }
         trendChartView.translatesAutoresizingMaskIntoConstraints = false
-        trendChartView.heightAnchor.constraint(equalToConstant: 196).isActive = true
+        if !trendChartView.constraints.contains(where: { $0.firstAttribute == .height && $0.secondItem == nil && $0.isActive }) {
+            trendChartView.heightAnchor.constraint(equalToConstant: 196).isActive = true
+        }
         PanelUI.addFullWidthRow(trendChartView, to: chartHost)
 
         let tableHdr = PanelUI.makeSectionTitle("快照台账明细（\(activeAsc.count) 条生效记录 · 支持编辑与删除）", size: 13.5)
