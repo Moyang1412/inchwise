@@ -193,7 +193,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
 
     func commitAllEdits() {
         commitScriptEdits(force: false, quiet: false)
-        guard let targetID = lastLoadedItemID ?? store.selectedID,
+        guard let targetID = lastLoadedItemID,
               var item = store.items.first(where: { $0.id == targetID }) else { return }
 
         if packagingDirty {

@@ -516,7 +516,8 @@ final class StudioWorkspaceView: NSView {
 
     func commitScriptEdits(force: Bool = false, quiet: Bool = false) {
         cancelThrottledSave()
-        guard let targetID = lastLoadedItemID ?? store.selectedID,
+        // Only flush once Studio has actually loaded an item; unmounted Studio has empty text controls.
+        guard let targetID = lastLoadedItemID,
               var item = store.items.first(where: { $0.id == targetID }) else { return }
         let newBody = scriptTextView.string
         let newMyth = mythField.stringValue
