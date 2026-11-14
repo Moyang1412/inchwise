@@ -55,14 +55,25 @@ extension WorkspaceStore {
         let id = "metric:\(UUID().uuidString.lowercased())"
         var encoded: [String: Any] = [:]
         for key in ["views", "likes", "comments", "shares", "saves", "impressions", "dropOffTimeSec"] {
-            if ["views", "likes", "comments", "shares", "saves"].contains(key) || intValues[key] != nil {
-                encoded[key] = intValues[key].flatMap { $0 } ?? NSNull()
+            if let v = intValues[key], let unwrapped = v {
+                encoded[key] = unwrapped
+            } else if key == "dropOffTimeSec", let d = doubleValues["dropOffTimeSec"] ?? nil {
+                encoded[key] = Int(d.rounded())
+            } else if ["views", "likes", "comments", "shares", "saves"].contains(key) {
+                encoded[key] = NSNull()
             }
         }
-        for key in ["ctr", "twoSecExitRate", "fiveSecCompletion", "completionRate", "avgWatchSec"] {
+        for key in ["ctr", "twoSecExitRate", "fiveSecCompletion", "retention30s", "completionRate", "avgWatchSec"] {
             if let v = doubleValues[key], let unwrapped = v {
                 encoded[key] = unwrapped
             }
+        }
+        let cleanNotes = (retentionNotes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasAnyMetric = encoded.values.contains { !($0 is NSNull) } || !cleanNotes.isEmpty
+        guard hasAnyMetric else {
+            errorMessage = "请至少填写一项复盘指标或留存备注后再记录"
+            notify()
+            return errorMessage!
         }
         var snapshots = rawState["metricSnapshots"] as? [[String: Any]] ?? []
         var entry: [String: Any] = [

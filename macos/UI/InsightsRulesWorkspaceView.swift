@@ -328,7 +328,10 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                 let note = r["retentionNotes"] as? String ?? ""
                 var summary = "播放 \(v)  •  赞 \(l)  •  藏 \(s)  •  评 \(c)  •  转 \(sh)"
                 if let ctr = (vals["ctr"] as? NSNumber)?.doubleValue { summary += String(format: "  •  CTR %.1f%%", ctr) }
+                if let r30 = (vals["retention30s"] as? NSNumber)?.doubleValue { summary += String(format: "  •  30s留存 %.1f%%", r30) }
                 if let comp = (vals["completionRate"] as? NSNumber)?.doubleValue { summary += String(format: "  •  完播 %.1f%%", comp) }
+                if let avg = (vals["avgWatchSec"] as? NSNumber)?.doubleValue { summary += String(format: "  •  均播 %.1fs", avg) }
+                if let drop = (vals["dropOffTimeSec"] as? NSNumber)?.intValue { summary += "  •  掉线 \(drop)s" }
                 if !note.isEmpty { summary += "  (\(note))" }
 
                 let row = NSStackView(views: [
@@ -385,17 +388,18 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         // Style & Rules
         let styles = store.styleCards()
         if let active = styles.first(where: { ($0["id"] as? String) == store.activeStyleID() }) ?? styles.first {
-            if window?.firstResponder !== styleNameField.currentEditor() {
+            if !PanelUI.isEditing(styleNameField) {
                 styleNameField.stringValue = active["name"] as? String ?? ""
             }
-            if window?.firstResponder !== styleToneField.currentEditor() {
+            if !PanelUI.isEditing(styleToneField) {
                 styleToneField.stringValue = active["tone"] as? String ?? ""
             }
-            if window?.firstResponder !== styleOpenField.currentEditor() {
-                styleOpenField.stringValue = active["openingPreference"] as? String ?? ""
+            if !PanelUI.isEditing(styleOpenField) {
+                styleOpenField.stringValue = (active["opening"] as? String) ?? (active["openingPreference"] as? String) ?? ""
             }
-            if window?.firstResponder !== styleAvoidField.currentEditor() {
-                styleAvoidField.stringValue = (active["forbiddenPhrases"] as? [String] ?? []).joined(separator: ", ")
+            if !PanelUI.isEditing(styleAvoidField) {
+                let avoidArr = (active["avoid"] as? [String]) ?? (active["forbiddenPhrases"] as? [String]) ?? []
+                styleAvoidField.stringValue = avoidArr.joined(separator: ", ")
             }
             styleDirty = false
         }

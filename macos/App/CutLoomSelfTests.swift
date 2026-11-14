@@ -233,6 +233,9 @@ extension AppDelegate {
         if let err = verifyP0_3(store: store, tmp: tmp) {
             return fail(err)
         }
+        if let err = verifyP0_4(store: store, tmp: tmp) {
+            return fail(err)
+        }
 
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0
@@ -320,6 +323,47 @@ extension AppDelegate {
         guard okPass.contains("已通过"),
               store.contentWorkflow(for: itemB.id).review == "passed" else {
             return "P0-3 ordinary item review pass failed: \(okPass)"
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyP0_4(store: WorkspaceStore, tmp: URL) -> String? {
+        store.saveStyleCard(name: "P0-4测试卡", summary: "硬核干货", tone: "克制", opening: "前3秒直接给结论", avoidCSV: "绝对化用语，感叹号轰炸, 制造焦虑")
+        guard let card = store.styleCards().last,
+              (card["opening"] as? String) == "前3秒直接给结论",
+              let avoid = card["avoid"] as? [String], avoid.count == 3,
+              card["openingPreference"] == nil, card["forbiddenPhrases"] == nil else {
+            return "P0-4 saveStyleCard failed to normalize opening/avoid with Chinese comma"
+        }
+
+        let insights = InsightsRulesWorkspaceView(store: store)
+        insights.reload()
+        guard insights.styleOpenField.stringValue == "前3秒直接给结论",
+              insights.styleAvoidField.stringValue == "绝对化用语, 感叹号轰炸, 制造焦虑" else {
+            return "P0-4 InsightsRulesWorkspaceView did not echo opening/avoid"
+        }
+
+        store.createItem(title: "P0-4复盘指标测试", body: "脚本正文", kind: "video")
+        guard let item = store.selectedItem else { return "P0-4 createItem failed" }
+
+        let beforeCount = store.metricsRows(for: item.id).count
+        let emptyResult = store.recordVideoMetric(itemID: item.id, platform: "B站", intValues: [:], doubleValues: [:], retentionNotes: "  ")
+        guard emptyResult.contains("至少填写"),
+              store.metricsRows(for: item.id).count == beforeCount else {
+            return "P0-4 empty metric form was not rejected"
+        }
+
+        insights.ctrField.stringValue = "8.5%"
+        insights.ret30sField.stringValue = "46.2%"
+        insights.dropSecField.stringValue = "34s"
+        insights.recordVideoMetricTapped()
+        let afterRows = store.metricsRows(for: item.id)
+        guard let lastVals = afterRows.last?["values"] as? [String: Any],
+              let r30 = (lastVals["retention30s"] as? NSNumber)?.doubleValue, abs(r30 - 46.2) < 0.01,
+              (lastVals["dropOffTimeSec"] as? NSNumber)?.intValue == 34,
+              let ctr = (lastVals["ctr"] as? NSNumber)?.doubleValue, abs(ctr - 8.5) < 0.01 else {
+            return "P0-4 retention30s/dropOffTimeSec/% parsing failed: \(afterRows)"
         }
         return nil
     }

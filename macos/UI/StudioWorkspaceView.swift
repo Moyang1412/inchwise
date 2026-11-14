@@ -390,14 +390,14 @@ final class StudioWorkspaceView: NSView {
             shotVoiceField.stringValue = ""
             shotAssetField.stringValue = ""
         }
-        if itemSwitched || window?.firstResponder !== mythField.currentEditor() {
+        if itemSwitched || !PanelUI.isEditing(mythField) {
             mythField.stringValue = item.audienceMyth
         }
-        if itemSwitched || window?.firstResponder !== hookField.currentEditor() {
+        if itemSwitched || !PanelUI.isEditing(hookField) {
             hookField.stringValue = item.coreHook
         }
         wpmSlider.integerValue = item.wordsPerMinute
-        if itemSwitched || (window?.firstResponder !== scriptTextView && scriptTextView.string != item.body) {
+        if itemSwitched || (!PanelUI.isEditing(scriptTextView) && scriptTextView.string != item.body) {
             let savedOrigin = scriptScroll.contentView.bounds.origin
             scriptTextView.string = item.body
             scriptScroll.contentView.scroll(to: savedOrigin)

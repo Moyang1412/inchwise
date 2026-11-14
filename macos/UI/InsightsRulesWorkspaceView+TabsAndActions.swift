@@ -151,23 +151,37 @@ extension InsightsRulesWorkspaceView {
         let metricFields = [viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField]
         let hasPendingMetric = metricFields.contains { !$0.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if hasPendingMetric, let targetID = loadedItemID ?? store.selectedID {
-            let plat = metricPlatform.titleOfSelectedItem ?? "B站"
-            let ints: [String: Int?] = ["views": VideoDataIngestEngine.parseCleanInt(viewsField.stringValue)]
-            let doubles: [String: Double?] = [
-                "ctr": VideoDataIngestEngine.parsePercentOrNumber(ctrField.stringValue),
-                "twoSecExitRate": VideoDataIngestEngine.parsePercentOrNumber(exit2sField.stringValue),
-                "fiveSecCompletion": VideoDataIngestEngine.parsePercentOrNumber(comp5sField.stringValue),
-                "retention30s": VideoDataIngestEngine.parsePercentOrNumber(ret30sField.stringValue),
-                "completionRate": VideoDataIngestEngine.parsePercentOrNumber(compFullField.stringValue),
-                "avgWatchSec": VideoDataIngestEngine.parsePercentOrNumber(avgSecField.stringValue),
-                "dropOffTimeSec": VideoDataIngestEngine.parsePercentOrNumber(dropSecField.stringValue),
-            ]
-            let anyParsed = ints.values.contains(where: { $0 != nil }) || doubles.values.contains(where: { $0 != nil }) || !retNoteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if anyParsed {
-                _ = store.recordVideoMetric(itemID: targetID, platform: plat, intValues: ints, doubleValues: doubles, variantID: nil, retentionNotes: retNoteField.stringValue)
-                metricFields.forEach { $0.stringValue = "" }
-            }
+            _ = collectAndRecordMetric(for: targetID, silentIfEmpty: true)
         }
+    }
+
+    @discardableResult
+    private func collectAndRecordMetric(for targetID: String?, silentIfEmpty: Bool) -> Bool {
+        let plat = metricPlatform.titleOfSelectedItem ?? "B站"
+        let dropSec = VideoDataIngestEngine.parsePercentOrNumber(dropSecField.stringValue).map { Int($0.rounded()) }
+        let ints: [String: Int?] = [
+            "views": VideoDataIngestEngine.parseCleanInt(viewsField.stringValue),
+            "dropOffTimeSec": dropSec,
+        ]
+        let doubles: [String: Double?] = [
+            "ctr": VideoDataIngestEngine.parsePercentOrNumber(ctrField.stringValue),
+            "twoSecExitRate": VideoDataIngestEngine.parsePercentOrNumber(exit2sField.stringValue),
+            "fiveSecCompletion": VideoDataIngestEngine.parsePercentOrNumber(comp5sField.stringValue),
+            "retention30s": VideoDataIngestEngine.parsePercentOrNumber(ret30sField.stringValue),
+            "completionRate": VideoDataIngestEngine.parsePercentOrNumber(compFullField.stringValue),
+            "avgWatchSec": VideoDataIngestEngine.parsePercentOrNumber(avgSecField.stringValue),
+        ]
+        let notes = retNoteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let anyParsed = ints.values.contains(where: { $0 != nil }) || doubles.values.contains(where: { $0 != nil }) || !notes.isEmpty
+        guard anyParsed else {
+            if !silentIfEmpty {
+                store.errorMessage = "请至少填写一项有效的复盘指标（支持带 % 或秒数）后再记录"
+            }
+            return false
+        }
+        _ = store.recordVideoMetric(itemID: targetID, platform: plat, intValues: ints, doubleValues: doubles, variantID: nil, retentionNotes: notes)
+        [viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField].forEach { $0.stringValue = "" }
+        return true
     }
 
     @objc func tabChanged() {
@@ -177,18 +191,7 @@ extension InsightsRulesWorkspaceView {
     }
 
     @objc func recordVideoMetricTapped() {
-        let plat = metricPlatform.titleOfSelectedItem ?? "B站"
-        let ints: [String: Int?] = ["views": Int(viewsField.stringValue)]
-        let doubles: [String: Double?] = [
-            "ctr": Double(ctrField.stringValue),
-            "twoSecExitRate": Double(exit2sField.stringValue),
-            "fiveSecCompletion": Double(comp5sField.stringValue),
-            "retention30s": Double(ret30sField.stringValue),
-            "completionRate": Double(compFullField.stringValue),
-            "avgWatchSec": Double(avgSecField.stringValue),
-            "dropOffTimeSec": Double(dropSecField.stringValue),
-        ]
-        _ = store.recordVideoMetric(itemID: store.selectedID, platform: plat, intValues: ints, doubleValues: doubles, variantID: nil, retentionNotes: retNoteField.stringValue)
+        _ = collectAndRecordMetric(for: store.selectedID, silentIfEmpty: false)
         onMutated?()
         reload()
     }

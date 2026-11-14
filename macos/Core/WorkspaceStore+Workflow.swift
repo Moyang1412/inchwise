@@ -390,13 +390,17 @@ extension WorkspaceStore {
         let styles = styleCards()
         let selected = activeStyleID().flatMap { sid in styles.first(where: { ($0["id"] as? String) == sid || ($0["name"] as? String) == sid }) } ?? styles.first
         guard let style = selected else { return "" }
+        let opening = (style["opening"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (style["openingPreference"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let avoidList = (style["avoid"] as? [String]).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (style["forbiddenPhrases"] as? [String]).flatMap { $0.isEmpty ? nil : $0 }
         let parts: [String] = [
             (style["summary"] as? String).flatMap { $0.isEmpty ? nil : "整体：\($0)" },
             (style["tone"] as? String).flatMap { $0.isEmpty ? nil : "语气：\($0)" },
             (style["sentences"] as? String).flatMap { $0.isEmpty ? nil : "句式：\($0)" },
-            (style["opening"] as? String).flatMap { $0.isEmpty ? nil : "开头：\($0)" },
+            opening.map { "开头：\($0)" },
             (style["structure"] as? String).flatMap { $0.isEmpty ? nil : "结构：\($0)" },
-            (style["avoid"] as? [String]).flatMap { $0.isEmpty ? nil : "绝不要：" + $0.joined(separator: "、") },
+            avoidList.map { "绝不要：" + $0.joined(separator: "、") },
             (style["samples"] as? [String]).flatMap { $0.isEmpty ? nil : "样句：\n" + $0.joined(separator: "\n") },
         ].compactMap { $0 }
         return parts.joined(separator: "\n")
@@ -404,11 +408,17 @@ extension WorkspaceStore {
 
     func saveStyleCard(name: String, summary: String, tone: String, opening: String, avoidCSV: String) {
         var styles = styleCards()
-        let avoid = avoidCSV.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let avoid = avoidCSV
+            .replacingOccurrences(of: "，", with: ",")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         let id = activeStyleID() ?? "style:\(UUID().uuidString.lowercased())"
         let card: [String: Any] = ["id": id, "name": name, "summary": summary, "tone": tone, "opening": opening, "avoid": avoid]
         if let idx = styles.firstIndex(where: { ($0["id"] as? String) == id }) {
             var merged = styles[idx]
+            merged.removeValue(forKey: "openingPreference")
+            merged.removeValue(forKey: "forbiddenPhrases")
             for (k, v) in card { merged[k] = v }
             styles[idx] = merged
         } else {

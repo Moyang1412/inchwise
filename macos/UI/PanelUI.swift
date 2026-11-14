@@ -5,6 +5,16 @@ import AppKit
 // MARK: - Shared UI & Domain Presentation Helpers
 
 enum PanelUI {
+    static func isEditing(_ field: NSTextField) -> Bool {
+        guard let win = field.window, let editor = field.currentEditor() else { return false }
+        return win.firstResponder === editor
+    }
+
+    static func isEditing(_ textView: NSTextView) -> Bool {
+        guard let win = textView.window else { return false }
+        return win.firstResponder === textView
+    }
+
     static func statusPresentation(_ status: String) -> (label: String, color: NSColor) {
         switch status {
         case "idea": return ("灵感", .systemPurple)

@@ -180,7 +180,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         let itemSwitched = (lastLoadedItemID != item.id)
         lastLoadedItemID = item.id
 
-        if itemSwitched || window?.firstResponder !== titleField.currentEditor() {
+        if itemSwitched || !PanelUI.isEditing(titleField) {
             titleField.stringValue = item.title
         }
         if let idx = statusOptions.firstIndex(of: item.status) {
@@ -191,7 +191,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         } else {
             platformPopup.selectItem(at: 0)
         }
-        if itemSwitched || window?.firstResponder !== tagsField.currentEditor() {
+        if itemSwitched || !PanelUI.isEditing(tagsField) {
             tagsField.stringValue = item.tags.joined(separator: ", ")
         }
         if let iso = item.scheduledAt, let date = ISO8601DateFormatter().date(from: iso) {
