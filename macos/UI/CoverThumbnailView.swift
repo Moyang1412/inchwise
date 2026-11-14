@@ -59,7 +59,7 @@ final class CoverThumbnailView: NSView {
         let pkgCover = selectedPkg?.coverText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.titleText = pkgCover.isEmpty ? item.title : pkgCover
         self.issueCode = PanelUI.extractIssueSummary(from: item.body)?.replacingOccurrences(of: "期号：", with: "")
-        self.platformName = item.platform
+        self.platformName = item.platform.map { PanelUI.displayPlatformName($0) }
         self.accentColor = PanelUI.platformColor(item.platform)
         self.compactMode = compact
         needsDisplay = true
@@ -123,30 +123,22 @@ final class CoverThumbnailView: NSView {
             ])
             vignette?.draw(in: NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 0.42), angle: 90)
         } else {
-            // CutLoom frosted dual-glass studio poster fallback (adaptive Light/Dark)
+            // Native understated poster fallback (adaptive Light/Dark, no glowing orbs)
             let darkMode = ThemeTokens.isDark(effectiveAppearance)
-            let baseTop = darkMode
-                ? (accentColor.blended(withFraction: 0.78, of: NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.13, alpha: 1)) ?? NSColor(calibratedRed: 0.12, green: 0.14, blue: 0.20, alpha: 1))
-                : (accentColor.blended(withFraction: 0.84, of: NSColor(calibratedRed: 0.96, green: 0.97, blue: 1.0, alpha: 1)) ?? NSColor(calibratedRed: 0.90, green: 0.93, blue: 0.98, alpha: 1))
-            let baseBottom = darkMode
-                ? NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.125, alpha: 1)
-                : NSColor(calibratedRed: 0.86, green: 0.90, blue: 0.96, alpha: 1)
-            NSGradient(colors: [baseTop, baseBottom])?.draw(in: rect, angle: -42)
+            let baseFill = darkMode
+                ? (accentColor.blended(withFraction: 0.86, of: NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.13, alpha: 1)) ?? NSColor(calibratedRed: 0.12, green: 0.13, blue: 0.16, alpha: 1))
+                : (accentColor.blended(withFraction: 0.90, of: NSColor(calibratedRed: 0.94, green: 0.95, blue: 0.97, alpha: 1)) ?? NSColor(calibratedRed: 0.92, green: 0.94, blue: 0.97, alpha: 1))
+            baseFill.setFill()
+            rect.fill()
 
-            // Translucent CutLoom sky-blue & coral glow orbs
-            ThemeTokens.brandBlue.withAlphaComponent(darkMode ? 0.22 : 0.18).setFill()
-            NSBezierPath(ovalIn: NSRect(x: rect.minX - rect.width * 0.18, y: rect.midY - rect.height * 0.1, width: rect.width * 0.72, height: rect.width * 0.72)).fill()
-            ThemeTokens.brandCoral.withAlphaComponent(darkMode ? 0.22 : 0.16).setFill()
-            NSBezierPath(ovalIn: NSRect(x: rect.maxX - rect.width * 0.56, y: rect.minY - rect.height * 0.18, width: rect.width * 0.72, height: rect.width * 0.72)).fill()
-
-            let primaryFg = darkMode ? NSColor.white.withAlphaComponent(0.95) : NSColor(calibratedRed: 0.11, green: 0.14, blue: 0.22, alpha: 0.95)
+            let primaryFg = darkMode ? NSColor.white.withAlphaComponent(0.92) : NSColor(calibratedRed: 0.12, green: 0.15, blue: 0.21, alpha: 0.92)
 
             if compactMode {
                 let badge: String
                 if let issue = issueCode, !issue.isEmpty {
                     badge = "#\(issue)"
                 } else if let plat = platformName, !plat.isEmpty {
-                    badge = String(plat.prefix(2))
+                    badge = String(PanelUI.displayPlatformName(plat).prefix(2))
                 } else {
                     badge = String(titleText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2))
                 }
@@ -154,9 +146,9 @@ final class CoverThumbnailView: NSView {
                     let para = NSMutableParagraphStyle()
                     para.alignment = .center
                     para.lineBreakMode = .byTruncatingTail
-                    let fontSize = max(9.5, min(12.0, rect.height * 0.30))
+                    let fontSize = max(9.5, min(11.5, rect.height * 0.30))
                     let attr: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold),
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
                         .foregroundColor: primaryFg,
                         .paragraphStyle: para,
                     ]
@@ -166,31 +158,23 @@ final class CoverThumbnailView: NSView {
                 }
             } else {
                 let frameInset = rect.insetBy(dx: 5, dy: 5)
-                ThemeTokens.hairlineBorder.setStroke()
-                let framePath = NSBezierPath(roundedRect: frameInset, xRadius: max(4, cornerRadius - 3), yRadius: max(4, cornerRadius - 3))
-                framePath.lineWidth = 0.8
+                ThemeTokens.hairlineBorder.withAlphaComponent(0.55).setStroke()
+                let framePath = NSBezierPath(roundedRect: frameInset, xRadius: max(3, cornerRadius - 3), yRadius: max(3, cornerRadius - 3))
+                framePath.lineWidth = 0.75
                 framePath.stroke()
 
-                // CutLoom overlapping micro cards glyph in top-left (non-flipped: maxY is TOP)
-                let blueDot = NSRect(x: rect.minX + 8, y: rect.maxY - 14.5, width: 6.5, height: 5.5)
-                ThemeTokens.brandBlue.withAlphaComponent(0.92).setFill()
-                NSBezierPath(roundedRect: blueDot, xRadius: 2, yRadius: 2).fill()
-                let coralDot = NSRect(x: rect.minX + 12, y: rect.maxY - 16.8, width: 6.5, height: 5.5)
-                ThemeTokens.brandCoral.withAlphaComponent(0.90).setFill()
-                NSBezierPath(roundedRect: coralDot, xRadius: 2, yRadius: 2).fill()
-
-                // Top-right platform pill badge
                 if let plat = platformName, !plat.isEmpty {
+                    let displayPlat = PanelUI.displayPlatformName(plat)
                     let pAttr: [NSAttributedString.Key: Any] = [
                         .font: NSFont.systemFont(ofSize: 8.5, weight: .semibold),
                         .foregroundColor: primaryFg,
                     ]
-                    let pSize = (plat as NSString).size(withAttributes: pAttr)
+                    let pSize = (displayPlat as NSString).size(withAttributes: pAttr)
                     let pillW = min(rect.width * 0.52, pSize.width + 10)
-                    let pillRect = NSRect(x: rect.maxX - pillW - 6, y: rect.maxY - 19, width: pillW, height: 14)
-                    accentColor.withAlphaComponent(darkMode ? 0.34 : 0.18).setFill()
+                    let pillRect = NSRect(x: rect.maxX - pillW - 7, y: rect.maxY - 19, width: pillW, height: 14)
+                    accentColor.withAlphaComponent(darkMode ? 0.30 : 0.16).setFill()
                     NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
-                    (plat as NSString).draw(in: pillRect.insetBy(dx: 5, dy: 1.5), withAttributes: pAttr)
+                    (displayPlat as NSString).draw(in: pillRect.insetBy(dx: 5, dy: 1.5), withAttributes: pAttr)
                 }
 
                 let headline = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -198,16 +182,17 @@ final class CoverThumbnailView: NSView {
                     let para = NSMutableParagraphStyle()
                     para.alignment = .center
                     para.lineBreakMode = .byTruncatingTail
-                    let fontSize = max(10.5, min(13.0, rect.width * 0.10))
+                    let fontSize = max(10.5, min(12.5, rect.width * 0.085))
                     let attr: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: fontSize, weight: .bold),
+                        .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
                         .foregroundColor: primaryFg,
                         .paragraphStyle: para,
                     ]
-                    let bottomReserve: CGFloat = (issueCode?.isEmpty == false) ? 21 : 10
-                    let topReserve: CGFloat = 21
+                    let bottomReserve: CGFloat = (issueCode?.isEmpty == false) ? 18 : 8
+                    let topReserve: CGFloat = 20
                     let availH = max(16, rect.height - bottomReserve - topReserve)
-                    let box = NSRect(x: rect.minX + 8, y: rect.minY + bottomReserve + max(0, (availH - 18) / 2), width: rect.width - 16, height: min(availH, 20))
+                    let textH = min(availH, fontSize * 2.8)
+                    let box = NSRect(x: rect.minX + 10, y: rect.minY + bottomReserve + max(0, (availH - textH) / 2), width: rect.width - 20, height: textH)
                     (headline as NSString).draw(in: box, withAttributes: attr)
                 }
             }

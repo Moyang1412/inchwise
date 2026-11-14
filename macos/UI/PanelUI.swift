@@ -29,12 +29,40 @@ enum PanelUI {
         }
     }
 
+    static func displayPlatformName(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return "未定平台"
+        }
+        switch trimmed.lowercased() {
+        case "bilibili", "b站": return "B站"
+        case "youtube", "yt": return "YouTube"
+        case "douyin", "抖音": return "抖音"
+        case "xiaohongshu", "xhs", "小红书": return "小红书"
+        case "wechat", "gzh", "公众号": return "公众号"
+        case "shipinhao", "视频号": return "视频号"
+        case "kuaishou", "快手": return "快手"
+        case "tiktok": return "TikTok"
+        case "instagram", "ig": return "Instagram"
+        default: return trimmed
+        }
+    }
+
+    static func displayDataSource(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return "未知来源"
+        }
+        if trimmed == "manual" { return "手动录入" }
+        if trimmed.hasPrefix("csv:") { return "CSV 导入" }
+        if trimmed.hasPrefix("agent:") { return "AI 投递" }
+        return trimmed
+    }
+
     static func platformColor(_ platform: String?) -> NSColor {
-        switch platform {
+        switch displayPlatformName(platform) {
         case "小红书": return NSColor(calibratedRed: 0.96, green: 0.28, blue: 0.38, alpha: 1)
         case "抖音": return NSColor.systemCyan
         case "TikTok": return NSColor.systemTeal
-        case "B站": return NSColor(calibratedRed: 0.98, green: 0.45, blue: 0.62, alpha: 1)
+        case "B站": return NSColor(calibratedRed: 0.16, green: 0.56, blue: 0.96, alpha: 1)
         case "YouTube": return .systemRed
         case "视频号": return .systemOrange
         case "公众号": return .systemGreen

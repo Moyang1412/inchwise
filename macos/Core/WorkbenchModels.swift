@@ -33,12 +33,12 @@ enum WorkspaceMode: Int, CaseIterable {
 
     var subtitle: String {
         switch self {
-        case .inbox: return "待审批的 Agent 提案、阻塞项与今天要拍板的事"
-        case .studio: return "口播脚本节奏、包装安全区预览、分镜表与版本 Diff"
-        case .review: return "原位音视频审片、时间码批注、素材与机器 QA"
-        case .schedule: return "月历排期、多平台变体适配与本地 staging"
-        case .insights: return "视频过程指标、假设对照、评论挖选题与风格规则"
-        case .accounts: return "分账号粉丝与关键指标快照、趋势折线、CSV 导入与 Agent 投递审核"
+        case .inbox: return "快速开始、今日待办、分账号数据与封面墙"
+        case .studio: return "口播脚本节奏、包装安全区、分镜表与版本对比"
+        case .review: return "原位音视频审片、时间码批注与发布前体检"
+        case .schedule: return "月历排期、多平台文案适配与发布包归档"
+        case .insights: return "视频表现对比、假设校验、评论挖选题与写作规则"
+        case .accounts: return "分账号粉丝与数据快照、趋势折线与表格导入"
         }
     }
 }

@@ -3,9 +3,9 @@ import AppKit
 final class InboxAccountOverviewSection: NSView {
     var onSelectAccount: ((String) -> Void)?
 
-    private let card = PanelUI.makeCard(radius: 14)
+    private let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
     private let contentStack = NSStackView()
-    private let manageBtn = QuietButton(title: "管理账号与录入 →", target: nil, action: nil)
+    private let manageBtn = QuietButton(title: "管理账号 / 录入 →", target: nil, action: nil)
     private(set) var renderedCardAccountIDs: [String] = []
     private(set) var renderedMetricsByAccountID: [String: AccountOverviewCardMetrics] = [:]
     private var cardAccountByRecognizer: [ObjectIdentifier: String] = [:]
@@ -22,9 +22,9 @@ final class InboxAccountOverviewSection: NSView {
         PanelUI.pinFill(card, inside: self)
         contentStack.orientation = .vertical
         contentStack.alignment = .leading
-        contentStack.spacing = 10
+        contentStack.spacing = 7
         contentStack.translatesAutoresizingMaskIntoConstraints = false
-        PanelUI.pin(contentStack, inside: card, insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
+        PanelUI.pin(contentStack, inside: card, insets: NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14))
     }
 
     func reload(store: WorkspaceStore, referenceDate: String? = nil) {
@@ -33,8 +33,8 @@ final class InboxAccountOverviewSection: NSView {
         renderedMetricsByAccountID.removeAll()
         cardAccountByRecognizer.removeAll()
 
-        let headerTitle = PanelUI.makeSectionTitle("分账号数据总览 · 按品牌分组")
-        let headerSub = PanelUI.makeCaption("近 7 天 / 近 30 天增减不足历史节点时显示「数据不足」，点击卡片进入详情", size: 11)
+        let headerTitle = PanelUI.makeSectionTitle("分账号数据 · 按品牌分组")
+        let headerSub = PanelUI.makeCaption("近 7 天 / 近 30 天增减，历史节点不足时不估算，点击卡片查看趋势详情", size: 11)
         let titleCol = NSStackView(views: [headerTitle, headerSub])
         titleCol.orientation = .vertical
         titleCol.alignment = .leading
@@ -53,7 +53,10 @@ final class InboxAccountOverviewSection: NSView {
             let empty = PanelUI.makeEmptyState(
                 symbol: "person.2.slash",
                 title: "暂无启用的分账号",
-                subtitle: "前往「账号」页面新增或启用平台账号后即可在此查看汇总卡片。"
+                subtitle: "前往「账号」页面新增或启用平台账号后，即可在此查看各账号粉丝变化。",
+                actionTitle: "管理账号 / 录入 →",
+                target: self,
+                action: #selector(manageAllTapped)
             )
             PanelUI.addFullWidthRow(empty, to: contentStack)
             return
@@ -85,13 +88,14 @@ final class InboxAccountOverviewSection: NSView {
     }
 
     private func makeAccountCard(_ metrics: AccountOverviewCardMetrics) -> NSView {
-        let card = PanelUI.makeCard(radius: 10)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
 
         let click = NSClickGestureRecognizer(target: self, action: #selector(accountCardClicked(_:)))
         card.addGestureRecognizer(click)
         cardAccountByRecognizer[ObjectIdentifier(click)] = metrics.account.id
 
-        let platformBadge = PillBadgeView(text: metrics.account.platform, tint: PanelUI.platformColor(metrics.account.platform))
+        let platName = PanelUI.displayPlatformName(metrics.account.platform)
+        let platformBadge = PillBadgeView(text: platName, tint: PanelUI.platformColor(metrics.account.platform))
         let nameLbl = NSTextField(labelWithString: metrics.account.displayName)
         nameLbl.font = .systemFont(ofSize: 12, weight: .semibold)
         nameLbl.textColor = .labelColor
@@ -108,7 +112,7 @@ final class InboxAccountOverviewSection: NSView {
 
         let followersText = metrics.latestFollowers.map { "\(ChineseNumberParser.format($0)) 粉" } ?? "暂无数据"
         let followersLbl = NSTextField(labelWithString: followersText)
-        followersLbl.font = .monospacedDigitSystemFont(ofSize: 17, weight: .bold)
+        followersLbl.font = .monospacedDigitSystemFont(ofSize: 16, weight: .bold)
         followersLbl.textColor = metrics.latestFollowers == nil ? .secondaryLabelColor : .labelColor
 
         var midViews: [NSView] = [followersLbl, NSView()]
@@ -128,10 +132,9 @@ final class InboxAccountOverviewSection: NSView {
 
         let footerText: String = {
             if let date = metrics.lastUpdatedDate {
-                let src = metrics.lastSource ?? "unknown"
-                return "更新 \(date) · \(src)"
+                return "更新 \(date) · \(PanelUI.displayDataSource(metrics.lastSource))"
             }
-            return "点击进入录入首条快照"
+            return "点击卡片录入首条快照"
         }()
         let footerLbl = NSTextField(labelWithString: footerText)
         footerLbl.font = .systemFont(ofSize: 10.5)
@@ -141,9 +144,9 @@ final class InboxAccountOverviewSection: NSView {
         let col = NSStackView(views: [topRow, midRow, deltaLbl, footerLbl])
         col.orientation = .vertical
         col.alignment = .leading
-        col.spacing = 5
+        col.spacing = 3
         [topRow, midRow, deltaLbl, footerLbl].forEach { $0.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true }
-        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
+        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
         return card
     }
 
@@ -159,14 +162,14 @@ final class InboxAccountOverviewSection: NSView {
 
 extension InboxDashboardView {
     func makeCoverPosterCard(_ item: ContentItem) -> NSView {
-        let wrap = PanelUI.makeCard(radius: 10)
+        let wrap = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
         wrap.isSelectedCard = (item.id == store.selectedID)
 
         let thumb = CoverThumbnailView()
-        thumb.cornerRadius = 8
+        thumb.cornerRadius = ThemeTokens.Radius.sm
         thumb.configure(item: item, image: store.coverImage(for: item), compact: false)
-        thumb.widthAnchor.constraint(equalToConstant: 124).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 74).isActive = true
+        thumb.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        thumb.heightAnchor.constraint(equalToConstant: 90).isActive = true
         thumb.onClick = { [weak self] in
             let mode: WorkspaceMode = (item.status == "published") ? .insights : .studio
             self?.onSelectItem?(item.id, mode)
@@ -176,28 +179,31 @@ extension InboxDashboardView {
             self?.onMutated?()
         }
 
-        let title = NSTextField(labelWithString: item.title)
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        let title = NSTextField(wrappingLabelWithString: item.title)
+        title.font = .systemFont(ofSize: 11.5, weight: .semibold)
         title.textColor = .labelColor
-        title.maximumNumberOfLines = 1
+        title.maximumNumberOfLines = 2
         title.lineBreakMode = .byTruncatingTail
+        title.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
         let viewsCount = store.metricsRows(for: item.id).compactMap { (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue }.reduce(0, +)
-        let subStr = viewsCount > 0 ? "\(item.platform ?? "视频") • \(viewsCount) 播放" : (item.platform ?? PanelUI.statusPresentation(item.status).label)
+        let platLabel = item.platform.map { PanelUI.displayPlatformName($0) }
+        let subStr = viewsCount > 0 ? "\(platLabel ?? "视频") · \(ChineseNumberParser.format(viewsCount)) 播放" : (platLabel ?? PanelUI.statusPresentation(item.status).label)
         let sub = NSTextField(labelWithString: subStr)
-        sub.font = .systemFont(ofSize: 10)
+        sub.font = .systemFont(ofSize: 10.5)
         sub.textColor = .secondaryLabelColor
+        sub.maximumNumberOfLines = 1
         sub.lineBreakMode = .byTruncatingTail
 
         let col = NSStackView(views: [thumb, title, sub])
         col.orientation = .vertical
         col.alignment = .leading
-        col.spacing = 4
+        col.spacing = 5
         col.translatesAutoresizingMaskIntoConstraints = false
-        title.widthAnchor.constraint(equalToConstant: 124).isActive = true
-        sub.widthAnchor.constraint(equalToConstant: 124).isActive = true
+        title.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        sub.widthAnchor.constraint(equalToConstant: 160).isActive = true
         PanelUI.pin(col, inside: wrap, insets: NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6))
-        wrap.widthAnchor.constraint(equalToConstant: 136).isActive = true
+        wrap.widthAnchor.constraint(equalToConstant: 172).isActive = true
         return wrap
     }
 }

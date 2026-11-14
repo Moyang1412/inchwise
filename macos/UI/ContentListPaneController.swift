@@ -232,25 +232,26 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
 
     private func makeGridCard(_ item: ContentItem) -> NSView {
         let isSelected = (item.id == store.selectedID)
-        let card = PanelUI.makeCard(radius: 11)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
         card.isSelectedCard = isSelected
         let thumb = CoverThumbnailView()
-        thumb.cornerRadius = 8
+        thumb.cornerRadius = ThemeTokens.Radius.sm
         thumb.configure(item: item, image: store.coverImage(for: item), compact: false)
-        thumb.heightAnchor.constraint(equalToConstant: 84).isActive = true
+        thumb.heightAnchor.constraint(equalTo: thumb.widthAnchor, multiplier: 9.0 / 16.0).isActive = true
         thumb.onClick = { [weak self] in self?.onSelectionChanged?(item.id) }
         thumb.onDropFileURL = { [weak self] url in
             _ = self?.store.setCoverImage(itemID: item.id, from: url)
             self?.reload()
         }
 
-        let title = NSTextField(labelWithString: item.title)
+        let title = NSTextField(wrappingLabelWithString: item.title)
         title.font = .systemFont(ofSize: 11.5, weight: .semibold)
         title.maximumNumberOfLines = 2
         title.lineBreakMode = .byTruncatingTail
+        title.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
 
         let st = PanelUI.statusPresentation(item.status)
-        let meta = PillBadgeView(text: "\(st.label) · \(item.platform ?? "未定")", tint: PanelUI.platformColor(item.platform))
+        let meta = PillBadgeView(text: "\(st.label) · \(PanelUI.displayPlatformName(item.platform))", tint: PanelUI.platformColor(item.platform))
 
         let col = NSStackView(views: [thumb, title, meta])
         col.orientation = .vertical
@@ -269,14 +270,14 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         let isSelected = (item.id == store.selectedID)
         let cell = NSTableCellView()
 
-        let card = PanelUI.makeCard(radius: 10)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
         card.isSelectedCard = isSelected
 
         let thumb = CoverThumbnailView()
-        thumb.cornerRadius = 7
+        thumb.cornerRadius = ThemeTokens.Radius.sm
         thumb.configure(item: item, image: store.coverImage(for: item), compact: true)
-        thumb.widthAnchor.constraint(equalToConstant: 54).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        thumb.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        thumb.heightAnchor.constraint(equalToConstant: 36).isActive = true
         thumb.onDropFileURL = { [weak self] url in
             _ = self?.store.setCoverImage(itemID: item.id, from: url)
             self?.reload()
@@ -291,7 +292,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         let st = PanelUI.statusPresentation(item.status)
         let stPill = PillBadgeView(text: st.label, tint: st.color)
         stPill.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let platName = item.platform ?? "未定"
+        let platName = PanelUI.displayPlatformName(item.platform)
         let platPill = PillBadgeView(text: platName, tint: PanelUI.platformColor(item.platform))
         platPill.setContentCompressionResistancePriority(.required, for: .horizontal)
 
