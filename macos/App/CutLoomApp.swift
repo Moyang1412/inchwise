@@ -3,12 +3,18 @@ import Foundation
 
 // MARK: - AppDelegate & CLI Entry
 
+@objc private protocol StandardEditActions {
+    @objc optional func undo(_ sender: Any?)
+    @objc optional func redo(_ sender: Any?)
+}
+
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private var mainSplit: MainSplitViewController?
     private let rootOverride: URL?
     private var appearanceObservation: NSKeyValueObservation?
+    private static let mainWindowAutosaveName = "CutLoomMainWindow"
 
     init(rootOverride: URL?) {
         self.rootOverride = rootOverride
@@ -39,10 +45,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.toolbarStyle = .unified
+        win.collectionBehavior.insert(.fullScreenPrimary)
         win.minSize = NSSize(width: 1120, height: 700)
         win.contentViewController = split
         win.toolbar = split.makeToolbar()
-        win.center()
+        let hasSavedFrame = UserDefaults.standard.string(forKey: "NSWindow Frame \(Self.mainWindowAutosaveName)") != nil
+        win.setFrameAutosaveName(Self.mainWindowAutosaveName)
+        if !hasSavedFrame {
+            win.center()
+        }
         win.makeKeyAndOrderFront(nil)
         self.window = win
 
@@ -54,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         mainSplit?.commitCurrentEdits()
+        mainSplit?.saveLayoutState()
     }
 
     private func updateApplicationIcon(for appearance: NSAppearance) {
@@ -65,6 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let path = primaryPath ?? fallbackPath, let img = NSImage(contentsOfFile: path) {
             NSApp.applicationIconImage = img
         }
+    }
+
+    func installMainMenuForTesting() {
+        installMainMenu()
     }
 
     private func installMainMenu() {
@@ -87,8 +103,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(capItem)
         fileMenu.addItem(withTitle: "保存脚本", action: #selector(menuSave), keyEquivalent: "s")
         fileMenu.addItem(withTitle: "搜索内容", action: #selector(menuSearch), keyEquivalent: "f")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = fileMenu
         mainMenu.addItem(fileItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: #selector(StandardEditActions.undo(_:)), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "重做", action: #selector(StandardEditActions.redo(_:)), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "删除", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
 
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "工作区")
@@ -106,11 +139,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewMenu.addItem(hookItem)
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "命令面板", action: #selector(menuPalette), keyEquivalent: "k")
-        viewMenu.addItem(withTitle: "切换检查器", action: #selector(menuToggleInspector), keyEquivalent: "i")
+        let sidebarMenuItem = NSMenuItem(title: "显示 / 隐藏导航栏", action: #selector(menuToggleSidebar), keyEquivalent: "s")
+        sidebarMenuItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(sidebarMenuItem)
+        viewMenu.addItem(withTitle: "显示 / 隐藏内容列表", action: #selector(menuToggleList), keyEquivalent: "l")
+        viewMenu.addItem(withTitle: "显示 / 隐藏检查器", action: #selector(menuToggleInspector), keyEquivalent: "i")
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
 
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        let fullItem = NSMenuItem(title: "进入 / 退出全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullItem.keyEquivalentModifierMask = [.command, .control]
+        windowMenu.addItem(fullItem)
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "前置全部窗口", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
         NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     @objc private func menuAbout() {
@@ -129,6 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuSave() { mainSplit?.commitCurrentEdits() }
     @objc private func menuSearch() { mainSplit?.focusSearchField() }
     @objc private func menuPalette() { mainSplit?.showCommandPalette() }
+    @objc private func menuToggleSidebar() { mainSplit?.toggleSidebarPane() }
+    @objc private func menuToggleList() { mainSplit?.toggleListPane() }
     @objc private func menuToggleInspector() { mainSplit?.toggleInspectorPane() }
     @objc private func menuPrevItem() { mainSplit?.selectRelativeItem(delta: -1) }
     @objc private func menuNextItem() { mainSplit?.selectRelativeItem(delta: 1) }

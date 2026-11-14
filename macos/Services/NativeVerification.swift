@@ -166,7 +166,7 @@ enum NativeVerification {
 
         let store = WorkspaceStore(rootOverride: rootOverride)
         store.load()
-        let split = MainSplitViewController(store: store)
+        let split = MainSplitViewController(store: store, persistLayout: false)
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1400, height: 880),
             styleMask: [.titled, .closable, .resizable],

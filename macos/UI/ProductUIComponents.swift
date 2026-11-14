@@ -155,27 +155,23 @@ final class SidebarNavButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 2, dy: 2)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
+        let rect = bounds.insetBy(dx: 2, dy: 1)
+        let path = NSBezierPath(roundedRect: rect, xRadius: ThemeTokens.Radius.sm, yRadius: ThemeTokens.Radius.sm)
         let isSelected = (state == .on)
+        let isDark = ThemeTokens.isDark(effectiveAppearance)
         if isSelected {
-            ThemeTokens.selectionFill.setFill()
+            NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.22 : 0.14).setFill()
             path.fill()
-            ThemeTokens.selectionBorder.withAlphaComponent(0.32).setStroke()
-            path.lineWidth = 0.75
-            path.stroke()
-            let barRect = NSRect(x: rect.minX + 3, y: rect.minY + 7, width: 3.5, height: max(8, rect.height - 14))
-            let bar = NSBezierPath(roundedRect: barRect, xRadius: 1.75, yRadius: 1.75)
-            NSGraphicsContext.saveGraphicsState()
-            bar.addClip()
-            NSGradient(colors: [ThemeTokens.brandCoral, ThemeTokens.brandBlue])?.draw(in: barRect, angle: 90)
-            NSGraphicsContext.restoreGraphicsState()
+            let barRect = NSRect(x: rect.minX + 3, y: rect.minY + 6, width: 3, height: max(8, rect.height - 12))
+            let bar = NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5)
+            NSColor.controlAccentColor.setFill()
+            bar.fill()
         } else if isHighlighted {
             ThemeTokens.subtleSurface.setFill()
             path.fill()
         }
 
-        let fg: NSColor = isSelected ? ThemeTokens.brandBlue : .labelColor
+        let fg: NSColor = isSelected ? .controlAccentColor : .labelColor
         if let img = image {
             let iconSize: CGFloat = 15
             let iconRect = NSRect(x: rect.minX + 12, y: rect.midY - iconSize / 2, width: iconSize, height: iconSize)
@@ -250,18 +246,20 @@ final class AccentButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 1, dy: 1)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
-        NSGraphicsContext.saveGraphicsState()
-        path.addClip()
-        if let grad = ThemeTokens.accentGradient(highlighted: isHighlighted, enabled: isEnabled) {
-            grad.draw(in: rect, angle: -25)
+        let path = NSBezierPath(roundedRect: rect, xRadius: ThemeTokens.Radius.sm, yRadius: ThemeTokens.Radius.sm)
+        let baseColor = NSColor.controlAccentColor
+        let fillColor: NSColor
+        if !isEnabled {
+            fillColor = baseColor.withAlphaComponent(0.38)
+        } else if isHighlighted {
+            fillColor = baseColor.blended(withFraction: 0.16, of: .black) ?? baseColor.withAlphaComponent(0.85)
         } else {
-            ThemeTokens.brandBlue.setFill()
-            path.fill()
+            fillColor = baseColor
         }
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.white.withAlphaComponent(0.24).setStroke()
-        path.lineWidth = 0.75
+        fillColor.setFill()
+        path.fill()
+        NSColor.black.withAlphaComponent(0.12).setStroke()
+        path.lineWidth = 0.5
         path.stroke()
 
         let para = NSMutableParagraphStyle()
@@ -354,7 +352,7 @@ final class SoftTextField: NSTextField {
 
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 8.5, yRadius: 8.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: ThemeTokens.Radius.sm, yRadius: ThemeTokens.Radius.sm)
         let isFocused = (window?.firstResponder != nil && window?.firstResponder === currentEditor())
         (isEditable ? ThemeTokens.inputSurface : ThemeTokens.subtleSurface).setFill()
         path.fill()
@@ -390,7 +388,7 @@ final class QuietButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 8.5, yRadius: 8.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: ThemeTokens.Radius.sm, yRadius: ThemeTokens.Radius.sm)
         let bg = isHighlighted ? ThemeTokens.selectionFill : ThemeTokens.cardSurface
         bg.setFill()
         path.fill()

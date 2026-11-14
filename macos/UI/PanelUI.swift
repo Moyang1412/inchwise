@@ -55,8 +55,8 @@ enum PanelUI {
         return nil
     }
 
-    static func makeCard(radius: CGFloat = 14, borderAlpha _: CGFloat = 0.09) -> ThemedGlassCard {
-        ThemedGlassCard(radius: radius, borderWidth: 0.75)
+    static func makeCard(radius: CGFloat = ThemeTokens.Radius.md, borderAlpha _: CGFloat = 0.09) -> ThemedGlassCard {
+        ThemedGlassCard(radius: min(radius, ThemeTokens.Radius.lg), borderWidth: 0.75)
     }
 
     static func configureScrollView(_ scroll: NSScrollView) {
@@ -67,7 +67,7 @@ enum PanelUI {
         scroll.borderType = .noBorder
     }
 
-    static func makeSectionTitle(_ text: String, size: CGFloat = 14) -> NSTextField {
+    static func makeSectionTitle(_ text: String, size: CGFloat = 13) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.systemFont(ofSize: size, weight: .semibold)
         label.textColor = .labelColor

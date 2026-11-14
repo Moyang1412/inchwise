@@ -5,18 +5,33 @@ import Foundation
 
 final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     private let store: WorkspaceStore
+    private let persistLayout: Bool
+    private let layoutDefaults: UserDefaults
     private var activeMode: WorkspaceMode = .inbox
+    private var isRestoringLayout = false
 
     private let sidebarController: SidebarPaneController
     private let listController: ContentListPaneController
     private let detailController: WorkspaceDetailController
     private let inspectorView: InspectorPanelView
-    private var listItem: NSSplitViewItem!
-    private var inspectorItem: NSSplitViewItem!
+    private(set) var sidebarItem: NSSplitViewItem!
+    private(set) var listItem: NSSplitViewItem!
+    private(set) var detailItem: NSSplitViewItem!
+    private(set) var inspectorItem: NSSplitViewItem!
     private let paletteController = CommandPaletteController()
 
-    init(store: WorkspaceStore) {
+    private enum LayoutKey {
+        static let sidebarCollapsed = "CutLoom.layout.sidebarCollapsed"
+        static let inspectorCollapsed = "CutLoom.layout.inspectorCollapsed"
+        static let sidebarWidth = "CutLoom.layout.sidebarWidth"
+        static let listWidth = "CutLoom.layout.listWidth"
+        static let inspectorWidth = "CutLoom.layout.inspectorWidth"
+    }
+
+    init(store: WorkspaceStore, persistLayout: Bool = true, layoutDefaults: UserDefaults = .standard) {
         self.store = store
+        self.persistLayout = persistLayout
+        self.layoutDefaults = layoutDefaults
         self.sidebarController = SidebarPaneController(store: store)
         self.listController = ContentListPaneController(store: store)
         self.detailController = WorkspaceDetailController(store: store)
@@ -33,21 +48,28 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         let inspectorVC = NSViewController()
         inspectorVC.view = inspectorView
 
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
-        sidebarItem.minimumThickness = 185
+        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
+        sidebarItem.minimumThickness = 168
         sidebarItem.maximumThickness = 220
+        sidebarItem.canCollapse = true
+        sidebarItem.collapseBehavior = .useConstraints
 
         listItem = NSSplitViewItem(contentListWithViewController: listController)
-        listItem.minimumThickness = 240
+        listItem.minimumThickness = 220
         listItem.maximumThickness = 320
+        listItem.canCollapse = true
+        listItem.collapseBehavior = .useConstraints
         listItem.isCollapsed = (activeMode == .inbox || activeMode == .accounts)
 
-        let detailItem = NSSplitViewItem(viewController: detailController)
-        detailItem.minimumThickness = 600
+        detailItem = NSSplitViewItem(viewController: detailController)
+        detailItem.minimumThickness = 480
+        detailItem.holdingPriority = .defaultLow
 
         inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorVC)
-        inspectorItem.minimumThickness = 250
-        inspectorItem.maximumThickness = 320
+        inspectorItem.minimumThickness = 240
+        inspectorItem.maximumThickness = 310
+        inspectorItem.canCollapse = true
+        inspectorItem.collapseBehavior = .useConstraints
         inspectorItem.isCollapsed = true
 
         addSplitViewItem(sidebarItem)
@@ -55,12 +77,63 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         addSplitViewItem(detailItem)
         addSplitViewItem(inspectorItem)
 
+        if persistLayout {
+            restoreLayoutState()
+        }
+
         wireCallbacks()
         store.onChange = { [weak self] in
             DispatchQueue.main.async { self?.reloadAll() }
         }
         store.startInboxWatcher()
         reloadAll()
+    }
+
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        guard persistLayout, !isRestoringLayout, view.window != nil else { return }
+        saveLayoutState()
+    }
+
+    func saveLayoutState() {
+        guard isViewLoaded else { return }
+        layoutDefaults.set(sidebarItem.isCollapsed, forKey: LayoutKey.sidebarCollapsed)
+        layoutDefaults.set(inspectorItem.isCollapsed, forKey: LayoutKey.inspectorCollapsed)
+        let sW = sidebarController.view.frame.width
+        if sW >= sidebarItem.minimumThickness {
+            layoutDefaults.set(Double(sW), forKey: LayoutKey.sidebarWidth)
+        }
+        let lW = listController.view.frame.width
+        if !listItem.isCollapsed, lW >= listItem.minimumThickness {
+            layoutDefaults.set(Double(lW), forKey: LayoutKey.listWidth)
+        }
+        let iW = inspectorView.frame.width
+        if !inspectorItem.isCollapsed, iW >= inspectorItem.minimumThickness {
+            layoutDefaults.set(Double(iW), forKey: LayoutKey.inspectorWidth)
+        }
+    }
+
+    func restoreLayoutState() {
+        guard isViewLoaded else { return }
+        isRestoringLayout = true
+        defer { isRestoringLayout = false }
+        if layoutDefaults.object(forKey: LayoutKey.sidebarCollapsed) != nil {
+            sidebarItem.isCollapsed = layoutDefaults.bool(forKey: LayoutKey.sidebarCollapsed)
+        }
+        if layoutDefaults.object(forKey: LayoutKey.inspectorCollapsed) != nil {
+            inspectorItem.isCollapsed = layoutDefaults.bool(forKey: LayoutKey.inspectorCollapsed)
+        }
+        let savedSidebarW = layoutDefaults.double(forKey: LayoutKey.sidebarWidth)
+        let targetSidebarW = savedSidebarW >= 168 ? min(220, savedSidebarW) : 192
+        if !sidebarItem.isCollapsed {
+            splitView.setPosition(CGFloat(targetSidebarW), ofDividerAt: 0)
+        }
+        let savedListW = layoutDefaults.double(forKey: LayoutKey.listWidth)
+        let targetListW = savedListW >= 220 ? min(320, savedListW) : 256
+        if !listItem.isCollapsed {
+            let leftOffset = sidebarItem.isCollapsed ? 0 : targetSidebarW
+            splitView.setPosition(CGFloat(leftOffset + targetListW), ofDividerAt: 1)
+        }
     }
 
     private func wireCallbacks() {
@@ -113,8 +186,14 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         reloadAll()
     }
 
+    func setSidebarCollapsed(_ collapsed: Bool) {
+        sidebarItem.isCollapsed = collapsed
+        if persistLayout { saveLayoutState() }
+    }
+
     func setInspectorCollapsed(_ collapsed: Bool) {
         inspectorItem.isCollapsed = collapsed
+        if persistLayout { saveLayoutState() }
     }
 
     func reloadAll() {
@@ -166,12 +245,19 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         reloadAll()
     }
 
+    @objc func toggleSidebarPane() {
+        sidebarItem.animator().isCollapsed = !sidebarItem.isCollapsed
+        if persistLayout { saveLayoutState() }
+    }
+
     @objc func toggleListPane() {
         listItem.animator().isCollapsed = !listItem.isCollapsed
+        if persistLayout { saveLayoutState() }
     }
 
     @objc func toggleInspectorPane() {
         inspectorItem.animator().isCollapsed = !inspectorItem.isCollapsed
+        if persistLayout { saveLayoutState() }
     }
 
     @objc func showCommandPalette() {
@@ -187,7 +273,10 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             self?.store.generateLocalDraft()
             self?.switchMode(.studio)
         })
-        actions.append(PaletteAction(title: "显示 / 隐藏内容列表栏", subtitle: "切换中间内容队列面板", shortcut: "") { [weak self] in
+        actions.append(PaletteAction(title: "显示 / 隐藏导航栏", subtitle: "折叠或展开左侧工作区导航", shortcut: "⌃⌘S") { [weak self] in
+            self?.toggleSidebarPane()
+        })
+        actions.append(PaletteAction(title: "显示 / 隐藏内容列表栏", subtitle: "切换中间内容队列面板", shortcut: "⌘L") { [weak self] in
             self?.toggleListPane()
         })
         actions.append(PaletteAction(title: "显示 / 隐藏右侧检查器", subtitle: "编辑状态、标签、排期与导出", shortcut: "⌘I") { [weak self] in
@@ -286,7 +375,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("list"), .init("capture"), .init("palette"), .flexibleSpace, .init("inspector")]
+        [.init("sidebar"), .init("list"), .init("capture"), .init("palette"), .flexibleSpace, .init("inspector")]
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -296,10 +385,16 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         switch itemIdentifier.rawValue {
+        case "sidebar":
+            item.label = "导航栏"
+            item.toolTip = "显示或隐藏左侧工作区导航栏 (⌃⌘S)"
+            item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Navigation Sidebar")
+            item.target = self
+            item.action = #selector(toggleSidebarPane)
         case "list":
             item.label = "内容列表"
-            item.toolTip = "显示或隐藏中间内容队列栏"
-            item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Content List")
+            item.toolTip = "显示或隐藏中间内容队列栏 (⌘L)"
+            item.image = NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: "Content List")
             item.target = self
             item.action = #selector(toggleListPane)
         case "capture":

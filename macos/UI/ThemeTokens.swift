@@ -4,6 +4,28 @@ import Foundation
 /// Adaptive Light + Dark design system derived from CutLoom's frosted dual-card icon aesthetic:
 /// cool frosted glass surfaces with fine specular borders and restrained sky-blue / coral-pink accents.
 enum ThemeTokens {
+    enum Spacing {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 20
+    }
+
+    enum Radius {
+        static let sm: CGFloat = 6
+        static let md: CGFloat = 8
+        static let lg: CGFloat = 10
+    }
+
+    enum Typography {
+        static let pageTitle = NSFont.systemFont(ofSize: 16, weight: .semibold)
+        static let sectionTitle = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        static let body = NSFont.systemFont(ofSize: 13, weight: .regular)
+        static let caption = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        static let mono = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+    }
+
     static func isDark(_ appearance: NSAppearance? = nil) -> Bool {
         let app = appearance ?? NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
         return app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -88,10 +110,11 @@ enum ThemeTokens {
     )
 
     static func accentGradient(highlighted: Bool, enabled: Bool) -> NSGradient? {
-        let alpha: CGFloat = !enabled ? 0.38 : (highlighted ? 0.84 : 1.0)
+        let base = NSColor.controlAccentColor
+        let alpha: CGFloat = !enabled ? 0.38 : (highlighted ? 0.86 : 1.0)
         return NSGradient(colors: [
-            brandBlue.withAlphaComponent(alpha),
-            brandIndigo.withAlphaComponent(alpha),
+            base.withAlphaComponent(alpha),
+            base.withAlphaComponent(alpha),
         ])
     }
 
@@ -133,7 +156,7 @@ class ThemedPaneBackgroundView: NSView {
 
 /// Frosted glass card that dynamically refreshes its background & border across Light/Dark changes.
 final class ThemedGlassCard: NSView {
-    var radius: CGFloat = 14 { didSet { layer?.cornerRadius = radius } }
+    var radius: CGFloat = ThemeTokens.Radius.md { didSet { layer?.cornerRadius = radius } }
     var borderWidthValue: CGFloat = 0.75 { didSet { needsDisplay = true } }
     var customFillColor: NSColor? { didSet { needsDisplay = true } }
     var customBorderColor: NSColor? { didSet { needsDisplay = true } }
@@ -147,7 +170,7 @@ final class ThemedGlassCard: NSView {
     }
     var onDropFileURL: ((URL) -> Void)?
 
-    init(radius: CGFloat = 14, borderWidth: CGFloat = 0.75) {
+    init(radius: CGFloat = ThemeTokens.Radius.md, borderWidth: CGFloat = 0.75) {
         self.radius = radius
         self.borderWidthValue = borderWidth
         super.init(frame: .zero)
@@ -259,7 +282,7 @@ final class ThemedScrollView: NSScrollView {
         super.init(frame: frameRect)
         wantsLayer = true
         wantsUpdateLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = ThemeTokens.Radius.md
         layer?.borderWidth = 0.75
     }
 
@@ -296,7 +319,7 @@ final class ToastBannerView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         wantsUpdateLayer = true
-        layer?.cornerRadius = 16
+        layer?.cornerRadius = ThemeTokens.Radius.lg
         layer?.borderWidth = 0.9
         isHidden = true
         alphaValue = 0

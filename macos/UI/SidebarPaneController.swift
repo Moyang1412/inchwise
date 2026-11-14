@@ -47,7 +47,7 @@ final class SidebarPaneController: NSViewController {
         let navStack = NSStackView()
         navStack.orientation = .vertical
         navStack.alignment = .leading
-        navStack.spacing = 4
+        navStack.spacing = ThemeTokens.Spacing.xs
         navStack.translatesAutoresizingMaskIntoConstraints = false
 
         for mode in WorkspaceMode.allCases {
@@ -55,7 +55,7 @@ final class SidebarPaneController: NSViewController {
             btn.image = NSImage(systemSymbolName: mode.symbolName, accessibilityDescription: mode.title)
             btn.tag = mode.rawValue
             btn.translatesAutoresizingMaskIntoConstraints = false
-            btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
             navButtons[mode] = btn
             navStack.addArrangedSubview(btn)
             btn.widthAnchor.constraint(equalTo: navStack.widthAnchor).isActive = true
