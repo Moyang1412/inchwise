@@ -43,8 +43,8 @@ final class WorkspaceStore {
     }
 
     var selectedItem: ContentItem? {
-        if let selectedID, let item = items.first(where: { $0.id == selectedID }) { return item }
-        return items.first
+        guard let selectedID else { return nil }
+        return items.first(where: { $0.id == selectedID })
     }
 
     var inboxDirectory: URL { appRoot.appendingPathComponent("handoff/inbox", isDirectory: true) }

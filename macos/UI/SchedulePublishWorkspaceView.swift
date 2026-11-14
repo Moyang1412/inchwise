@@ -125,6 +125,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
     private var lastLoadedItemID: String?
     private var lastLoadedPlatform: String?
     private var variantDirty = false
+    private var itemControls: [NSControl] = []
 
     private let platformPopup = SoftPopupButton()
     private let counterLabel = NSTextField(labelWithString: "")
@@ -270,6 +271,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
+        itemControls = [schedBtn, clearSchedBtn, platformPopup, varTitleField, varTagsField, saveVarBtn, stageBtn]
     }
 
     func reload() {
@@ -281,10 +283,24 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         calendarView.items = store.items
 
         if let item = store.selectedItem {
+            itemControls.forEach { $0.isEnabled = true }
+            varBodyView.isEditable = true
             if let plat = item.platform, PlatformSpecRegistry.supportedPlatforms.contains(plat) {
                 platformPopup.selectItem(withTitle: plat)
             }
             loadVariantFields(itemID: item.id, platform: platformPopup.titleOfSelectedItem ?? "小红书")
+        } else {
+            lastLoadedItemID = nil
+            lastLoadedPlatform = nil
+            variantDirty = false
+            varTitleField.stringValue = ""
+            varTagsField.stringValue = ""
+            varBodyView.string = ""
+            varBodyView.isEditable = false
+            counterLabel.stringValue = "无选中条目"
+            specStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "calendar.badge.clock", title: "未选中内容条目", subtitle: "请先在左侧选择一条内容后再设置多平台变体与排期。"), to: specStack)
+            itemControls.forEach { $0.isEnabled = false }
         }
     }
 
@@ -391,6 +407,8 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         guard let item = store.selectedItem else { return }
         loadVariantFields(itemID: item.id, platform: platformPopup.titleOfSelectedItem ?? "小红书")
     }
+
+    var isItemActionEnabled: Bool { varBodyView.isEditable && itemControls.allSatisfy(\.isEnabled) }
 
     @objc private func saveVariantTapped() {
         guard let item = store.selectedItem else { return }

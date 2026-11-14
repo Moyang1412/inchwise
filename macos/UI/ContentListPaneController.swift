@@ -22,6 +22,8 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     private let gridStack = NSStackView()
     private var isGridMode = false
     private var visibleItems: [ContentItem] = []
+    private var emptyCard: NSView?
+    private weak var rootViewRef: NSView?
 
     private let filterOptions: [(title: String, value: String?)] = [
         ("全部状态", nil),
@@ -137,7 +139,14 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             gridScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
             gridScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
         ])
+        rootViewRef = root
         view = root
+    }
+
+    @objc private func resetFiltersTapped() {
+        searchField.stringValue = ""
+        statusFilter.selectItem(at: 0)
+        reload()
     }
 
     func focusSearch() {
@@ -158,8 +167,33 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             return hay.contains(q)
         }
         countLabel.stringValue = "共 \(visibleItems.count) 条"
-        tableScroll.isHidden = isGridMode
-        gridScroll.isHidden = !isGridMode
+        emptyCard?.removeFromSuperview()
+        emptyCard = nil
+
+        if visibleItems.isEmpty {
+            tableScroll.isHidden = true
+            gridScroll.isHidden = true
+            let empty: NSView
+            if store.items.isEmpty {
+                empty = PanelUI.makeEmptyState(symbol: "tray", title: "还没有视频选题", subtitle: "点击上方「+ 新建」或「捕获 (⇧⌘N)」创建第一条内容。", actionTitle: "+ 新建选题", target: self, action: #selector(newTapped))
+            } else {
+                empty = PanelUI.makeEmptyState(symbol: "magnifyingglass", title: "没有匹配的内容", subtitle: "当前搜索或状态筛选条件下暂无条目。", actionTitle: "清空筛选条件", target: self, action: #selector(resetFiltersTapped))
+            }
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            rootViewRef?.addSubview(empty)
+            if let root = rootViewRef {
+                NSLayoutConstraint.activate([
+                    empty.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+                    empty.centerYAnchor.constraint(equalTo: root.centerYAnchor, constant: 24),
+                    empty.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 12),
+                    empty.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -12),
+                ])
+            }
+            emptyCard = empty
+        } else {
+            tableScroll.isHidden = isGridMode
+            gridScroll.isHidden = !isGridMode
+        }
         if isGridMode {
             rebuildCoverGrid()
             gridScroll.contentView.scroll(to: savedGridOrigin)
@@ -168,6 +202,8 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             tableView.reloadData()
             if let selectedID = store.selectedID, let rowIdx = visibleItems.firstIndex(where: { $0.id == selectedID }) {
                 tableView.selectRowIndexes(IndexSet(integer: rowIdx), byExtendingSelection: false)
+            } else {
+                tableView.deselectAll(nil)
             }
             tableScroll.contentView.scroll(to: savedTableOrigin)
             tableScroll.reflectScrolledClipView(tableScroll.contentView)
@@ -230,7 +266,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = visibleItems[row]
-        let isSelected = (item.id == store.selectedID) || (store.selectedID == nil && row == 0)
+        let isSelected = (item.id == store.selectedID)
         let cell = NSTableCellView()
 
         let card = PanelUI.makeCard(radius: 10)

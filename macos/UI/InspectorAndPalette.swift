@@ -9,11 +9,12 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
     private let stackScroll: NSScrollView
     private let stack: NSStackView
 
-    private let titleField = SoftTextField()
-    private let statusPopup = SoftPopupButton()
-    private let platformPopup = SoftPopupButton()
-    private let tagsField = SoftTextField()
-    private let schedulePicker = NSDatePicker()
+    let titleField = SoftTextField()
+    let statusPopup = SoftPopupButton()
+    let platformPopup = SoftPopupButton()
+    let tagsField = SoftTextField()
+    let enableScheduleCheck = NSButton(checkboxWithTitle: "启用排期", target: nil, action: nil)
+    let schedulePicker = NSDatePicker()
     private let schedStatusBadge = PillBadgeView(text: "未排期", tint: .secondaryLabelColor)
     private let coverPreview = CoverThumbnailView()
     private let assetsSummaryLabel = PanelUI.makeCaption("")
@@ -21,6 +22,8 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
     private let receiptsLabel = PanelUI.makeCaption("", size: 10.5)
 
     private var lastLoadedItemID: String?
+    private var scheduleDirty = false
+    private var itemControls: [NSControl] = []
     private let statusOptions = ["idea", "draft", "review", "ready", "scheduled", "published"]
 
     init(store: WorkspaceStore) {
@@ -44,20 +47,29 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         }
         platformPopup.addItems(withTitles: ["未指定"] + PlatformSpecRegistry.supportedPlatforms)
         tagsField.placeholderString = "标签（逗号分隔）"
+        enableScheduleCheck.target = self
+        enableScheduleCheck.action = #selector(scheduleToggleChanged)
         schedulePicker.datePickerStyle = .textFieldAndStepper
         schedulePicker.datePickerElements = [.yearMonthDay, .hourMinute]
+        schedulePicker.target = self
+        schedulePicker.action = #selector(schedulePickerChanged)
 
         let saveMetaBtn = PanelUI.makeActionButton("应用属性改动", target: self, action: #selector(saveMetaTapped), prominent: true)
         let clearSchedBtn = PanelUI.makeActionButton("清除排期", target: self, action: #selector(clearScheduleTapped))
         schedStatusBadge.setContentHuggingPriority(.required, for: .horizontal)
-        let schedMetaRow = NSStackView(views: [schedStatusBadge, NSView(), clearSchedBtn])
+        let schedToggleRow = NSStackView(views: [enableScheduleCheck, NSView(), schedStatusBadge])
+        schedToggleRow.orientation = .horizontal
+        schedToggleRow.alignment = .centerY
+        schedToggleRow.spacing = 6
+        let schedMetaRow = NSStackView(views: [clearSchedBtn, NSView()])
         schedMetaRow.orientation = .horizontal
         schedMetaRow.alignment = .centerY
         schedMetaRow.spacing = 6
-        let schedRow = NSStackView(views: [schedulePicker, schedMetaRow])
+        let schedRow = NSStackView(views: [schedToggleRow, schedulePicker, schedMetaRow])
         schedRow.orientation = .vertical
         schedRow.alignment = .leading
         schedRow.spacing = 6
+        schedToggleRow.widthAnchor.constraint(equalTo: schedRow.widthAnchor).isActive = true
         schedulePicker.widthAnchor.constraint(equalTo: schedRow.widthAnchor).isActive = true
         schedMetaRow.widthAnchor.constraint(equalTo: schedRow.widthAnchor).isActive = true
 
@@ -159,7 +171,10 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         receiptsLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
         PanelUI.pin(provCol, inside: provCard, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
         PanelUI.addFullWidthRow(provCard, to: stack)
+        itemControls = [titleField, statusPopup, platformPopup, tagsField, enableScheduleCheck, saveMetaBtn, clearSchedBtn, upCoverBtn, syncCoverBtn, expMdBtn, expJsonBtn, bindBtn, dupBtn, delBtn]
     }
+
+    var isItemActionEnabled: Bool { itemControls.allSatisfy(\.isEnabled) }
 
     func reload() {
         let receipts = store.recentReceipts(limit: 4).map { r -> String in
@@ -171,13 +186,21 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
 
         guard let item = store.selectedItem else {
             lastLoadedItemID = nil
+            scheduleDirty = false
             titleField.stringValue = ""
             tagsField.stringValue = ""
-            assetsSummaryLabel.stringValue = "未选中条目"
+            enableScheduleCheck.state = .off
+            schedulePicker.isEnabled = false
+            schedStatusBadge.update(text: "未选中", tint: .secondaryLabelColor)
+            coverPreview.configureEmpty()
+            assetsSummaryLabel.stringValue = "未选中条目 · 请先在左侧选择或新建内容"
             provenanceLabel.stringValue = "state: \(store.snapshot.stateID)\nrev: r\(store.snapshot.revision) | \(store.snapshot.hash.prefix(18))…"
+            itemControls.forEach { $0.isEnabled = false }
             return
         }
+        itemControls.forEach { $0.isEnabled = true }
         let itemSwitched = (lastLoadedItemID != item.id)
+        if itemSwitched { scheduleDirty = false }
         lastLoadedItemID = item.id
 
         if itemSwitched || !PanelUI.isEditing(titleField) {
@@ -194,12 +217,18 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         if itemSwitched || !PanelUI.isEditing(tagsField) {
             tagsField.stringValue = item.tags.joined(separator: ", ")
         }
-        if let iso = item.scheduledAt, let date = ISO8601DateFormatter().date(from: iso) {
-            schedulePicker.dateValue = date
-            schedStatusBadge.update(text: "已排期", tint: ThemeTokens.brandBlue)
-        } else {
-            schedulePicker.dateValue = Date()
-            schedStatusBadge.update(text: "未排期", tint: .secondaryLabelColor)
+        if !scheduleDirty {
+            if let iso = item.scheduledAt, !iso.isEmpty, let date = ISO8601DateFormatter().date(from: iso) {
+                enableScheduleCheck.state = .on
+                schedulePicker.dateValue = date
+                schedulePicker.isEnabled = true
+                schedStatusBadge.update(text: "已排期", tint: ThemeTokens.brandBlue)
+            } else {
+                enableScheduleCheck.state = .off
+                schedulePicker.dateValue = Date()
+                schedulePicker.isEnabled = false
+                schedStatusBadge.update(text: "未排期", tint: .secondaryLabelColor)
+            }
         }
 
         let assets = store.linkedAssets(for: item.id)
@@ -235,17 +264,39 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        if newTitle == item.title && newStatus == item.status && newPlatform == item.platform && newTags == item.tags {
+        let nextScheduledAt: String?
+        if enableScheduleCheck.state == .on {
+            if scheduleDirty || (item.scheduledAt ?? "").isEmpty {
+                nextScheduledAt = ISO8601DateFormatter().string(from: schedulePicker.dateValue)
+            } else {
+                nextScheduledAt = item.scheduledAt
+            }
+        } else {
+            nextScheduledAt = nil
+        }
+        if newTitle == item.title && newStatus == item.status && newPlatform == item.platform && newTags == item.tags && nextScheduledAt == item.scheduledAt {
+            scheduleDirty = false
             return
         }
         item.title = newTitle
         item.status = newStatus
         item.platform = newPlatform
         item.tags = newTags
+        item.scheduledAt = nextScheduledAt
+        scheduleDirty = false
         store.update(item: item)
     }
 
-    @objc private func saveMetaTapped() {
+    @objc private func scheduleToggleChanged() {
+        scheduleDirty = true
+        schedulePicker.isEnabled = (enableScheduleCheck.state == .on)
+    }
+
+    @objc private func schedulePickerChanged() {
+        scheduleDirty = true
+    }
+
+    @objc func saveMetaTapped() {
         guard var item = store.selectedItem else { return }
         let title = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { item.title = title }
@@ -258,7 +309,10 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        item.scheduledAt = ISO8601DateFormatter().string(from: schedulePicker.dateValue)
+        item.scheduledAt = (enableScheduleCheck.state == .on)
+            ? ISO8601DateFormatter().string(from: schedulePicker.dateValue)
+            : nil
+        scheduleDirty = false
         store.update(item: item)
         onMutated?()
         reload()
@@ -266,6 +320,9 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
 
     @objc private func clearScheduleTapped() {
         guard var item = store.selectedItem else { return }
+        scheduleDirty = false
+        enableScheduleCheck.state = .off
+        schedulePicker.isEnabled = false
         item.scheduledAt = nil
         store.update(item: item)
         onMutated?()

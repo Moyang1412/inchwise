@@ -34,6 +34,16 @@ final class MediaReviewWorkspaceView: NSView {
     private var selectedAssetPath: String?
     private var probedAssetPath: String?
     private var latestProbeReport: MediaProbeReport?
+    private var lastLoadedItemID: String?
+    private var itemControls: [NSControl] = []
+
+    var hasActivePlayer: Bool { playerView.player != nil }
+    var isItemActionEnabled: Bool { itemControls.allSatisfy(\.isEnabled) }
+
+    func stopPlayback() {
+        playerView.player?.pause()
+        playerView.player = nil
+    }
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -200,10 +210,41 @@ final class MediaReviewWorkspaceView: NSView {
             bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
+        itemControls = [importAssetBtn, scanDirBtn, audioBtn, qaBtn, passBtn, rejectBtn, grabTcBtn, frameCoverBtn, tcField, noteCategory, noteField, addNoteBtn]
     }
 
     func reload() {
-        guard let item = store.selectedItem else { return }
+        guard let item = store.selectedItem else {
+            lastLoadedItemID = nil
+            assets = []
+            selectedAssetPath = nil
+            probedAssetPath = nil
+            latestProbeReport = nil
+            stopPlayback()
+            qaBadge.update(text: "QA: —", tint: .secondaryLabelColor)
+            reviewBadge.update(text: "审片: —", tint: .secondaryLabelColor)
+            notesBadge.update(text: "0 批注", tint: .secondaryLabelColor)
+            assetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tray", title: "未选中内容条目", subtitle: "请先从左侧列表选择一条内容后再关联成片与时间码批注。"), to: assetStack)
+            notesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "text.bubble", title: "暂无时间码批注", subtitle: "选中内容后可添加或跳转时间码批注。"), to: notesStack)
+            qaTextView.string = ""
+            imagePreview.image = nil
+            textPreview.string = ""
+            showPreview(path: nil)
+            itemControls.forEach { $0.isEnabled = false }
+            return
+        }
+        itemControls.forEach { $0.isEnabled = true }
+        if lastLoadedItemID != item.id {
+            lastLoadedItemID = item.id
+            selectedAssetPath = nil
+            probedAssetPath = nil
+            latestProbeReport = nil
+            stopPlayback()
+            tcField.stringValue = ""
+            noteField.stringValue = ""
+        }
         let wf = store.contentWorkflow(for: item.id)
         let openNotes = item.reviewNotes.filter { !$0.resolved }.count
 
@@ -277,6 +318,7 @@ final class MediaReviewWorkspaceView: NSView {
                 imagePreview.image = cover
                 imagePreview.isHidden = false
             } else {
+                emptyPreviewView.subviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = (store.selectedItem != nil) }
                 emptyPreviewView.isHidden = false
             }
             return

@@ -370,17 +370,10 @@ final class StudioWorkspaceView: NSView {
 
     func reload() {
         guard let item = store.selectedItem else {
-            cancelThrottledSave()
-            lastLoadedItemID = nil
-            packagingDirty = false
-            scriptTextView.string = ""
-            mythField.stringValue = ""
-            hookField.stringValue = ""
-            pacingBadge.update(text: "00:00", tint: .secondaryLabelColor)
-            pacingLabel.stringValue = "请先从左侧列表选择或新建一条内容"
-            qaBadge.update(text: "未选", tint: .secondaryLabelColor)
+            clearForEmptySelection()
             return
         }
+        setItemControlsEnabled(true)
         let itemSwitched = (lastLoadedItemID != item.id)
         lastLoadedItemID = item.id
         if itemSwitched {

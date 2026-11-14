@@ -5,6 +5,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     var onMutated: (() -> Void)?
     var loadedItemID: String?
     var styleDirty = false
+    var itemControls: [NSControl] = []
 
     let kpiViews = MetricCardView(title: "累计播放量")
     let kpiEngage = MetricCardView(title: "累计赞/藏/评/转")
@@ -176,6 +177,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         let recordBtn = PanelUI.makeActionButton("记录复盘指标", target: self, action: #selector(recordVideoMetricTapped), prominent: true)
         let csvBtn = PanelUI.makeActionButton("导入发布数据 (JSON/CSV)…", target: self, action: #selector(importCSVTapped))
         let tmplBtn = PanelUI.makeActionButton("导出数据模板", target: self, action: #selector(exportTemplateTapped))
+        itemControls.append(contentsOf: [metricPlatform, viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField, recordBtn])
         let row2 = NSStackView(views: [noteFieldBox, recordBtn, csvBtn, tmplBtn])
         row2.orientation = .horizontal
         row2.alignment = .bottom
@@ -216,9 +218,24 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     }
 
     func reload() {
-        loadedItemID = store.selectedID
-        let itemRows = store.metricsRows(for: store.selectedID)
-        let rows = itemRows.isEmpty ? store.metricsRows(for: nil) : itemRows
+        let enabledRules = store.writingRules().filter { ($0["enabled"] as? Bool) ?? true }.count
+        let convertedIdeas = store.commentInsights(for: nil).filter { $0.convertedItemID != nil }.count
+        kpiRules.update(value: "\(enabledRules)", caption: "启用规则 • 评论转化选题 \(convertedIdeas) 条")
+
+        guard let item = store.selectedItem else {
+            clearForEmptySelection()
+            reloadStyleAndRules()
+            return
+        }
+        let itemSwitched = (loadedItemID != item.id)
+        loadedItemID = item.id
+        if itemSwitched {
+            clearPendingDraftInputs()
+        }
+        itemControls.forEach { $0.isEnabled = true }
+        commentInputView.isEditable = true
+
+        let rows = store.metricsRows(for: item.id)
 
         func sumInt(_ key: String) -> Int {
             rows.compactMap { (($0["values"] as? [String: Any])?[key] as? NSNumber)?.intValue }.reduce(0, +)
@@ -237,21 +254,18 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         let engagements = likes + saves + comments + shares
         let engRate = views > 0 ? Double(engagements) / Double(views) * 100.0 : 0.0
 
-        let enabledRules = store.writingRules().filter { ($0["enabled"] as? Bool) ?? true }.count
-        let convertedIdeas = store.commentInsights(for: nil).filter { $0.convertedItemID != nil }.count
-
-        kpiViews.update(value: "\(views)", caption: itemRows.isEmpty ? "全工作台 \(rows.count) 条平台快照汇总" : "当前内容 \(itemRows.count) 条快照")
+        kpiViews.update(value: "\(views)", caption: rows.isEmpty ? "当前视频暂无快照（请导入 CSV 或录入）" : "当前内容 \(rows.count) 条快照")
         kpiEngage.update(value: "\(engagements)", caption: "赞 \(likes) • 藏 \(saves) • 评 \(comments) • 转 \(shares)")
-        if let comp = avgDbl("completionRate") {
+        if rows.isEmpty {
+            kpiRate.update(value: "0.0%", caption: "导入平台后台 CSV 后自动计算")
+        } else if let comp = avgDbl("completionRate") {
             kpiRate.update(value: String(format: "%.1f%%", comp), caption: String(format: "平均完播率 • 互动率 %.1f%%", engRate))
         } else {
             kpiRate.update(value: String(format: "%.1f%%", engRate), caption: "综合互动率 (赞藏评转/播放)")
         }
-        kpiRules.update(value: "\(enabledRules)", caption: "启用规则 • 评论转化选题 \(convertedIdeas) 条")
 
         let latestCurve: [FunnelChartView.CurvePoint] = {
-            let sourceRows = itemRows.isEmpty ? rows : itemRows
-            for candidate in sourceRows.reversed() {
+            for candidate in rows.reversed() {
                 if let rawCurve = candidate["retentionCurve"] as? [[String: Any]], rawCurve.count >= 2 {
                     let pts = rawCurve.compactMap { d -> FunnelChartView.CurvePoint? in
                         guard let sec = (d["second"] as? NSNumber)?.doubleValue,
@@ -265,7 +279,11 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         }()
 
         let hasFunnel = ["ctr", "twoSecExitRate", "fiveSecCompletion", "retention30s", "completionRate"].contains { avgDbl($0) != nil }
-        if !itemRows.isEmpty && latestCurve.count >= 2 {
+        if rows.isEmpty {
+            chartView.curvePoints = []
+            chartView.bars = []
+            chartView.chartTitle = "「\(item.title)」暂无复盘指标 · 请导入平台 CSV 或录入首条快照"
+        } else if latestCurve.count >= 2 {
             chartView.chartTitle = "当前视频秒级留存曲线"
             chartView.curvePoints = latestCurve
             chartView.bars = []
@@ -283,13 +301,9 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                 let v = avgDbl(key) ?? 0
                 return FunnelChartView.BarPoint(label: label, value: v, displayText: String(format: "%.1f%%", v), color: color)
             }
-        } else if latestCurve.count >= 2 {
-            chartView.chartTitle = "最新样本秒级留存曲线"
-            chartView.curvePoints = latestCurve
-            chartView.bars = []
         } else {
             chartView.curvePoints = []
-            chartView.chartTitle = itemRows.isEmpty ? "各平台累计播放量分布" : "当前内容各平台表现对比"
+            chartView.chartTitle = "当前内容各平台表现对比"
             let grouped = Dictionary(grouping: rows, by: { ($0["platform"] as? String) ?? "未知" })
             let platformTotals = grouped.map { plat, list -> (plat: String, views: Int, eng: Int) in
                 let v = list.compactMap { (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue }.reduce(0, +)
@@ -313,7 +327,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         // Metrics history cards
         metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if rows.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "chart.bar", title: "暂无平台数据快照", subtitle: "在上方录入视频过程指标，或导入平台后台 CSV 报表。"), to: metricsStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tablecells.badge.ellipsis", title: "「\(item.title)」暂无复盘数据", subtitle: "主接入路径：点击「导入发布数据 (JSON/CSV)…」或拖入平台后台导出的 CSV；也可在上方补录快照。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
         } else {
             for r in rows.reversed().prefix(25) {
                 let card = PanelUI.makeCard(radius: 8)
@@ -347,29 +361,27 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
 
         // Hypotheses
         hypStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if let item = store.selectedItem {
-            if item.hypotheses.isEmpty {
-                PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "暂无实验假设记录", subtitle: "在发布前写下你对钩子或封面的判断，发布后对照结果验证。"), to: hypStack)
-            } else {
-                for (idx, h) in item.hypotheses.enumerated() {
-                    let card = PanelUI.makeCard(radius: 8)
-                    let tint: NSColor = h.verdict == "confirmed" ? .systemGreen : (h.verdict == "refuted" ? .systemRed : .systemOrange)
-                    let lbl = PanelUI.makeCaption("变量：\(h.variable) → 预期：\(h.prediction)\(h.outcome.isEmpty ? "" : " | 结论：\(h.outcome)")", size: 12)
-                    let okBtn = PanelUI.makeActionButton("验证成立", target: self, action: #selector(confirmHypTapped(_:)))
-                    okBtn.tag = idx
-                    let noBtn = PanelUI.makeActionButton("证伪", target: self, action: #selector(refuteHypTapped(_:)))
-                    noBtn.tag = idx
-                    let row = NSStackView(views: [PillBadgeView(text: h.verdict.uppercased(), tint: tint), lbl, NSView(), okBtn, noBtn])
-                    row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 6
-                    PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
-                    PanelUI.addFullWidthRow(card, to: hypStack)
-                }
+        if item.hypotheses.isEmpty {
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "暂无实验假设记录", subtitle: "在发布前写下你对钩子或封面的判断，发布后对照结果验证。"), to: hypStack)
+        } else {
+            for (idx, h) in item.hypotheses.enumerated() {
+                let card = PanelUI.makeCard(radius: 8)
+                let tint: NSColor = h.verdict == "confirmed" ? .systemGreen : (h.verdict == "refuted" ? .systemRed : .systemOrange)
+                let lbl = PanelUI.makeCaption("变量：\(h.variable) → 预期：\(h.prediction)\(h.outcome.isEmpty ? "" : " | 结论：\(h.outcome)")", size: 12)
+                let okBtn = PanelUI.makeActionButton("验证成立", target: self, action: #selector(confirmHypTapped(_:)))
+                okBtn.tag = idx
+                let noBtn = PanelUI.makeActionButton("证伪", target: self, action: #selector(refuteHypTapped(_:)))
+                noBtn.tag = idx
+                let row = NSStackView(views: [PillBadgeView(text: h.verdict.uppercased(), tint: tint), lbl, NSView(), okBtn, noBtn])
+                row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 6
+                PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
+                PanelUI.addFullWidthRow(card, to: hypStack)
             }
         }
 
         // Comment insights
         commentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let insights = store.commentInsights(for: store.selectedID)
+        let insights = store.commentInsights(for: item.id)
         if insights.isEmpty {
             PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "尚未提炼评论洞察", subtitle: "粘贴评论区观众质疑或提问后点击提炼，可直接转化成下一期视频选题。"), to: commentStack)
         } else {
@@ -385,6 +397,10 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             }
         }
 
+        reloadStyleAndRules()
+    }
+
+    private func reloadStyleAndRules() {
         // Style & Rules
         let styles = store.styleCards()
         if let active = styles.first(where: { ($0["id"] as? String) == store.activeStyleID() }) ?? styles.first {

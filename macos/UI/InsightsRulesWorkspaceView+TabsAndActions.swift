@@ -8,6 +8,7 @@ extension InsightsRulesWorkspaceView {
         hypVarField.placeholderString = "实验变量（如：前 3 秒去掉片头动画，直接抛结果截图）"
         hypPredField.placeholderString = "预期结果（如：2s 跳出率下降 8% 以上）"
         let addBtn = PanelUI.makeActionButton("记录实验假设", target: self, action: #selector(addHypTapped), prominent: true)
+        itemControls.append(contentsOf: [hypVarField, hypPredField, addBtn])
         let composer = NSStackView(views: [
             PanelUI.makeFormField(label: "实验变量", control: hypVarField),
             PanelUI.makeFormField(label: "预期指标变化", control: hypPredField),
@@ -39,6 +40,7 @@ extension InsightsRulesWorkspaceView {
         title.translatesAutoresizingMaskIntoConstraints = false
         commentInputScroll.translatesAutoresizingMaskIntoConstraints = false
         let analyzeBtn = PanelUI.makeActionButton("提炼评论区高频疑问与新选题", target: self, action: #selector(analyzeCommentsTapped), prominent: true)
+        itemControls.append(analyzeBtn)
         analyzeBtn.translatesAutoresizingMaskIntoConstraints = false
         commentScroll.translatesAutoresizingMaskIntoConstraints = false
 
@@ -289,5 +291,33 @@ extension InsightsRulesWorkspaceView {
         store.toggleWritingRule(id: id)
         onMutated?()
         reload()
+    }
+
+    func clearPendingDraftInputs() {
+        [viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField, hypVarField, hypPredField].forEach {
+            $0.stringValue = ""
+        }
+        commentInputView.string = ""
+    }
+
+    func clearForEmptySelection() {
+        loadedItemID = nil
+        clearPendingDraftInputs()
+        itemControls.forEach { $0.isEnabled = false }
+        commentInputView.isEditable = false
+
+        kpiViews.update(value: "—", caption: "未选中内容条目")
+        kpiEngage.update(value: "—", caption: "选择一条内容后汇总赞/藏/评/转")
+        kpiRate.update(value: "—", caption: "暂无播放与留存样本")
+        chartView.curvePoints = []
+        chartView.bars = []
+        chartView.chartTitle = "请先从左侧选择一条内容以查看复盘趋势"
+
+        metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "chart.bar", title: "未选中内容条目", subtitle: "选中一条视频后可导入平台 CSV 或录入过程复盘指标。"), to: metricsStack)
+        hypStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "未选中内容条目", subtitle: "选中一条内容后可记录与复盘实验假设。"), to: hypStack)
+        commentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "未选中内容条目", subtitle: "选中一条内容后可提炼评论区洞察。"), to: commentStack)
     }
 }

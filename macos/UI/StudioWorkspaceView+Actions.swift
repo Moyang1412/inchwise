@@ -361,4 +361,59 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         onMutated?()
         reload()
     }
+
+    func setItemControlsEnabled(_ enabled: Bool) {
+        scriptTextView.isEditable = enabled
+        [scriptTab, packagingTab, storyboardTab, diffTab].forEach { setControlsEnabled(in: $0, enabled: enabled) }
+    }
+
+    private func setControlsEnabled(in root: NSView, enabled: Bool) {
+        for sub in root.subviews {
+            if let ctrl = sub as? NSControl {
+                ctrl.isEnabled = enabled
+            }
+            setControlsEnabled(in: sub, enabled: enabled)
+        }
+    }
+
+    func clearForEmptySelection() {
+        cancelThrottledSave()
+        lastLoadedItemID = nil
+        packagingDirty = false
+        scriptTextView.string = ""
+        mythField.stringValue = ""
+        hookField.stringValue = ""
+        wpmSlider.integerValue = 240
+        pacingBadge.update(text: "00:00", tint: .secondaryLabelColor)
+        pacingLabel.stringValue = "请先从左侧列表选择或新建一条内容"
+        qaBadge.update(text: "未选", tint: .secondaryLabelColor)
+        qaBanner.isHidden = true
+
+        pkgLabelField.stringValue = ""
+        pkgTitleField.stringValue = ""
+        pkgCoverField.stringValue = ""
+        pkgHookField.stringValue = ""
+        previewCanvas.ratio = "3:4"
+        previewCanvas.titleText = "未选中内容"
+        previewCanvas.coverText = "请在左侧选择或新建条目"
+        previewCanvas.hookText = ""
+        previewCanvas.backgroundImage = nil
+        pkgListStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "rectangle.portrait.on.rectangle.portrait", title: "未选中内容条目", subtitle: "从左侧队列选择或新建内容后可编辑包装与封面安全区。"), to: pkgListStack)
+
+        shotVisualField.stringValue = ""
+        shotVoiceField.stringValue = ""
+        shotAssetField.stringValue = ""
+        shotSecField.stringValue = ""
+        shotSummaryBadge.update(text: "0 镜头 • 0s", tint: .secondaryLabelColor)
+        shotStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "film.stack", title: "未选中内容条目", subtitle: "选中条目后可在这里拆分或手动增删分镜镜头。"), to: shotStack)
+
+        cachedVersions = []
+        oldVerPopup.removeAllItems()
+        newVerPopup.removeAllItems()
+        diffStatsLabel.stringValue = ""
+        diffTextView.string = ""
+        setItemControlsEnabled(false)
+    }
 }

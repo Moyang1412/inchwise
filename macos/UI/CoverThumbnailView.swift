@@ -65,6 +65,16 @@ final class CoverThumbnailView: NSView {
         needsDisplay = true
     }
 
+    func configureEmpty(placeholder: String = "未选择") {
+        self.coverImage = nil
+        self.titleText = placeholder
+        self.issueCode = nil
+        self.platformName = nil
+        self.accentColor = .secondaryLabelColor
+        self.compactMode = false
+        needsDisplay = true
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let existing = trackingAreaRef { removeTrackingArea(existing) }

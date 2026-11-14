@@ -21,6 +21,8 @@ final class WorkspaceDetailController: NSViewController {
     private let insightsView: InsightsRulesWorkspaceView
 
     var onJumpItemAndMode: ((String, WorkspaceMode) -> Void)?
+    var onNewIdea: (() -> Void)?
+    var onQuickCapture: (() -> Void)?
     var onScanDirectory: (() -> Void)?
     var onMutated: (() -> Void)?
 
@@ -74,6 +76,9 @@ final class WorkspaceDetailController: NSViewController {
         }
 
         inboxView.onSelectItem = { [weak self] id, mode in self?.onJumpItemAndMode?(id, mode) }
+        inboxView.onNewIdea = { [weak self] in self?.onNewIdea?() }
+        inboxView.onQuickCapture = { [weak self] in self?.onQuickCapture?() }
+        inboxView.onScanDirectory = { [weak self] in self?.onScanDirectory?() }
         inboxView.onMutated = { [weak self] in self?.onMutated?() }
         studioView.onMutated = { [weak self] in self?.onMutated?() }
         reviewView.onRequestScanDirectory = { [weak self] in self?.onScanDirectory?() }
@@ -101,6 +106,8 @@ final class WorkspaceDetailController: NSViewController {
         ])
         view = root
     }
+
+    var isReviewPlayerActive: Bool { reviewView.hasActivePlayer }
 
     func reload(mode: WorkspaceMode) {
         if let err = store.errorMessage, !err.isEmpty, err != lastToastText {
@@ -131,6 +138,9 @@ final class WorkspaceDetailController: NSViewController {
         }
         subtitleLabel.stringValue = mode.subtitle
 
+        if mode != .review {
+            reviewView.stopPlayback()
+        }
         inboxView.isHidden = (mode != .inbox)
         studioView.isHidden = (mode != .studio)
         reviewView.isHidden = (mode != .review)

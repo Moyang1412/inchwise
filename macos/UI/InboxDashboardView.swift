@@ -5,7 +5,16 @@ import AppKit
 final class InboxDashboardView: NSView {
     private let store: WorkspaceStore
     var onSelectItem: ((String, WorkspaceMode) -> Void)?
+    var onNewIdea: (() -> Void)?
+    var onQuickCapture: (() -> Void)?
+    var onScanDirectory: (() -> Void)?
     var onMutated: (() -> Void)?
+
+    private weak var leftCardView: NSView?
+    private weak var mutCardView: NSView?
+    private var agentLayoutConstraints: [NSLayoutConstraint] = []
+    private weak var uploadCoverBtn: NSButton?
+    private weak var syncCoversBtn: NSButton?
 
     private let metricPending = MetricCardView(title: "待审 Agent 提案")
     private let metricBlockers = MetricCardView(title: "阻塞 / 未闭环")
@@ -56,6 +65,16 @@ final class InboxDashboardView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func buildUI() {
+        let quickHint = PanelUI.makeCaption("快速开始：", size: 12)
+        let newIdeaBtn = PanelUI.makeActionButton("+ 新建选题", target: self, action: #selector(newIdeaTapped), prominent: true)
+        let captureBtn = PanelUI.makeActionButton("快速捕获 (⇧⌘N)", target: self, action: #selector(quickCaptureTapped))
+        let scanBtn = PanelUI.makeActionButton("扫描 / 导入目录…", target: self, action: #selector(scanDirTapped))
+        let quickBar = NSStackView(views: [quickHint, newIdeaBtn, captureBtn, scanBtn, NSView()])
+        quickBar.orientation = .horizontal
+        quickBar.alignment = .centerY
+        quickBar.spacing = 8
+        quickBar.translatesAutoresizingMaskIntoConstraints = false
+
         let metricsRow = NSStackView(views: [metricPending, metricBlockers, metricReleases, metricReach])
         metricsRow.orientation = .horizontal
         metricsRow.distribution = .fillEqually
@@ -134,27 +153,24 @@ final class InboxDashboardView: NSView {
             mutationsScroll.bottomAnchor.constraint(equalTo: mutCard.bottomAnchor, constant: -12),
         ])
 
-        let rightCol = NSView()
+        let rightCol = NSStackView(views: [queueCard, mutCard])
+        rightCol.orientation = .vertical
+        rightCol.alignment = .leading
+        rightCol.spacing = 12
+        rightCol.detachesHiddenViews = true
         rightCol.translatesAutoresizingMaskIntoConstraints = false
-        rightCol.addSubview(queueCard)
-        rightCol.addSubview(mutCard)
-        NSLayoutConstraint.activate([
-            queueCard.topAnchor.constraint(equalTo: rightCol.topAnchor),
-            queueCard.leadingAnchor.constraint(equalTo: rightCol.leadingAnchor),
-            queueCard.trailingAnchor.constraint(equalTo: rightCol.trailingAnchor),
+        queueCard.widthAnchor.constraint(equalTo: rightCol.widthAnchor).isActive = true
+        mutCard.widthAnchor.constraint(equalTo: rightCol.widthAnchor).isActive = true
 
-            mutCard.topAnchor.constraint(equalTo: queueCard.bottomAnchor, constant: 12),
-            mutCard.leadingAnchor.constraint(equalTo: rightCol.leadingAnchor),
-            mutCard.trailingAnchor.constraint(equalTo: rightCol.trailingAnchor),
-            mutCard.bottomAnchor.constraint(equalTo: rightCol.bottomAnchor),
-            mutCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 168),
-            queueCard.heightAnchor.constraint(equalTo: mutCard.heightAnchor, multiplier: 1.15),
-        ])
+        let mutMinH = mutCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 168)
+        let queueRatioH = queueCard.heightAnchor.constraint(equalTo: mutCard.heightAnchor, multiplier: 1.15)
 
         let coverShelfCard = PanelUI.makeCard()
         let shelfTitle = PanelUI.makeSectionTitle("各期视频封面墙 · 点击直达")
         let upCoverBtn = PanelUI.makeActionButton("上传封面…", target: self, action: #selector(uploadSelectedCoverTapped))
         let syncCoversBtn = PanelUI.makeActionButton("同步链接封面", target: self, action: #selector(syncBatchCoversTapped))
+        self.uploadCoverBtn = upCoverBtn
+        self.syncCoversBtn = syncCoversBtn
         let shelfHdr = NSStackView(views: [shelfTitle, NSView(), upCoverBtn, syncCoversBtn])
         shelfHdr.orientation = .horizontal
         shelfHdr.alignment = .centerY
@@ -186,12 +202,31 @@ final class InboxDashboardView: NSView {
             coverScroll.bottomAnchor.constraint(equalTo: coverShelfCard.bottomAnchor, constant: -10),
         ])
 
+        let lowerRow = NSStackView(views: [leftCard, rightCol])
+        lowerRow.orientation = .horizontal
+        lowerRow.alignment = .top
+        lowerRow.spacing = 12
+        lowerRow.detachesHiddenViews = true
+        lowerRow.translatesAutoresizingMaskIntoConstraints = false
+        leftCard.heightAnchor.constraint(equalTo: lowerRow.heightAnchor).isActive = true
+        rightCol.heightAnchor.constraint(equalTo: lowerRow.heightAnchor).isActive = true
+        let leftRatioW = leftCard.widthAnchor.constraint(equalTo: rightCol.widthAnchor, multiplier: 1.08)
+
+        self.leftCardView = leftCard
+        self.mutCardView = mutCard
+        self.agentLayoutConstraints = [mutMinH, queueRatioH, leftRatioW]
+
+        addSubview(quickBar)
         addSubview(metricsRow)
         addSubview(coverShelfCard)
-        addSubview(leftCard)
-        addSubview(rightCol)
+        addSubview(lowerRow)
         NSLayoutConstraint.activate([
-            metricsRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            quickBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            quickBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            quickBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            quickBar.heightAnchor.constraint(equalToConstant: 32),
+
+            metricsRow.topAnchor.constraint(equalTo: quickBar.bottomAnchor, constant: 8),
             metricsRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             metricsRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             metricsRow.heightAnchor.constraint(equalToConstant: 92),
@@ -201,15 +236,10 @@ final class InboxDashboardView: NSView {
             coverShelfCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             coverShelfCard.heightAnchor.constraint(equalToConstant: 180),
 
-            leftCard.topAnchor.constraint(equalTo: coverShelfCard.bottomAnchor, constant: 10),
-            leftCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            leftCard.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-
-            rightCol.topAnchor.constraint(equalTo: coverShelfCard.bottomAnchor, constant: 10),
-            rightCol.leadingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: 12),
-            rightCol.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            rightCol.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            leftCard.widthAnchor.constraint(equalTo: rightCol.widthAnchor, multiplier: 1.08),
+            lowerRow.topAnchor.constraint(equalTo: coverShelfCard.bottomAnchor, constant: 10),
+            lowerRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            lowerRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            lowerRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
     }
 
@@ -231,9 +261,25 @@ final class InboxDashboardView: NSView {
         metricReleases.update(value: "\(scheduledCount)", caption: "已发布 \(publishedCount) • 总条目 \(store.items.count)")
         metricReach.update(value: "\(totalViews)", caption: "赞 \(totalLikes) • 来自 \(rows.count) 条平台快照")
 
+        let showAgent = !proposals.isEmpty
+        if !showAgent {
+            agentLayoutConstraints.forEach { $0.isActive = false }
+        }
+        leftCardView?.isHidden = !showAgent
+        mutCardView?.isHidden = !showAgent
+        if showAgent {
+            agentLayoutConstraints.forEach { $0.isActive = true }
+        }
+        uploadCoverBtn?.isEnabled = !store.items.isEmpty
+        syncCoversBtn?.isEnabled = !store.items.isEmpty
+
         coverStripStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for item in store.items.prefix(20) {
-            coverStripStack.addArrangedSubview(makeCoverPosterCard(item))
+        if store.items.isEmpty {
+            coverStripStack.addArrangedSubview(PanelUI.makeEmptyState(symbol: "photo.on.rectangle.angled", title: "暂无封面墙内容", subtitle: "点击顶部「+ 新建选题」或「快速捕获」创建第一条视频", actionTitle: "+ 新建选题", target: self, action: #selector(newIdeaTapped)))
+        } else {
+            for item in store.items.prefix(20) {
+                coverStripStack.addArrangedSubview(makeCoverPosterCard(item))
+            }
         }
 
         proposalsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -267,13 +313,16 @@ final class InboxDashboardView: NSView {
         }
 
         queueStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let attentionItems = store.items.filter { item in
+        let activeItems = store.items.filter { $0.status != "published" }
+        let attentionItems = activeItems.filter { item in
             let openNotes = item.reviewNotes.filter { !$0.resolved }.count
             return openNotes > 0 || item.unresolvedCount > 0 || item.status != "ready"
         }
-        let displayItems = attentionItems.isEmpty ? store.items : attentionItems
+        let displayItems = attentionItems.isEmpty ? activeItems : attentionItems
         if displayItems.isEmpty {
-            let empty = PanelUI.makeEmptyState(symbol: "sparkles", title: "工作台暂无内容", subtitle: "按 ⇧⌘N 快速捕获一个视频选题或导入目录。")
+            let title = store.items.isEmpty ? "工作台暂无内容" : "今日待办已清空"
+            let subtitle = store.items.isEmpty ? "点击顶部「+ 新建选题」、快速捕获（⇧⌘N）或扫描本地项目目录开始。" : "当前条目均已发布；新建下一期选题即可继续排产。"
+            let empty = PanelUI.makeEmptyState(symbol: "sparkles", title: title, subtitle: subtitle, actionTitle: "+ 新建选题", target: self, action: #selector(newIdeaTapped))
             PanelUI.addFullWidthRow(empty, to: queueStack)
         } else {
             for item in displayItems.prefix(15) {
@@ -457,6 +506,9 @@ final class InboxDashboardView: NSView {
     }
 
     @objc private func refreshTapped() { reload() }
+    @objc private func newIdeaTapped() { onNewIdea?() }
+    @objc private func quickCaptureTapped() { onQuickCapture?() }
+    @objc private func scanDirTapped() { onScanDirectory?() }
 
     @objc private func previewProposalTapped(_ sender: NSButton) {
         selectedProposalIndex = sender.tag
@@ -520,6 +572,20 @@ final class InboxDashboardView: NSView {
             self?.onMutated?()
             self?.reload()
         }
+    }
+
+    var isAgentPanelsHidden: Bool {
+        (leftCardView?.isHidden ?? false) && (mutCardView?.isHidden ?? false)
+    }
+
+    var visibleQueueItemIDs: [String] {
+        let activeItems = store.items.filter { $0.status != "published" }
+        let attentionItems = activeItems.filter { item in
+            let openNotes = item.reviewNotes.filter { !$0.resolved }.count
+            return openNotes > 0 || item.unresolvedCount > 0 || item.status != "ready"
+        }
+        let displayItems = attentionItems.isEmpty ? activeItems : attentionItems
+        return Array(displayItems.prefix(15).map(\.id))
     }
 }
 

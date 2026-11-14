@@ -91,6 +91,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             self.store.selectedID = id
             self.switchMode(mode)
         }
+        detailController.onNewIdea = { [weak self] in self?.createNewIdea() }
+        detailController.onQuickCapture = { [weak self] in self?.presentQuickCaptureSheet() }
         detailController.onScanDirectory = { [weak self] in self?.openScanDirectorySheet() }
         detailController.onMutated = { [weak self] in self?.reloadAll() }
         inspectorView.onMutated = { [weak self] in self?.reloadAll() }

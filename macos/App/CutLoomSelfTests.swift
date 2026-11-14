@@ -239,6 +239,9 @@ extension AppDelegate {
         if let err = verifyP0_5(store: store, tmp: tmp) {
             return fail(err)
         }
+        if let err = verifyP0_6(store: store, tmp: tmp) {
+            return fail(err)
+        }
 
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0
@@ -421,6 +424,100 @@ extension AppDelegate {
         guard store.items.first(where: { $0.id == emptyItem.id })?.wordsPerMinute == 285 else {
             return "P0-5 WPM slider change lost on tab switch"
         }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyP0_6(store: WorkspaceStore, tmp: URL) -> String? {
+        // 1. Inspector: editing title alone never sets scheduledAt unless enableScheduleCheck is on
+        store.createItem(title: "P0-6未排期标题测试", body: "脚本正文", kind: "video")
+        guard let item = store.selectedItem else { return "P0-6 createItem failed" }
+        let inspector = InspectorPanelView(store: store)
+        inspector.reload()
+        guard inspector.enableScheduleCheck.state == .off, !inspector.schedulePicker.isEnabled else {
+            return "P0-6 inspector should uncheck and disable schedulePicker when item is unscheduled"
+        }
+        inspector.titleField.stringValue = "仅修改标题不触发排期"
+        inspector.commitPendingEdits()
+        guard let edited = store.items.first(where: { $0.id == item.id }),
+              edited.title == "仅修改标题不触发排期",
+              edited.scheduledAt == nil else {
+            return "P0-6 inspector title edit accidentally wrote scheduledAt"
+        }
+        inspector.enableScheduleCheck.state = .on
+        inspector.saveMetaTapped()
+        guard store.items.first(where: { $0.id == item.id })?.scheduledAt != nil else {
+            return "P0-6 checking enableScheduleCheck and saving did not set scheduledAt"
+        }
+
+        // 2. Decision 1: Inbox folds Agent panels when proposals empty, and excludes published items from queue
+        var pubItem = edited
+        pubItem.status = "published"
+        store.update(item: pubItem)
+        let inbox = InboxDashboardView(store: store)
+        inbox.reload()
+        guard inbox.isAgentPanelsHidden else {
+            return "P0-6 Inbox should hide Agent Handoff & 3-Way panels when proposals are empty"
+        }
+        guard !inbox.visibleQueueItemIDs.contains(pubItem.id) else {
+            return "P0-6 Inbox Today queue must exclude published items"
+        }
+
+        // 3. Decision 6: New item with 0 metrics must NOT fall back to workspace metrics
+        store.createItem(title: "P0-6全新无数据视频", body: "", kind: "video")
+        guard store.selectedItem != nil else { return "P0-6 zeroMetricItem failed" }
+        let insights = InsightsRulesWorkspaceView(store: store)
+        insights.reload()
+        guard insights.chartView.bars.isEmpty,
+              insights.chartView.curvePoints.isEmpty,
+              insights.chartView.chartTitle.contains("暂无") else {
+            return "P0-6 Insights fell back to workspace metrics instead of empty guide"
+        }
+
+        // 4. Switching away / leaving Review stops AVPlayer; selectedItem == nil clears & disables workspaces
+        store.selectedID = item.id
+        let dummyAudio = tmp.appendingPathComponent("clip.m4a")
+        FileManager.default.createFile(atPath: dummyAudio.path, contents: Data("ftypM4A ".utf8))
+        _ = store.importAsset(at: dummyAudio)
+        let detail = WorkspaceDetailController(store: store)
+        _ = detail.view
+        detail.reload(mode: .review)
+        guard detail.isReviewPlayerActive else { return "P0-6 expected detail review mode to mount AVPlayer" }
+        detail.reload(mode: .studio)
+        guard !detail.isReviewPlayerActive else { return "P0-6 leaving review mode must stop AVPlayer immediately" }
+
+        let review = MediaReviewWorkspaceView(store: store)
+        review.reload()
+        guard review.hasActivePlayer else { return "P0-6 expected AVPlayer to mount for mp4 asset" }
+        store.selectedID = nil
+        review.reload()
+        guard !review.hasActivePlayer, !review.isItemActionEnabled else {
+            return "P0-6 Review did not stop player or disable controls when selectedItem == nil"
+        }
+
+        let studio = StudioWorkspaceView(store: store)
+        studio.reload()
+        guard studio.scriptTextView.string.isEmpty, !studio.scriptTextView.isEditable, studio.cachedVersions.isEmpty else {
+            return "P0-6 Studio did not clear or lock controls when selectedItem == nil"
+        }
+
+        let schedule = SchedulePublishWorkspaceView(store: store)
+        schedule.reload()
+        guard !schedule.isItemActionEnabled else {
+            return "P0-6 Schedule did not disable item actions when selectedItem == nil"
+        }
+
+        inspector.reload()
+        guard !inspector.isItemActionEnabled else {
+            return "P0-6 Inspector did not disable item actions when selectedItem == nil"
+        }
+
+        insights.reload()
+        guard !insights.itemControls.allSatisfy(\.isEnabled) else {
+            return "P0-6 Insights did not disable item controls when selectedItem == nil"
+        }
+
+        store.selectedID = item.id
         return nil
     }
 }
