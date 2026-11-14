@@ -49,65 +49,123 @@ extension WorkspaceStore {
         }
     }
 
+    nonisolated private static func stageAssetCopyAndHash(sourceURL: URL, assetsRoot: URL) throws -> (digest: String, byteCount: Int, ext: String, destination: URL) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: assetsRoot, withIntermediateDirectories: true)
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: assetsRoot.path)
+        let attrs = try fm.attributesOfItem(atPath: sourceURL.path)
+        let byteCount = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        let digest = try WorkspaceStore.streamingFileDigest(at: sourceURL)
+        let ext = sourceURL.pathExtension.isEmpty ? "bin" : (sourceURL.pathExtension.replacingOccurrences(of: "/", with: "_"))
+        let filename = "asset-\(digest).\(ext)"
+        let destination = assetsRoot.appendingPathComponent(filename)
+        if !fm.fileExists(atPath: destination.path) {
+            let tmpDest = assetsRoot.appendingPathComponent(".tmp-\(UUID().uuidString)-\(filename)")
+            try? fm.removeItem(at: tmpDest)
+            try fm.copyItem(at: sourceURL, to: tmpDest)
+            _ = try? fm.replaceItemAt(destination, withItemAt: tmpDest)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        return (digest, byteCount, ext, destination)
+    }
+
+    private func registerStagedAsset(sourceURL: URL, staged: (digest: String, byteCount: Int, ext: String, destination: URL), targetItemID: String?) throws -> String {
+        let digest = staged.digest
+        let ext = safeFilename(staged.ext)
+        let filename = "asset-\(digest).\(ext)"
+        let destination = staged.destination
+        securePermissions(destination, directory: false)
+        var assets = rawState["assets"] as? [[String: Any]] ?? []
+        let alreadyForTarget = assets.contains { row in
+            (row["sha256"] as? String) == digest && (row["episodeId"] as? String) == targetItemID
+        }
+        if !alreadyForTarget {
+            if let orphanIdx = assets.firstIndex(where: { ($0["sha256"] as? String) == digest && ($0["episodeId"] == nil || $0["episodeId"] is NSNull) }),
+               let sid = targetItemID {
+                assets[orphanIdx]["episodeId"] = sid
+                assets[orphanIdx]["filename"] = sourceURL.lastPathComponent
+                assets[orphanIdx]["sourcePath"] = destination.path
+            } else {
+                let assetID = assets.contains(where: { ($0["id"] as? String) == "asset:file:\(digest)" })
+                    ? "asset:file:\(digest):\(targetItemID ?? UUID().uuidString.lowercased())"
+                    : "asset:file:\(digest)"
+                assets.append([
+                    "id": assetID,
+                    "episodeId": targetItemID ?? NSNull(),
+                    "role": SourceDirectoryScanner.role(for: ext.lowercased(), relativePath: sourceURL.lastPathComponent),
+                    "filename": sourceURL.lastPathComponent,
+                    "relativePath": filename,
+                    "sourcePath": destination.path,
+                    "mediaType": UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream",
+                    "bytes": staged.byteCount,
+                    "sha256": digest,
+                    "status": "available",
+                    "createdAt": ISO8601DateFormatter().string(from: Date()),
+                    "sourceRef": sourceURL.path,
+                ])
+            }
+            rawState["assets"] = assets
+            try persist(reason: "add_asset")
+        }
+        if let sid = targetItemID {
+            let rows = rawState["items"] as? [[String: Any]] ?? []
+            if let sIdx = rows.firstIndex(where: { ($0["id"] as? String) == sid }),
+               (rows[sIdx]["coverImagePath"] as? String ?? "").isEmpty {
+                let lowerExt = ext.lowercased()
+                let imageCoverExts: Set<String> = ["png", "jpg", "jpeg", "webp", "heic"]
+                let videoCoverExts: Set<String> = ["mp4", "mov", "m4v"]
+                if imageCoverExts.contains(lowerExt) {
+                    _ = setCoverImage(itemID: sid, from: destination)
+                } else if videoCoverExts.contains(lowerExt) {
+                    extractVideoFrameAsCoverAsync(itemID: sid, assetURL: destination, at: 1.0, requireSameSelection: true)
+                }
+            }
+        }
+        statusMessage = "已索引素材：\(sourceURL.lastPathComponent)"
+        notify()
+        return statusMessage
+    }
+
     func importAsset(at url: URL) -> String {
         do {
-            let data = try Data(contentsOf: url)
-            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             let assetsRoot = appRoot.appendingPathComponent("assets", isDirectory: true)
-            try fileManager.createDirectory(at: assetsRoot, withIntermediateDirectories: true)
-            securePermissions(assetsRoot, directory: true)
-            let ext = url.pathExtension.isEmpty ? "bin" : safeFilename(url.pathExtension)
-            let filename = "asset-\(digest).\(ext)"
-            let destination = assetsRoot.appendingPathComponent(filename)
-            if !fileManager.fileExists(atPath: destination.path) { try data.write(to: destination, options: .atomic) }
-            securePermissions(destination, directory: false)
-            var assets = rawState["assets"] as? [[String: Any]] ?? []
-            let alreadyForSelected = assets.contains { row in
-                (row["sha256"] as? String) == digest && (row["episodeId"] as? String) == selectedID
-            }
-            if !alreadyForSelected {
-                if let orphanIdx = assets.firstIndex(where: { ($0["sha256"] as? String) == digest && ($0["episodeId"] == nil || $0["episodeId"] is NSNull) }),
-                   let sid = selectedID {
-                    assets[orphanIdx]["episodeId"] = sid
-                    assets[orphanIdx]["filename"] = url.lastPathComponent
-                    assets[orphanIdx]["sourcePath"] = destination.path
-                } else {
-                    let assetID = assets.contains(where: { ($0["id"] as? String) == "asset:file:\(digest)" })
-                        ? "asset:file:\(digest):\(selectedID ?? UUID().uuidString.lowercased())"
-                        : "asset:file:\(digest)"
-                    assets.append([
-                        "id": assetID,
-                        "episodeId": selectedID ?? NSNull(),
-                        "role": SourceDirectoryScanner.role(for: ext.lowercased(), relativePath: url.lastPathComponent),
-                        "filename": url.lastPathComponent,
-                        "relativePath": filename,
-                        "sourcePath": destination.path,
-                        "mediaType": UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream",
-                        "bytes": data.count,
-                        "sha256": digest,
-                        "status": "available",
-                        "createdAt": ISO8601DateFormatter().string(from: Date()),
-                        "sourceRef": url.path,
-                    ])
-                }
-                rawState["assets"] = assets
-                try persist(reason: "add_asset")
-            }
-            if let sid = selectedID {
-                let rows = rawState["items"] as? [[String: Any]] ?? []
-                if let sIdx = rows.firstIndex(where: { ($0["id"] as? String) == sid }),
-                   (rows[sIdx]["coverImagePath"] as? String ?? "").isEmpty {
-                    let coverExts: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "mp4", "mov", "m4v"]
-                    if coverExts.contains(ext.lowercased()) {
-                        _ = setCoverImage(itemID: sid, from: destination)
-                    }
-                }
-            }
-            statusMessage = "已索引素材：\(url.lastPathComponent)"
-            notify()
-            return statusMessage
+            let staged = try Self.stageAssetCopyAndHash(sourceURL: url, assetsRoot: assetsRoot)
+            return try registerStagedAsset(sourceURL: url, staged: staged, targetItemID: selectedID)
         } catch {
             return "导入素材失败：\(error.localizedDescription)"
+        }
+    }
+
+    func importAssetAsync(at url: URL, forItemID expectedItemID: String?, completion: @escaping (String) -> Void) {
+        let assetsRoot = appRoot.appendingPathComponent("assets", isDirectory: true)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<(digest: String, byteCount: Int, ext: String, destination: URL), Error>
+            do {
+                result = .success(try Self.stageAssetCopyAndHash(sourceURL: url, assetsRoot: assetsRoot))
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let expectedItemID {
+                    guard self.selectedID == expectedItemID,
+                          self.items.contains(where: { $0.id == expectedItemID }) else {
+                        completion("已切换条目，放弃写入异步导入素材：\(url.lastPathComponent)")
+                        return
+                    }
+                }
+                switch result {
+                case .success(let staged):
+                    do {
+                        let msg = try self.registerStagedAsset(sourceURL: url, staged: staged, targetItemID: expectedItemID ?? self.selectedID)
+                        completion(msg)
+                    } catch {
+                        completion("导入素材失败：\(error.localizedDescription)")
+                    }
+                case .failure(let err):
+                    completion("导入素材失败：\(err.localizedDescription)")
+                }
+            }
         }
     }
 

@@ -378,19 +378,34 @@ final class MediaReviewWorkspaceView: NSView {
 
     @objc private func captureFrameCoverTapped() {
         guard let item = store.selectedItem else { return }
+        let targetID = item.id
         if let asset = playerView.player?.currentItem?.asset as? AVURLAsset {
             let secs = max(0, playerView.player?.currentTime().seconds ?? 0.5)
-            _ = store.extractVideoFrameAsCover(itemID: item.id, assetURL: asset.url, at: secs)
-            onMutated?()
-            reload()
+            qaTextView.string = "⏳ 正在后台截取封面帧，完成后自动回填…"
+            store.extractVideoFrameAsCoverAsync(itemID: targetID, assetURL: asset.url, at: secs, requireSameSelection: true) { [weak self] msg in
+                guard let self, self.store.selectedID == targetID else { return }
+                self.qaTextView.string = msg
+                self.onMutated?()
+                self.reload()
+            }
         } else {
             let panel = NSOpenPanel()
             panel.title = "选择本地视频截取封面或上传图片"
             panel.canChooseFiles = true
             if panel.runModal() == .OK, let url = panel.url {
-                _ = store.setCoverImage(itemID: item.id, from: url)
-                onMutated?()
-                reload()
+                if ["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased()) {
+                    qaTextView.string = "⏳ 正在后台截取封面帧，完成后自动回填…"
+                    store.extractVideoFrameAsCoverAsync(itemID: targetID, assetURL: url, at: 0.5, requireSameSelection: true) { [weak self] msg in
+                        guard let self, self.store.selectedID == targetID else { return }
+                        self.qaTextView.string = msg
+                        self.onMutated?()
+                        self.reload()
+                    }
+                } else {
+                    _ = store.setCoverImage(itemID: targetID, from: url)
+                    onMutated?()
+                    reload()
+                }
             }
         }
     }
@@ -423,13 +438,17 @@ final class MediaReviewWorkspaceView: NSView {
     }
 
     @objc private func importAssetTapped() {
+        let targetID = store.selectedID
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         if panel.runModal() == .OK, let url = panel.url {
-            _ = store.importAsset(at: url)
-            selectedAssetPath = nil
-            onMutated?()
-            reload()
+            qaTextView.string = "⏳ 正在后台校验哈希并导入素材「\(url.lastPathComponent)」…"
+            store.importAssetAsync(at: url, forItemID: targetID) { [weak self] _ in
+                guard let self, self.store.selectedID == targetID else { return }
+                self.selectedAssetPath = nil
+                self.onMutated?()
+                self.reload()
+            }
         }
     }
 

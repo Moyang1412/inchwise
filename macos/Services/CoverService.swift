@@ -4,7 +4,8 @@ import Foundation
 
 // MARK: - Video Cover Resolution, Frame Extraction & Poster Rendering
 
-final class CoverService {
+// imageCache (NSCache) is thread-safe; inFlightRemote is only accessed on main queue.
+final class CoverService: @unchecked Sendable {
     static let shared = CoverService()
 
     private let imageCache = NSCache<NSString, NSImage>()
@@ -58,7 +59,10 @@ final class CoverService {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let ext = sourceURL.pathExtension.lowercased()
-        let videoExts: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm"]
+        if ["mkv", "webm"].contains(ext) {
+            throw NSError(domain: "MediaWorkbench.Cover", code: 415, userInfo: [NSLocalizedDescriptionKey: "暂不支持 \(ext) 视频格式抽取封面（请使用 mp4 / mov / m4v）"])
+        }
+        let videoExts: Set<String> = ["mp4", "mov", "m4v"]
         if videoExts.contains(ext) {
             return try extractFrame(itemID: itemID, videoURL: sourceURL, seconds: 0.5, appRoot: appRoot)
         }
@@ -105,14 +109,15 @@ final class CoverService {
             return "covers/\(dest.lastPathComponent)"
         }
 
-        // Fallback to ffmpeg if installed (supports mkv/webm etc.)
+        // Fallback to ffmpeg if installed
         let ffmpegCandidates = ["/Users/milo/homebrew/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
         if let ffmpegPath = ffmpegCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ffmpegPath)
-            proc.arguments = ["-y", "-ss", String(format: "%.2f", max(0, seconds)), "-i", videoURL.path, "-frames:v", "1", "-q:v", "2", dest.path]
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
+            proc.arguments = ["-nostdin", "-loglevel", "error", "-y", "-ss", String(format: "%.2f", max(0, seconds)), "-i", videoURL.path, "-frames:v", "1", "-q:v", "2", dest.path]
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
             try proc.run()
             proc.waitUntilExit()
             if proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: dest.path) {
@@ -135,17 +140,17 @@ final class CoverService {
         if inFlightRemote.contains(key) { return }
         inFlightRemote.insert(key)
 
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             defer {
                 DispatchQueue.main.async { self.inFlightRemote.remove(key) }
             }
             do {
-                let candidateImageURL = try self.resolveImageURL(sourceURLString: sourceURLString, explicitCoverURL: explicitCoverURL)
+                let candidateImageURL = try await self.resolveImageURL(sourceURLString: sourceURLString, explicitCoverURL: explicitCoverURL)
                 guard let candidateImageURL else {
                     throw NSError(domain: "MediaWorkbench.Cover", code: 404, userInfo: [NSLocalizedDescriptionKey: "该链接暂未返回可抓取封面图"])
                 }
-                let data = try self.downloadBytes(url: candidateImageURL)
+                let data = try await self.downloadBytes(url: candidateImageURL)
                 guard let image = NSImage(data: data), !image.representations.isEmpty else {
                     throw NSError(domain: "MediaWorkbench.Cover", code: 415, userInfo: [NSLocalizedDescriptionKey: "下载的封面数据不是有效图片"])
                 }
@@ -172,15 +177,26 @@ final class CoverService {
         }
     }
 
-    private func resolveImageURL(sourceURLString: String?, explicitCoverURL: String?) throws -> URL? {
+    private func normalizedRemoteURL(_ rawString: String) -> URL? {
+        guard let initial = URL(string: rawString) else { return nil }
+        let host = initial.host?.lowercased() ?? ""
+        if rawString.hasPrefix("http://"), host != "127.0.0.1", host != "localhost" {
+            return URL(string: "https://" + rawString.dropFirst("http://".count))
+        }
+        return initial
+    }
+
+    private func resolveImageURL(sourceURLString: String?, explicitCoverURL: String?) async throws -> URL? {
         if let exp = explicitCoverURL?.trimmingCharacters(in: .whitespacesAndNewlines),
            !exp.isEmpty,
-           let url = URL(string: exp.hasPrefix("http://") ? exp.replacingOccurrences(of: "http://", with: "https://") : exp) {
+           let url = normalizedRemoteURL(exp) {
             return url
         }
         guard let raw = sourceURLString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
+
+        var lastNetworkError: Error?
 
         // YouTube (watch?v=, youtu.be/, /shorts/)
         if raw.contains("youtube.com") || raw.contains("youtu.be") {
@@ -188,44 +204,55 @@ final class CoverService {
                 return URL(string: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg")
             }
             if let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let oembed = URL(string: "https://www.youtube.com/oembed?url=\(encoded)&format=json"),
-               let data = try? downloadBytes(url: oembed),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let thumb = obj["thumbnail_url"] as? String {
-                return URL(string: thumb)
+               let oembed = URL(string: "https://www.youtube.com/oembed?url=\(encoded)&format=json") {
+                do {
+                    let data = try await downloadBytes(url: oembed)
+                    if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let thumb = obj["thumbnail_url"] as? String {
+                        return URL(string: thumb)
+                    }
+                } catch { lastNetworkError = error }
             }
         }
 
         // Bilibili BV API
         if raw.contains("bilibili.com"), let bvid = extractBilibiliBV(from: raw) {
-            if let api = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)"),
-               let data = try? downloadBytes(url: api),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let inner = obj["data"] as? [String: Any],
-               var pic = inner["pic"] as? String {
-                if pic.hasPrefix("http://") { pic = "https://" + pic.dropFirst("http://".count) }
-                return URL(string: pic)
+            if let api = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)") {
+                do {
+                    let data = try await downloadBytes(url: api)
+                    if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let inner = obj["data"] as? [String: Any],
+                       var pic = inner["pic"] as? String {
+                        if pic.hasPrefix("http://") { pic = "https://" + pic.dropFirst("http://".count) }
+                        return URL(string: pic)
+                    }
+                } catch { lastNetworkError = error }
             }
         }
 
         // TikTok oEmbed + og:image fallback
         if raw.contains("tiktok.com"),
            let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let oembed = URL(string: "https://www.tiktok.com/oembed?url=\(encoded)"),
-           let data = try? downloadBytes(url: oembed),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let thumb = obj["thumbnail_url"] as? String, !thumb.isEmpty {
-            return URL(string: thumb)
+           let oembed = URL(string: "https://www.tiktok.com/oembed?url=\(encoded)") {
+            do {
+                let data = try await downloadBytes(url: oembed)
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let thumb = obj["thumbnail_url"] as? String, !thumb.isEmpty {
+                    return URL(string: thumb)
+                }
+            } catch { lastNetworkError = error }
         }
 
         // Generic HTML og:image / twitter:image fallback
-        if let pageURL = URL(string: raw),
-           let htmlData = try? downloadBytes(url: pageURL),
-           let html = String(data: htmlData, encoding: .utf8) ?? String(data: htmlData, encoding: .ascii) {
-            if let og = extractMetaImage(from: html) {
-                let normalized = og.hasPrefix("//") ? "https:\(og)" : og
-                return URL(string: normalized)
-            }
+        if let pageURL = URL(string: raw) {
+            do {
+                let htmlData = try await downloadBytes(url: pageURL)
+                if let html = String(data: htmlData, encoding: .utf8) ?? String(data: htmlData, encoding: .ascii),
+                   let og = extractMetaImage(from: html) {
+                    let normalized = og.hasPrefix("//") ? "https:\(og)" : og
+                    return URL(string: normalized)
+                }
+            } catch { lastNetworkError = error }
         }
 
         // yt-dlp universal extractor fallback (Bilibili/YouTube/Douyin/XHS/etc.)
@@ -233,26 +260,53 @@ final class CoverService {
            let thumb = meta.thumbnailURL {
             return thumb
         }
+        if let lastNetworkError {
+            throw lastNetworkError
+        }
         return nil
     }
 
-    private func downloadBytes(url: URL) throws -> Data {
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+    func downloadBytes(url: URL, timeoutSeconds: TimeInterval = 8) async throws -> Data {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSeconds)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        let sem = DispatchSemaphore(value: 0)
-        var outData: Data?
-        var outErr: Error?
-        URLSession.shared.dataTask(with: req) { data, _, err in
-            outData = data
-            outErr = err
-            sem.signal()
-        }.resume()
-        _ = sem.wait(timeout: .now() + 9)
-        if let outErr { throw outErr }
-        guard let outData, !outData.isEmpty else {
-            throw NSError(domain: "MediaWorkbench.Cover", code: 204, userInfo: [NSLocalizedDescriptionKey: "空响应"])
+        let result: (Data, URLResponse)
+        do {
+            result = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+                group.addTask {
+                    try await URLSession.shared.data(for: req)
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: UInt64(max(0.05, timeoutSeconds) * 1_000_000_000))
+                    throw NSError(
+                        domain: "MediaWorkbench.Cover",
+                        code: NSURLErrorTimedOut,
+                        userInfo: [NSLocalizedDescriptionKey: "请求远程封面超时（\(String(format: "%.1f", timeoutSeconds))s）：\(url.host ?? url.absoluteString)"]
+                    )
+                }
+                guard let first = try await group.next() else {
+                    throw NSError(domain: "MediaWorkbench.Cover", code: NSURLErrorUnknown, userInfo: [NSLocalizedDescriptionKey: "请求远程封面失败"])
+                }
+                group.cancelAll()
+                return first
+            }
+        } catch let urlErr as URLError where urlErr.code == .timedOut {
+            throw NSError(
+                domain: "MediaWorkbench.Cover",
+                code: NSURLErrorTimedOut,
+                userInfo: [NSLocalizedDescriptionKey: "请求远程封面超时（\(String(format: "%.1f", timeoutSeconds))s）：\(url.host ?? url.absoluteString)"]
+            )
         }
-        return outData
+        if let http = result.1 as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(
+                domain: "MediaWorkbench.Cover",
+                code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "远程封面请求失败（HTTP \(http.statusCode)）：\(url.host ?? url.absoluteString)"]
+            )
+        }
+        guard !result.0.isEmpty else {
+            throw NSError(domain: "MediaWorkbench.Cover", code: 204, userInfo: [NSLocalizedDescriptionKey: "远程封面返回空响应（HTTP 200 无内容）"])
+        }
+        return result.0
     }
 
     private func removePreviousCovers(itemID: String, dir: URL, keeping keepName: String) {

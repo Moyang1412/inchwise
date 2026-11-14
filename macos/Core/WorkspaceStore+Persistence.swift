@@ -13,8 +13,7 @@ extension WorkspaceStore {
         for case let url as URL in enumerator {
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { continue }
             let relative = url.path.replacingOccurrences(of: assetsRoot.path + "/", with: "")
-            guard !relative.contains(".."), let data = try? Data(contentsOf: url) else { continue }
-            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard !relative.contains(".."), let digest = try? fileDigest(at: url) else { continue }
             let assetID = "asset:file:\(digest)"
             if assets.contains(where: { ($0["id"] as? String) == assetID }) { continue }
             let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -253,19 +252,58 @@ extension WorkspaceStore {
         return changed
     }
 
+    private func lockOwnerPID() -> pid_t? {
+        guard let content = try? String(contentsOf: lockURL, encoding: .utf8) else { return nil }
+        for line in content.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("pid="), let raw = Int32(trimmed.dropFirst(4)), raw > 0 {
+                return raw
+            }
+        }
+        return nil
+    }
+
     func acquireLock() throws {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let payload = Data("pid=\(myPID)\n".utf8)
         let started = Date()
-        while Date().timeIntervalSince(started) < 15 {
-            if fileManager.createFile(atPath: lockURL.path, contents: Data("pid=\(ProcessInfo.processInfo.processIdentifier)\n".utf8), attributes: [.posixPermissions: 0o600]) {
+        var staleRetries = 0
+        while true {
+            let fd = Darwin.open(lockURL.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            if fd >= 0 {
+                _ = payload.withUnsafeBytes { rawBuf in
+                    guard let base = rawBuf.baseAddress else { return 0 }
+                    return Darwin.write(fd, base, rawBuf.count)
+                }
+                Darwin.close(fd)
                 return
             }
-            if let attributes = try? fileManager.attributesOfItem(atPath: lockURL.path), let modified = attributes[.modificationDate] as? Date, Date().timeIntervalSince(modified) > 60 {
+            if errno != EEXIST {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "无法创建工作台写入锁"])
+            }
+            let owner = lockOwnerPID()
+            let isDeadPID: Bool = {
+                guard let owner else { return true }
+                if owner == myPID { return true }
+                errno = 0
+                return Darwin.kill(owner, 0) != 0 && errno == ESRCH
+            }()
+            let isExpired: Bool = {
+                guard let attributes = try? fileManager.attributesOfItem(atPath: lockURL.path),
+                      let modified = attributes[.modificationDate] as? Date else { return true }
+                return Date().timeIntervalSince(modified) > 60
+            }()
+            if (isDeadPID || isExpired), staleRetries < 4 {
+                staleRetries += 1
                 try? fileManager.removeItem(at: lockURL)
                 continue
             }
+            if Date().timeIntervalSince(started) >= 1.2 {
+                let ownerDesc = owner.map { "PID \($0)" } ?? "未知进程"
+                throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "工作台正在被另一个进程写入（\(ownerDesc)）"])
+            }
             Thread.sleep(forTimeInterval: 0.025)
         }
-        throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "工作台正在被另一个进程写入"])
     }
 
     func releaseLock() {
@@ -419,12 +457,16 @@ extension WorkspaceStore {
     func stateHash() -> String { CanonicalJSON.stateHash(for: rawState) }
     func stateHash(for state: [String: Any]) -> String { CanonicalJSON.stateHash(for: state) }
 
-    func fileDigest(at url: URL) throws -> String {
+    nonisolated static func streamingFileDigest(at url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
         while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty { hasher.update(data: chunk) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    func fileDigest(at url: URL) throws -> String {
+        try Self.streamingFileDigest(at: url)
     }
 
     func formatBytes(_ bytes: Int64) -> String {

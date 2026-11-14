@@ -67,6 +67,59 @@ extension WorkspaceStore {
         }
     }
 
+    func extractVideoFrameAsCoverAsync(
+        itemID: String,
+        assetURL: URL,
+        at seconds: Double = 1.0,
+        requireSameSelection: Bool = false,
+        completion: ((String) -> Void)? = nil
+    ) {
+        let root = appRoot
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<String, Error>
+            do {
+                let relPath = try CoverService.shared.extractFrame(itemID: itemID, videoURL: assetURL, seconds: seconds, appRoot: root)
+                result = .success(relPath)
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard self.items.contains(where: { $0.id == itemID }) else {
+                    completion?("条目已删除，放弃写入异步封面")
+                    return
+                }
+                if requireSameSelection, self.selectedID != itemID {
+                    completion?("已切换条目，放弃覆盖异步封面")
+                    return
+                }
+                switch result {
+                case .success(let relPath):
+                    var rows = self.rawState["items"] as? [[String: Any]] ?? []
+                    if let idx = rows.firstIndex(where: { ($0["id"] as? String) == itemID }) {
+                        let now = ISO8601DateFormatter().string(from: Date())
+                        rows[idx]["coverImagePath"] = relPath
+                        rows[idx]["updatedAt"] = now
+                        rows[idx]["objectRevision"] = ((rows[idx]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
+                        self.rawState["items"] = rows
+                        try? self.persist(reason: "extract_video_cover")
+                        self.rebuildItems()
+                        self.statusMessage = String(format: "已从视频 %.1fs 截取封面", seconds)
+                        self.notify()
+                        completion?(self.statusMessage)
+                    } else {
+                        completion?("未找到对应条目")
+                    }
+                case .failure(let err):
+                    let msg = "视频抽帧失败：\(err.localizedDescription)"
+                    self.errorMessage = msg
+                    self.notify()
+                    completion?(msg)
+                }
+            }
+        }
+    }
+
     func syncRemoteCover(itemID: String, completion: ((String) -> Void)? = nil) {
         guard let item = items.first(where: { $0.id == itemID }) else {
             completion?("找不到条目")
