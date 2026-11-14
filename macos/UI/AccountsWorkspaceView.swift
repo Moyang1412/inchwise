@@ -85,9 +85,11 @@ final class AccountsWorkspaceView: NSView {
         titleCol.spacing = 2
 
         let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(addAccountTapped), prominent: true)
+        let csvImportBtn = PanelUI.makeActionButton("导入账号数据 CSV…", target: self, action: #selector(importAccountCSVTapped))
         headerActionsStack.orientation = .horizontal
         headerActionsStack.alignment = .centerY
         headerActionsStack.spacing = 8
+        headerActionsStack.addArrangedSubview(csvImportBtn)
         headerActionsStack.addArrangedSubview(addAccountBtn)
 
         let row = NSStackView(views: [titleCol, NSView(), headerActionsStack])

@@ -8,6 +8,7 @@ extension AppDelegate {
         if let err = verifyACC_2(store: store, tmp: tmp) { return err }
         if let err = verifyACC_3(tmp: tmp) { return err }
         if let err = verifyACC_4(tmp: tmp) { return err }
+        if let err = verifyACC_5(tmp: tmp) { return err }
         return nil
     }
 
@@ -364,6 +365,87 @@ extension AppDelegate {
         guard s.deleteAccountSnapshot(id: targetSnap.id),
               !s.accountSnapshots.contains(where: { $0.id == targetSnap.id }) else {
             return "ACC-4 deleteAccountSnapshot failed"
+        }
+        return nil
+    }
+
+    @MainActor
+    static func verifyACC_5(tmp: URL) -> String? {
+        let root = tmp.appendingPathComponent("acc5-csv")
+        let s = WorkspaceStore(rootOverride: root)
+        let targetID = "acct_modian_xiaohongshu"
+
+        // Pre-seed one day to test overwrite preview + audit trail
+        _ = s.recordAccountSnapshot(accountId: targetID, date: "2026-11-10", followers: 9_000, source: "manual")
+
+        let mapping = AccountCSVColumnMapping(
+            name: "小红书后台自定义",
+            platform: "小红书",
+            dateColumn: "时间窗口",
+            followersColumn: "总粉丝数",
+            viewsColumn: "累计阅读量",
+            likesColumn: "累计赞藏",
+            worksColumn: "笔记数"
+        )
+        guard case .success = s.saveAccountCSVMapping(mapping) else {
+            return "ACC-5 saveAccountCSVMapping failed"
+        }
+        let reloadedForMapping = WorkspaceStore(rootOverride: root)
+        guard reloadedForMapping.accountCSVMappings(forPlatform: "小红书").contains(mapping) else {
+            return "ACC-5 saved CSV mapping did not persist by platform"
+        }
+
+        let csvFixture = """
+        时间窗口,总粉丝数,累计阅读量,累计赞藏,笔记数
+        2026-11-08,"12,345",8.5万,4200,19
+        2026/11/10,1.5万,"90,100",5100,20
+        2026-02-30,16000,100,10,1
+        2026-11-12,abc,100,10,1
+        2026-11-13,1.6w,,,
+        """
+        let snapCountBeforePreview = s.accountSnapshots.count
+        let previewRes = s.previewAccountCSVImport(
+            csvText: csvFixture,
+            accountId: targetID,
+            mapping: mapping,
+            fileName: "xhs-export.csv"
+        )
+        guard case .success(let preview) = previewRes else {
+            return "ACC-5 previewAccountCSVImport failed: \(previewRes)"
+        }
+        guard s.accountSnapshots.count == snapCountBeforePreview else {
+            return "ACC-5 preview mutated snapshots before confirmation"
+        }
+        guard preview.willInsert.count == 2,
+              preview.willOverwrite.count == 1,
+              preview.willOverwrite[0].date == "2026-11-10",
+              preview.willOverwrite[0].existingFollowers == 9_000,
+              preview.willOverwrite[0].followers == 15_000,
+              preview.invalidRows.count == 2,
+              preview.invalidRows[0].lineNumber == 4,
+              preview.invalidRows[1].lineNumber == 5,
+              preview.invalidRows[1].reason.contains("粉丝数") else {
+            return "ACC-5 preview breakdown mismatch: \(preview)"
+        }
+
+        let commitRes = s.commitAccountCSVImport(preview)
+        guard case .success(let importedCount) = commitRes, importedCount == 3 else {
+            return "ACC-5 commitAccountCSVImport failed: \(commitRes)"
+        }
+
+        let snaps = s.accountSnapshots.filter { $0.accountId == targetID && $0.status == "active" }
+        guard snaps.count == 3,
+              let nov8 = snaps.first(where: { $0.date == "2026-11-08" }),
+              nov8.followers == 12_345,
+              nov8.views == 85_000,
+              nov8.source == "csv:小红书:xhs-export.csv",
+              let nov10 = snaps.first(where: { $0.date == "2026-11-10" }),
+              nov10.followers == 15_000,
+              nov10.previousValuesNote.contains("粉丝=9000"),
+              let nov13 = snaps.first(where: { $0.date == "2026-11-13" }),
+              nov13.followers == 16_000,
+              nov13.views == nil else {
+            return "ACC-5 committed CSV snapshots mismatch: \(snaps)"
         }
         return nil
     }

@@ -185,12 +185,13 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         let noteFieldBox = PanelUI.makeFormField(label: "留存掉线归因笔记", control: retNoteField)
         noteFieldBox.setContentHuggingPriority(.init(1), for: .horizontal)
         retNoteField.setContentHuggingPriority(.init(1), for: .horizontal)
-        noteFieldBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+        noteFieldBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         let recordBtn = PanelUI.makeActionButton("记录复盘指标", target: self, action: #selector(recordVideoMetricTapped), prominent: true)
-        let csvBtn = PanelUI.makeActionButton("导入发布数据 (JSON/CSV)…", target: self, action: #selector(importCSVTapped))
-        let tmplBtn = PanelUI.makeActionButton("导出数据模板", target: self, action: #selector(exportTemplateTapped))
+        let csvBtn = PanelUI.makeActionButton("导入发布 CSV/JSON…", target: self, action: #selector(importCSVTapped))
+        let accCsvBtn = PanelUI.makeActionButton("账号数据 CSV…", target: self, action: #selector(importAccountCSVTapped))
+        let tmplBtn = PanelUI.makeActionButton("导出模板", target: self, action: #selector(exportTemplateTapped))
         itemControls.append(contentsOf: [metricPlatform, viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField, recordBtn])
-        let row2 = NSStackView(views: [noteFieldBox, recordBtn, csvBtn, tmplBtn])
+        let row2 = NSStackView(views: [noteFieldBox, recordBtn, csvBtn, accCsvBtn, tmplBtn])
         row2.orientation = .horizontal
         row2.alignment = .bottom
         row2.spacing = 8

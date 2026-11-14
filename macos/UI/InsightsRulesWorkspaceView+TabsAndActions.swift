@@ -216,6 +216,14 @@ extension InsightsRulesWorkspaceView {
         }
     }
 
+    @objc func importAccountCSVTapped() {
+        let controller = AccountCSVImportPanelController(store: store)
+        if controller.runModal(over: window) {
+            onMutated?()
+            reload()
+        }
+    }
+
     @objc func exportTemplateTapped() {
         let jsonText = store.exportIngestTemplateJSON(itemID: store.selectedID)
         let panel = NSSavePanel()
