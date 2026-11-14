@@ -5,6 +5,7 @@ extension AppDelegate {
     @MainActor
     static func verifyAccountFeatures(store: WorkspaceStore, tmp: URL) -> String? {
         if let err = verifyACC_1(store: store, tmp: tmp) { return err }
+        if let err = verifyACC_2(store: store, tmp: tmp) { return err }
         return nil
     }
 
@@ -139,6 +140,93 @@ extension AppDelegate {
             return "ACC-1 deleted preset resurrected after reload"
         }
 
+        return nil
+    }
+
+    @MainActor
+    static func verifyACC_2(store: WorkspaceStore, tmp: URL) -> String? {
+        // 1. Number parser positive cases
+        let positiveCases: [(String, Int)] = [
+            ("1.2万", 12_000),
+            ("12,345", 12_345),
+            ("1.2w", 12_000),
+            ("1.2W", 12_000),
+            ("1.25万", 12_500),
+            ("  12,345 ", 12_345),
+            ("8500", 8_500),
+        ]
+        for (raw, expected) in positiveCases {
+            switch ChineseNumberParser.parseInt(raw, fieldName: "粉丝数") {
+            case .success(let actual) where actual == expected:
+                break
+            default:
+                return "ACC-2 number parse failed for '\(raw)' expected \(expected)"
+            }
+        }
+
+        // 2. Number parser & date validation rejection cases (never silently store 0)
+        for bad in ["abc", "", "   ", "-50", "1.2.3万", "12.5", "99万万"] {
+            if case .success(let val) = ChineseNumberParser.parseInt(bad, fieldName: "粉丝数") {
+                return "ACC-2 parser silently accepted invalid input '\(bad)' as \(val)"
+            }
+        }
+        for badDate in ["2026-02-30", "not-a-date", ""] {
+            if case .success(let parsed) = ChineseNumberParser.normalizeDate(badDate) {
+                return "ACC-2 date parser accepted invalid date '\(badDate)' as '\(parsed)'"
+            }
+        }
+
+        // 3. AccountsWorkspaceView manual entry form validation & persistence
+        let view = AccountsWorkspaceView(store: store)
+        store.selectedAccountID = "acct_modian_douyin"
+        view.reload()
+        let countBefore = store.accountSnapshots.count
+
+        view.dateField.stringValue = "2026-11-05"
+        view.followersField.stringValue = "abc"
+        guard !view.submitManualSnapshotForm(),
+              !view.formErrorLabel.isHidden,
+              !view.formErrorLabel.stringValue.isEmpty,
+              store.accountSnapshots.count == countBefore else {
+            return "ACC-2 UI accepted invalid followers 'abc' or did not surface error"
+        }
+
+        view.followersField.stringValue = ""
+        guard !view.submitManualSnapshotForm(),
+              store.accountSnapshots.count == countBefore else {
+            return "ACC-2 UI accepted empty followers as 0"
+        }
+
+        view.followersField.stringValue = "1000"
+        view.viewsField.stringValue = "bad_num"
+        guard !view.submitManualSnapshotForm(),
+              store.accountSnapshots.count == countBefore else {
+            return "ACC-2 UI accepted invalid optional views 'bad_num'"
+        }
+
+        view.dateField.stringValue = "2026-11-05"
+        view.followersField.stringValue = "1.2万"
+        view.viewsField.stringValue = "12,345"
+        view.likesField.stringValue = "1.2w"
+        view.worksField.stringValue = "25"
+        guard view.submitManualSnapshotForm(),
+              view.formErrorLabel.isHidden,
+              let saved = store.accountSnapshots.last(where: { $0.accountId == "acct_modian_douyin" && $0.date == "2026-11-05" }),
+              saved.followers == 12_000,
+              saved.views == 12_345,
+              saved.likes == 12_000,
+              saved.works == 25,
+              saved.source == "manual",
+              saved.status == "active" else {
+            return "ACC-2 UI valid snapshot submission failed"
+        }
+
+        // Clean up synthetic ACC-2 snapshot after checking reload
+        let checkReload = WorkspaceStore(rootOverride: tmp)
+        guard checkReload.accountSnapshots.contains(where: { $0.id == saved.id && $0.followers == 12_000 }) else {
+            return "ACC-2 snapshot did not persist"
+        }
+        _ = store.deleteAccountSnapshot(id: saved.id)
         return nil
     }
 }

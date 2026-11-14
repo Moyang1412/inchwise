@@ -40,7 +40,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         listItem = NSSplitViewItem(contentListWithViewController: listController)
         listItem.minimumThickness = 240
         listItem.maximumThickness = 320
-        listItem.isCollapsed = (activeMode == .inbox)
+        listItem.isCollapsed = (activeMode == .inbox || activeMode == .accounts)
 
         let detailItem = NSSplitViewItem(viewController: detailController)
         detailItem.minimumThickness = 600
@@ -91,6 +91,9 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             self.store.selectedID = id
             self.switchMode(mode)
         }
+        detailController.onSelectMode = { [weak self] mode in
+            self?.switchMode(mode)
+        }
         detailController.onNewIdea = { [weak self] in self?.createNewIdea() }
         detailController.onQuickCapture = { [weak self] in self?.presentQuickCaptureSheet() }
         detailController.onScanDirectory = { [weak self] in self?.openScanDirectorySheet() }
@@ -106,7 +109,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     func switchMode(_ mode: WorkspaceMode) {
         flushAllPendingEdits()
         activeMode = mode
-        listItem.isCollapsed = (mode == .inbox)
+        listItem.isCollapsed = (mode == .inbox || mode == .accounts)
         reloadAll()
     }
 

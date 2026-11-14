@@ -184,6 +184,7 @@ enum NativeVerification {
             ("review", .review, true),
             ("schedule", .schedule, true),
             ("insights", .insights, true),
+            ("accounts", .accounts, true),
             ("studio-inspector", .studio, false),
         ]
 

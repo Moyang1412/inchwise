@@ -3,6 +3,7 @@ import AppKit
 final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     let store: WorkspaceStore
     var onMutated: (() -> Void)?
+    var onOpenAccounts: (() -> Void)?
     var loadedItemID: String?
     var styleDirty = false
     var itemControls: [NSControl] = []
@@ -92,9 +93,13 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         buildStyleTab()
         [metricsTab, hypTab, commentTab, styleTab].forEach { PanelUI.pinFill($0, inside: tabContainer) }
 
+        let openAccountsBtn = PanelUI.makeActionButton("分账号数据 →", target: self, action: #selector(openAccountsTapped))
+        openAccountsBtn.translatesAutoresizingMaskIntoConstraints = false
+
         addSubview(kpiRow)
         addSubview(chartView)
         addSubview(seg)
+        addSubview(openAccountsBtn)
         addSubview(tabContainer)
         NSLayoutConstraint.activate([
             kpiRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
@@ -110,12 +115,19 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             seg.topAnchor.constraint(equalTo: chartView.bottomAnchor, constant: 10),
             seg.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
 
+            openAccountsBtn.centerYAnchor.constraint(equalTo: seg.centerYAnchor),
+            openAccountsBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+
             tabContainer.topAnchor.constraint(equalTo: seg.bottomAnchor, constant: 8),
             tabContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             tabContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             tabContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
         showTab()
+    }
+
+    @objc func openAccountsTapped() {
+        onOpenAccounts?()
     }
 
     func buildMetricsTab() {

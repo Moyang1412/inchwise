@@ -19,8 +19,10 @@ final class WorkspaceDetailController: NSViewController {
     private let reviewView: MediaReviewWorkspaceView
     private let scheduleView: SchedulePublishWorkspaceView
     private let insightsView: InsightsRulesWorkspaceView
+    let accountsView: AccountsWorkspaceView
 
     var onJumpItemAndMode: ((String, WorkspaceMode) -> Void)?
+    var onSelectMode: ((WorkspaceMode) -> Void)?
     var onNewIdea: (() -> Void)?
     var onQuickCapture: (() -> Void)?
     var onScanDirectory: (() -> Void)?
@@ -33,6 +35,7 @@ final class WorkspaceDetailController: NSViewController {
         self.reviewView = MediaReviewWorkspaceView(store: store)
         self.scheduleView = SchedulePublishWorkspaceView(store: store)
         self.insightsView = InsightsRulesWorkspaceView(store: store)
+        self.accountsView = AccountsWorkspaceView(store: store)
         self.lastToastText = store.statusMessage
         super.init(nibName: nil, bundle: nil)
     }
@@ -71,7 +74,7 @@ final class WorkspaceDetailController: NSViewController {
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         host.translatesAutoresizingMaskIntoConstraints = false
 
-        [inboxView, studioView, reviewView, scheduleView, insightsView].forEach {
+        [inboxView, studioView, reviewView, scheduleView, insightsView, accountsView].forEach {
             PanelUI.pinFill($0, inside: host)
         }
 
@@ -85,6 +88,8 @@ final class WorkspaceDetailController: NSViewController {
         reviewView.onMutated = { [weak self] in self?.onMutated?() }
         scheduleView.onMutated = { [weak self] in self?.onMutated?() }
         insightsView.onMutated = { [weak self] in self?.onMutated?() }
+        insightsView.onOpenAccounts = { [weak self] in self?.onSelectMode?(.accounts) }
+        accountsView.onMutated = { [weak self] in self?.onMutated?() }
 
         root.addSubview(headerBar)
         root.addSubview(host)
@@ -123,6 +128,12 @@ final class WorkspaceDetailController: NSViewController {
             heroCoverBtn.isHidden = true
             titleLabel.stringValue = "今天 · 工作台总览"
             itemPill.update(text: "\(store.items.count) 条内容", tint: .controlAccentColor)
+        } else if mode == .accounts {
+            heroCover.isHidden = true
+            heroCoverBtn.isHidden = true
+            titleLabel.stringValue = "账号 · 粉丝与平台数据"
+            let enabledCount = store.accounts.filter(\.enabled).count
+            itemPill.update(text: "\(enabledCount)/\(store.accounts.count) 个启用账号", tint: .controlAccentColor)
         } else if let item = store.selectedItem {
             heroCover.isHidden = false
             heroCoverBtn.isHidden = false
@@ -146,6 +157,7 @@ final class WorkspaceDetailController: NSViewController {
         reviewView.isHidden = (mode != .review)
         scheduleView.isHidden = (mode != .schedule)
         insightsView.isHidden = (mode != .insights)
+        accountsView.isHidden = (mode != .accounts)
 
         switch mode {
         case .inbox: inboxView.reload()
@@ -153,6 +165,7 @@ final class WorkspaceDetailController: NSViewController {
         case .review: reviewView.reload()
         case .schedule: scheduleView.reload()
         case .insights: insightsView.reload()
+        case .accounts: accountsView.reload()
         }
     }
 
