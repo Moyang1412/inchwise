@@ -3,14 +3,18 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT/macos/.build"
-STAGE_APP="$ROOT/macos/.build-app"
-APP="$ROOT/dist/CutLoom.app"
-LEGACY_APP="$ROOT/dist/MediaWorkbench.app"
-MDECK_APP="$ROOT/dist/MDeck.app"
+STAGE_APP="$ROOT/macos/.build-app.$$"
+OUT_DIR="${CUTLOOM_DIST_DIR:-$ROOT/dist-next}"
+APP="$OUT_DIR/CutLoom.app"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 
+cleanup_build() {
+  rm -rf "$STAGE_APP"
+}
+trap cleanup_build EXIT
+
 rm -rf "$BUILD_DIR" "$STAGE_APP"
-mkdir -p "$BUILD_DIR" "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
+mkdir -p "$BUILD_DIR" "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources" "$OUT_DIR"
 
 DEV_MODE=0
 if [ "${1:-}" = "--dev" ]; then
@@ -81,7 +85,23 @@ if ! command -v codesign >/dev/null 2>&1; then
 fi
 codesign --force --deep --sign - "$STAGE_APP" >/dev/null
 codesign --verify --deep --strict "$STAGE_APP"
-rm -rf "$APP" "$LEGACY_APP" "$MDECK_APP"
-mv "$STAGE_APP" "$APP"
+"$STAGE_APP/Contents/MacOS/CutLoom" --self-test
+
+BACKUP_APP=""
+if [ -e "$APP" ]; then
+  BACKUP_APP="$OUT_DIR/.CutLoom.app.prev.$$"
+  rm -rf "$BACKUP_APP"
+  mv "$APP" "$BACKUP_APP"
+fi
+if mv "$STAGE_APP" "$APP"; then
+  if [ -n "$BACKUP_APP" ]; then
+    rm -rf "$BACKUP_APP"
+  fi
+else
+  if [ -n "$BACKUP_APP" ] && [ -e "$BACKUP_APP" ]; then
+    mv "$BACKUP_APP" "$APP" || true
+  fi
+  exit 1
+fi
 
 echo "$APP"

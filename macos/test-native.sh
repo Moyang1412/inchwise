@@ -2,10 +2,19 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$PROJECT_DIR/dist/CutLoom.app/Contents/MacOS/CutLoom"
-NATIVE_ROOT="$HOME/Library/Application Support/MediaWorkbench"
+APP_BUNDLE="${CUTLOOM_APP_BUNDLE:-$PROJECT_DIR/dist-next/CutLoom.app}"
+if [ ! -d "$APP_BUNDLE" ] && [ -d "$PROJECT_DIR/dist/CutLoom.app" ]; then
+  APP_BUNDLE="$PROJECT_DIR/dist/CutLoom.app"
+fi
+APP="$APP_BUNDLE/Contents/MacOS/CutLoom"
+NATIVE_ROOT="$(mktemp -d /tmp/cutloom-native-root.XXXXXX)"
+ROOT="$(mktemp -d /tmp/media-workbench-native-test.XXXXXX)"
+cleanup_roots() {
+  rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}"
+}
+trap cleanup_roots EXIT
 
-if [ ! -f "$PROJECT_DIR/dist/CutLoom.app/Contents/Resources/AppIcon.icns" ]; then
+if [ ! -f "$APP_BUNDLE/Contents/Resources/AppIcon.icns" ]; then
   echo 'app-icon: FAIL'
   exit 1
 fi
@@ -17,20 +26,19 @@ fi
 echo 'independent-runtime: PASS'
 
 "$APP" --self-test
+"$APP" --create-item --title "隔离测试初始条目" --body "前5秒抛出结论冲突" --root "$NATIVE_ROOT" >/dev/null
 "$APP" --export agent --root "$NATIVE_ROOT" >/dev/null
 
-node --input-type=module <<'JS'
+CUTLOOM_STATE_PATH="$NATIVE_ROOT/state.json" node --input-type=module <<'JS'
 import { readFile } from 'node:fs/promises'
 import { stateHash } from './core/handoff.js'
-const path = `${process.env.HOME}/Library/Application Support/MediaWorkbench/state.json`
+const path = process.env.CUTLOOM_STATE_PATH
 const state = JSON.parse(await readFile(path, 'utf8'))
 if (state.coreMeta.stateHash !== stateHash(state)) throw new Error('native/JS hash mismatch')
 if (state.schemaVersion !== 2 || state.episodes.length !== state.items.length) throw new Error('envelope migration mismatch')
 console.log('native-state: PASS')
 JS
 
-ROOT="$(mktemp -d /tmp/media-workbench-native-test.XXXXXX)"
-trap 'rm -rf "${ROOT:?}"' EXIT
 if [ -f "$NATIVE_ROOT/state.json" ]; then
   cp "$NATIVE_ROOT/state.json" "$ROOT/state.json"
 else
@@ -403,7 +411,7 @@ print('video-data-ingest-interfaces: PASS')
 PY
 rm -rf "${INGEST_ROOT:?}"
 
-bash "$PROJECT_DIR/macos/lint.sh" --bundle
+bash "$PROJECT_DIR/macos/lint.sh" --bundle "$APP_BUNDLE"
 
 VERIFY_ROOT="$(mktemp -d /tmp/cutloom-verify.XXXXXX)"
 if [ -f "$NATIVE_ROOT/state.json" ]; then

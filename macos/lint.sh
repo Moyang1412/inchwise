@@ -52,12 +52,13 @@ done
 
 # 6. Bundle check when --bundle passed
 if [ "${1:-}" = "--bundle" ]; then
-  if [ ! -f "$ROOT/dist/CutLoom.app/Contents/Resources/AppIcon.icns" ] || [ ! -f "$ROOT/dist/CutLoom.app/Contents/Resources/AppIcon-Dark.icns" ]; then
-    echo "LINT FAIL [bundle-icon]: dist/CutLoom.app missing light/dark AppIcon .icns in Contents/Resources" >&2
+  BUNDLE_PATH="${2:-$ROOT/dist/CutLoom.app}"
+  if [ ! -f "$BUNDLE_PATH/Contents/Resources/AppIcon.icns" ] || [ ! -f "$BUNDLE_PATH/Contents/Resources/AppIcon-Dark.icns" ]; then
+    echo "LINT FAIL [bundle-icon]: $BUNDLE_PATH missing light/dark AppIcon .icns in Contents/Resources" >&2
     FAIL=1
   fi
-  if [ ! -x "$ROOT/dist/CutLoom.app/Contents/MacOS/CutLoom" ]; then
-    echo "LINT FAIL [bundle-exec]: dist/CutLoom.app missing executable CutLoom" >&2
+  if [ ! -x "$BUNDLE_PATH/Contents/MacOS/CutLoom" ]; then
+    echo "LINT FAIL [bundle-exec]: $BUNDLE_PATH missing executable CutLoom" >&2
     FAIL=1
   fi
 fi
