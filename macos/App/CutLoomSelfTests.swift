@@ -248,6 +248,9 @@ extension AppDelegate {
         if let err = verifyP0_8(store: store, tmp: tmp) {
             return fail(err)
         }
+        if let err = verifyAccountFeatures(store: store, tmp: tmp) {
+            return fail(err)
+        }
 
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0

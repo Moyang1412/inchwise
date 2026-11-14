@@ -419,6 +419,7 @@ extension WorkspaceStore {
     func rebuildItems() {
         let rows = rawState["items"] as? [[String: Any]] ?? []
         items = rows.map(ContentItem.init(raw:))
+        rebuildAccountsAndSnapshots()
     }
 
     func reconcileEpisodeProjection() -> Bool {
@@ -442,7 +443,7 @@ extension WorkspaceStore {
     }
 
     func emptyState() -> [String: Any] {
-        ["version": 1, "sampleCleared": true, "items": [[String: Any]](), "metrics": [[String: Any]](), "accounts": [[String: Any]](), "contentRecords": [[String: Any]](), "reviews": [[String: Any]](), "platformVariants": [[String: Any]](), "draftVersions": [[String: Any]]()]
+        ["version": 1, "sampleCleared": true, "items": [[String: Any]](), "metrics": [[String: Any]](), "accounts": [[String: Any]](), "accountSnapshots": [[String: Any]](), "accountCsvMappings": [[String: Any]](), "contentRecords": [[String: Any]](), "reviews": [[String: Any]](), "platformVariants": [[String: Any]](), "draftVersions": [[String: Any]]()]
     }
 
     func readObject(from url: URL) throws -> [String: Any] {

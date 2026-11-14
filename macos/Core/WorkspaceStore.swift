@@ -5,8 +5,11 @@ import UniformTypeIdentifiers
 @MainActor
 final class WorkspaceStore {
     var items: [ContentItem] = []
+    var accounts: [AccountRecord] = []
+    var accountSnapshots: [AccountSnapshotRecord] = []
     var snapshot = CoreSnapshot(stateID: "", revision: 0, hash: "")
     var selectedID: String?
+    var selectedAccountID: String?
     var statusMessage = ""
     var errorMessage: String?
     var onChange: (() -> Void)?
@@ -79,17 +82,27 @@ final class WorkspaceStore {
             }
             if fileManager.fileExists(atPath: stateURL.path) {
                 rawState = try readObject(from: stateURL)
+                let loadedMeta = rawState["coreMeta"] as? [String: Any] ?? [:]
+                snapshot = CoreSnapshot(
+                    stateID: loadedMeta["stateId"] as? String ?? "",
+                    revision: loadedMeta["revision"] as? Int ?? 0,
+                    hash: stateHash(for: rawState)
+                )
             } else {
                 rawState = emptyState()
                 _ = migrateToEnvelope()
+                _ = ensurePresetAccountsIfNeeded()
                 _ = ensureCoreMeta()
                 try persist(reason: "initialize")
             }
+            let preReconcileSnapshot = snapshot
             let migrated = migrateToEnvelope()
             let reconciled = reconcileEpisodeProjection()
             let indexed = indexNativeAssets()
+            let seededAccounts = ensurePresetAccountsIfNeeded()
             let metaUpdated = ensureCoreMeta()
-            if migrated || reconciled || indexed || metaUpdated {
+            if migrated || reconciled || indexed || seededAccounts || metaUpdated {
+                snapshot = preReconcileSnapshot
                 try persist(reason: migrated ? "migrate" : "reconcile")
             }
             try recoverPendingCommit()
