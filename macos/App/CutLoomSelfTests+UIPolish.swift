@@ -7,6 +7,7 @@ extension AppDelegate {
         if let err = verifyUI1FoundationLayoutAndMenus(store: store) { return err }
         if let err = verifyUI3StudioPolish(store: store) { return err }
         if let err = verifyUI4ReviewPlayerLifecycle(store: store, tmp: tmp) { return err }
+        if let err = verifyUI5SchedulePolish(store: store) { return err }
         return nil
     }
 
@@ -178,6 +179,49 @@ extension AppDelegate {
         review.stopAndClearPlayer()
         guard !review.hasActivePlayer, review.statusObservation == nil else {
             return "UI-4 stopAndClearPlayer must pause, clear player item, and release KVO observation"
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyUI5SchedulePolish(store: WorkspaceStore) -> String? {
+        store.createItem(title: "UI5 排期日历测试", body: "排期测试正文内容足够长度用于验证多平台发布规格。", kind: "video")
+        guard let itemID = store.selectedID else { return "UI-5 failed to create test item" }
+        _ = store.scheduleRelease(itemID: itemID, platform: "bilibili", scheduledAt: ISO8601DateFormatter().string(from: Date()))
+
+        let schedule = SchedulePublishWorkspaceView(store: store)
+        schedule.frame = NSRect(x: 0, y: 0, width: 900, height: 680)
+        schedule.layoutSubtreeIfNeeded()
+
+        var buttonTitles: [String] = []
+        func collectButtons(in root: NSView) {
+            for sub in root.subviews {
+                if let btn = sub as? NSButton { buttonTitles.append(btn.title) }
+                collectButtons(in: sub)
+            }
+        }
+        collectButtons(in: schedule)
+        guard buttonTitles.contains("生成发布包"), buttonTitles.contains("回到今天"), !buttonTitles.contains(where: { $0.contains("Staging") }) else {
+            return "UI-5 expected Chinese schedule actions without 'Staging': \(buttonTitles)"
+        }
+
+        let twoMonthsAgo = Calendar.current.date(byAdding: .month, value: -2, to: Date()) ?? Date()
+        schedule.setMonthAndSelectionForTest(displayedMonth: twoMonthsAgo, selectedDate: twoMonthsAgo)
+        schedule.todayTapped()
+        let cal = Calendar.current
+        let nowComps = cal.dateComponents([.year, .month], from: Date())
+        let shownComps = cal.dateComponents([.year, .month], from: schedule.currentCalendarView.displayedMonth)
+        guard nowComps == shownComps else {
+            return "UI-5 todayTapped did not return displayedMonth to current month"
+        }
+
+        schedule.reload()
+        schedule.layoutSubtreeIfNeeded()
+        if let rep = schedule.currentCalendarView.bitmapImageRepForCachingDisplay(in: schedule.currentCalendarView.bounds) {
+            schedule.currentCalendarView.cacheDisplay(in: schedule.currentCalendarView.bounds, to: rep)
+        }
+        guard schedule.currentCalendarView.lastRenderedPillCount >= 1 else {
+            return "UI-5 expected CalendarMonthView to render scheduled entry pill (bounds=\(schedule.currentCalendarView.bounds), entries=\(schedule.currentCalendarView.scheduleEntries.count))"
         }
         return nil
     }

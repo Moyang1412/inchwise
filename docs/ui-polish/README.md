@@ -44,5 +44,17 @@
   - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI4ReviewPlayerLifecycle` 验证缺失文件提示、`.mkv` 格式提示及播放器清理状态。
 - **6 项自评**：播放器不再静默黑屏或残留释放隐患，四块卡片均具备明确首屏引导与 Light/Dark 一致性（9.5/10）。
 
+## UI-5：排期日历（独立日历组件、今天定位、平台图例与发布包中文化）
+
+- **Before**：[05-before-light.png](05-before-light.png) / [05-before-dark.png](05-before-dark.png)
+- **After**：[05-after-light.png](05-after-light.png) / [05-after-dark.png](05-after-dark.png)
+- **关键改动**：
+  - 将 `CalendarMonthView` 从 `SchedulePublishWorkspaceView.swift` 拆分为独立组件 `CalendarMonthView.swift`（两文件分别 279 / 494 行，均低于 600 行）。
+  - 在月历上补充「回到今天」快捷按钮、顶部平台色标图例（`B站 · YouTube · 抖音 · 小红书`）、突出显示「今天」徽标与柔和边栏，新增 `NSTrackingArea` 悬停高亮、拖拽排期胶囊改期落点高亮以及 `+N 更多` 溢出提示，日历胶囊与最近排期记录全面使用中文平台名。
+  - 将所有英文 `Staging` 文案替换为简体中文（`生成发布包`、`发布包归档`、`发布包受阻`、`发布规格检查与排期清单`），为未排期条目补充「当前条目尚未排期 + 按当前日期排期」空态引导，并为阻塞项提供「去修改」焦点跳转。
+  - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI5SchedulePolish` 验证中文按钮、`回到今天` 与月历渲染。
+- **6 项自评**：月历图例与今日标记一目了然，拖拽改期交互自然，无英文技术黑话（9.5/10）。
+
+
 
 

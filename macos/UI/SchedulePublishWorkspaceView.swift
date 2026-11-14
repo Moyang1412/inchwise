@@ -1,163 +1,6 @@
 import AppKit
 
-// MARK: - 4. Custom Monthly Calendar + Schedule & Platform Variant Workspace (排期)
-
-struct CalendarScheduleEntry {
-    let itemID: String
-    let title: String
-    let platform: String
-    let scheduledAt: String
-}
-
-final class CalendarMonthView: NSView {
-    var displayedMonth: Date = Date() { didSet { needsDisplay = true } }
-    var selectedDate: Date = Date() { didSet { needsDisplay = true } }
-    var scheduleEntries: [CalendarScheduleEntry] = [] { didSet { needsDisplay = true } }
-    var onSelectDate: ((Date) -> Void)?
-
-    private var cellRects: [(day: Int, rect: NSRect)] = []
-    private(set) var lastRenderedPillCount: Int = 0
-    private let headers = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
-
-    override var isFlipped: Bool { true }
-
-    static func parseISO8601(_ iso: String) -> Date? {
-        let base = ISO8601DateFormatter()
-        if let date = base.date(from: iso) { return date }
-        let frac = ISO8601DateFormatter()
-        frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return frac.date(from: iso)
-    }
-
-    static func formatMinute(_ iso: String) -> String {
-        guard let date = parseISO8601(iso) else { return "" }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "HH:mm"
-        return fmt.string(from: date)
-    }
-
-    static func formatMonthDayMinute(_ iso: String) -> String {
-        guard let date = parseISO8601(iso) else { return String(iso.prefix(16)) }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "MM-dd HH:mm"
-        return fmt.string(from: date)
-    }
-
-    static func pillSlotLayout(forBoundsHeight height: CGFloat, rows: Int) -> (pillHeight: CGFloat, pillStep: CGFloat, maxVisible: Int, rowHeight: CGFloat) {
-        let headerH: CGFloat = 18
-        let gridH = max(60, height - headerH)
-        let rowH = gridH / CGFloat(max(5, rows))
-        let cellH = rowH - 4
-        let pillH: CGFloat = 12
-        let pillStep: CGFloat = 13
-        let available = max(0, cellH - 21)
-        let maxVisible = available >= pillH ? 1 + Int(floor((available - pillH) / pillStep)) : 0
-        return (pillH, pillStep, maxVisible, rowH)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        cellRects.removeAll()
-        lastRenderedPillCount = 0
-        let cal = Calendar.current
-        let headerH: CGFloat = 18
-        let colW = bounds.width / 7.0
-
-        let comps = cal.dateComponents([.year, .month], from: displayedMonth)
-        guard let firstOfMonth = cal.date(from: comps),
-              let range = cal.range(of: .day, in: .month, for: firstOfMonth) else { return }
-        let startWeekday = cal.component(.weekday, from: firstOfMonth) // 1..7
-        let totalSlots = (startWeekday - 1) + range.count
-        let numRows = max(5, Int(ceil(Double(totalSlots) / 7.0)))
-        let layout = Self.pillSlotLayout(forBoundsHeight: bounds.height, rows: numRows)
-        let rowH = layout.rowHeight
-
-        // Draw weekday headers
-        let hPara = NSMutableParagraphStyle()
-        hPara.alignment = .center
-        let hAttr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: hPara]
-        for (c, title) in headers.enumerated() {
-            (title as NSString).draw(in: NSRect(x: CGFloat(c) * colW, y: 1, width: colW, height: 16), withAttributes: hAttr)
-        }
-
-        let byDay: [Int: [CalendarScheduleEntry]] = Dictionary(grouping: scheduleEntries.filter { entry in
-            guard let d = Self.parseISO8601(entry.scheduledAt) else { return false }
-            let dc = cal.dateComponents([.year, .month], from: d)
-            return dc.year == comps.year && dc.month == comps.month
-        }, by: { entry in
-            let d = Self.parseISO8601(entry.scheduledAt) ?? Date()
-            return cal.component(.day, from: d)
-        }).mapValues { $0.sorted { $0.scheduledAt < $1.scheduledAt } }
-
-        let todayComps = cal.dateComponents([.year, .month, .day], from: Date())
-        let selComps = cal.dateComponents([.year, .month, .day], from: selectedDate)
-
-        for day in range {
-            let slot = (startWeekday - 1) + (day - 1)
-            let row = slot / 7
-            let col = slot % 7
-            let rect = NSRect(x: CGFloat(col) * colW + 2, y: headerH + CGFloat(row) * rowH + 2, width: colW - 4, height: rowH - 4)
-            cellRects.append((day, rect))
-
-            let isSelected = (selComps.year == comps.year && selComps.month == comps.month && selComps.day == day)
-            let isToday = (todayComps.year == comps.year && todayComps.month == comps.month && todayComps.day == day)
-
-            let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-            let fill = isSelected ? NSColor.controlAccentColor.withAlphaComponent(0.14) : NSColor.labelColor.withAlphaComponent(0.025)
-            fill.setFill()
-            path.fill()
-            let strokeColor = isSelected ? NSColor.controlAccentColor.withAlphaComponent(0.75) : NSColor.labelColor.withAlphaComponent(0.06)
-            strokeColor.setStroke()
-            path.lineWidth = isSelected ? 1.5 : 0.6
-            path.stroke()
-
-            let dayStr = "\(day)"
-            let dayColor: NSColor = isToday ? .white : (isSelected ? .controlAccentColor : .labelColor)
-            if isToday {
-                let circleRect = NSRect(x: rect.minX + 5, y: rect.minY + 2, width: 16, height: 16)
-                NSColor.controlAccentColor.setFill()
-                NSBezierPath(ovalIn: circleRect).fill()
-            }
-            let dAttr: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: isSelected || isToday ? .bold : .medium), .foregroundColor: dayColor]
-            (dayStr as NSString).draw(at: NSPoint(x: rect.minX + (isToday ? (day >= 10 ? 7 : 10) : 6), y: rect.minY + 3), withAttributes: dAttr)
-
-            let dayEntries = byDay[day] ?? []
-            let maxPills = max(1, min(2, layout.maxVisible))
-            for (idx, entry) in dayEntries.prefix(maxPills).enumerated() {
-                let pillY = rect.minY + 19 + CGFloat(idx) * layout.pillStep
-                guard pillY + layout.pillHeight <= rect.maxY - 2 else { break }
-                let pillRect = NSRect(x: rect.minX + 4, y: pillY, width: rect.width - 8, height: layout.pillHeight)
-                let color = PanelUI.platformColor(entry.platform)
-                color.withAlphaComponent(0.16).setFill()
-                NSBezierPath(roundedRect: pillRect, xRadius: 3.5, yRadius: 3.5).fill()
-                let timeStr = Self.formatMinute(entry.scheduledAt)
-                let label = timeStr.isEmpty ? "\(entry.platform) \(entry.title)" : "\(timeStr) \(entry.platform) \(entry.title)"
-                let pAttr: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium), .foregroundColor: color]
-                (label as NSString).draw(in: pillRect.insetBy(dx: 3, dy: 0.5), withAttributes: pAttr)
-                lastRenderedPillCount += 1
-            }
-            if dayEntries.count > maxPills {
-                let moreAttr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8.5), .foregroundColor: NSColor.secondaryLabelColor]
-                ("+\(dayEntries.count - maxPills)" as NSString).draw(at: NSPoint(x: rect.maxX - 24, y: rect.minY + 3), withAttributes: moreAttr)
-            }
-        }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        guard let hit = cellRects.first(where: { $0.rect.contains(pt) }) else { return }
-        let cal = Calendar.current
-        let timeComps = cal.dateComponents([.hour, .minute], from: selectedDate)
-        var comps = cal.dateComponents([.year, .month], from: displayedMonth)
-        comps.day = hit.day
-        comps.hour = timeComps.hour ?? 18
-        comps.minute = timeComps.minute ?? 0
-        if let date = cal.date(from: comps) {
-            selectedDate = date
-            onSelectDate?(date)
-        }
-    }
-}
+// MARK: - 4. Schedule & Platform Variant Workspace (排期)
 
 final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private let store: WorkspaceStore
@@ -198,6 +41,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         // Top calendar card
         let calCard = PanelUI.makeCard()
         let prevBtn = PanelUI.makeActionButton("◀ 上月", target: self, action: #selector(prevMonthTapped))
+        let todayBtn = PanelUI.makeActionButton("回到今天", target: self, action: #selector(todayTapped))
         let nextBtn = PanelUI.makeActionButton("下月 ▶", target: self, action: #selector(nextMonthTapped))
         monthLabel.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
         scheduleTimePicker.datePickerStyle = .textFieldAndStepper
@@ -206,24 +50,47 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         let schedBtn = PanelUI.makeActionButton("排期当前平台", target: self, action: #selector(scheduleTapped), prominent: true)
         let clearSchedBtn = PanelUI.makeActionButton("取消当前平台排期", target: self, action: #selector(clearScheduleTapped))
 
-        let calHdr = NSStackView(views: [prevBtn, monthLabel, nextBtn, NSView(), scheduleTimePicker, schedBtn, clearSchedBtn])
+        let calHdr = NSStackView(views: [prevBtn, monthLabel, todayBtn, nextBtn, NSView(), scheduleTimePicker, schedBtn, clearSchedBtn])
         calHdr.orientation = .horizontal
         calHdr.alignment = .centerY
         calHdr.spacing = 8
         calHdr.translatesAutoresizingMaskIntoConstraints = false
+
+        var legendViews: [NSView] = [PanelUI.makeCaption("平台图例（可拖拽排期胶囊改期）:", size: 11)]
+        for plat in ["bilibili", "youtube", "douyin", "xiaohongshu"] {
+            legendViews.append(PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)))
+        }
+        legendViews.append(NSView())
+        let legendBar = NSStackView(views: legendViews)
+        legendBar.orientation = .horizontal
+        legendBar.alignment = .centerY
+        legendBar.spacing = 6
+        legendBar.translatesAutoresizingMaskIntoConstraints = false
+
         calendarView.translatesAutoresizingMaskIntoConstraints = false
         calendarView.onSelectDate = { [weak self] d in
             self?.selectedDate = d
         }
+        calendarView.onRescheduleEntry = { [weak self] itemID, platform, newDate in
+            guard let self else { return }
+            self.selectedDate = newDate
+            _ = self.store.scheduleRelease(itemID: itemID, platform: platform, scheduledAt: ISO8601DateFormatter().string(from: newDate))
+            self.onMutated?()
+            self.reload()
+        }
 
         calCard.addSubview(calHdr)
+        calCard.addSubview(legendBar)
         calCard.addSubview(calendarView)
         NSLayoutConstraint.activate([
-            calCard.heightAnchor.constraint(equalToConstant: 380),
+            calCard.heightAnchor.constraint(equalToConstant: 392),
             calHdr.topAnchor.constraint(equalTo: calCard.topAnchor, constant: 12),
             calHdr.leadingAnchor.constraint(equalTo: calCard.leadingAnchor, constant: 14),
             calHdr.trailingAnchor.constraint(equalTo: calCard.trailingAnchor, constant: -14),
-            calendarView.topAnchor.constraint(equalTo: calHdr.bottomAnchor, constant: 10),
+            legendBar.topAnchor.constraint(equalTo: calHdr.bottomAnchor, constant: 6),
+            legendBar.leadingAnchor.constraint(equalTo: calCard.leadingAnchor, constant: 14),
+            legendBar.trailingAnchor.constraint(equalTo: calCard.trailingAnchor, constant: -14),
+            calendarView.topAnchor.constraint(equalTo: legendBar.bottomAnchor, constant: 6),
             calendarView.leadingAnchor.constraint(equalTo: calCard.leadingAnchor, constant: 10),
             calendarView.trailingAnchor.constraint(equalTo: calCard.trailingAnchor, constant: -10),
             calendarView.bottomAnchor.constraint(equalTo: calCard.bottomAnchor, constant: -10),
@@ -243,8 +110,8 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         counterLabel.textColor = .secondaryLabelColor
 
         let saveVarBtn = PanelUI.makeActionButton("保存变体", target: self, action: #selector(saveVariantTapped), prominent: true)
-        let stageBtn = PanelUI.makeActionButton("本地 Staging", target: self, action: #selector(stageTapped))
-        let topVar = NSStackView(views: [PanelUI.makeSectionTitle("多平台变体"), platformPopup, counterLabel, NSView(), saveVarBtn, stageBtn])
+        let stageBtn = PanelUI.makeActionButton("生成发布包", target: self, action: #selector(stageTapped))
+        let topVar = NSStackView(views: [PanelUI.makeSectionTitle("多平台文案变体"), platformPopup, counterLabel, NSView(), saveVarBtn, stageBtn])
         topVar.orientation = .horizontal
         topVar.alignment = .centerY
         topVar.spacing = 6
@@ -278,7 +145,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
 
         // Bottom right: spec checklist + release summary
         let specCard = PanelUI.makeCard()
-        let specTitle = PanelUI.makeSectionTitle("发布规格门禁 & 排期清单")
+        let specTitle = PanelUI.makeSectionTitle("发布规格检查与排期清单")
         specTitle.translatesAutoresizingMaskIntoConstraints = false
         specScroll.translatesAutoresizingMaskIntoConstraints = false
         specCard.addSubview(specTitle)
@@ -449,12 +316,12 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
 
         let existingRel = store.scheduledRelease(for: itemID, platform: platform)
         let feedback: (isError: Bool, text: String)? = lastStagingFeedback ?? (existingRel?["stagingPath"] as? String).flatMap {
-            $0.isEmpty ? nil : (false, "已生成 \(platform) Staging 包：exports/releases/\($0)")
+            $0.isEmpty ? nil : (false, "已生成 \(PanelUI.displayPlatformName(platform)) 本地发布包：exports/releases/\($0)")
         }
         if let feedback {
-            let fbCard = PanelUI.makeCard(radius: 8)
+            let fbCard = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
             let fbRow = NSStackView(views: [
-                PillBadgeView(text: feedback.isError ? "Staging 阻断" : "Staging 路径", tint: feedback.isError ? .systemRed : .systemGreen),
+                PillBadgeView(text: feedback.isError ? "发布包受阻" : "发布包归档", tint: feedback.isError ? .systemRed : .systemGreen),
                 PanelUI.makeCaption(feedback.text),
             ])
             fbRow.orientation = .horizontal
@@ -470,23 +337,37 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             for rel in itemReleases {
                 let plat = rel["platform"] as? String ?? ""
                 let when = CalendarMonthView.formatMonthDayMinute(rel["scheduledAt"] as? String ?? "")
-                let r = NSStackView(views: [PillBadgeView(text: plat, tint: PanelUI.platformColor(plat)), PanelUI.makeCaption(when)])
+                let r = NSStackView(views: [PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)), PanelUI.makeCaption(when)])
                 r.orientation = .horizontal; r.spacing = 6
                 PanelUI.addFullWidthRow(r, to: specStack)
             }
+        } else {
+            let emptySched = PanelUI.makeCard(radius: ThemeTokens.Radius.md, borderAlpha: 0.25)
+            let sRow = PanelUI.makeEmptyState(
+                symbol: "calendar.badge.plus",
+                title: "当前条目尚未排期",
+                subtitle: "在上方日历选中发布日期并设定时间，点击即可为当前平台添加排期。",
+                actionTitle: "按当前日期排期",
+                target: self,
+                action: #selector(scheduleTapped)
+            )
+            PanelUI.pin(sRow, inside: emptySched, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
+            PanelUI.addFullWidthRow(emptySched, to: specStack)
         }
 
         for b in check.blockers {
-            let row = PanelUI.makeCard(radius: 8)
-            let s = NSStackView(views: [PillBadgeView(text: "阻塞", tint: .systemRed), PanelUI.makeCaption(b)])
-            s.orientation = .horizontal; s.spacing = 6
+            let row = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+            let fixBtn = PanelUI.makeActionButton("去修改", target: self, action: #selector(focusVariantFieldForFix(_:)))
+            fixBtn.tag = b.contains("标题") ? 1 : 2
+            let s = NSStackView(views: [PillBadgeView(text: "阻塞", tint: .systemRed), PanelUI.makeCaption(b), NSView(), fixBtn])
+            s.orientation = .horizontal; s.alignment = .centerY; s.spacing = 6
             PanelUI.pin(s, inside: row, insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             PanelUI.addFullWidthRow(row, to: specStack)
         }
         for w in check.warnings {
-            let row = PanelUI.makeCard(radius: 8)
+            let row = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
             let s = NSStackView(views: [PillBadgeView(text: "提醒", tint: .systemOrange), PanelUI.makeCaption(w)])
-            s.orientation = .horizontal; s.spacing = 6
+            s.orientation = .horizontal; s.alignment = .centerY; s.spacing = 6
             PanelUI.pin(s, inside: row, insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             PanelUI.addFullWidthRow(row, to: specStack)
         }
@@ -501,8 +382,12 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
                 let rawSched = rel["scheduledAt"] as? String ?? ""
                 let when = rawSched.isEmpty ? "未排期" : CalendarMonthView.formatMonthDayMinute(rawSched)
                 let ep = store.items.first(where: { $0.id == (rel["episodeId"] as? String ?? "") })?.title ?? (rel["episodeId"] as? String ?? "")
-                let pathSuffix = (rel["stagingPath"] as? String).flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
-                let r = NSStackView(views: [PillBadgeView(text: plat, tint: PanelUI.platformColor(plat)), PillBadgeView(text: st.label, tint: st.color), PanelUI.makeCaption("\(when) · \(ep)\(pathSuffix)")])
+                let pathSuffix = (rel["stagingPath"] as? String).flatMap { $0.isEmpty ? nil : " · 归档：\($0)" } ?? ""
+                let r = NSStackView(views: [
+                    PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)),
+                    PillBadgeView(text: st.label, tint: st.color),
+                    PanelUI.makeCaption("\(when) · \(ep)\(pathSuffix)"),
+                ])
                 r.orientation = .horizontal; r.spacing = 6
                 PanelUI.addFullWidthRow(r, to: specStack)
             }
@@ -512,6 +397,21 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
     @objc private func prevMonthTapped() {
         displayedMonth = Calendar.current.date(byAdding: .month, value: -1, to: displayedMonth) ?? displayedMonth
         reload()
+    }
+
+    @objc func todayTapped() {
+        let now = Date()
+        displayedMonth = now
+        selectedDate = now
+        reload()
+    }
+
+    @objc private func focusVariantFieldForFix(_ sender: NSButton) {
+        if sender.tag == 1 {
+            window?.makeFirstResponder(varTitleField)
+        } else {
+            window?.makeFirstResponder(varBodyView)
+        }
     }
 
     @objc private func nextMonthTapped() {
