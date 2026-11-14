@@ -70,15 +70,17 @@ final class WorkspaceStore {
 
     // MARK: - Load & Recovery
 
-    func load() {
+    func load(scanAccountInbox: Bool = true, readOnlyDryRun: Bool = false) {
         do {
-            try fileManager.createDirectory(at: appRoot, withIntermediateDirectories: true)
-            securePermissions(appRoot, directory: true)
-            try fileManager.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
-            securePermissions(inboxDirectory, directory: true)
+            if !readOnlyDryRun {
+                try fileManager.createDirectory(at: appRoot, withIntermediateDirectories: true)
+                securePermissions(appRoot, directory: true)
+                try fileManager.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
+                securePermissions(inboxDirectory, directory: true)
 
-            if !fileManager.fileExists(atPath: stateURL.path), fileManager.fileExists(atPath: legacyStateURL.path) {
-                try importLegacyState()
+                if !fileManager.fileExists(atPath: stateURL.path), fileManager.fileExists(atPath: legacyStateURL.path) {
+                    try importLegacyState()
+                }
             }
             if fileManager.fileExists(atPath: stateURL.path) {
                 rawState = try readObject(from: stateURL)
@@ -93,23 +95,30 @@ final class WorkspaceStore {
                 _ = migrateToEnvelope()
                 _ = ensurePresetAccountsIfNeeded()
                 _ = ensureCoreMeta()
-                try persist(reason: "initialize")
+                if !readOnlyDryRun {
+                    try persist(reason: "initialize")
+                }
             }
             let preReconcileSnapshot = snapshot
             let migrated = migrateToEnvelope()
             let reconciled = reconcileEpisodeProjection()
-            let indexed = indexNativeAssets()
+            let indexed = readOnlyDryRun ? false : indexNativeAssets()
             let seededAccounts = ensurePresetAccountsIfNeeded()
             let metaUpdated = ensureCoreMeta()
-            if migrated || reconciled || indexed || seededAccounts || metaUpdated {
+            if !readOnlyDryRun && (migrated || reconciled || indexed || seededAccounts || metaUpdated) {
                 snapshot = preReconcileSnapshot
                 try persist(reason: migrated ? "migrate" : "reconcile")
             }
-            try recoverPendingCommit()
-            try recoverPendingEvent()
+            if !readOnlyDryRun {
+                try recoverPendingCommit()
+                try recoverPendingEvent()
+            }
             rebuildItems()
             selectedID = items.first?.id
             statusMessage = "已加载本地工作台 (\(items.count) 条内容)"
+            if scanAccountInbox && !readOnlyDryRun {
+                _ = scanAgentAccountInbox()
+            }
             errorMessage = nil
         } catch {
             if let backup = latestBackup(), let restored = try? readObject(from: backup) {

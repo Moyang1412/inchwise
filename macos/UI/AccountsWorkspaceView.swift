@@ -84,11 +84,13 @@ final class AccountsWorkspaceView: NSView {
         titleCol.alignment = .leading
         titleCol.spacing = 2
 
+        let scanBtn = PanelUI.makeActionButton("扫描 Agent 投递", target: self, action: #selector(scanAgentInboxTapped))
         let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(addAccountTapped), prominent: true)
         let csvImportBtn = PanelUI.makeActionButton("导入账号数据 CSV…", target: self, action: #selector(importAccountCSVTapped))
         headerActionsStack.orientation = .horizontal
         headerActionsStack.alignment = .centerY
         headerActionsStack.spacing = 8
+        headerActionsStack.addArrangedSubview(scanBtn)
         headerActionsStack.addArrangedSubview(csvImportBtn)
         headerActionsStack.addArrangedSubview(addAccountBtn)
 
@@ -182,6 +184,7 @@ final class AccountsWorkspaceView: NSView {
         reloadAccountPopup()
         reloadAccountList()
         reloadBrandSummaryCards()
+        reloadPendingReviewSection()
         reloadDetailHeader()
         reloadChartAndSnapshotsTable()
         let hasAccounts = !store.accounts.isEmpty

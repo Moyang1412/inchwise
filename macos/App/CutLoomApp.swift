@@ -168,6 +168,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Foundation.exit(code)
         }
 
+        if let accountExit = AccountAgentCLI.run(args: args, rootOverride: rootOverride) {
+            Foundation.exit(accountExit)
+        }
+
         if let exitCode = runCLIIfNeeded(args: args, rootURL: rootOverride) {
             Foundation.exit(exitCode)
         }

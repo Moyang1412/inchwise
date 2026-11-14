@@ -9,6 +9,7 @@ extension AppDelegate {
         if let err = verifyACC_3(tmp: tmp) { return err }
         if let err = verifyACC_4(tmp: tmp) { return err }
         if let err = verifyACC_5(tmp: tmp) { return err }
+        if let err = verifyACC_6(tmp: tmp) { return err }
         return nil
     }
 
@@ -446,6 +447,109 @@ extension AppDelegate {
               nov13.followers == 16_000,
               nov13.views == nil else {
             return "ACC-5 committed CSV snapshots mismatch: \(snaps)"
+        }
+        return nil
+    }
+
+    @MainActor
+    static func verifyACC_6(tmp: URL) -> String? {
+        let root = tmp.appendingPathComponent("acc6", isDirectory: true)
+        let s = WorkspaceStore(rootOverride: root)
+        s.load()
+        let targetID = "acct_modian_bilibili"
+        guard let targetAcc = s.account(byID: targetID) else { return "ACC-6 missing \(targetID)" }
+
+        guard case .success = s.recordAccountSnapshot(
+            accountId: targetID,
+            date: "2026-11-10",
+            followers: 10_000,
+            source: "manual"
+        ) else {
+            return "ACC-6 failed seeding baseline snapshot"
+        }
+
+        let inboxDir = s.accountsInboxDirectory
+        try? FileManager.default.createDirectory(at: inboxDir, withIntermediateDirectories: true)
+        let badPayload = #"{"source":"agent:bad","snapshots":[{"accountId":"acct_modian_bilibili","date":"2026-11-11","followers":"not-num"}]}"#
+        let corruptPayload = "{broken json"
+        let validPayload = """
+        {
+          "source": "agent:nightly-bot",
+          "submittedAt": "2026-11-14T08:00:00Z",
+          "snapshots": [
+            {"accountId": "acct_modian_bilibili", "date": "2026-11-10", "followers": "1.2万"},
+            {"accountId": "acct_modian_bilibili", "date": "2026-11-11", "followers": 11500, "views": "9.5万"}
+          ]
+        }
+        """
+        try? badPayload.write(to: inboxDir.appendingPathComponent("bad.json"), atomically: true, encoding: .utf8)
+        try? corruptPayload.write(to: inboxDir.appendingPathComponent("corrupt.json"), atomically: true, encoding: .utf8)
+        try? validPayload.write(to: inboxDir.appendingPathComponent("valid.json"), atomically: true, encoding: .utf8)
+
+        let report = s.scanAgentAccountInbox()
+        guard report.scannedFiles == 3,
+              report.acceptedFiles == 1,
+              report.pendingCreated == 2,
+              report.rejectedFiles.count == 2 else {
+            return "ACC-6 inbox scan report mismatch: \(report)"
+        }
+        let rejectedList = s.listRejectedAccountInboxFiles()
+        guard rejectedList.count == 2,
+              FileManager.default.fileExists(atPath: s.accountsRejectedDirectory.appendingPathComponent("bad.json.reason.txt").path),
+              FileManager.default.fileExists(atPath: s.accountsRejectedDirectory.appendingPathComponent("corrupt.json.reason.txt").path),
+              !FileManager.default.fileExists(atPath: inboxDir.appendingPathComponent("valid.json").path) else {
+            return "ACC-6 rejected/processed file routing failed: \(rejectedList)"
+        }
+
+        // Pending snapshots must NOT leak into overview cards, brand sums, or active trend chart
+        let cardBefore = s.accountOverviewMetrics(for: targetAcc, referenceDate: "2026-11-14")
+        let brandBefore = s.brandSummaries().first(where: { $0.brand == "墨点实验室" })
+        let activeBefore = s.accountSnapshots.filter { $0.accountId == targetID && $0.status == "active" }
+        guard s.pendingAccountSnapshots.count == 2,
+              cardBefore.latestFollowers == 10_000,
+              cardBefore.pendingAgentCount == 2,
+              brandBefore?.totalFollowers == 10_000,
+              activeBefore.count == 1 else {
+            return "ACC-6 pending isolation failed: card=\(cardBefore), brand=\(String(describing: brandBefore))"
+        }
+
+        // CLI --dry-run must NOT touch state.json
+        let stateDataBefore = try? Data(contentsOf: root.appendingPathComponent("state.json"))
+        let dryCode = AccountAgentCLI.run(
+            args: [
+                "CutLoom", "--root", root.path,
+                "account", "snapshot", "add",
+                "--account", targetID, "--date", "2026-11-12",
+                "--followers", "1.3万", "--source", "agent:cli-bot", "--dry-run",
+            ],
+            rootOverride: root
+        )
+        let stateDataAfter = try? Data(contentsOf: root.appendingPathComponent("state.json"))
+        guard dryCode == 0, stateDataBefore == stateDataAfter else {
+            return "ACC-6 CLI --dry-run mutated state.json or returned non-zero (\(String(describing: dryCode)))"
+        }
+
+        guard let rejectTarget = s.pendingAccountSnapshots.first(where: { $0.date == "2026-11-11" }),
+              let approveTarget = s.pendingAccountSnapshots.first(where: { $0.date == "2026-11-10" }) else {
+            return "ACC-6 missing pending targets for approve/reject"
+        }
+        guard case .success(1) = s.rejectPendingAccountSnapshots(ids: [rejectTarget.id], reason: "test reject"),
+              case .success(1) = s.approvePendingAccountSnapshots(ids: [approveTarget.id]) else {
+            return "ACC-6 approve/reject call failed"
+        }
+
+        let cardAfter = s.accountOverviewMetrics(for: targetAcc, referenceDate: "2026-11-14")
+        let nov10 = s.accountSnapshots.first(where: { $0.accountId == targetID && $0.status == "active" && $0.date == "2026-11-10" })
+        let rejectedRec = s.accountSnapshots.first(where: { $0.id == rejectTarget.id })
+        guard s.pendingAccountSnapshots.isEmpty,
+              cardAfter.latestFollowers == 12_000,
+              cardAfter.pendingAgentCount == 0,
+              nov10?.followers == 12_000,
+              nov10?.previousValuesNote.contains("粉丝=10000") == true,
+              nov10?.decidedAt.isEmpty == false,
+              rejectedRec?.status == "rejected",
+              rejectedRec?.decidedAt.isEmpty == false else {
+            return "ACC-6 post-decision state mismatch"
         }
         return nil
     }
