@@ -28,10 +28,6 @@ extension WorkspaceStore {
     func syncRelease(for item: ContentItem) {
         var releases = rawState["releases"] as? [[String: Any]] ?? []
         let platform = item.platform ?? "unassigned"
-        for index in releases.indices where (releases[index]["episodeId"] as? String) == item.id && (releases[index]["platform"] as? String) != platform && (releases[index]["status"] as? String) != "published" {
-            releases[index]["status"] = "ready"
-            releases[index]["scheduledAt"] = NSNull()
-        }
         if item.scheduledAt == nil && item.platform == nil {
             for index in releases.indices where (releases[index]["episodeId"] as? String) == item.id && (releases[index]["status"] as? String) != "published" {
                 releases[index]["status"] = "ready"

@@ -191,9 +191,10 @@ extension WorkspaceStore {
             releases[rIdx]["variantBody"] = body
             releases[rIdx]["variantTags"] = tags
         } else {
+            let releaseScheduledAt = (item.platform == platform ? item.scheduledAt : nil)
             releases.append([
                 "id": releaseID, "episodeId": itemID, "accountId": NSNull(),
-                "platform": platform, "status": "ready", "scheduledAt": item.scheduledAt ?? NSNull(),
+                "platform": platform, "status": releaseScheduledAt == nil ? "ready" : "scheduled", "scheduledAt": releaseScheduledAt ?? NSNull(),
                 "timezone": TimeZone.current.identifier, "publishedAt": NSNull(),
                 "variantTitle": title, "variantBody": body, "variantTags": tags,
                 "sourceRef": "native:variant:\(itemID):\(platform)", "observedAt": now, "capturedAt": now,
@@ -215,35 +216,37 @@ extension WorkspaceStore {
     func validatePlatformSpec(itemID: String, platform: String) -> PlatformSpecCheck {
         let item = items.first(where: { $0.id == itemID })
         let variant = platformVariantData(for: itemID, platform: platform)
-        let hasVisual = !(item?.packagingOptions.isEmpty ?? true) || (item?.assetCount ?? 0) > 0 || !linkedAssets(for: itemID).isEmpty
+        let hasCover = !(item?.coverImagePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasVisual = hasCover || !(item?.packagingOptions.isEmpty ?? true) || (item?.assetCount ?? 0) > 0 || !linkedAssets(for: itemID).isEmpty
         let unresolvedNotes = item?.reviewNotes.filter { !$0.resolved }.count ?? 0
+        let extraBlockers = stagingGateBlockers(for: itemID, verifyAssetDigests: false)
         return PlatformSpecRegistry.validate(
             platform: platform,
             title: variant.title,
             body: variant.body,
             tags: variant.tags,
             hasCoverOrVisual: hasVisual,
-            unresolvedReviewNotes: unresolvedNotes
+            unresolvedReviewNotes: unresolvedNotes,
+            extraBlockers: extraBlockers
         )
     }
 
-    // MARK: - Schedule & Stage Release (Atomic with Receipt)
-
-    func scheduleRelease(itemID: String, platform: String, scheduledAt: String?) -> String {
-        guard var item = items.first(where: { $0.id == itemID }) else { return "找不到内容：\(itemID)" }
-        if let scheduledAt, ISO8601DateFormatter().date(from: scheduledAt) == nil { return "排期时间必须是带时区的 ISO 8601 时间" }
-        item.platform = platform.isEmpty ? nil : platform
-        item.scheduledAt = scheduledAt
-        update(item: item)
-        return errorMessage ?? "排期已更新"
-    }
+    // MARK: - Stage Release (Atomic with Receipt)
 
     func stageRelease(itemID: String, platform: String) -> String {
         guard PlatformSpecRegistry.supportedPlatforms.contains(platform) else { return "平台不在支持列表：\(platform)" }
         guard let item = items.first(where: { $0.id == itemID }) else { return "找不到内容：\(itemID)" }
-        let unresolvedNotes = item.reviewNotes.filter { !$0.resolved }.count
-        if unresolvedNotes > 0 {
-            return "当前内容仍有 \(unresolvedNotes) 条未解决的审片时间码批注，不能生成 staging"
+        let specCheck = validatePlatformSpec(itemID: itemID, platform: platform)
+        if let firstBlocker = specCheck.blockers.first {
+            errorMessage = firstBlocker
+            notify()
+            return firstBlocker
+        }
+        let digestBlockers = stagingGateBlockers(for: itemID, verifyAssetDigests: true)
+        if let firstDigestBlocker = digestBlockers.first {
+            errorMessage = firstDigestBlocker
+            notify()
+            return firstDigestBlocker
         }
 
         let contentRecord = (rawState["contentRecords"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == itemID })
@@ -289,15 +292,26 @@ extension WorkspaceStore {
 
         var rows = rawState["items"] as? [[String: Any]] ?? []
         guard let itemIndex = rows.firstIndex(where: { ($0["id"] as? String) == itemID }) else { return "找不到内容：\(itemID)" }
-        rows[itemIndex]["platform"] = platform
+        if ((rows[itemIndex]["platform"] as? String) ?? "").isEmpty {
+            rows[itemIndex]["platform"] = platform
+        }
         rawState["items"] = rows
-        var stagedItem = item
-        stagedItem.platform = platform
-        syncRelease(for: stagedItem)
 
+        let now = ISO8601DateFormatter().string(from: Date())
         var releases = rawState["releases"] as? [[String: Any]] ?? []
         let releaseID = "release:\(itemID):\(platform)"
+        if !releases.contains(where: { ($0["id"] as? String) == releaseID }) {
+            releases.append([
+                "id": releaseID, "episodeId": itemID, "accountId": NSNull(),
+                "platform": platform, "status": "ready", "scheduledAt": NSNull(),
+                "timezone": TimeZone.current.identifier, "publishedAt": NSNull(),
+                "sourceRef": "native:stage:\(itemID):\(platform)", "observedAt": now, "capturedAt": now,
+            ])
+        }
         guard let releaseIndex = releases.firstIndex(where: { ($0["id"] as? String) == releaseID }) else { return "无法建立发布记录" }
+        var stagedItem = item
+        stagedItem.platform = platform
+        stagedItem.scheduledAt = releases[releaseIndex]["scheduledAt"] as? String
         releases[releaseIndex]["variantTitle"] = variant.title
         releases[releaseIndex]["variantBody"] = variant.body
         releases[releaseIndex]["variantTags"] = variant.tags
@@ -331,7 +345,8 @@ extension WorkspaceStore {
             securePermissions(directory, directory: true)
             securePermissions(file, directory: false)
 
-            releases[releaseIndex]["status"] = contentRecord == nil ? "ready" : "staged"
+            let hasScheduledAt = !((releases[releaseIndex]["scheduledAt"] as? String) ?? "").isEmpty
+            releases[releaseIndex]["status"] = contentRecord == nil ? (hasScheduledAt ? "scheduled" : "ready") : "staged"
             releases[releaseIndex]["stagedAt"] = ISO8601DateFormatter().string(from: Date())
             releases[releaseIndex]["stagingPath"] = file.lastPathComponent
             rawState["releases"] = releases
@@ -367,13 +382,16 @@ extension WorkspaceStore {
             try persist(reason: "stage_release", receipt: receipt)
             rebuildItems()
             selectedID = itemID
-            statusMessage = "已准备 \(platform) staging 包"
+            statusMessage = "已准备 \(platform) \(contentRecord == nil ? "草稿级 " : "")staging 包：exports/releases/\(file.lastPathComponent)"
             errorMessage = nil
             notify()
             return statusMessage
         } catch {
             reloadFromDiskAfterFailure()
-            return "准备发布失败：\(error.localizedDescription)"
+            let msg = "准备发布失败：\(error.localizedDescription)"
+            errorMessage = msg
+            notify()
+            return msg
         }
     }
 

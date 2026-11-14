@@ -34,6 +34,7 @@ extension WorkspaceStore {
             rows[idx]["objectRevision"] = ((rows[idx]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
             rawState["items"] = rows
             try persist(reason: "set_cover_image")
+            rebuildItems()
             statusMessage = "已更新封面：\(fileURL.lastPathComponent)"
             notify()
             return statusMessage
@@ -56,6 +57,7 @@ extension WorkspaceStore {
             rows[idx]["objectRevision"] = ((rows[idx]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
             rawState["items"] = rows
             try persist(reason: "extract_video_cover")
+            rebuildItems()
             statusMessage = String(format: "已从视频 %.1fs 截取封面", seconds)
             notify()
             return statusMessage
@@ -84,6 +86,7 @@ extension WorkspaceStore {
                     rows[idx]["objectRevision"] = ((rows[idx]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
                     self.rawState["items"] = rows
                     try? self.persist(reason: "sync_remote_cover")
+                    self.rebuildItems()
                     self.statusMessage = "已拉取视频封面"
                     self.notify()
                 }
@@ -136,6 +139,7 @@ extension WorkspaceStore {
             guard let self else { return }
             if syncedCount > 0 {
                 try? self.persist(reason: "sync_batch_covers")
+                self.rebuildItems()
             }
             self.statusMessage = "封面同步完成：成功拉取 \(syncedCount) / \(candidates.count) 个视频封面"
             self.notify()

@@ -52,7 +52,8 @@ enum PlatformSpecRegistry {
         body: String,
         tags: [String],
         hasCoverOrVisual: Bool,
-        unresolvedReviewNotes: Int
+        unresolvedReviewNotes: Int,
+        extraBlockers: [String] = []
     ) -> PlatformSpecCheck {
         let rule = spec(for: platform)
         var blockers: [String] = []
@@ -82,6 +83,10 @@ enum PlatformSpecRegistry {
 
         if unresolvedReviewNotes > 0 {
             blockers.append("仍有 \(unresolvedReviewNotes) 条未解决的审片时间码批注")
+        }
+
+        for extra in extraBlockers where !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !blockers.contains(extra) {
+            blockers.append(extra)
         }
 
         return PlatformSpecCheck(
@@ -117,12 +122,13 @@ final class LocalPlatformAdapter: PlatformAdapter {
         let effectiveBody = (release["variantBody"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? episode.body
         let effectiveTags = release["variantTags"] as? [String] ?? episode.tags
         let unresolvedNotes = episode.reviewNotes.filter { !$0.resolved }.count
+        let hasCover = !(episode.coverImagePath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let check = PlatformSpecRegistry.validate(
             platform: platformID,
             title: effectiveTitle,
             body: effectiveBody,
             tags: effectiveTags,
-            hasCoverOrVisual: selectedPackaging != nil || episode.assetCount > 0,
+            hasCoverOrVisual: hasCover || selectedPackaging != nil || episode.assetCount > 0,
             unresolvedReviewNotes: unresolvedNotes
         )
 
