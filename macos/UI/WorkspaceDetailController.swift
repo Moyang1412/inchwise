@@ -79,6 +79,13 @@ final class WorkspaceDetailController: NSViewController {
         }
 
         inboxView.onSelectItem = { [weak self] id, mode in self?.onJumpItemAndMode?(id, mode) }
+        inboxView.onSelectAccount = { [weak self] accountID in
+            guard let self else { return }
+            if !accountID.isEmpty {
+                self.store.selectedAccountID = accountID
+            }
+            self.onSelectMode?(.accounts)
+        }
         inboxView.onNewIdea = { [weak self] in self?.onNewIdea?() }
         inboxView.onQuickCapture = { [weak self] in self?.onQuickCapture?() }
         inboxView.onScanDirectory = { [weak self] in self?.onScanDirectory?() }

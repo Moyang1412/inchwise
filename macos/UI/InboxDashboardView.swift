@@ -3,12 +3,15 @@ import AppKit
 // MARK: - 1. Inbox Dashboard View (今天)
 
 final class InboxDashboardView: NSView {
-    private let store: WorkspaceStore
+    let store: WorkspaceStore
     var onSelectItem: ((String, WorkspaceMode) -> Void)?
+    var onSelectAccount: ((String) -> Void)?
     var onNewIdea: (() -> Void)?
     var onQuickCapture: (() -> Void)?
     var onScanDirectory: (() -> Void)?
     var onMutated: (() -> Void)?
+
+    let accountOverviewSection = InboxAccountOverviewSection()
 
     private weak var leftCardView: NSView?
     private weak var mutCardView: NSView?
@@ -216,30 +219,36 @@ final class InboxDashboardView: NSView {
         self.mutCardView = mutCard
         self.agentLayoutConstraints = [mutMinH, queueRatioH, leftRatioW]
 
+        let (bodyScroll, bodyStack) = PanelUI.makeScrollStack(spacing: 10, insets: NSEdgeInsets(top: 2, left: 2, bottom: 8, right: 2))
+        bodyScroll.translatesAutoresizingMaskIntoConstraints = false
+        bodyStack.detachesHiddenViews = true
+
+        PanelUI.addFullWidthRow(metricsRow, to: bodyStack)
+        metricsRow.heightAnchor.constraint(equalToConstant: 92).isActive = true
+
+        PanelUI.addFullWidthRow(coverShelfCard, to: bodyStack)
+        coverShelfCard.heightAnchor.constraint(equalToConstant: 172).isActive = true
+
+        accountOverviewSection.onSelectAccount = { [weak self] accountID in
+            self?.onSelectAccount?(accountID)
+        }
+        PanelUI.addFullWidthRow(accountOverviewSection, to: bodyStack)
+
+        PanelUI.addFullWidthRow(lowerRow, to: bodyStack)
+        lowerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 376).isActive = true
+
         addSubview(quickBar)
-        addSubview(metricsRow)
-        addSubview(coverShelfCard)
-        addSubview(lowerRow)
+        addSubview(bodyScroll)
         NSLayoutConstraint.activate([
             quickBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             quickBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             quickBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             quickBar.heightAnchor.constraint(equalToConstant: 32),
 
-            metricsRow.topAnchor.constraint(equalTo: quickBar.bottomAnchor, constant: 8),
-            metricsRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            metricsRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            metricsRow.heightAnchor.constraint(equalToConstant: 92),
-
-            coverShelfCard.topAnchor.constraint(equalTo: metricsRow.bottomAnchor, constant: 10),
-            coverShelfCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            coverShelfCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            coverShelfCard.heightAnchor.constraint(equalToConstant: 180),
-
-            lowerRow.topAnchor.constraint(equalTo: coverShelfCard.bottomAnchor, constant: 10),
-            lowerRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            lowerRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            lowerRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            bodyScroll.topAnchor.constraint(equalTo: quickBar.bottomAnchor, constant: 8),
+            bodyScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            bodyScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            bodyScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
     }
 
@@ -273,6 +282,7 @@ final class InboxDashboardView: NSView {
         uploadCoverBtn?.isEnabled = !store.items.isEmpty
         syncCoversBtn?.isEnabled = !store.items.isEmpty
 
+        accountOverviewSection.reload(store: store)
         coverStripStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if store.items.isEmpty {
             coverStripStack.addArrangedSubview(PanelUI.makeEmptyState(symbol: "photo.on.rectangle.angled", title: "暂无封面墙内容", subtitle: "点击顶部「+ 新建选题」或「快速捕获」创建第一条视频", actionTitle: "+ 新建选题", target: self, action: #selector(newIdeaTapped)))
@@ -392,49 +402,6 @@ final class InboxDashboardView: NSView {
         row.addArrangedSubview(undoBtn)
         PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
         return card
-    }
-
-    private func makeCoverPosterCard(_ item: ContentItem) -> NSView {
-        let wrap = PanelUI.makeCard(radius: 10)
-        wrap.isSelectedCard = (item.id == store.selectedID)
-
-        let thumb = CoverThumbnailView()
-        thumb.cornerRadius = 8
-        thumb.configure(item: item, image: store.coverImage(for: item), compact: false)
-        thumb.widthAnchor.constraint(equalToConstant: 124).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 74).isActive = true
-        thumb.onClick = { [weak self] in
-            let mode: WorkspaceMode = (item.status == "published") ? .insights : .studio
-            self?.onSelectItem?(item.id, mode)
-        }
-        thumb.onDropFileURL = { [weak self] url in
-            _ = self?.store.setCoverImage(itemID: item.id, from: url)
-            self?.onMutated?()
-        }
-
-        let title = NSTextField(labelWithString: item.title)
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
-        title.textColor = .labelColor
-        title.maximumNumberOfLines = 1
-        title.lineBreakMode = .byTruncatingTail
-
-        let viewsCount = store.metricsRows(for: item.id).compactMap { (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue }.reduce(0, +)
-        let subStr = viewsCount > 0 ? "\(item.platform ?? "视频") • \(viewsCount) 播放" : (item.platform ?? PanelUI.statusPresentation(item.status).label)
-        let sub = NSTextField(labelWithString: subStr)
-        sub.font = .systemFont(ofSize: 10)
-        sub.textColor = .secondaryLabelColor
-        sub.lineBreakMode = .byTruncatingTail
-
-        let col = NSStackView(views: [thumb, title, sub])
-        col.orientation = .vertical
-        col.alignment = .leading
-        col.spacing = 4
-        col.translatesAutoresizingMaskIntoConstraints = false
-        title.widthAnchor.constraint(equalToConstant: 124).isActive = true
-        sub.widthAnchor.constraint(equalToConstant: 124).isActive = true
-        PanelUI.pin(col, inside: wrap, insets: NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6))
-        wrap.widthAnchor.constraint(equalToConstant: 136).isActive = true
-        return wrap
     }
 
     private func makeQueueRow(_ item: ContentItem) -> NSView {

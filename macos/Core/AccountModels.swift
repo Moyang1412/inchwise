@@ -362,7 +362,9 @@ enum ChineseNumberParser {
     static func format(_ value: Int) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.usesGroupingSeparator = true
+        formatter.groupingSize = 3
         return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 }

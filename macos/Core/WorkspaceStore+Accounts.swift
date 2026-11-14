@@ -1,5 +1,17 @@
 import Foundation
 
+struct AccountOverviewCardMetrics: Equatable {
+    let account: AccountRecord
+    let latestFollowers: Int?
+    let delta7dText: String
+    let delta30dText: String
+    let lastUpdatedDate: String?
+    let lastSource: String?
+    let daysSinceUpdate: Int?
+    let isStaleOver7Days: Bool
+    let pendingAgentCount: Int
+}
+
 extension WorkspaceStore {
     // MARK: - Accounts & Account Snapshots (ACC-1..ACC-6)
 
@@ -303,5 +315,105 @@ extension WorkspaceStore {
             notify()
             return false
         }
+    }
+
+    // MARK: - Overview Metrics (ACC-3)
+
+    func accountOverviewMetrics(for account: AccountRecord, referenceDate: String? = nil) -> AccountOverviewCardMetrics {
+        let refDay = referenceDate ?? Self.currentDayString()
+        let accountSnaps = accountSnapshots.filter { $0.accountId == account.id }
+        let pendingCount = accountSnaps.filter { $0.status == AccountSnapshotStatus.pending.rawValue }.count
+        let activeSnaps = accountSnaps
+            .filter { $0.status == AccountSnapshotStatus.active.rawValue }
+            .sorted { $0.date < $1.date }
+
+        guard let latest = activeSnaps.last else {
+            return AccountOverviewCardMetrics(
+                account: account,
+                latestFollowers: nil,
+                delta7dText: "数据不足",
+                delta30dText: "数据不足",
+                lastUpdatedDate: nil,
+                lastSource: nil,
+                daysSinceUpdate: nil,
+                isStaleOver7Days: true,
+                pendingAgentCount: pendingCount
+            )
+        }
+
+        let delta7 = computeWindowDelta(activeSnaps: activeSnaps, latest: latest, windowDays: 7)
+        let delta30 = computeWindowDelta(activeSnaps: activeSnaps, latest: latest, windowDays: 30)
+        let daysSince = Self.daysBetween(from: latest.date, to: refDay)
+        let stale = (daysSince ?? Int.max) > 7
+
+        return AccountOverviewCardMetrics(
+            account: account,
+            latestFollowers: latest.followers,
+            delta7dText: delta7,
+            delta30dText: delta30,
+            lastUpdatedDate: latest.date,
+            lastSource: latest.source,
+            daysSinceUpdate: daysSince,
+            isStaleOver7Days: stale,
+            pendingAgentCount: pendingCount
+        )
+    }
+
+    func brandGroupedOverviewMetrics(referenceDate: String? = nil) -> [(brand: String, cards: [AccountOverviewCardMetrics])] {
+        let enabledAccounts = accounts.filter(\.enabled)
+        var brandOrder: [String] = []
+        for acc in enabledAccounts where !brandOrder.contains(acc.brand) {
+            brandOrder.append(acc.brand)
+        }
+        return brandOrder.map { brand in
+            let cards = enabledAccounts
+                .filter { $0.brand == brand }
+                .map { accountOverviewMetrics(for: $0, referenceDate: referenceDate) }
+            return (brand: brand, cards: cards)
+        }
+    }
+
+    private func computeWindowDelta(activeSnaps: [AccountSnapshotRecord], latest: AccountSnapshotRecord, windowDays: Int) -> String {
+        guard let cutoffDate = Self.shiftDateString(latest.date, byDays: -windowDays),
+              let baseline = activeSnaps.last(where: { $0.date <= cutoffDate && $0.id != latest.id }) else {
+            return "数据不足"
+        }
+        let diff = latest.followers - baseline.followers
+        if diff > 0 { return "+\(ChineseNumberParser.format(diff))" }
+        if diff == 0 { return "0" }
+        return ChineseNumberParser.format(diff)
+    }
+
+    static func currentDayString() -> String {
+        let formatter = Self.dayDateFormatter()
+        return formatter.string(from: Date())
+    }
+
+    static func shiftDateString(_ dateString: String, byDays days: Int) -> String? {
+        let formatter = dayDateFormatter()
+        guard let date = formatter.date(from: dateString),
+              let shifted = formatter.calendar.date(byAdding: .day, value: days, to: date) else {
+            return nil
+        }
+        return formatter.string(from: shifted)
+    }
+
+    static func daysBetween(from startDateString: String, to endDateString: String) -> Int? {
+        let formatter = dayDateFormatter()
+        guard let start = formatter.date(from: startDateString),
+              let end = formatter.date(from: endDateString) else {
+            return nil
+        }
+        return formatter.calendar.dateComponents([.day], from: start, to: end).day
+    }
+
+    private static func dayDateFormatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.isLenient = false
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
     }
 }

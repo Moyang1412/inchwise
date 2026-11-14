@@ -6,6 +6,7 @@ extension AppDelegate {
     static func verifyAccountFeatures(store: WorkspaceStore, tmp: URL) -> String? {
         if let err = verifyACC_1(store: store, tmp: tmp) { return err }
         if let err = verifyACC_2(store: store, tmp: tmp) { return err }
+        if let err = verifyACC_3(tmp: tmp) { return err }
         return nil
     }
 
@@ -227,6 +228,67 @@ extension AppDelegate {
             return "ACC-2 snapshot did not persist"
         }
         _ = store.deleteAccountSnapshot(id: saved.id)
+        return nil
+    }
+
+    @MainActor
+    static func verifyACC_3(tmp: URL) -> String? {
+        let root = tmp.appendingPathComponent("acc3-overview")
+        let s = WorkspaceStore(rootOverride: root)
+        let bID = "acct_modian_bilibili"
+
+        // Single day -> insufficient for 7d and 30d
+        _ = s.recordAccountSnapshot(accountId: bID, date: "2026-11-12", followers: 10_000, source: "manual")
+        let m1 = s.accountOverviewMetrics(for: s.account(byID: bID)!, referenceDate: "2026-11-14")
+        guard m1.latestFollowers == 10_000,
+              m1.delta7dText == "数据不足",
+              m1.delta30dText == "数据不足",
+              !m1.isStaleOver7Days else {
+            return "ACC-3 single-day overview mismatch: \(m1)"
+        }
+
+        // Only 3 days prior -> still insufficient for 7d
+        _ = s.recordAccountSnapshot(accountId: bID, date: "2026-11-09", followers: 9_500, source: "manual")
+        let m2 = s.accountOverviewMetrics(for: s.account(byID: bID)!, referenceDate: "2026-11-14")
+        guard m2.delta7dText == "数据不足", m2.delta30dText == "数据不足" else {
+            return "ACC-3 3-day history must return 数据不足 for 7d, got \(m2.delta7dText)"
+        }
+
+        // 8 days prior & 33 days prior -> exact 7d and 30d deltas
+        _ = s.recordAccountSnapshot(accountId: bID, date: "2026-11-04", followers: 9_200, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: bID, date: "2026-10-10", followers: 8_000, source: "manual")
+        let m3 = s.accountOverviewMetrics(for: s.account(byID: bID)!, referenceDate: "2026-11-14")
+        guard m3.delta7dText == "+800", m3.delta30dText == "+2,000", !m3.isStaleOver7Days else {
+            return "ACC-3 7d/30d delta mismatch: 7d=\(m3.delta7dText) 30d=\(m3.delta30dText)"
+        }
+
+        // Over 7 days stale check
+        let mStale = s.accountOverviewMetrics(for: s.account(byID: bID)!, referenceDate: "2026-11-25")
+        guard mStale.isStaleOver7Days, mStale.daysSinceUpdate == 13 else {
+            return "ACC-3 expected stale over 7 days at 13d gap"
+        }
+
+        // Pending Agent snapshot must NOT affect active followers/date, only pendingAgentCount
+        _ = s.recordAccountSnapshot(accountId: bID, date: "2026-11-14", followers: 99_999, source: "agent:collector")
+        let mPending = s.accountOverviewMetrics(for: s.account(byID: bID)!, referenceDate: "2026-11-14")
+        guard mPending.latestFollowers == 10_000,
+              mPending.lastUpdatedDate == "2026-11-12",
+              mPending.pendingAgentCount == 1 else {
+            return "ACC-3 pending agent snapshot leaked into active followers or missed pending count: \(mPending)"
+        }
+
+        // UI section grouped by brand & excludes disabled accounts
+        let section = InboxAccountOverviewSection()
+        section.reload(store: s, referenceDate: "2026-11-14")
+        guard section.renderedCardAccountIDs.count == 8,
+              section.renderedMetricsByAccountID[bID]?.pendingAgentCount == 1 else {
+            return "ACC-3 section expected 8 cards, got \(section.renderedCardAccountIDs.count)"
+        }
+        _ = s.setAccountEnabled(id: "acct_moyang_xiaohongshu", enabled: false)
+        section.reload(store: s, referenceDate: "2026-11-14")
+        guard section.renderedCardAccountIDs.count == 7 else {
+            return "ACC-3 disabled account still appeared on Today overview cards"
+        }
         return nil
     }
 }
