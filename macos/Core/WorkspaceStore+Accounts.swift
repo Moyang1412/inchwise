@@ -12,6 +12,23 @@ struct AccountOverviewCardMetrics: Equatable {
     let pendingAgentCount: Int
 }
 
+struct BrandAccountBreakdown: Equatable {
+    let accountId: String
+    let platform: String
+    let followers: Int?
+    let date: String?
+}
+
+struct BrandAccountSummary: Equatable {
+    let brand: String
+    let totalFollowers: Int
+    let enabledAccountCount: Int
+    let accountsWithDataCount: Int
+    let platformBreakdowns: [BrandAccountBreakdown]
+    let hasDateMismatch: Bool
+    let dateMismatchNotice: String
+}
+
 extension WorkspaceStore {
     // MARK: - Accounts & Account Snapshots (ACC-1..ACC-6)
 
@@ -370,6 +387,60 @@ extension WorkspaceStore {
                 .filter { $0.brand == brand }
                 .map { accountOverviewMetrics(for: $0, referenceDate: referenceDate) }
             return (brand: brand, cards: cards)
+        }
+    }
+
+    func brandSummaries() -> [BrandAccountSummary] {
+        let groups = brandGroupedOverviewMetrics()
+        return groups.map { group in
+            var total = 0
+            var withData = 0
+            var breakdowns: [BrandAccountBreakdown] = []
+            var distinctDates = Set<String>()
+
+            for card in group.cards {
+                if let latest = card.latestFollowers {
+                    total += latest
+                    withData += 1
+                }
+                if let date = card.lastUpdatedDate {
+                    distinctDates.insert(date)
+                }
+                breakdowns.append(BrandAccountBreakdown(
+                    accountId: card.account.id,
+                    platform: card.account.platform,
+                    followers: card.latestFollowers,
+                    date: card.lastUpdatedDate
+                ))
+            }
+
+            let detailText = breakdowns.map { "\($0.platform) \($0.date ?? "暂无")" }.joined(separator: "、")
+            let hasMissing = withData < group.cards.count
+            let hasMismatch: Bool
+            let notice: String
+            if distinctDates.isEmpty {
+                hasMismatch = false
+                notice = "各平台暂无生效快照"
+            } else if distinctDates.count > 1 {
+                hasMismatch = true
+                notice = "各平台数据日期不一致：\(detailText)"
+            } else if hasMissing {
+                hasMismatch = true
+                notice = "部分平台暂无数据（已录入日期 \(distinctDates.first ?? "")）：\(detailText)"
+            } else {
+                hasMismatch = false
+                notice = "各平台日期一致（\(distinctDates.first ?? "")）"
+            }
+
+            return BrandAccountSummary(
+                brand: group.brand,
+                totalFollowers: total,
+                enabledAccountCount: group.cards.count,
+                accountsWithDataCount: withData,
+                platformBreakdowns: breakdowns,
+                hasDateMismatch: hasMismatch,
+                dateMismatchNotice: notice
+            )
         }
     }
 

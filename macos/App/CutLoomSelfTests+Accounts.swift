@@ -7,6 +7,7 @@ extension AppDelegate {
         if let err = verifyACC_1(store: store, tmp: tmp) { return err }
         if let err = verifyACC_2(store: store, tmp: tmp) { return err }
         if let err = verifyACC_3(tmp: tmp) { return err }
+        if let err = verifyACC_4(tmp: tmp) { return err }
         return nil
     }
 
@@ -288,6 +289,81 @@ extension AppDelegate {
         section.reload(store: s, referenceDate: "2026-11-14")
         guard section.renderedCardAccountIDs.count == 7 else {
             return "ACC-3 disabled account still appeared on Today overview cards"
+        }
+        return nil
+    }
+
+    @MainActor
+    static func verifyACC_4(tmp: URL) -> String? {
+        let root = tmp.appendingPathComponent("acc4-detail-brand")
+        let s = WorkspaceStore(rootOverride: root)
+
+        // Mismatched dates across 4 platforms of 墨点实验室
+        _ = s.recordAccountSnapshot(accountId: "acct_modian_bilibili", date: "2026-11-14", followers: 10_000, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: "acct_modian_youtube", date: "2026-11-10", followers: 5_000, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: "acct_modian_douyin", date: "2026-11-14", followers: 20_000, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: "acct_modian_xiaohongshu", date: "2026-11-12", followers: 3_500, source: "manual")
+
+        // Synchronized dates across 4 platforms of 莫扬
+        _ = s.recordAccountSnapshot(accountId: "acct_moyang_bilibili", date: "2026-11-14", followers: 1_000, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: "acct_moyang_youtube", date: "2026-11-14", followers: 2_000, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: "acct_moyang_douyin", date: "2026-11-14", followers: 3_000, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: "acct_moyang_xiaohongshu", date: "2026-11-14", followers: 4_000, source: "manual")
+
+        // Add multi-day trend points for bilibili
+        _ = s.recordAccountSnapshot(accountId: "acct_modian_bilibili", date: "2026-11-01", followers: 8_200, source: "manual")
+        _ = s.recordAccountSnapshot(accountId: "acct_modian_bilibili", date: "2026-11-08", followers: 9_100, source: "manual")
+        // Pending snapshot must NOT change brand sum
+        _ = s.recordAccountSnapshot(accountId: "acct_modian_bilibili", date: "2026-11-15", followers: 99_999, source: "agent:bot")
+
+        let summaries = s.brandSummaries()
+        guard let modian = summaries.first(where: { $0.brand == "墨点实验室" }),
+              modian.totalFollowers == 38_500,
+              modian.hasDateMismatch,
+              modian.dateMismatchNotice.contains("各平台数据日期不一致"),
+              modian.dateMismatchNotice.contains("2026-11-10"),
+              let moyang = summaries.first(where: { $0.brand == "莫扬" }),
+              moyang.totalFollowers == 10_000,
+              !moyang.hasDateMismatch,
+              moyang.dateMismatchNotice.contains("日期一致") else {
+            return "ACC-4 brand summaries mismatch: \(summaries)"
+        }
+
+        // Custom AppKit trend chart rendering across 0, 1, 3 points
+        let view = AccountsWorkspaceView(store: s)
+        s.selectedAccountID = "acct_modian_bilibili"
+        view.reload()
+        guard view.trendChartView.points.count == 3 else {
+            return "ACC-4 expected 3 active trend chart points (pending excluded), got \(view.trendChartView.points.count)"
+        }
+        for count in [0, 1, 3] {
+            let chart = AccountTrendChartView()
+            chart.frame = NSRect(x: 0, y: 0, width: 520, height: 196)
+            chart.points = Array(view.trendChartView.points.prefix(count))
+            guard let rep = chart.bitmapImageRepForCachingDisplay(in: chart.bounds) else {
+                return "ACC-4 AccountTrendChartView bitmap creation failed for count=\(count)"
+            }
+            chart.cacheDisplay(in: chart.bounds, to: rep)
+            guard rep.pixelsWide > 0 && rep.pixelsHigh > 0 else {
+                return "ACC-4 AccountTrendChartView empty bitmap for count=\(count)"
+            }
+        }
+
+        // Edit snapshot via beginEditingSnapshot + submitManualSnapshotForm, then delete
+        guard let targetSnap = s.accountSnapshots.first(where: { $0.accountId == "acct_modian_bilibili" && $0.date == "2026-11-08" && $0.status == "active" }) else {
+            return "ACC-4 missing target snapshot for edit test"
+        }
+        view.beginEditingSnapshot(targetSnap)
+        view.followersField.stringValue = "9,450"
+        guard view.submitManualSnapshotForm(),
+              let editedSnap = s.accountSnapshots.first(where: { $0.id == targetSnap.id }),
+              editedSnap.followers == 9_450,
+              editedSnap.previousValuesNote.contains("粉丝=9100") else {
+            return "ACC-4 editing snapshot via detail form failed"
+        }
+        guard s.deleteAccountSnapshot(id: targetSnap.id),
+              !s.accountSnapshots.contains(where: { $0.id == targetSnap.id }) else {
+            return "ACC-4 deleteAccountSnapshot failed"
         }
         return nil
     }

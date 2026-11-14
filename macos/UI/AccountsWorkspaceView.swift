@@ -27,6 +27,8 @@ final class AccountsWorkspaceView: NSView {
     let formErrorLabel = NSTextField(labelWithString: "")
     let editingNoteLabel = PanelUI.makeCaption("", size: 11)
     let submitButton: NSButton
+    let trendChartView = AccountTrendChartView()
+    var editingSnapshotID: String?
 
     let chartHost = NSStackView()
     let snapshotsHost = NSStackView()
@@ -177,8 +179,9 @@ final class AccountsWorkspaceView: NSView {
     func reload() {
         reloadAccountPopup()
         reloadAccountList()
+        reloadBrandSummaryCards()
         reloadDetailHeader()
-        reloadSnapshotsSummaryList()
+        reloadChartAndSnapshotsTable()
         let hasAccounts = !store.accounts.isEmpty
         submitButton.isEnabled = hasAccounts
         followersField.isEnabled = hasAccounts
@@ -296,35 +299,6 @@ final class AccountsWorkspaceView: NSView {
         detailSubtitleLabel.stringValue = meta.joined(separator: " · ")
     }
 
-    private func reloadSnapshotsSummaryList() {
-        snapshotsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard let selectedID = store.selectedAccountID else { return }
-        let activeSnaps = store.accountSnapshots
-            .filter { $0.accountId == selectedID && $0.status == AccountSnapshotStatus.active.rawValue }
-            .sorted { $0.date > $1.date }
-
-        let hdr = PanelUI.makeSectionTitle("已生效快照（\(activeSnaps.count) 条）", size: 13.5)
-        snapshotsHost.addArrangedSubview(hdr)
-        guard !activeSnaps.isEmpty else {
-            let emptyCard = PanelUI.makeCard(radius: 10)
-            let msg = PanelUI.makeCaption("暂无生效快照，可在上方手动录入每日粉丝与指标。", size: 12)
-            PanelUI.pin(msg, inside: emptyCard, insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
-            PanelUI.addFullWidthRow(emptyCard, to: snapshotsHost)
-            return
-        }
-        for snap in activeSnaps {
-            let card = PanelUI.makeCard(radius: 9)
-            var parts = ["\(snap.date)  粉丝 \(ChineseNumberParser.format(snap.followers))"]
-            if let v = snap.views { parts.append("播放 \(ChineseNumberParser.format(v))") }
-            if let l = snap.likes { parts.append("获赞 \(ChineseNumberParser.format(l))") }
-            if let w = snap.works { parts.append("作品 \(w)") }
-            parts.append("来源: \(snap.source)")
-            let line = PanelUI.makeCaption(parts.joined(separator: " · "), size: 11.5)
-            PanelUI.pin(line, inside: card, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
-            PanelUI.addFullWidthRow(card, to: snapshotsHost)
-        }
-    }
-
     @discardableResult
     func submitManualSnapshotForm() -> Bool {
         let selectedID = (accountPopup.selectedItem?.representedObject as? String) ?? store.selectedAccountID ?? ""
@@ -381,6 +355,13 @@ final class AccountsWorkspaceView: NSView {
             showFormError(err.localizedDescription)
             return false
         case .success:
+            if let editID = editingSnapshotID,
+               let oldSnap = store.accountSnapshots.first(where: { $0.id == editID }),
+               oldSnap.accountId == selectedID,
+               oldSnap.date != dateStr {
+                _ = store.deleteAccountSnapshot(id: editID)
+            }
+            editingSnapshotID = nil
             formErrorLabel.stringValue = ""
             formErrorLabel.isHidden = true
             editingNoteLabel.isHidden = true
@@ -414,6 +395,7 @@ final class AccountsWorkspaceView: NSView {
     }
 
     @objc private func clearFormTapped() {
+        editingSnapshotID = nil
         dateField.stringValue = Self.todayDateString()
         followersField.stringValue = ""
         viewsField.stringValue = ""
