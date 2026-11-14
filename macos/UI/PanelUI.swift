@@ -287,6 +287,15 @@ enum PanelUI {
         return result
     }
 
+    static func formatMetricNumber(_ value: Int, compact: Bool = false) -> String {
+        if compact, abs(value) >= 10_000 {
+            let wan = Double(value) / 10_000.0
+            let formatted = String(format: abs(wan) >= 100 ? "%.0f万" : "%.1f万", wan)
+            return formatted.replacingOccurrences(of: ".0万", with: "万")
+        }
+        return ChineseNumberParser.format(value)
+    }
+
     static func pin(_ child: NSView, inside parent: NSView, insets: NSEdgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)) {
         child.translatesAutoresizingMaskIntoConstraints = false
         parent.addSubview(child)

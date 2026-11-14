@@ -319,10 +319,11 @@ extension InsightsRulesWorkspaceView {
         kpiRate.update(value: "—", caption: "暂无播放与留存样本")
         chartView.curvePoints = []
         chartView.bars = []
-        chartView.chartTitle = "请先从左侧选择一条内容以查看复盘趋势"
+        chartView.chartTitle = "内容表现与趋势"
+        chartView.emptyNoticeText = "请先从左侧列表选择一条内容以查看复盘趋势图"
 
         metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "chart.bar", title: "未选中内容条目", subtitle: "选中一条视频后可导入平台 CSV 或录入过程复盘指标。"), to: metricsStack)
+        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "chart.bar", title: "未选中内容条目", subtitle: "选中一条视频后可导入平台 CSV 或录入过程复盘指标。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
         hypStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "未选中内容条目", subtitle: "选中一条内容后可记录与复盘实验假设。"), to: hypStack)
         commentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }

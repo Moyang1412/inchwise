@@ -296,11 +296,10 @@ final class AccountsWorkspaceView: NSView {
             detailSubtitleLabel.stringValue = "可在左侧选择已有账号或点击「新增账号…」"
             return
         }
-        detailTitleLabel.stringValue = "\(acc.brand) · \(acc.platform)（\(acc.displayName)）"
+        detailTitleLabel.stringValue = "\(acc.brand) · \(PanelUI.displayPlatformName(acc.platform))（\(acc.displayName)）"
         var meta: [String] = [acc.enabled ? "已启用" : "已停用"]
         if !acc.notes.isEmpty { meta.append("备注：\(acc.notes)") }
         if !acc.url.isEmpty { meta.append(acc.url) }
-        meta.append("ID: \(acc.id)")
         detailSubtitleLabel.stringValue = meta.joined(separator: " · ")
     }
 

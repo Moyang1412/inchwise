@@ -8,6 +8,7 @@ extension AppDelegate {
         if let err = verifyUI3StudioPolish(store: store) { return err }
         if let err = verifyUI4ReviewPlayerLifecycle(store: store, tmp: tmp) { return err }
         if let err = verifyUI5SchedulePolish(store: store) { return err }
+        if let err = verifyUI6InsightsAndAccountsPolish(store: store) { return err }
         return nil
     }
 
@@ -222,6 +223,53 @@ extension AppDelegate {
         }
         guard schedule.currentCalendarView.lastRenderedPillCount >= 1 else {
             return "UI-5 expected CalendarMonthView to render scheduled entry pill (bounds=\(schedule.currentCalendarView.bounds), entries=\(schedule.currentCalendarView.scheduleEntries.count))"
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyUI6InsightsAndAccountsPolish(store: WorkspaceStore) -> String? {
+        guard PanelUI.formatMetricNumber(128_500) == "128,500",
+              PanelUI.formatMetricNumber(15_000, compact: true) == "1.5万",
+              PanelUI.formatMetricNumber(120_000, compact: true) == "12万" else {
+            return "UI-6 PanelUI.formatMetricNumber formatting mismatch"
+        }
+
+        let insights = InsightsRulesWorkspaceView(store: store)
+        insights.frame = NSRect(x: 0, y: 0, width: 920, height: 680)
+        insights.reload()
+        insights.layoutSubtreeIfNeeded()
+
+        var labelTexts: [String] = []
+        var buttonTitles: [String] = []
+        func collectTexts(in root: NSView) {
+            for sub in root.subviews {
+                if let btn = sub as? NSButton { buttonTitles.append(btn.title) }
+                if let tf = sub as? NSTextField { labelTexts.append(tf.stringValue) }
+                collectTexts(in: sub)
+            }
+        }
+        collectTexts(in: insights)
+        guard labelTexts.contains("封面点击率%"), !labelTexts.contains("CTR%"), buttonTitles.contains("导入发布数据 CSV…") else {
+            return "UI-6 expected localized Chinese labels without 'CTR%'"
+        }
+
+        let funnel = FunnelChartView(frame: NSRect(x: 0, y: 0, width: 640, height: 150))
+        funnel.bars = [
+            FunnelChartView.BarPoint(label: "封面点击率", value: 6.5, displayText: "6.5%", color: .controlAccentColor),
+            FunnelChartView.BarPoint(label: "总完播率", value: 42.0, displayText: "42.0%", color: .systemGreen),
+        ]
+        if let rep = funnel.bitmapImageRepForCachingDisplay(in: funnel.bounds) {
+            funnel.cacheDisplay(in: funnel.bounds, to: rep)
+        }
+
+        let trend = AccountTrendChartView(frame: NSRect(x: 0, y: 0, width: 640, height: 196))
+        trend.points = [
+            AccountTrendChartView.Point(date: "2026-11-01", followers: 120_000),
+            AccountTrendChartView.Point(date: "2026-11-14", followers: 128_500),
+        ]
+        if let rep = trend.bitmapImageRepForCachingDisplay(in: trend.bounds) {
+            trend.cacheDisplay(in: trend.bounds, to: rep)
         }
         return nil
     }

@@ -55,6 +55,18 @@
   - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI5SchedulePolish` 验证中文按钮、`回到今天` 与月历渲染。
 - **6 项自评**：月历图例与今日标记一目了然，拖拽改期交互自然，无英文技术黑话（9.5/10）。
 
+## UI-6：跨平台复盘与账号数据（图表空态、悬停交互与台账数字对齐）
+
+- **Before**：[06-before-light.png](06-before-light.png) / [06-before-dark.png](06-before-dark.png) · [06-before-accounts-light.png](06-before-accounts-light.png) / [06-before-accounts-dark.png](06-before-accounts-dark.png)
+- **After**：[06-after-light.png](06-after-light.png) / [06-after-dark.png](06-after-dark.png) · [06-after-accounts-light.png](06-after-accounts-light.png) / [06-after-accounts-dark.png](06-after-accounts-dark.png)
+- **关键改动**：
+  - 统一 `PanelUI.formatMetricNumber(_:compact:)` 与 `displayDataSource(_:)`：复盘与账号页所有统计数字按千分位/万级格式与等宽数字展示；移除 `CTR%` 与 `导入发布 CSV/JSON…` 等英文缩写，改为 `封面点击率%`、`导入发布数据 CSV…`；假设检验结果中文化为 `已证实` / `未达预期` / `待验证`。
+  - 增强 `FunnelChartView`：接入 `ThemeTokens`、新增 Y 轴刻度与网格线、补全无指标时的居中引导文案（`当前条目暂无复盘指标，可在下方手动录入或导入平台后台 CSV`），并增加 `NSTrackingArea` 悬停高亮与悬浮指标胶囊。
+  - 优化 `AccountTrendChartView` 与账号台账：扩大左/底边距（`x: minX+70, y: minY+30`）彻底解决 Y 轴与 X 轴日期标签重叠，新增悬停十字准星与 `YYYY-MM-DD · 粉丝数 (+变化)` 浮层提示；台账表格 `粉丝` / `播放/阅读` / `获赞` / `作品` 列及表头统一右对齐等宽数字，来源列全量通过 `displayDataSource` 渲染（如 `手动录入`），隐藏顶部冗余 `ID: acct_...`，并为无快照账号补充「录入第一条快照」空态引导按钮。
+  - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI6InsightsAndAccountsPolish` 验证数值格式化、图表空态与悬停提示、账号来源中文化及快照表渲染。
+- **6 项自评**：图表刻度清晰无重叠，台账数字对齐规范、悬停读数跟手，中文化与空态引导完整（9.5/10）。
+
+
 
 
 

@@ -88,8 +88,8 @@ extension AccountsWorkspaceView {
     private func makePendingRowCard(_ snap: AccountSnapshotRecord) -> NSView {
         let rowCard = PanelUI.makeCard(radius: 10)
         let acc = store.account(byID: snap.accountId)
-        let accLabel = acc.map { "\($0.brand) · \($0.platform)（\($0.displayName)）" } ?? snap.accountId
-        let agentName = snap.submittedBy.isEmpty ? snap.source : snap.submittedBy
+        let accLabel = acc.map { "\($0.brand) · \(PanelUI.displayPlatformName($0.platform))（\($0.displayName)）" } ?? snap.accountId
+        let agentName = snap.submittedBy.isEmpty ? PanelUI.displayDataSource(snap.source) : snap.submittedBy
         let submittedTime = formatSubmittedTimestamp(snap.submittedAt.isEmpty ? snap.capturedAt : snap.submittedAt)
 
         let platTint = PanelUI.platformColor(acc?.platform ?? "")
@@ -117,7 +117,7 @@ extension AccountsWorkspaceView {
         let isOverwrite: Bool
         if let existing = store.existingActiveSnapshot(accountId: snap.accountId, date: snap.date) {
             isOverwrite = true
-            previewText = "将覆盖 \(snap.date) 已有生效数据：粉丝 \(ChineseNumberParser.format(existing.followers)) → \(ChineseNumberParser.format(snap.followers))\(extraSuffix)（原来源：\(existing.source)）"
+            previewText = "将覆盖 \(snap.date) 已有生效数据：粉丝 \(ChineseNumberParser.format(existing.followers)) → \(ChineseNumberParser.format(snap.followers))\(extraSuffix)（原来源：\(PanelUI.displayDataSource(existing.source))）"
         } else {
             isOverwrite = false
             previewText = "将新增 \(snap.date) 快照：粉丝 \(ChineseNumberParser.format(snap.followers))\(extraSuffix)"

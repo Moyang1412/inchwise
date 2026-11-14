@@ -7,12 +7,39 @@ final class AccountTrendChartView: NSView {
     }
 
     var chartTitle: String = "粉丝趋势折线" { didSet { needsDisplay = true } }
-    var points: [Point] = [] { didSet { needsDisplay = true } }
+    var points: [Point] = [] { didSet { hoveredIndex = nil; needsDisplay = true } }
+    private(set) var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
+    private var pointCoords: [NSPoint] = []
+    private var chartTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let chartTrackingArea { removeTrackingArea(chartTrackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        chartTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        guard !pointCoords.isEmpty else { hoveredIndex = nil; return }
+        if let nearest = pointCoords.enumerated().min(by: { abs($0.element.x - pt.x) < abs($1.element.x - pt.x) }),
+           abs(nearest.element.x - pt.x) <= 44 {
+            hoveredIndex = nearest.offset
+        } else {
+            hoveredIndex = nil
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoveredIndex = nil
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        pointCoords.removeAll()
         let card = bounds.insetBy(dx: 1, dy: 1)
-        let bg = NSBezierPath(roundedRect: card, xRadius: 12, yRadius: 12)
+        let bg = NSBezierPath(roundedRect: card, xRadius: ThemeTokens.Radius.lg, yRadius: ThemeTokens.Radius.lg)
         ThemeTokens.cardSurface.setFill()
         bg.fill()
         ThemeTokens.hairlineBorder.setStroke()
@@ -36,10 +63,10 @@ final class AccountTrendChartView: NSView {
         }
 
         let plot = NSRect(
-            x: card.minX + 64,
-            y: card.minY + 28,
-            width: max(60, card.width - 86),
-            height: max(40, card.height - 64)
+            x: card.minX + 70,
+            y: card.minY + 30,
+            width: max(60, card.width - 96),
+            height: max(40, card.height - 68)
         )
 
         let values = points.map(\.followers)
@@ -85,6 +112,7 @@ final class AccountTrendChartView: NSView {
             let yFrac = CGFloat((Double(pt.followers) - minVal) / valSpan)
             return NSPoint(x: plot.minX + plot.width * xFrac, y: plot.minY + plot.height * yFrac)
         }
+        pointCoords = coords
 
         // Translucent fill under polyline
         let area = NSBezierPath()
@@ -122,25 +150,64 @@ final class AccountTrendChartView: NSView {
         ]
 
         for (idx, coord) in coords.enumerated() {
-            let dotRect = NSRect(x: coord.x - 3.5, y: coord.y - 3.5, width: 7, height: 7)
+            let isHovered = (hoveredIndex == idx)
+            if isHovered {
+                let guide = NSBezierPath()
+                guide.move(to: NSPoint(x: coord.x, y: plot.minY))
+                guide.line(to: NSPoint(x: coord.x, y: plot.maxY))
+                ThemeTokens.brandBlue.withAlphaComponent(0.45).setStroke()
+                guide.lineWidth = 1.0
+                guide.stroke()
+            }
+            let r: CGFloat = isHovered ? 5.0 : 3.5
+            let dotRect = NSRect(x: coord.x - r, y: coord.y - r, width: r * 2, height: r * 2)
             let dot = NSBezierPath(ovalIn: dotRect)
             ThemeTokens.elevatedSurface.setFill()
             dot.fill()
             ThemeTokens.brandBlue.setStroke()
-            dot.lineWidth = 2
+            dot.lineWidth = isHovered ? 2.5 : 2.0
             dot.stroke()
 
             if labelIndices.contains(idx) {
                 let dStr = String(points[idx].date.dropFirst(5)) as NSString
-                dStr.draw(in: NSRect(x: coord.x - 28, y: plot.minY - 17, width: 56, height: 14), withAttributes: dateAttr)
+                dStr.draw(in: NSRect(x: coord.x - 24, y: plot.minY - 20, width: 48, height: 14), withAttributes: dateAttr)
             }
             if idx == 0 || idx == coords.count - 1 {
                 let vStr = ChineseNumberParser.format(points[idx].followers) as NSString
                 let vSize = vStr.size(withAttributes: valCalloutAttr)
                 let vx = min(max(plot.minX, coord.x - vSize.width / 2), plot.maxX - vSize.width)
-                let vy = min(plot.maxY - vSize.height + 8, coord.y + 6)
+                let vy = min(plot.maxY - vSize.height + 8, coord.y + 7)
                 vStr.draw(at: NSPoint(x: vx, y: vy), withAttributes: valCalloutAttr)
             }
+        }
+
+        if let hi = hoveredIndex, hi < coords.count, hi < points.count {
+            let pt = points[hi]
+            let prevDelta: String
+            if hi > 0 {
+                let diff = pt.followers - points[hi - 1].followers
+                prevDelta = diff >= 0 ? " (+\(ChineseNumberParser.format(diff)))" : " (\(ChineseNumberParser.format(diff)))"
+            } else {
+                prevDelta = ""
+            }
+            let tipText = "\(pt.date) · \(ChineseNumberParser.format(pt.followers)) 粉\(prevDelta)"
+            let tipAttr: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
+                .foregroundColor: NSColor.labelColor,
+            ]
+            let sz = (tipText as NSString).size(withAttributes: tipAttr)
+            let boxW = sz.width + 14
+            let boxH = sz.height + 8
+            let tx = min(max(card.minX + 10, coords[hi].x - boxW / 2), card.maxX - boxW - 10)
+            let ty = min(max(plot.minY + 8, coords[hi].y + 12), card.maxY - boxH - 8)
+            let box = NSRect(x: tx, y: ty, width: boxW, height: boxH)
+            let tipPath = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
+            ThemeTokens.elevatedSurface.setFill()
+            tipPath.fill()
+            ThemeTokens.hairlineBorder.setStroke()
+            tipPath.lineWidth = 0.8
+            tipPath.stroke()
+            (tipText as NSString).draw(at: NSPoint(x: box.minX + 7, y: box.minY + 4), withAttributes: tipAttr)
         }
     }
 
@@ -195,8 +262,8 @@ extension AccountsWorkspaceView {
         totalLbl.textColor = .labelColor
 
         let breakdownText = summary.platformBreakdowns.map { item in
-            let f = item.followers.map(ChineseNumberParser.format) ?? "暂无"
-            return "\(item.platform) \(f)"
+            let f = item.followers.map { PanelUI.formatMetricNumber($0, compact: false) } ?? "暂无"
+            return "\(PanelUI.displayPlatformName(item.platform)) \(f)"
         }.joined(separator: " · ")
         let breakdownLbl = PanelUI.makeCaption(breakdownText, size: 11)
         breakdownLbl.maximumNumberOfLines = 2
@@ -229,7 +296,7 @@ extension AccountsWorkspaceView {
             .filter { $0.accountId == selectedID && $0.status == AccountSnapshotStatus.active.rawValue }
             .sorted { $0.date < $1.date }
 
-        trendChartView.chartTitle = "\(acc.brand) · \(acc.platform) 粉丝趋势（\(activeAsc.count) 个生效节点）"
+        trendChartView.chartTitle = "\(acc.brand) · \(PanelUI.displayPlatformName(acc.platform)) 粉丝趋势（\(activeAsc.count) 个生效节点）"
         trendChartView.points = activeAsc.map { AccountTrendChartView.Point(date: $0.date, followers: $0.followers) }
         trendChartView.translatesAutoresizingMaskIntoConstraints = false
         trendChartView.heightAnchor.constraint(equalToConstant: 196).isActive = true
@@ -239,21 +306,35 @@ extension AccountsWorkspaceView {
         snapshotsHost.addArrangedSubview(tableHdr)
 
         guard !activeAsc.isEmpty else {
-            let emptyCard = PanelUI.makeCard(radius: 10)
-            let msg = PanelUI.makeCaption("暂无已生效快照，请在上方录入单日快照或导入官方 CSV。", size: 12)
-            PanelUI.pin(msg, inside: emptyCard, insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
+            let emptyCard = PanelUI.makeCard(radius: ThemeTokens.Radius.lg)
+            let emptyView = PanelUI.makeEmptyState(
+                symbol: "chart.line.uptrend.xyaxis",
+                title: "暂无已生效快照",
+                subtitle: "手动录入当日粉丝数或导入平台后台 CSV 后，这里将展示明细并绘制趋势折线。",
+                actionTitle: "录入第一条快照",
+                target: self,
+                action: #selector(focusManualSnapshotFormTapped)
+            )
+            PanelUI.pin(emptyView, inside: emptyCard, insets: NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14))
             PanelUI.addFullWidthRow(emptyCard, to: snapshotsHost)
             return
         }
 
-        let colHeaderCard = PanelUI.makeCard(radius: 8, borderAlpha: 0.05)
-        let colSpecs: [(String, CGFloat?)] = [
-            ("日期", 86), ("粉丝", 80), ("播放/阅读", 84), ("获赞", 72), ("作品", 50), ("来源", nil), ("操作", 112),
+        let colHeaderCard = PanelUI.makeCard(radius: ThemeTokens.Radius.md, borderAlpha: 0.05)
+        let colSpecs: [(String, CGFloat?, NSTextAlignment)] = [
+            ("日期", 88, .left),
+            ("粉丝", 86, .right),
+            ("播放/阅读", 90, .right),
+            ("获赞", 78, .right),
+            ("作品", 52, .right),
+            ("来源", nil, .left),
+            ("操作", 112, .right),
         ]
         let colHdrLabels = colSpecs.map { spec -> NSTextField in
             let lbl = NSTextField(labelWithString: spec.0)
             lbl.font = .systemFont(ofSize: 11, weight: .semibold)
             lbl.textColor = .secondaryLabelColor
+            lbl.alignment = spec.2
             if let w = spec.1 {
                 lbl.widthAnchor.constraint(equalToConstant: w).isActive = true
             } else {
@@ -264,7 +345,7 @@ extension AccountsWorkspaceView {
         let colHdrRow = NSStackView(views: colHdrLabels)
         colHdrRow.orientation = .horizontal
         colHdrRow.alignment = .centerY
-        colHdrRow.spacing = 8
+        colHdrRow.spacing = 10
         PanelUI.pin(colHdrRow, inside: colHeaderCard, insets: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
         PanelUI.addFullWidthRow(colHeaderCard, to: snapshotsHost)
 
@@ -273,34 +354,42 @@ extension AccountsWorkspaceView {
         }
     }
 
+    @objc func focusManualSnapshotFormTapped() {
+        window?.makeFirstResponder(followersField)
+    }
+
     private func makeSnapshotTableRow(_ snap: AccountSnapshotRecord) -> NSView {
-        let card = PanelUI.makeCard(radius: 9)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
 
         let dateLbl = NSTextField(labelWithString: snap.date)
         dateLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        dateLbl.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        dateLbl.widthAnchor.constraint(equalToConstant: 88).isActive = true
 
-        let followersLbl = NSTextField(labelWithString: ChineseNumberParser.format(snap.followers))
+        let followersLbl = NSTextField(labelWithString: PanelUI.formatMetricNumber(snap.followers))
         followersLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
-        followersLbl.widthAnchor.constraint(equalToConstant: 80).isActive = true
+        followersLbl.alignment = .right
+        followersLbl.widthAnchor.constraint(equalToConstant: 86).isActive = true
 
-        let viewsLbl = NSTextField(labelWithString: snap.views.map(ChineseNumberParser.format) ?? "—")
+        let viewsLbl = NSTextField(labelWithString: snap.views.map { PanelUI.formatMetricNumber($0) } ?? "—")
         viewsLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         viewsLbl.textColor = .secondaryLabelColor
-        viewsLbl.widthAnchor.constraint(equalToConstant: 84).isActive = true
+        viewsLbl.alignment = .right
+        viewsLbl.widthAnchor.constraint(equalToConstant: 90).isActive = true
 
-        let likesLbl = NSTextField(labelWithString: snap.likes.map(ChineseNumberParser.format) ?? "—")
+        let likesLbl = NSTextField(labelWithString: snap.likes.map { PanelUI.formatMetricNumber($0) } ?? "—")
         likesLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         likesLbl.textColor = .secondaryLabelColor
-        likesLbl.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        likesLbl.alignment = .right
+        likesLbl.widthAnchor.constraint(equalToConstant: 78).isActive = true
 
-        let worksLbl = NSTextField(labelWithString: snap.works.map { "\($0)" } ?? "—")
+        let worksLbl = NSTextField(labelWithString: snap.works.map { PanelUI.formatMetricNumber($0) } ?? "—")
         worksLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         worksLbl.textColor = .secondaryLabelColor
-        worksLbl.widthAnchor.constraint(equalToConstant: 50).isActive = true
+        worksLbl.alignment = .right
+        worksLbl.widthAnchor.constraint(equalToConstant: 52).isActive = true
 
-        let sourceLbl = NSTextField(labelWithString: snap.source)
-        sourceLbl.font = .systemFont(ofSize: 11)
+        let sourceLbl = NSTextField(labelWithString: PanelUI.displayDataSource(snap.source))
+        sourceLbl.font = .systemFont(ofSize: 11.5)
         sourceLbl.textColor = .secondaryLabelColor
         sourceLbl.lineBreakMode = .byTruncatingTail
         sourceLbl.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -318,7 +407,7 @@ extension AccountsWorkspaceView {
         let colsRow = NSStackView(views: [dateLbl, followersLbl, viewsLbl, likesLbl, worksLbl, sourceLbl, actRow])
         colsRow.orientation = .horizontal
         colsRow.alignment = .centerY
-        colsRow.spacing = 8
+        colsRow.spacing = 10
 
         var stackViews: [NSView] = [colsRow]
         if !snap.previousValuesNote.isEmpty {
@@ -360,7 +449,7 @@ extension AccountsWorkspaceView {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "确定删除 \(snap.date) 的账号快照吗？"
-        alert.informativeText = "粉丝数：\(ChineseNumberParser.format(snap.followers)) · 来源：\(snap.source)。删除后不可恢复。"
+        alert.informativeText = "粉丝数：\(PanelUI.formatMetricNumber(snap.followers)) · 来源：\(PanelUI.displayDataSource(snap.source))。删除后不可恢复。"
         alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")
         if alert.runModal() == .alertFirstButtonReturn {

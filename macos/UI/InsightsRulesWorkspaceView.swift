@@ -159,7 +159,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         let row1a = NSStackView(views: [
             PanelUI.makeFormField(label: "平台", control: metricPlatform),
             PanelUI.makeFormField(label: "播放量", control: viewsField),
-            PanelUI.makeFormField(label: "CTR%", control: ctrField),
+            PanelUI.makeFormField(label: "封面点击率%", control: ctrField),
             PanelUI.makeFormField(label: "2s跳出%", control: exit2sField),
             PanelUI.makeFormField(label: "5s完播%", control: comp5sField),
         ])
@@ -187,7 +187,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         retNoteField.setContentHuggingPriority(.init(1), for: .horizontal)
         noteFieldBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         let recordBtn = PanelUI.makeActionButton("记录复盘指标", target: self, action: #selector(recordVideoMetricTapped), prominent: true)
-        let csvBtn = PanelUI.makeActionButton("导入发布 CSV/JSON…", target: self, action: #selector(importCSVTapped))
+        let csvBtn = PanelUI.makeActionButton("导入发布数据 CSV…", target: self, action: #selector(importCSVTapped))
         let accCsvBtn = PanelUI.makeActionButton("账号数据 CSV…", target: self, action: #selector(importAccountCSVTapped))
         let tmplBtn = PanelUI.makeActionButton("导出模板", target: self, action: #selector(exportTemplateTapped))
         itemControls.append(contentsOf: [metricPlatform, viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField, recordBtn])
@@ -267,8 +267,8 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         let engagements = likes + saves + comments + shares
         let engRate = views > 0 ? Double(engagements) / Double(views) * 100.0 : 0.0
 
-        kpiViews.update(value: "\(views)", caption: rows.isEmpty ? "当前视频暂无快照（请导入 CSV 或录入）" : "当前内容 \(rows.count) 条快照")
-        kpiEngage.update(value: "\(engagements)", caption: "赞 \(likes) • 藏 \(saves) • 评 \(comments) • 转 \(shares)")
+        kpiViews.update(value: PanelUI.formatMetricNumber(views), caption: rows.isEmpty ? "当前视频暂无快照（请导入 CSV 或录入）" : "当前内容 \(rows.count) 条快照")
+        kpiEngage.update(value: PanelUI.formatMetricNumber(engagements), caption: "赞 \(PanelUI.formatMetricNumber(likes)) • 藏 \(PanelUI.formatMetricNumber(saves)) • 评 \(PanelUI.formatMetricNumber(comments)) • 转 \(PanelUI.formatMetricNumber(shares))")
         if rows.isEmpty {
             kpiRate.update(value: "0.0%", caption: "导入平台后台 CSV 后自动计算")
         } else if let comp = avgDbl("completionRate") {
@@ -295,7 +295,8 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         if rows.isEmpty {
             chartView.curvePoints = []
             chartView.bars = []
-            chartView.chartTitle = "「\(item.title)」暂无复盘指标 · 请导入平台 CSV 或录入首条快照"
+            chartView.chartTitle = "「\(item.title)」暂无复盘指标"
+            chartView.emptyNoticeText = "点击下方「导入发布数据 CSV…」或补录一条指标快照后自动绘制趋势图"
         } else if latestCurve.count >= 2 {
             chartView.chartTitle = "当前视频秒级留存曲线"
             chartView.curvePoints = latestCurve
@@ -304,7 +305,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             chartView.curvePoints = []
             chartView.chartTitle = "视频留存漏斗平均值"
             let specs: [(String, String, NSColor)] = [
-                ("CTR 点击率", "ctr", .controlAccentColor),
+                ("封面点击率", "ctr", .controlAccentColor),
                 ("2s 跳出率", "twoSecExitRate", .systemOrange),
                 ("5s 完播率", "fiveSecCompletion", .systemTeal),
                 ("30s 留存", "retention30s", .systemIndigo),
@@ -328,10 +329,11 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             }.sorted { $0.views > $1.views }
 
             chartView.bars = platformTotals.prefix(6).map { entry in
-                FunnelChartView.BarPoint(
-                    label: "\(entry.plat) (互动\(entry.eng))",
+                let pName = PanelUI.displayPlatformName(entry.plat)
+                return FunnelChartView.BarPoint(
+                    label: "\(pName) (互动\(PanelUI.formatMetricNumber(entry.eng, compact: true)))",
                     value: Double(entry.views),
-                    displayText: "\(entry.views)",
+                    displayText: PanelUI.formatMetricNumber(entry.views, compact: true),
                     color: PanelUI.platformColor(entry.plat)
                 )
             }
@@ -340,10 +342,10 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         // Metrics history cards
         metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if rows.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tablecells.badge.ellipsis", title: "「\(item.title)」暂无复盘数据", subtitle: "主接入路径：点击「导入发布数据 (JSON/CSV)…」或拖入平台后台导出的 CSV；也可在上方补录快照。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tablecells.badge.ellipsis", title: "「\(item.title)」暂无复盘数据", subtitle: "主接入路径：点击「导入发布数据 CSV…」或直接拖入平台后台导出的表格，也可在上方补录快照。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
         } else {
             for r in rows.reversed().prefix(25) {
-                let card = PanelUI.makeCard(radius: 8)
+                let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
                 let vals = r["values"] as? [String: Any] ?? [:]
                 let plat = r["platform"] as? String ?? "未知"
                 let v = (vals["views"] as? NSNumber)?.intValue ?? 0
@@ -353,18 +355,20 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                 let sh = (vals["shares"] as? NSNumber)?.intValue ?? 0
                 let when = String((r["observedAt"] as? String ?? "").prefix(10))
                 let note = r["retentionNotes"] as? String ?? ""
-                var summary = "播放 \(v)  •  赞 \(l)  •  藏 \(s)  •  评 \(c)  •  转 \(sh)"
-                if let ctr = (vals["ctr"] as? NSNumber)?.doubleValue { summary += String(format: "  •  CTR %.1f%%", ctr) }
+                var summary = "播放 \(PanelUI.formatMetricNumber(v))  •  赞 \(PanelUI.formatMetricNumber(l))  •  藏 \(PanelUI.formatMetricNumber(s))  •  评 \(PanelUI.formatMetricNumber(c))  •  转 \(PanelUI.formatMetricNumber(sh))"
+                if let ctr = (vals["ctr"] as? NSNumber)?.doubleValue { summary += String(format: "  •  点击率 %.1f%%", ctr) }
                 if let r30 = (vals["retention30s"] as? NSNumber)?.doubleValue { summary += String(format: "  •  30s留存 %.1f%%", r30) }
                 if let comp = (vals["completionRate"] as? NSNumber)?.doubleValue { summary += String(format: "  •  完播 %.1f%%", comp) }
                 if let avg = (vals["avgWatchSec"] as? NSNumber)?.doubleValue { summary += String(format: "  •  均播 %.1fs", avg) }
                 if let drop = (vals["dropOffTimeSec"] as? NSNumber)?.intValue { summary += "  •  掉线 \(drop)s" }
                 if !note.isEmpty { summary += "  (\(note))" }
 
+                let summaryLbl = PanelUI.makeCaption(summary, size: 12)
+                summaryLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
                 let row = NSStackView(views: [
-                    PillBadgeView(text: plat, tint: PanelUI.platformColor(plat)),
+                    PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)),
                     PanelUI.makeCaption(when.isEmpty ? "快照" : when, size: 11),
-                    PanelUI.makeCaption(summary, size: 12),
+                    summaryLbl,
                 ])
                 row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 8
                 PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
@@ -378,14 +382,15 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "暂无实验假设记录", subtitle: "在发布前写下你对钩子或封面的判断，发布后对照结果验证。"), to: hypStack)
         } else {
             for (idx, h) in item.hypotheses.enumerated() {
-                let card = PanelUI.makeCard(radius: 8)
+                let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
                 let tint: NSColor = h.verdict == "confirmed" ? .systemGreen : (h.verdict == "refuted" ? .systemRed : .systemOrange)
+                let verdictText = h.verdict == "confirmed" ? "已证实" : (h.verdict == "refuted" ? "未达预期" : "待验证")
                 let lbl = PanelUI.makeCaption("变量：\(h.variable) → 预期：\(h.prediction)\(h.outcome.isEmpty ? "" : " | 结论：\(h.outcome)")", size: 12)
                 let okBtn = PanelUI.makeActionButton("验证成立", target: self, action: #selector(confirmHypTapped(_:)))
                 okBtn.tag = idx
-                let noBtn = PanelUI.makeActionButton("证伪", target: self, action: #selector(refuteHypTapped(_:)))
+                let noBtn = PanelUI.makeActionButton("未达预期", target: self, action: #selector(refuteHypTapped(_:)))
                 noBtn.tag = idx
-                let row = NSStackView(views: [PillBadgeView(text: h.verdict.uppercased(), tint: tint), lbl, NSView(), okBtn, noBtn])
+                let row = NSStackView(views: [PillBadgeView(text: verdictText, tint: tint), lbl, NSView(), okBtn, noBtn])
                 row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 6
                 PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
                 PanelUI.addFullWidthRow(card, to: hypStack)
