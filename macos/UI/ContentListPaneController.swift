@@ -1,0 +1,375 @@
+import AppKit
+import Foundation
+
+// MARK: - Content List Pane
+
+final class ContentListPaneController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
+    private let store: WorkspaceStore
+    var onSelectionChanged: ((String?) -> Void)?
+    var onOpenMode: ((String, WorkspaceMode) -> Void)?
+    var onMutated: (() -> Void)?
+    var onNewIdea: (() -> Void)?
+    var onQuickCapture: (() -> Void)?
+    private var contextMenuItemID: String?
+
+    private let searchField = NSSearchField()
+    private let statusFilter = SoftPopupButton()
+    private let viewModeSeg = NSSegmentedControl(labels: ["列表", "封面墙"], trackingMode: .selectOne, target: nil, action: nil)
+    private let countLabel = PanelUI.makeCaption("", size: 11)
+    private let tableView = NSTableView()
+    private let tableScroll = NSScrollView()
+    private let gridScroll = NSScrollView()
+    private let gridStack = NSStackView()
+    private var isGridMode = false
+    private var visibleItems: [ContentItem] = []
+
+    private let filterOptions: [(title: String, value: String?)] = [
+        ("全部状态", nil),
+        ("灵感", "idea"),
+        ("草稿", "draft"),
+        ("待审", "review"),
+        ("就绪", "ready"),
+        ("已排期", "scheduled"),
+        ("已发布", "published"),
+    ]
+
+    init(store: WorkspaceStore) {
+        self.store = store
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let root = ThemedPaneBackgroundView()
+
+        searchField.placeholderString = "搜索标题、期号、标签… (⌘F)"
+        searchField.delegate = self
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+
+        filterOptions.forEach { statusFilter.addItem(withTitle: $0.title) }
+        statusFilter.target = self
+        statusFilter.action = #selector(filterChanged)
+
+        let newBtn = PanelUI.makeActionButton("+ 新建", target: self, action: #selector(newTapped), prominent: true)
+        let capBtn = PanelUI.makeActionButton("捕获", target: self, action: #selector(captureTapped))
+        let topBtns = NSStackView(views: [statusFilter, NSView(), newBtn, capBtn])
+        topBtns.orientation = .horizontal
+        topBtns.alignment = .centerY
+        topBtns.spacing = 6
+        topBtns.translatesAutoresizingMaskIntoConstraints = false
+
+        viewModeSeg.selectedSegment = 0
+        viewModeSeg.segmentStyle = .texturedRounded
+        viewModeSeg.target = self
+        viewModeSeg.action = #selector(viewModeChanged)
+
+        let syncCovBtn = PanelUI.makeActionButton("同步封面", target: self, action: #selector(syncCoversTapped))
+        let metaRow = NSStackView(views: [countLabel, NSView(), viewModeSeg, syncCovBtn])
+        metaRow.orientation = .horizontal
+        metaRow.alignment = .centerY
+        metaRow.spacing = 6
+        metaRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let tableCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
+        tableCol.title = "内容队列"
+        tableView.addTableColumn(tableCol)
+        tableView.headerView = nil
+        tableView.rowHeight = 72
+        tableView.intercellSpacing = NSSize(width: 0, height: 6)
+        tableView.selectionHighlightStyle = .none
+        tableView.backgroundColor = .clear
+        tableView.dataSource = self
+        tableView.delegate = self
+        let ctxMenu = NSMenu(title: "内容操作")
+        ctxMenu.delegate = self
+        tableView.menu = ctxMenu
+
+        PanelUI.configureScrollView(tableScroll)
+        tableScroll.documentView = tableView
+        tableScroll.translatesAutoresizingMaskIntoConstraints = false
+
+        PanelUI.configureScrollView(gridScroll)
+        let gridDoc = FlippedView()
+        gridDoc.translatesAutoresizingMaskIntoConstraints = false
+        gridStack.orientation = .vertical
+        gridStack.alignment = .leading
+        gridStack.spacing = 10
+        gridStack.translatesAutoresizingMaskIntoConstraints = false
+        gridDoc.addSubview(gridStack)
+        gridScroll.documentView = gridDoc
+        gridScroll.translatesAutoresizingMaskIntoConstraints = false
+        gridScroll.isHidden = true
+        NSLayoutConstraint.activate([
+            gridDoc.widthAnchor.constraint(equalTo: gridScroll.contentView.widthAnchor),
+            gridStack.topAnchor.constraint(equalTo: gridDoc.topAnchor, constant: 4),
+            gridStack.leadingAnchor.constraint(equalTo: gridDoc.leadingAnchor, constant: 4),
+            gridStack.trailingAnchor.constraint(equalTo: gridDoc.trailingAnchor, constant: -4),
+            gridStack.bottomAnchor.constraint(equalTo: gridDoc.bottomAnchor, constant: -8),
+        ])
+
+        root.addSubview(searchField)
+        root.addSubview(topBtns)
+        root.addSubview(metaRow)
+        root.addSubview(tableScroll)
+        root.addSubview(gridScroll)
+        NSLayoutConstraint.activate([
+            searchField.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+
+            topBtns.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+            topBtns.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            topBtns.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+
+            metaRow.topAnchor.constraint(equalTo: topBtns.bottomAnchor, constant: 8),
+            metaRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            metaRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+
+            tableScroll.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 6),
+            tableScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            tableScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            tableScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+
+            gridScroll.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 6),
+            gridScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            gridScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            gridScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+        ])
+        view = root
+    }
+
+    func focusSearch() {
+        view.window?.makeFirstResponder(searchField)
+    }
+
+    func reload() {
+        let savedTableOrigin = tableScroll.contentView.bounds.origin
+        let savedGridOrigin = gridScroll.contentView.bounds.origin
+        let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let idx = max(0, statusFilter.indexOfSelectedItem)
+        let filterValue = idx < filterOptions.count ? filterOptions[idx].value : nil
+
+        visibleItems = store.items.filter { item in
+            if let filterValue, item.status != filterValue { return false }
+            if q.isEmpty { return true }
+            let hay = [item.title, item.body, item.audienceMyth, item.coreHook, item.tags.joined(separator: " "), item.platform ?? ""].joined(separator: " ").lowercased()
+            return hay.contains(q)
+        }
+        countLabel.stringValue = "共 \(visibleItems.count) 条"
+        tableScroll.isHidden = isGridMode
+        gridScroll.isHidden = !isGridMode
+        if isGridMode {
+            rebuildCoverGrid()
+            gridScroll.contentView.scroll(to: savedGridOrigin)
+            gridScroll.reflectScrolledClipView(gridScroll.contentView)
+        } else {
+            tableView.reloadData()
+            if let selectedID = store.selectedID, let rowIdx = visibleItems.firstIndex(where: { $0.id == selectedID }) {
+                tableView.selectRowIndexes(IndexSet(integer: rowIdx), byExtendingSelection: false)
+            }
+            tableScroll.contentView.scroll(to: savedTableOrigin)
+            tableScroll.reflectScrolledClipView(tableScroll.contentView)
+        }
+    }
+
+    private func rebuildCoverGrid() {
+        gridStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let pairs = stride(from: 0, to: visibleItems.count, by: 2).map { start -> [ContentItem] in
+            Array(visibleItems[start..<min(start + 2, visibleItems.count)])
+        }
+        for pair in pairs {
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.distribution = .fillEqually
+            row.spacing = 8
+            for item in pair {
+                row.addArrangedSubview(makeGridCard(item))
+            }
+            if pair.count == 1 {
+                row.addArrangedSubview(NSView())
+            }
+            PanelUI.addFullWidthRow(row, to: gridStack)
+        }
+    }
+
+    private func makeGridCard(_ item: ContentItem) -> NSView {
+        let isSelected = (item.id == store.selectedID)
+        let card = PanelUI.makeCard(radius: 11)
+        card.isSelectedCard = isSelected
+        let thumb = CoverThumbnailView()
+        thumb.cornerRadius = 8
+        thumb.configure(item: item, image: store.coverImage(for: item), compact: false)
+        thumb.heightAnchor.constraint(equalToConstant: 84).isActive = true
+        thumb.onClick = { [weak self] in self?.onSelectionChanged?(item.id) }
+        thumb.onDropFileURL = { [weak self] url in
+            _ = self?.store.setCoverImage(itemID: item.id, from: url)
+            self?.reload()
+        }
+
+        let title = NSTextField(labelWithString: item.title)
+        title.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        title.maximumNumberOfLines = 2
+        title.lineBreakMode = .byTruncatingTail
+
+        let st = PanelUI.statusPresentation(item.status)
+        let meta = PillBadgeView(text: "\(st.label) · \(item.platform ?? "未定")", tint: PanelUI.platformColor(item.platform))
+
+        let col = NSStackView(views: [thumb, title, meta])
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 5
+        thumb.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
+        title.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
+        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 6, left: 6, bottom: 8, right: 6))
+        return card
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { visibleItems.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let item = visibleItems[row]
+        let isSelected = (item.id == store.selectedID) || (store.selectedID == nil && row == 0)
+        let cell = NSTableCellView()
+
+        let card = PanelUI.makeCard(radius: 10)
+        card.isSelectedCard = isSelected
+
+        let thumb = CoverThumbnailView()
+        thumb.cornerRadius = 7
+        thumb.configure(item: item, image: store.coverImage(for: item), compact: true)
+        thumb.widthAnchor.constraint(equalToConstant: 54).isActive = true
+        thumb.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        thumb.onDropFileURL = { [weak self] url in
+            _ = self?.store.setCoverImage(itemID: item.id, from: url)
+            self?.reload()
+        }
+
+        let title = NSTextField(labelWithString: item.title)
+        title.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        title.textColor = .labelColor
+        title.maximumNumberOfLines = 2
+        title.lineBreakMode = .byTruncatingTail
+
+        let st = PanelUI.statusPresentation(item.status)
+        let stPill = PillBadgeView(text: st.label, tint: st.color)
+        stPill.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let platName = item.platform ?? "未定"
+        let platPill = PillBadgeView(text: platName, tint: PanelUI.platformColor(item.platform))
+        platPill.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let badges = NSStackView(views: [stPill, platPill])
+        badges.orientation = .horizontal
+        badges.alignment = .centerY
+        badges.spacing = 4
+        badges.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let openNotes = item.reviewNotes.filter { !$0.resolved }.count
+        var extraParts: [String] = []
+        if let issue = PanelUI.extractIssueSummary(from: item.body) {
+            extraParts.append(issue.replacingOccurrences(of: "期号：", with: "#"))
+        }
+        if openNotes > 0 { extraParts.append("\(openNotes)批注") }
+        if !extraParts.isEmpty {
+            let meta = NSTextField(labelWithString: extraParts.joined(separator: " • "))
+            meta.font = NSFont.systemFont(ofSize: 10)
+            meta.textColor = openNotes > 0 ? .systemOrange : .secondaryLabelColor
+            meta.lineBreakMode = .byTruncatingTail
+            meta.maximumNumberOfLines = 1
+            meta.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            meta.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            badges.addArrangedSubview(meta)
+        }
+
+        let textCol = NSStackView(views: [title, badges])
+        textCol.orientation = .vertical
+        textCol.alignment = .leading
+        textCol.spacing = 5
+        textCol.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.widthAnchor.constraint(equalTo: textCol.widthAnchor).isActive = true
+        badges.widthAnchor.constraint(lessThanOrEqualTo: textCol.widthAnchor).isActive = true
+
+        let rowStack = NSStackView(views: [thumb, textCol])
+        rowStack.orientation = .horizontal
+        rowStack.alignment = .centerY
+        rowStack.spacing = 10
+
+        PanelUI.pin(rowStack, inside: card, insets: NSEdgeInsets(top: 7, left: 8, bottom: 7, right: 9))
+        PanelUI.pin(card, inside: cell, insets: NSEdgeInsets(top: 1, left: 2, bottom: 1, right: 2))
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        let row = tableView.selectedRow
+        let id = (row >= 0 && row < visibleItems.count) ? visibleItems[row].id : nil
+        if let id, id != store.selectedID {
+            onSelectionChanged?(id)
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) { reload() }
+    @objc private func filterChanged() { reload() }
+    @objc private func viewModeChanged() {
+        isGridMode = (viewModeSeg.selectedSegment == 1)
+        reload()
+    }
+    @objc private func syncCoversTapped() {
+        store.syncAllMissingCovers { [weak self] _ in self?.reload() }
+    }
+    @objc private func newTapped() { onNewIdea?() }
+    @objc private func captureTapped() { onQuickCapture?() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = tableView.clickedRow
+        let targetItem: ContentItem? = (row >= 0 && row < visibleItems.count) ? visibleItems[row] : store.selectedItem
+        guard let item = targetItem else { return }
+        contextMenuItemID = item.id
+
+        let openStudio = NSMenuItem(title: "在「制作」中打开", action: #selector(ctxOpenStudio), keyEquivalent: "")
+        openStudio.target = self
+        let openReview = NSMenuItem(title: "在「审片」中打开", action: #selector(ctxOpenReview), keyEquivalent: "")
+        openReview.target = self
+        let dupItem = NSMenuItem(title: "复制「\(item.title)」", action: #selector(ctxDuplicateItem), keyEquivalent: "")
+        dupItem.target = self
+        let delItem = NSMenuItem(title: "删除此条目…", action: #selector(ctxDeleteItem), keyEquivalent: "")
+        delItem.target = self
+
+        [openStudio, openReview, NSMenuItem.separator(), dupItem, delItem].forEach { menu.addItem($0) }
+    }
+
+    @objc private func ctxOpenStudio() {
+        guard let id = contextMenuItemID else { return }
+        onOpenMode?(id, .studio)
+    }
+
+    @objc private func ctxOpenReview() {
+        guard let id = contextMenuItemID else { return }
+        onOpenMode?(id, .review)
+    }
+
+    @objc private func ctxDuplicateItem() {
+        guard let id = contextMenuItemID else { return }
+        _ = store.duplicateItem(id: id)
+        onMutated?()
+        reload()
+    }
+
+    @objc private func ctxDeleteItem() {
+        guard let id = contextMenuItemID,
+              let item = store.items.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "删除「\(item.title)」？"
+        alert.informativeText = "将从工作台队列移除此条目（可通过侧边栏「恢复最近快照」撤销）。"
+        alert.addButton(withTitle: "确认删除")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            _ = store.deleteItem(id: id)
+            onMutated?()
+            reload()
+        }
+    }
+}
+

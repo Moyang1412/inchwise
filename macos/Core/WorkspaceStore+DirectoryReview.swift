@@ -1,0 +1,381 @@
+import CryptoKit
+import Foundation
+import UniformTypeIdentifiers
+
+extension WorkspaceStore {
+    // MARK: - Assets, Directory Scan, Automated QA & Human Review
+
+    func linkedAssets(for episodeID: String?) -> [[String: Any]] {
+        let all = rawState["assets"] as? [[String: Any]] ?? []
+        guard let episodeID else { return all }
+        return all.filter { ($0["episodeId"] as? String) == episodeID || ($0["contentId"] as? String) == episodeID }
+    }
+
+    func importAsset(at url: URL) -> String {
+        do {
+            let data = try Data(contentsOf: url)
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let assetsRoot = appRoot.appendingPathComponent("assets", isDirectory: true)
+            try fileManager.createDirectory(at: assetsRoot, withIntermediateDirectories: true)
+            securePermissions(assetsRoot, directory: true)
+            let ext = url.pathExtension.isEmpty ? "bin" : safeFilename(url.pathExtension)
+            let filename = "asset-\(digest).\(ext)"
+            let destination = assetsRoot.appendingPathComponent(filename)
+            if !fileManager.fileExists(atPath: destination.path) { try data.write(to: destination, options: .atomic) }
+            securePermissions(destination, directory: false)
+            var assets = rawState["assets"] as? [[String: Any]] ?? []
+            if !assets.contains(where: { ($0["id"] as? String) == "asset:file:\(digest)" }) {
+                assets.append(["id": "asset:file:\(digest)", "episodeId": selectedID ?? NSNull(), "role": SourceDirectoryScanner.role(for: ext.lowercased(), relativePath: url.lastPathComponent), "relativePath": filename, "mediaType": UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream", "bytes": data.count, "sha256": digest, "status": "available", "createdAt": ISO8601DateFormatter().string(from: Date()), "sourceRef": url.path])
+                rawState["assets"] = assets
+                try persist(reason: "add_asset")
+            }
+            if let sid = selectedID {
+                let rows = rawState["items"] as? [[String: Any]] ?? []
+                if let sIdx = rows.firstIndex(where: { ($0["id"] as? String) == sid }),
+                   (rows[sIdx]["coverImagePath"] as? String ?? "").isEmpty {
+                    let coverExts: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "mp4", "mov", "m4v"]
+                    if coverExts.contains(ext.lowercased()) {
+                        _ = setCoverImage(itemID: sid, from: destination)
+                    }
+                }
+            }
+            statusMessage = "已索引素材：\(filename)"
+            notify()
+            return statusMessage
+        } catch {
+            return "导入素材失败：\(error.localizedDescription)"
+        }
+    }
+
+
+    func scanContentDirectory(at url: URL) async -> ContentDirectoryScan? {
+        let path = url.standardizedFileURL.path
+        do {
+            let scan = try await Task.detached(priority: .userInitiated) {
+                try SourceDirectoryScanner.scan(path: path)
+            }.value
+            pendingContentScan = scan
+            statusMessage = "扫描完成：\(scan.files.count) 个文件，等待人工确认关系"
+            notify()
+            return scan
+        } catch {
+            statusMessage = "扫描内容目录失败：\(error.localizedDescription)"
+            errorMessage = statusMessage
+            notify()
+            return nil
+        }
+    }
+
+    func importContentDirectoryForCLI(at url: URL, quarantineOther: Bool = false) -> String {
+        do {
+            let scan = try SourceDirectoryScanner.scan(path: url.standardizedFileURL.path)
+            pendingContentScan = scan
+            let decisions = scan.files.map { file in
+                ContentImportDecision(file: file, role: file.role, decision: quarantineOther && file.role == "other" ? ImportDecision.quarantined.rawValue : ImportDecision.accepted.rawValue)
+            }
+            return confirmContentImport(decisions: decisions)
+        } catch {
+            return "索引内容目录失败：\(error.localizedDescription)"
+        }
+    }
+
+    func confirmContentImport(decisions: [ContentImportDecision]) -> String {
+        guard let scan = pendingContentScan else { return "没有待确认的目录扫描" }
+        guard Set(decisions.map { $0.file.relativePath }) == Set(scan.files.map { $0.relativePath }) else { return "文件关系确认不完整，未写入 accepted state" }
+        do {
+            let now = ISO8601DateFormatter().string(from: Date())
+            let contentID = "content:import:\(hashText(scan.directoryPath))"
+            var assets = rawState["assets"] as? [[String: Any]] ?? []
+            var records = rawState["contentRecords"] as? [[String: Any]] ?? []
+            var episodes = rawState["episodes"] as? [[String: Any]] ?? []
+            var rows = rawState["items"] as? [[String: Any]] ?? []
+            var assetIDs: [String] = []
+            var manifest: [[String: Any]] = []
+            var mappings: [[String: Any]] = []
+            var mappedCounts: [String: Int] = [:]
+            let decisionByPath = Dictionary(uniqueKeysWithValues: decisions.map { ($0.file.relativePath, $0) })
+
+            for file in scan.files {
+                guard let decision = decisionByPath[file.relativePath] else { return "文件关系确认不完整，未写入 accepted state" }
+                let assetID = "asset:external:\(file.sha256)"
+                let status = decision.decision == ImportDecision.accepted.rawValue ? "indexed" : decision.decision
+                if decision.decision == ImportDecision.accepted.rawValue { assetIDs.append(assetID) }
+                mappedCounts[decision.role, default: 0] += 1
+                if let assetIndex = assets.firstIndex(where: { ($0["id"] as? String) == assetID && ($0["relativePath"] as? String) == file.relativePath }) {
+                    assets[assetIndex]["episodeId"] = contentID
+                    assets[assetIndex]["contentId"] = contentID
+                    assets[assetIndex]["role"] = decision.role
+                    assets[assetIndex]["sourcePath"] = file.sourcePath
+                    assets[assetIndex]["sourceRoot"] = scan.directoryPath
+                    assets[assetIndex]["status"] = status
+                    assets[assetIndex]["modifiedAt"] = file.modifiedAt ?? NSNull()
+                } else {
+                    assets.append([
+                        "id": assetID, "episodeId": contentID, "contentId": contentID, "role": decision.role,
+                        "relativePath": file.relativePath, "sourcePath": file.sourcePath, "sourceRoot": scan.directoryPath,
+                        "mediaType": file.mediaType, "bytes": file.bytes, "sha256": file.sha256,
+                        "status": status, "storageMode": "linked", "createdAt": now,
+                        "modifiedAt": file.modifiedAt ?? NSNull(),
+                        "sourceRef": "external:\(scan.directoryPath)/\(file.relativePath)",
+                    ])
+                }
+                mappings.append(["relativePath": file.relativePath, "assetId": assetID, "role": decision.role, "decision": decision.decision, "sha256": file.sha256, "bytes": file.bytes])
+                manifest.append(["assetId": assetID, "relativePath": file.relativePath, "sourcePath": file.sourcePath, "role": decision.role, "decision": decision.decision, "mediaType": file.mediaType, "bytes": file.bytes, "sha256": file.sha256, "modifiedAt": file.modifiedAt ?? NSNull()])
+            }
+            let unresolvedCount = decisions.filter { $0.decision != ImportDecision.accepted.rawValue }.count + scan.errors.count
+            let draftID = "draft:source:\(contentID):\(scan.sourceHash.prefix(12))"
+            var draftVersions = rawState["draftVersions"] as? [[String: Any]] ?? []
+            if !draftVersions.contains(where: { ($0["id"] as? String) == draftID }) {
+                draftVersions.append(["id": draftID, "contentId": contentID, "format": "source-directory", "state": "imported", "sourceHash": scan.sourceHash, "assetIds": Array(Set(assetIDs)).sorted(), "inputRefs": mappings.map { $0["relativePath"] as? String ?? "" }, "createdAt": now, "sourceRef": "external-directory:\(scan.directoryPath)"])
+            }
+            let existingRecord = records.firstIndex(where: { ($0["id"] as? String) == contentID })
+            let record: [String: Any] = [
+                "id": contentID, "title": scan.title, "sourceDirectory": scan.directoryPath, "sourceHash": scan.sourceHash,
+                "draftVersionId": draftID, "assetIds": Array(Set(assetIDs)).sorted(), "assetCount": scan.files.count,
+                "linkedAssetCount": assetIDs.count, "unresolvedCount": unresolvedCount, "totalBytes": scan.totalBytes,
+                "counts": mappedCounts, "mappings": mappings, "scanErrors": scan.errors, "workflowState": "imported",
+                "checkpoints": ["research": "needs_review", "script": "needs_review", "storyboard": "needs_review", "visual": "needs_review", "render": "needs_review", "qa": "needs_review", "review": "needs_review", "staging": "blocked"],
+                "createdAt": existingRecord.flatMap { records[$0]["createdAt"] } ?? now,
+                "updatedAt": now, "sourceRef": "external-directory:\(scan.directoryPath)",
+            ]
+            if let existingRecord { records[existingRecord] = record } else { records.append(record) }
+            if !episodes.contains(where: { ($0["id"] as? String) == contentID }) {
+                episodes.append(["id": contentID, "title": scan.title, "body": "", "kind": "content-work", "status": "outline", "tags": ["原始目录", "待确认"], "createdAt": now, "updatedAt": now, "sourceRefs": ["external-directory:\(scan.directoryPath)"]])
+            }
+            let body = "原始目录已索引\n\(scan.files.count) 个文件 · \(formatBytes(scan.totalBytes))\n\n关系决策：已接受 \(assetIDs.count) · 待处理 \(unresolvedCount)\n\n当前状态：待人工确认研究、脚本、画面、出片和 QA 检查点。\n来源：\(scan.directoryPath)"
+            if let rowIndex = rows.firstIndex(where: { ($0["id"] as? String) == contentID }) {
+                rows[rowIndex]["title"] = scan.title
+                rows[rowIndex]["body"] = body
+                rows[rowIndex]["assetCount"] = scan.files.count
+                rows[rowIndex]["linkedAssetCount"] = assetIDs.count
+                rows[rowIndex]["unresolvedCount"] = unresolvedCount
+                rows[rowIndex]["totalBytes"] = scan.totalBytes
+                rows[rowIndex]["sourceDirectory"] = scan.directoryPath
+                rows[rowIndex]["workflowState"] = "imported"
+                rows[rowIndex]["objectRevision"] = ((rows[rowIndex]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
+            } else {
+                rows.insert(["id": contentID, "kind": "content-work", "title": scan.title, "body": body, "status": "outline", "tags": ["原始目录", "待确认"], "platform": NSNull(), "scheduledAt": NSNull(), "createdAt": now, "sourceDirectory": scan.directoryPath, "workflowState": "imported", "assetCount": scan.files.count, "linkedAssetCount": assetIDs.count, "unresolvedCount": unresolvedCount, "totalBytes": scan.totalBytes, "objectRevision": 0], at: 0)
+            }
+
+            rawState["assets"] = assets
+            rawState["draftVersions"] = draftVersions
+            rawState["contentRecords"] = records
+            rawState["episodes"] = episodes
+            rawState["items"] = rows
+
+            let importsDirectory = appRoot.appendingPathComponent("exports/content-imports", isDirectory: true)
+            try fileManager.createDirectory(at: importsDirectory, withIntermediateDirectories: true)
+            let manifestURL = importsDirectory.appendingPathComponent("\(safeFilename(scan.title))-\(scan.sourceHash.prefix(12)).json")
+            let manifestPayload: [String: Any] = ["protocol": "media-workbench/content-import", "schemaVersion": 1, "contentId": contentID, "title": scan.title, "sourceDirectory": scan.directoryPath, "sourceHash": scan.sourceHash, "capturedAt": now, "storageMode": "linked", "errors": scan.errors, "files": manifest]
+            let manifestData = try JSONSerialization.data(withJSONObject: manifestPayload, options: [.prettyPrinted, .sortedKeys])
+            try manifestData.write(to: manifestURL, options: .atomic)
+            securePermissions(importsDirectory, directory: true)
+            securePermissions(manifestURL, directory: false)
+
+            let receipt: [String: Any] = ["id": "receipt:\(UUID().uuidString.lowercased())", "kind": "content-import", "status": "confirmed", "contentId": contentID, "sourceDirectory": scan.directoryPath, "sourceHash": scan.sourceHash, "assetCount": scan.files.count, "linkedAssetCount": assetIDs.count, "unresolvedCount": unresolvedCount, "storageMode": "linked", "remoteWrite": false, "revision": snapshot.revision + 1, "capturedAt": now]
+            try persist(reason: "confirm_content_import", receipt: receipt)
+            pendingContentScan = nil
+            rebuildItems()
+            selectedID = contentID
+            statusMessage = "已确认内容目录：\(scan.files.count) 个文件，关系已写入本地索引"
+            errorMessage = nil
+            notify()
+            return statusMessage
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "确认内容目录失败：\(error.localizedDescription)"
+            notify()
+            return errorMessage ?? "确认内容目录失败"
+        }
+    }
+
+    func runAutomatedQA(contentID: String) -> (passed: Bool, lines: [String]) {
+        var checks: [String] = []
+        var passed = true
+
+        if let item = items.first(where: { $0.id == contentID }) {
+            let unresolvedNotes = item.reviewNotes.filter { !$0.resolved }.count
+            if unresolvedNotes > 0 {
+                checks.append("✗ 仍有 \(unresolvedNotes) 条未解决的时间码审片批注")
+                passed = false
+            } else {
+                checks.append("✓ 无未解决的审片时间码批注")
+            }
+            if let platform = item.platform, !platform.isEmpty {
+                let spec = validatePlatformSpec(itemID: contentID, platform: platform)
+                if !spec.isValid {
+                    for blocker in spec.blockers { checks.append("✗ \(platform) 规格阻塞：\(blocker)") }
+                    passed = false
+                } else {
+                    checks.append("✓ \(platform) 平台基础规格检查通过")
+                }
+                for warn in spec.warnings { checks.append("⚠ \(warn)") }
+            }
+        }
+
+        if var records = rawState["contentRecords"] as? [[String: Any]],
+           let idx = records.firstIndex(where: { ($0["id"] as? String) == contentID }) {
+            let unresolved = (records[idx]["unresolvedCount"] as? NSNumber)?.intValue ?? 0
+            let scanErrors = records[idx]["scanErrors"] as? [String] ?? []
+            if unresolved + scanErrors.count > 0 {
+                checks.append("✗ 存在 \(unresolved + scanErrors.count) 个目录文件缺口/隔离项")
+                passed = false
+            } else {
+                checks.append("✓ 目录文件映射完整，无隔离缺口")
+            }
+            let assetIDs = records[idx]["assetIds"] as? [String] ?? []
+            let assets = (rawState["assets"] as? [[String: Any]] ?? []).filter { assetIDs.contains($0["id"] as? String ?? "") }
+            var hashErrors = 0
+            for asset in assets {
+                guard let path = asset["sourcePath"] as? String, fileManager.fileExists(atPath: path),
+                      let expected = asset["sha256"] as? String, let actual = try? fileDigest(at: URL(fileURLWithPath: path)), expected == actual else {
+                    hashErrors += 1
+                    continue
+                }
+            }
+            if hashErrors > 0 {
+                checks.append("✗ \(hashErrors) 个已链接原始文件的 SHA-256 已过期或缺失")
+                passed = false
+            } else {
+                checks.append("✓ \(assets.count) 个已链接原始文件 SHA-256 校验一致")
+            }
+
+            var checkpoints = records[idx]["checkpoints"] as? [String: Any] ?? [:]
+            checkpoints["qa"] = passed ? "passed" : "failed"
+            records[idx]["checkpoints"] = checkpoints
+            records[idx]["updatedAt"] = ISO8601DateFormatter().string(from: Date())
+            rawState["contentRecords"] = records
+            try? persist(reason: "run_automated_qa")
+            notify()
+        }
+        return (passed, checks)
+    }
+
+    func contentWorkflow(for contentID: String) -> (isImported: Bool, unresolved: Int, qa: String, review: String) {
+        guard let record = (rawState["contentRecords"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == contentID }) else { return (false, 0, "", "") }
+        let checkpoints = record["checkpoints"] as? [String: Any] ?? [:]
+        return (true, (record["unresolvedCount"] as? NSNumber)?.intValue ?? 0, checkpoints["qa"] as? String ?? "needs_review", checkpoints["review"] as? String ?? "needs_review")
+    }
+
+    func contentRecordSummary(for contentID: String) -> String? {
+        guard let record = (rawState["contentRecords"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == contentID }) else { return nil }
+        let counts = (record["counts"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \(($0.value as? NSNumber)?.intValue ?? 0)" }.joined(separator: "  ·  ")
+        let checkpoints = record["checkpoints"] as? [String: Any] ?? [:]
+        let ready = checkpoints.filter { ($0.value as? String) == "passed" }.count
+        let blocked = checkpoints.filter { ($0.value as? String) == "blocked" || ($0.value as? String) == "failed" }.count
+        let source = record["sourceDirectory"] as? String ?? "未知目录"
+        let hash = record["sourceHash"] as? String ?? "未生成"
+        let shortHash = hash.count > 20 ? String(hash.prefix(20)) + "…" : hash
+        let errors = record["scanErrors"] as? [String] ?? []
+        let unresolved = (record["unresolvedCount"] as? NSNumber)?.intValue ?? 0
+        let gapText = unresolved + errors.count == 0 ? "扫描缺口：无" : "扫描缺口：\(unresolved + errors.count) 个文件"
+        return "原始目录\n\(source)\n\n素材索引\n\(record["assetCount"] as? Int ?? (record["assetCount"] as? NSNumber)?.intValue ?? 0) 个文件  ·  \(formatBytes((record["totalBytes"] as? NSNumber)?.int64Value ?? 0))\n\(counts.isEmpty ? "尚未分类" : counts)\n\(gapText)\n\n检查点\n已通过 \(ready)  ·  阻塞 \(blocked)  ·  其余待确认\n\nsource hash\n\(shortHash)"
+    }
+
+    func recordContentReview(contentID: String, state: String, evidence: String) -> String {
+        guard ["passed", "changes_requested"].contains(state) else { return "审阅状态不受支持" }
+        guard var records = rawState["contentRecords"] as? [[String: Any]], let recordIndex = records.firstIndex(where: { ($0["id"] as? String) == contentID }) else { return "当前内容不是已索引的原始内容目录" }
+        let unresolved = (records[recordIndex]["unresolvedCount"] as? NSNumber)?.intValue ?? 0
+        let scanErrors = records[recordIndex]["scanErrors"] as? [String] ?? []
+        if state == "passed", unresolved + scanErrors.count > 0 { return "还有 \(unresolved + scanErrors.count) 个原始文件关系缺口，不能通过审阅" }
+        let now = ISO8601DateFormatter().string(from: Date())
+        var checkpoints = records[recordIndex]["checkpoints"] as? [String: Any] ?? [:]
+        checkpoints["qa"] = state == "passed" ? "passed" : "changes_requested"
+        checkpoints["review"] = state
+        checkpoints["staging"] = "blocked"
+        records[recordIndex]["checkpoints"] = checkpoints
+        records[recordIndex]["workflowState"] = state == "passed" ? "reviewed" : "changes_requested"
+        records[recordIndex]["updatedAt"] = now
+        let reviewID = "review:\(UUID().uuidString.lowercased())"
+        var reviews = rawState["reviews"] as? [[String: Any]] ?? []
+        reviews.append([
+            "id": reviewID, "contentId": contentID, "scope": "content-directory",
+            "reviewer": ["kind": "human", "id": "local-user"], "state": state,
+            "evidence": ["note": evidence, "confirmedAt": now],
+            "inputHash": records[recordIndex]["sourceHash"] ?? NSNull(),
+            "createdAt": now, "sourceRef": "native:manual-review:\(contentID)",
+        ])
+        rawState["contentRecords"] = records
+        rawState["reviews"] = reviews
+        let receipt: [String: Any] = ["id": "receipt:\(UUID().uuidString.lowercased())", "kind": "review-receipt", "status": state, "reviewId": reviewID, "contentId": contentID, "remoteWrite": false, "revision": snapshot.revision + 1, "capturedAt": now]
+        do {
+            try persist(reason: state == "passed" ? "complete_content_review" : "request_content_changes", receipt: receipt)
+            statusMessage = state == "passed" ? "人工审阅已通过，QA 已记录；请生成 staging" : "审阅已退回修改，staging 继续阻塞"
+            errorMessage = nil
+            notify()
+            return statusMessage
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "写入人工审阅失败：\(error.localizedDescription)"
+            notify()
+            return errorMessage ?? "写入人工审阅失败"
+        }
+    }
+
+    func completeContentReview(contentID: String, evidence: String) -> String {
+        recordContentReview(contentID: contentID, state: "passed", evidence: evidence)
+    }
+
+    // MARK: - Summaries & Exports
+
+    func draftVersions(for episodeID: String) -> [(id: String, label: String, text: String)] {
+        let rows = (rawState["draftVersions"] as? [[String: Any]] ?? []).filter { ($0["episodeId"] as? String) == episodeID }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M月d日 HH:mm"
+        return rows.map { row in
+            let id = row["id"] as? String ?? UUID().uuidString
+            let format = row["format"] as? String ?? "draft"
+            let dateText: String
+            if let dateString = row["createdAt"] as? String, let date = ISO8601DateFormatter().date(from: dateString) { dateText = formatter.string(from: date) } else { dateText = "" }
+            let formatLabel = format == "script" ? "脚本" : (format == "article" ? "文章" : "方案")
+            return (id, dateText.isEmpty ? formatLabel : "\(formatLabel) · \(dateText)", row["text"] as? String ?? "")
+        }.reversed()
+    }
+
+    func recentReceipts(limit: Int = 10) -> [[String: Any]] {
+        let url = appRoot.appendingPathComponent("handoff/receipts.ndjson")
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { return [] }
+        return text.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+            .suffix(limit)
+            .reversed()
+    }
+
+    func allReleases() -> [[String: Any]] {
+        rawState["releases"] as? [[String: Any]] ?? []
+    }
+
+    func backupNow() {
+        do {
+            let url = try createBackup()
+            statusMessage = "已创建备份：\(url.lastPathComponent)"
+            errorMessage = nil
+        } catch {
+            errorMessage = "创建备份失败：\(error.localizedDescription)"
+        }
+        notify()
+    }
+
+    func restoreLatestBackup() -> String {
+        guard let backup = latestBackup() else { return "没有可用的备份" }
+        do {
+            let restored = try readObject(from: backup)
+            let beforeRevision = snapshot.revision
+            rawState = restored
+            _ = migrateToEnvelope()
+            _ = ensureCoreMeta()
+            var meta = rawState["coreMeta"] as? [String: Any] ?? [:]
+            meta["revision"] = max(beforeRevision + 1, (meta["revision"] as? Int ?? 0) + 1)
+            rawState["coreMeta"] = meta
+            try persist(reason: "recover_backup")
+            rebuildItems()
+            selectedID = items.first?.id
+            statusMessage = "已从备份恢复：\(backup.lastPathComponent)"
+            notify()
+            return statusMessage
+        } catch {
+            return "恢复备份失败：\(error.localizedDescription)"
+        }
+    }
+
+}

@@ -1,0 +1,301 @@
+import CryptoKit
+import Foundation
+import UniformTypeIdentifiers
+
+@MainActor
+final class WorkspaceStore {
+    var items: [ContentItem] = []
+    var snapshot = CoreSnapshot(stateID: "", revision: 0, hash: "")
+    var selectedID: String?
+    var statusMessage = ""
+    var errorMessage: String?
+    var onChange: (() -> Void)?
+
+    let fileManager = FileManager.default
+    let generationProvider: TextGenerationProvider = DeterministicTemplateProvider()
+    let remoteGenerationProvider: OpenAICompatibleTextProvider?
+    let appRoot: URL
+    let stateURL: URL
+    let lockURL: URL
+    let pendingEventURL: URL
+    let pendingCommitURL: URL
+    let legacyStateURL: URL
+    var rawState: [String: Any] = [:]
+    var pendingContentScan: ContentDirectoryScan?
+    var inboxMonitorSource: DispatchSourceFileSystemObject?
+
+    init(rootOverride: URL? = nil) {
+        let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        remoteGenerationProvider = OpenAICompatibleTextProvider()
+        appRoot = rootOverride ?? support.appendingPathComponent("MediaWorkbench", isDirectory: true)
+        stateURL = appRoot.appendingPathComponent("state.json")
+        lockURL = appRoot.appendingPathComponent("state.lock")
+        pendingEventURL = appRoot.appendingPathComponent("pending-event.json")
+        pendingCommitURL = appRoot.appendingPathComponent("pending-commit.json")
+        legacyStateURL = rootOverride == nil
+            ? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".dsh/media-desk/state.json")
+            : appRoot.appendingPathComponent("legacy/state.json")
+        load()
+    }
+
+    deinit {
+        inboxMonitorSource?.cancel()
+    }
+
+    var selectedItem: ContentItem? {
+        if let selectedID, let item = items.first(where: { $0.id == selectedID }) { return item }
+        return items.first
+    }
+
+    var inboxDirectory: URL { appRoot.appendingPathComponent("handoff/inbox", isDirectory: true) }
+    var outboxDirectory: URL { appRoot.appendingPathComponent("handoff/outbox", isDirectory: true) }
+    var archiveDirectory: URL { appRoot.appendingPathComponent("handoff/archive", isDirectory: true) }
+    var rejectedDirectory: URL { appRoot.appendingPathComponent("handoff/rejected", isDirectory: true) }
+
+    func startInboxWatcher() {
+        guard inboxMonitorSource == nil else { return }
+        try? fileManager.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
+        securePermissions(inboxDirectory, directory: true)
+        let fd = open(inboxDirectory.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename], queue: .main)
+        source.setEventHandler { [weak self] in self?.notify() }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        inboxMonitorSource = source
+    }
+
+    // MARK: - Load & Recovery
+
+    func load() {
+        do {
+            try fileManager.createDirectory(at: appRoot, withIntermediateDirectories: true)
+            securePermissions(appRoot, directory: true)
+            try fileManager.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
+            securePermissions(inboxDirectory, directory: true)
+
+            if !fileManager.fileExists(atPath: stateURL.path), fileManager.fileExists(atPath: legacyStateURL.path) {
+                try importLegacyState()
+            }
+            if fileManager.fileExists(atPath: stateURL.path) {
+                rawState = try readObject(from: stateURL)
+            } else {
+                rawState = emptyState()
+                _ = migrateToEnvelope()
+                _ = ensureCoreMeta()
+                try persist(reason: "initialize")
+            }
+            let migrated = migrateToEnvelope()
+            let reconciled = reconcileEpisodeProjection()
+            let indexed = indexNativeAssets()
+            let metaUpdated = ensureCoreMeta()
+            if migrated || reconciled || indexed || metaUpdated {
+                try persist(reason: migrated ? "migrate" : "reconcile")
+            }
+            try recoverPendingCommit()
+            try recoverPendingEvent()
+            rebuildItems()
+            selectedID = items.first?.id
+            statusMessage = "已加载本地工作台 (\(items.count) 条内容)"
+            errorMessage = nil
+        } catch {
+            if let backup = latestBackup(), let restored = try? readObject(from: backup) {
+                let broken = appRoot.appendingPathComponent("corrupt-\(timestampedName())")
+                try? fileManager.moveItem(at: stateURL, to: broken)
+                rawState = restored
+                _ = migrateToEnvelope()
+                _ = ensureCoreMeta()
+                try? persist(reason: "recover_backup")
+                rebuildItems()
+                selectedID = items.first?.id
+                statusMessage = "检测到状态损坏，已从最近备份恢复"
+                errorMessage = nil
+            } else {
+                errorMessage = "读取工作台失败：\(error.localizedDescription)"
+            }
+        }
+        notify()
+    }
+
+    // MARK: - Core Item CRUD & Timing
+
+    func createItem(title: String = "新想法", body: String = "", kind: String = "note", audienceMyth: String = "", coreHook: String = "", sourceURL: String? = nil, platform: String? = nil, tags: [String] = []) {
+        let id = "native_" + UUID().uuidString.lowercased()
+        let now = ISO8601DateFormatter().string(from: Date())
+        var row: [String: Any] = [
+            "id": id,
+            "kind": kind,
+            "title": title,
+            "body": body,
+            "status": "idea",
+            "tags": tags,
+            "platform": (platform?.isEmpty == false ? platform! : NSNull()),
+            "scheduledAt": NSNull(),
+            "createdAt": now,
+            "objectRevision": 0,
+            "audienceMyth": audienceMyth,
+            "coreHook": coreHook,
+            "wordsPerMinute": 240,
+            "packagingOptions": [[String: Any]](),
+            "storyboardShots": [[String: Any]](),
+            "reviewNotes": [[String: Any]](),
+            "hypotheses": [[String: Any]](),
+        ]
+        if let sourceURL, !sourceURL.isEmpty { row["url"] = sourceURL }
+        var rows = rawState["items"] as? [[String: Any]] ?? []
+        rows.insert(row, at: 0)
+        rawState["items"] = rows
+
+        var episodes = rawState["episodes"] as? [[String: Any]] ?? []
+        episodes.insert([
+            "id": id, "title": title, "body": body, "kind": kind,
+            "status": "idea", "tags": tags, "createdAt": now, "updatedAt": now,
+            "sourceRefs": ["native:item:\(id)"],
+        ], at: 0)
+        rawState["episodes"] = episodes
+
+        do {
+            try persist(reason: "create_item")
+            rebuildItems()
+            selectedID = id
+            statusMessage = "已创建新内容"
+            errorMessage = nil
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "创建失败：\(error.localizedDescription)"
+        }
+        notify()
+    }
+
+    func update(item: ContentItem) {
+        var rows = rawState["items"] as? [[String: Any]] ?? []
+        guard let index = rows.firstIndex(where: { ($0["id"] as? String) == item.id }) else { return }
+        let now = ISO8601DateFormatter().string(from: Date())
+        let nextObjectRev = ((rows[index]["objectRevision"] as? NSNumber)?.intValue ?? item.objectRevision) + 1
+        rows[index]["title"] = item.title
+        rows[index]["body"] = item.body
+        rows[index]["status"] = item.status
+        rows[index]["tags"] = item.tags
+        rows[index]["platform"] = item.platform ?? NSNull()
+        rows[index]["scheduledAt"] = item.scheduledAt ?? NSNull()
+        rows[index]["objectRevision"] = nextObjectRev
+        rows[index]["audienceMyth"] = item.audienceMyth
+        rows[index]["coreHook"] = item.coreHook
+        rows[index]["wordsPerMinute"] = item.wordsPerMinute
+        rows[index]["packagingOptions"] = item.packagingOptions.map { $0.toDict() }
+        rows[index]["storyboardShots"] = item.storyboardShots.map { $0.toDict() }
+        rows[index]["reviewNotes"] = item.reviewNotes.map { $0.toDict() }
+        rows[index]["hypotheses"] = item.hypotheses.map { $0.toDict() }
+        if let sourceURL = item.sourceURL, !sourceURL.isEmpty { rows[index]["url"] = sourceURL }
+        var drafts = rows[index]["drafts"] as? [String: Any] ?? [:]
+        if var existing = drafts["script"] as? [String: Any] {
+            existing["text"] = item.body
+            existing["by"] = "user"
+            existing["at"] = now
+            drafts["script"] = existing
+            rows[index]["drafts"] = drafts
+        }
+        rawState["items"] = rows
+
+        var episodes = rawState["episodes"] as? [[String: Any]] ?? []
+        if let epIndex = episodes.firstIndex(where: { ($0["id"] as? String) == item.id }) {
+            episodes[epIndex]["title"] = item.title
+            episodes[epIndex]["body"] = item.body
+            episodes[epIndex]["status"] = item.status == "published" ? "ready" : item.status
+            episodes[epIndex]["tags"] = item.tags
+            episodes[epIndex]["updatedAt"] = now
+        } else {
+            episodes.append([
+                "id": item.id, "title": item.title, "body": item.body, "kind": item.kind,
+                "status": item.status == "published" ? "ready" : item.status, "tags": item.tags,
+                "createdAt": item.createdAt ?? now, "updatedAt": now, "sourceRefs": ["native:episode:\(item.id)"],
+            ])
+        }
+        rawState["episodes"] = episodes
+        syncRelease(for: item)
+
+        do {
+            try persist(reason: "update_item")
+            rebuildItems()
+            selectedID = item.id
+            statusMessage = "已保存更改"
+            errorMessage = nil
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "保存失败：\(error.localizedDescription)"
+        }
+        notify()
+    }
+
+    @discardableResult
+    func duplicateItem(id: String) -> String? {
+        guard var copy = (rawState["items"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == id }) else {
+            return nil
+        }
+        let newID = "native_" + UUID().uuidString.lowercased()
+        let now = ISO8601DateFormatter().string(from: Date())
+        let oldTitle = copy["title"] as? String ?? "内容"
+        copy["id"] = newID
+        copy["title"] = "\(oldTitle) (副本)"
+        copy["status"] = "idea"
+        copy["scheduledAt"] = NSNull()
+        copy["createdAt"] = now
+        copy["objectRevision"] = 0
+        copy.removeValue(forKey: "coverPath")
+
+        var rows = rawState["items"] as? [[String: Any]] ?? []
+        rows.insert(copy, at: 0)
+        rawState["items"] = rows
+
+        do {
+            try persist(reason: "duplicate_item")
+            rebuildItems()
+            selectedID = newID
+            statusMessage = "已复制条目为「\(oldTitle) (副本)」"
+            errorMessage = nil
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "复制失败：\(error.localizedDescription)"
+            return nil
+        }
+        notify()
+        return newID
+    }
+
+    @discardableResult
+    func deleteItem(id: String) -> Bool {
+        var rows = rawState["items"] as? [[String: Any]] ?? []
+        guard let idx = rows.firstIndex(where: { ($0["id"] as? String) == id }) else { return false }
+        let removedTitle = rows[idx]["title"] as? String ?? id
+        rows.remove(at: idx)
+        rawState["items"] = rows
+
+        var episodes = rawState["episodes"] as? [[String: Any]] ?? []
+        episodes.removeAll { ($0["id"] as? String) == id }
+        rawState["episodes"] = episodes
+
+        var releases = rawState["releases"] as? [[String: Any]] ?? []
+        releases.removeAll { ($0["episodeId"] as? String) == id || ($0["contentId"] as? String) == id }
+        rawState["releases"] = releases
+
+        let nextSelected: String? = rows.isEmpty ? nil : (rows[min(idx, rows.count - 1)]["id"] as? String)
+        do {
+            try persist(reason: "delete_item")
+            CoverService.shared.invalidateCache(for: id)
+            rebuildItems()
+            if selectedID == id {
+                selectedID = nextSelected
+            }
+            statusMessage = "已删除「\(removedTitle)」"
+            errorMessage = nil
+            notify()
+            return true
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "删除失败：\(error.localizedDescription)"
+            notify()
+            return false
+        }
+    }
+
+}

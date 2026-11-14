@@ -1,0 +1,250 @@
+import AppKit
+
+extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
+    func textDidChange(_ notification: Notification) {
+        updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue)
+    }
+
+    func textDidEndEditing(_ notification: Notification) {
+        commitScriptEdits(force: false)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard let tf = obj.object as? NSTextField, tf === mythField || tf === hookField else { return }
+        commitScriptEdits(force: false)
+    }
+
+    @objc func tabChanged() { showActiveTab(); reload() }
+    @objc func saveScriptTapped() { commitScriptEdits(force: true); reload() }
+    @objc func wpmChanged() { updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue) }
+
+    @objc func generateLocalTapped() {
+        commitScriptEdits()
+        store.generateLocalDraft()
+        onMutated?()
+        reload()
+    }
+
+    @objc func uploadCoverForStudioTapped() {
+        guard let item = store.selectedItem else { return }
+        let panel = NSOpenPanel()
+        panel.title = "上传视频封面图或从视频取帧"
+        panel.canChooseFiles = true
+        if panel.runModal() == .OK, let url = panel.url {
+            _ = store.setCoverImage(itemID: item.id, from: url)
+            onMutated?()
+            reload()
+        }
+    }
+
+    @objc func syncCoverForStudioTapped() {
+        guard let item = store.selectedItem else { return }
+        store.syncRemoteCover(itemID: item.id) { [weak self] _ in
+            self?.onMutated?()
+            self?.reload()
+        }
+    }
+
+    @objc func generateRemoteTapped() {
+        commitScriptEdits()
+        store.generateRemoteDraft()
+        onMutated?()
+        reload()
+    }
+
+    @objc func hookOptimizeTapped() {
+        commitScriptEdits()
+        store.generateHookVariant()
+        onMutated?()
+        reload()
+    }
+
+    @objc func runCreatorLintTapped() {
+        commitScriptEdits()
+        guard let item = store.selectedItem else { return }
+        let res = NativeVerification.evaluateCreatorItem(item: item, store: store)
+        updateQABadge(for: item)
+        var lines: [String] = []
+        if !res.errors.isEmpty {
+            lines.append("• [阻塞] " + res.errors.joined(separator: "；"))
+        }
+        if !res.warnings.isEmpty {
+            lines.append("• [建议] " + res.warnings.joined(separator: "；"))
+        }
+        if lines.isEmpty {
+            qaBannerLabel.stringValue = "✓ 机器质检通过：5s 钩子长度、套话过滤、封面大字安全区与审片批注全部达标。"
+            qaBanner.customBorderColor = ThemeTokens.brandBlue.withAlphaComponent(0.55)
+        } else {
+            qaBannerLabel.stringValue = lines.joined(separator: "\n")
+            qaBanner.customBorderColor = (!res.errors.isEmpty ? ThemeTokens.brandCoral : NSColor.systemOrange).withAlphaComponent(0.65)
+        }
+        qaBanner.isHidden = false
+        qaBanner.needsDisplay = true
+    }
+
+    @objc func dismissQABannerTapped() {
+        qaBanner.isHidden = true
+    }
+
+    @objc func openTeleprompterTapped() {
+        commitScriptEdits(force: false)
+        guard let item = store.selectedItem else { return }
+        TeleprompterWindowController.shared.present(
+            title: item.title,
+            script: scriptTextView.string,
+            coreHook: hookField.stringValue,
+            wpm: wpmSlider.integerValue
+        )
+    }
+
+    @objc func showWorkshopMenuTapped(_ sender: NSButton) {
+        let menu = NSMenu(title: "创作 Pattern 与导出")
+        let entries: [(String, Selector)] = [
+            ("生成 3 变体 5s 钩子 + CTR 标题矩阵 (hook_matrix_3x)", #selector(runHookMatrixPattern)),
+            ("浓缩参考素材 / 省 Token 弹药卡 (Fabric extract_wisdom)", #selector(runExtractWisdomPattern)),
+            ("按目标平台原生语境重写 (B站弹幕 / YouTube留存)", #selector(runPlatformNativePattern)),
+        ]
+        for (title, sel) in entries {
+            let mi = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            mi.target = self
+            menu.addItem(mi)
+        }
+        menu.addItem(.separator())
+        let chItem = NSMenuItem(title: "复制 B站 / YouTube 简介章节时间轴", action: #selector(copyChaptersTapped), keyEquivalent: "")
+        chItem.target = self
+        let srtItem = NSMenuItem(title: "导出 .srt 字幕草稿…", action: #selector(exportSRTTapped), keyEquivalent: "")
+        srtItem.target = self
+        menu.addItem(chItem)
+        menu.addItem(srtItem)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc func runHookMatrixPattern() {
+        commitScriptEdits(force: false)
+        _ = store.runCreatorPattern("hook_matrix_3x", preferRemote: true)
+        onMutated?()
+        reload()
+    }
+
+    @objc func runExtractWisdomPattern() {
+        commitScriptEdits(force: false)
+        _ = store.runCreatorPattern("extract_wisdom_broll", preferRemote: true)
+        onMutated?()
+        reload()
+    }
+
+    @objc func runPlatformNativePattern() {
+        commitScriptEdits(force: false)
+        _ = store.runCreatorPattern("platform_native_rewrite", preferRemote: true)
+        onMutated?()
+        reload()
+    }
+
+    @objc func copyChaptersTapped() {
+        let chapters = ScriptTimelineExporter.exportChapters(script: scriptTextView.string, wpm: wpmSlider.integerValue)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(chapters, forType: .string)
+        qaBannerLabel.stringValue = "✓ 已复制视频简介章节时间轴到剪贴板：\n\(chapters)"
+        qaBanner.customBorderColor = ThemeTokens.brandBlue.withAlphaComponent(0.55)
+        qaBanner.isHidden = false
+        qaBanner.needsDisplay = true
+    }
+
+    @objc func exportSRTTapped() {
+        let srt = ScriptTimelineExporter.exportSRT(script: scriptTextView.string, wpm: wpmSlider.integerValue)
+        guard !srt.isEmpty else {
+            qaBannerLabel.stringValue = "当前脚本正文为空，暂无可导出的口播字幕。"
+            qaBanner.isHidden = false
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "导出按设定语速切分的 .srt 字幕草稿"
+        let title = store.selectedItem?.title ?? "cutloom-script"
+        panel.nameFieldStringValue = "\(title.prefix(24)).srt"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? srt.write(to: url, atomically: true, encoding: .utf8)
+            qaBannerLabel.stringValue = "✓ 已导出 .srt 字幕草稿：\(url.lastPathComponent)"
+            qaBanner.customBorderColor = ThemeTokens.brandBlue.withAlphaComponent(0.55)
+            qaBanner.isHidden = false
+            qaBanner.needsDisplay = true
+        }
+    }
+
+    @objc func packagingFieldEdited() {
+        previewCanvas.ratio = pkgRatioPopup.titleOfSelectedItem ?? "3:4"
+        previewCanvas.titleText = pkgTitleField.stringValue
+        previewCanvas.coverText = pkgCoverField.stringValue
+        previewCanvas.hookText = pkgHookField.stringValue
+    }
+
+    @objc func addPackagingTapped() {
+        guard let item = store.selectedItem else { return }
+        let label = pkgLabelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = pkgTitleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.addPackagingOption(
+            itemID: item.id,
+            label: label.isEmpty ? "方案 \(item.packagingOptions.count + 1)" : label,
+            title: title.isEmpty ? item.title : title,
+            coverText: pkgCoverField.stringValue,
+            hookText: pkgHookField.stringValue,
+            ratio: pkgRatioPopup.titleOfSelectedItem ?? "3:4"
+        )
+        onMutated?()
+        reload()
+    }
+
+    @objc func selectPackagingTapped(_ sender: NSButton) {
+        guard let item = store.selectedItem, sender.tag < item.packagingOptions.count else { return }
+        store.selectPackagingOption(itemID: item.id, optionID: item.packagingOptions[sender.tag].id)
+        onMutated?()
+        reload()
+    }
+
+    @objc func autoStoryboardTapped() {
+        commitScriptEdits()
+        guard let item = store.selectedItem else { return }
+        store.generateStoryboardFromScript(itemID: item.id)
+        onMutated?()
+        reload()
+    }
+
+    @objc func addShotTapped() {
+        guard let item = store.selectedItem else { return }
+        let secs = Int(shotSecField.stringValue) ?? 5
+        store.addStoryboardShot(
+            itemID: item.id,
+            shotType: shotTypePopup.titleOfSelectedItem ?? "中景口播",
+            visual: shotVisualField.stringValue,
+            voice: shotVoiceField.stringValue,
+            seconds: secs,
+            assetHint: shotAssetField.stringValue
+        )
+        shotVisualField.stringValue = ""
+        shotVoiceField.stringValue = ""
+        shotAssetField.stringValue = ""
+        onMutated?()
+        reload()
+    }
+
+    @objc func deleteShotTapped(_ sender: NSButton) {
+        guard let item = store.selectedItem, sender.tag < item.storyboardShots.count else { return }
+        store.removeStoryboardShot(itemID: item.id, shotID: item.storyboardShots[sender.tag].id)
+        onMutated?()
+        reload()
+    }
+
+    @objc func refreshDiffTapped() {
+        let oldIdx = oldVerPopup.indexOfSelectedItem
+        let newIdx = newVerPopup.indexOfSelectedItem
+        guard oldIdx >= 0, oldIdx < cachedVersions.count, newIdx >= 0, newIdx < cachedVersions.count else {
+            diffStatsLabel.stringValue = ""
+            diffTextView.string = "暂无可对比的草稿历史版本。生成或编辑新版本后，这里会自动保留每版快照供逐行 Diff。"
+            return
+        }
+        let lines = LineDiff.diff(old: cachedVersions[oldIdx].text, new: cachedVersions[newIdx].text)
+        let adds = lines.filter { $0.kind == .added }.count
+        let dels = lines.filter { $0.kind == .removed }.count
+        diffStatsLabel.stringValue = "+\(adds) 行 / -\(dels) 行"
+        diffTextView.textStorage?.setAttributedString(PanelUI.makeDiffAttributedString(old: cachedVersions[oldIdx].text, new: cachedVersions[newIdx].text))
+    }
+}

@@ -1,0 +1,9 @@
+*.sil
+*.ll
+.DS_Store
+macos/.DS_Store
+macos/.build/
+macos/.build-app/
+dist/
+dist-next/
+node_modules/
