@@ -3,20 +3,116 @@ import AppKit
 extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     func textDidChange(_ notification: Notification) {
         updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue)
+        scheduleThrottledSave()
     }
 
     func textDidEndEditing(_ notification: Notification) {
-        commitScriptEdits(force: false)
+        commitScriptEdits(force: false, quiet: false)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let tf = obj.object as? NSTextField else { return }
+        if tf === mythField || tf === hookField {
+            scheduleThrottledSave()
+        } else if tf === pkgLabelField || tf === pkgTitleField || tf === pkgCoverField || tf === pkgHookField {
+            packagingDirty = true
+            packagingFieldEdited()
+        }
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        guard let tf = obj.object as? NSTextField, tf === mythField || tf === hookField else { return }
-        commitScriptEdits(force: false)
+        guard let tf = obj.object as? NSTextField else { return }
+        if tf === mythField || tf === hookField {
+            commitScriptEdits(force: false, quiet: false)
+        }
     }
 
-    @objc func tabChanged() { showActiveTab(); reload() }
-    @objc func saveScriptTapped() { commitScriptEdits(force: true); reload() }
-    @objc func wpmChanged() { updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue) }
+    func scheduleThrottledSave() {
+        cancelThrottledSave()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(600))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.cancelThrottledSave()
+            if self.scriptTextView.hasMarkedText() {
+                self.scheduleThrottledSave()
+                return
+            }
+            self.commitScriptEdits(force: false, quiet: true)
+        }
+        scriptAutoSaveTimer = timer
+        timer.resume()
+    }
+
+    func cancelThrottledSave() {
+        scriptAutoSaveTimer?.cancel()
+        scriptAutoSaveTimer = nil
+    }
+
+    func commitAllEdits() {
+        commitScriptEdits(force: false, quiet: false)
+        guard let targetID = lastLoadedItemID ?? store.selectedID,
+              var item = store.items.first(where: { $0.id == targetID }) else { return }
+
+        if packagingDirty {
+            let lbl = pkgLabelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ttl = pkgTitleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cov = pkgCoverField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hk = pkgHookField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ratio = pkgRatioPopup.titleOfSelectedItem ?? "3:4"
+            if !ttl.isEmpty || !cov.isEmpty || !hk.isEmpty {
+                if lbl.isEmpty, let selIdx = item.packagingOptions.firstIndex(where: \.isSelected) {
+                    if !ttl.isEmpty { item.packagingOptions[selIdx].title = ttl }
+                    if !cov.isEmpty { item.packagingOptions[selIdx].coverText = cov }
+                    if !hk.isEmpty { item.packagingOptions[selIdx].hookText = hk }
+                    item.packagingOptions[selIdx].platformRatio = ratio
+                    store.update(item: item)
+                } else {
+                    store.addPackagingOption(
+                        itemID: targetID,
+                        label: lbl.isEmpty ? "方案 \(item.packagingOptions.count + 1)" : lbl,
+                        title: ttl.isEmpty ? item.title : ttl,
+                        coverText: cov,
+                        hookText: hk,
+                        ratio: ratio
+                    )
+                    pkgLabelField.stringValue = ""
+                    pkgTitleField.stringValue = ""
+                    pkgCoverField.stringValue = ""
+                    pkgHookField.stringValue = ""
+                }
+            }
+            packagingDirty = false
+        }
+
+        let shotVisual = shotVisualField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shotVoice = shotVoiceField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !shotVisual.isEmpty || !shotVoice.isEmpty {
+            let secs = Int(shotSecField.stringValue) ?? 5
+            store.addStoryboardShot(
+                itemID: targetID,
+                shotType: shotTypePopup.titleOfSelectedItem ?? "中景口播",
+                visual: shotVisual,
+                voice: shotVoice,
+                seconds: secs,
+                assetHint: shotAssetField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            shotVisualField.stringValue = ""
+            shotVoiceField.stringValue = ""
+            shotAssetField.stringValue = ""
+        }
+    }
+
+    @objc func tabChanged() {
+        commitAllEdits()
+        showActiveTab()
+        reload()
+    }
+    @objc func saveScriptTapped() { commitAllEdits(); reload() }
+    @objc func wpmChanged() {
+        updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue)
+        scheduleThrottledSave()
+    }
 
     @objc func generateLocalTapped() {
         commitScriptEdits()
@@ -189,6 +285,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
             hookText: pkgHookField.stringValue,
             ratio: pkgRatioPopup.titleOfSelectedItem ?? "3:4"
         )
+        packagingDirty = false
         onMutated?()
         reload()
     }

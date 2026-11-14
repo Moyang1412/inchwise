@@ -67,6 +67,7 @@ extension InsightsRulesWorkspaceView {
         styleToneField.placeholderString = "语气与表达密度"
         styleOpenField.placeholderString = "开头策略（如：反常识结论先行）"
         styleAvoidField.placeholderString = "禁用词（逗号分隔）"
+        [styleNameField, styleToneField, styleOpenField, styleAvoidField].forEach { $0.delegate = self }
         let saveStyleBtn = PanelUI.makeActionButton("保存风格卡", target: self, action: #selector(saveStyleTapped), prominent: true)
         let lStack = NSStackView(views: [
             lTitle,
@@ -130,7 +131,50 @@ extension InsightsRulesWorkspaceView {
     }
 
 
-    @objc func tabChanged() { showTab(); reload() }
+    func controlTextDidChange(_ obj: Notification) {
+        guard let tf = obj.object as? NSTextField else { return }
+        if tf === styleNameField || tf === styleToneField || tf === styleOpenField || tf === styleAvoidField {
+            styleDirty = true
+        }
+    }
+
+    func commitPendingEdits() {
+        if styleDirty {
+            let anyStyleText = [styleNameField, styleToneField, styleOpenField, styleAvoidField]
+                .contains { !$0.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if anyStyleText {
+                store.saveStyleCard(name: styleNameField.stringValue, summary: "口播深度创作卡", tone: styleToneField.stringValue, opening: styleOpenField.stringValue, avoidCSV: styleAvoidField.stringValue)
+            }
+            styleDirty = false
+        }
+
+        let metricFields = [viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField]
+        let hasPendingMetric = metricFields.contains { !$0.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if hasPendingMetric, let targetID = loadedItemID ?? store.selectedID {
+            let plat = metricPlatform.titleOfSelectedItem ?? "B站"
+            let ints: [String: Int?] = ["views": VideoDataIngestEngine.parseCleanInt(viewsField.stringValue)]
+            let doubles: [String: Double?] = [
+                "ctr": VideoDataIngestEngine.parsePercentOrNumber(ctrField.stringValue),
+                "twoSecExitRate": VideoDataIngestEngine.parsePercentOrNumber(exit2sField.stringValue),
+                "fiveSecCompletion": VideoDataIngestEngine.parsePercentOrNumber(comp5sField.stringValue),
+                "retention30s": VideoDataIngestEngine.parsePercentOrNumber(ret30sField.stringValue),
+                "completionRate": VideoDataIngestEngine.parsePercentOrNumber(compFullField.stringValue),
+                "avgWatchSec": VideoDataIngestEngine.parsePercentOrNumber(avgSecField.stringValue),
+                "dropOffTimeSec": VideoDataIngestEngine.parsePercentOrNumber(dropSecField.stringValue),
+            ]
+            let anyParsed = ints.values.contains(where: { $0 != nil }) || doubles.values.contains(where: { $0 != nil }) || !retNoteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if anyParsed {
+                _ = store.recordVideoMetric(itemID: targetID, platform: plat, intValues: ints, doubleValues: doubles, variantID: nil, retentionNotes: retNoteField.stringValue)
+                metricFields.forEach { $0.stringValue = "" }
+            }
+        }
+    }
+
+    @objc func tabChanged() {
+        commitPendingEdits()
+        showTab()
+        reload()
+    }
 
     @objc func recordVideoMetricTapped() {
         let plat = metricPlatform.titleOfSelectedItem ?? "B站"
@@ -219,6 +263,7 @@ extension InsightsRulesWorkspaceView {
 
     @objc func saveStyleTapped() {
         store.saveStyleCard(name: styleNameField.stringValue, summary: "口播深度创作卡", tone: styleToneField.stringValue, opening: styleOpenField.stringValue, avoidCSV: styleAvoidField.stringValue)
+        styleDirty = false
         onMutated?()
         reload()
     }

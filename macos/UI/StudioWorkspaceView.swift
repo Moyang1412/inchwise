@@ -51,6 +51,10 @@ final class StudioWorkspaceView: NSView {
     let diffTextView: NSTextView
     var cachedVersions: [(id: String, label: String, text: String)] = []
 
+    var lastLoadedItemID: String?
+    var packagingDirty = false
+    var scriptAutoSaveTimer: DispatchSourceTimer?
+
     init(store: WorkspaceStore) {
         self.store = store
         (scriptScroll, scriptTextView) = PanelUI.makeTextView(editable: true, font: .systemFont(ofSize: 14), inset: NSSize(width: 16, height: 14))
@@ -164,7 +168,8 @@ final class StudioWorkspaceView: NSView {
         pkgTitleField.placeholderString = "信息流展示标题（建议 ≤ 20 字）"
         pkgCoverField.placeholderString = "封面视觉大字（≤ 10 字最佳）"
         pkgHookField.placeholderString = "封面角标 / 前 3 秒副标题"
-        [pkgTitleField, pkgCoverField, pkgHookField].forEach {
+        [pkgLabelField, pkgTitleField, pkgCoverField, pkgHookField].forEach {
+            $0.delegate = self
             $0.target = self
             $0.action = #selector(packagingFieldEdited)
         }
@@ -362,6 +367,9 @@ final class StudioWorkspaceView: NSView {
 
     func reload() {
         guard let item = store.selectedItem else {
+            cancelThrottledSave()
+            lastLoadedItemID = nil
+            packagingDirty = false
             scriptTextView.string = ""
             mythField.stringValue = ""
             hookField.stringValue = ""
@@ -370,14 +378,26 @@ final class StudioWorkspaceView: NSView {
             qaBadge.update(text: "未选", tint: .secondaryLabelColor)
             return
         }
-        if window?.firstResponder !== mythField.currentEditor() {
+        let itemSwitched = (lastLoadedItemID != item.id)
+        lastLoadedItemID = item.id
+        if itemSwitched {
+            packagingDirty = false
+            pkgLabelField.stringValue = ""
+            pkgTitleField.stringValue = ""
+            pkgCoverField.stringValue = ""
+            pkgHookField.stringValue = ""
+            shotVisualField.stringValue = ""
+            shotVoiceField.stringValue = ""
+            shotAssetField.stringValue = ""
+        }
+        if itemSwitched || window?.firstResponder !== mythField.currentEditor() {
             mythField.stringValue = item.audienceMyth
         }
-        if window?.firstResponder !== hookField.currentEditor() {
+        if itemSwitched || window?.firstResponder !== hookField.currentEditor() {
             hookField.stringValue = item.coreHook
         }
         wpmSlider.integerValue = item.wordsPerMinute
-        if window?.firstResponder !== scriptTextView, scriptTextView.string != item.body {
+        if itemSwitched || (window?.firstResponder !== scriptTextView && scriptTextView.string != item.body) {
             let savedOrigin = scriptScroll.contentView.bounds.origin
             scriptTextView.string = item.body
             scriptScroll.contentView.scroll(to: savedOrigin)
@@ -485,8 +505,10 @@ final class StudioWorkspaceView: NSView {
         }
     }
 
-    func commitScriptEdits(force: Bool = false) {
-        guard var item = store.selectedItem else { return }
+    func commitScriptEdits(force: Bool = false, quiet: Bool = false) {
+        cancelThrottledSave()
+        guard let targetID = lastLoadedItemID ?? store.selectedID,
+              var item = store.items.first(where: { $0.id == targetID }) else { return }
         let newBody = scriptTextView.string
         let newMyth = mythField.stringValue
         let newHook = hookField.stringValue
@@ -502,7 +524,9 @@ final class StudioWorkspaceView: NSView {
         item.audienceMyth = newMyth
         item.coreHook = newHook
         item.wordsPerMinute = newWpm
-        store.update(item: item)
-        onMutated?()
+        store.update(item: item, notifyObservers: !quiet)
+        if !quiet {
+            onMutated?()
+        }
     }
 }

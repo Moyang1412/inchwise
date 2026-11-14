@@ -1,8 +1,10 @@
 import AppKit
 
-final class InsightsRulesWorkspaceView: NSView {
+final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     let store: WorkspaceStore
     var onMutated: (() -> Void)?
+    var loadedItemID: String?
+    var styleDirty = false
 
     let kpiViews = MetricCardView(title: "累计播放量")
     let kpiEngage = MetricCardView(title: "累计赞/藏/评/转")
@@ -214,6 +216,7 @@ final class InsightsRulesWorkspaceView: NSView {
     }
 
     func reload() {
+        loadedItemID = store.selectedID
         let itemRows = store.metricsRows(for: store.selectedID)
         let rows = itemRows.isEmpty ? store.metricsRows(for: nil) : itemRows
 
@@ -382,10 +385,19 @@ final class InsightsRulesWorkspaceView: NSView {
         // Style & Rules
         let styles = store.styleCards()
         if let active = styles.first(where: { ($0["id"] as? String) == store.activeStyleID() }) ?? styles.first {
-            styleNameField.stringValue = active["name"] as? String ?? ""
-            styleToneField.stringValue = active["tone"] as? String ?? ""
-            styleOpenField.stringValue = active["openingPreference"] as? String ?? ""
-            styleAvoidField.stringValue = (active["forbiddenPhrases"] as? [String] ?? []).joined(separator: ", ")
+            if window?.firstResponder !== styleNameField.currentEditor() {
+                styleNameField.stringValue = active["name"] as? String ?? ""
+            }
+            if window?.firstResponder !== styleToneField.currentEditor() {
+                styleToneField.stringValue = active["tone"] as? String ?? ""
+            }
+            if window?.firstResponder !== styleOpenField.currentEditor() {
+                styleOpenField.stringValue = active["openingPreference"] as? String ?? ""
+            }
+            if window?.firstResponder !== styleAvoidField.currentEditor() {
+                styleAvoidField.stringValue = (active["forbiddenPhrases"] as? [String] ?? []).joined(separator: ", ")
+            }
+            styleDirty = false
         }
         rulesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (idx, r) in store.writingRules().enumerated() {

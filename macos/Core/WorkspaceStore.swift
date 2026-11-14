@@ -167,7 +167,7 @@ final class WorkspaceStore {
         notify()
     }
 
-    func update(item: ContentItem) {
+    func update(item: ContentItem, notifyObservers: Bool = true) {
         var rows = rawState["items"] as? [[String: Any]] ?? []
         guard let index = rows.firstIndex(where: { ($0["id"] as? String) == item.id }) else { return }
         let now = ISO8601DateFormatter().string(from: Date())
@@ -224,7 +224,9 @@ final class WorkspaceStore {
             reloadFromDiskAfterFailure()
             errorMessage = "保存失败：\(error.localizedDescription)"
         }
-        notify()
+        if notifyObservers || errorMessage != nil {
+            notify()
+        }
     }
 
     @discardableResult

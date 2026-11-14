@@ -71,13 +71,13 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
 
         listController.onSelectionChanged = { [weak self] id in
             guard let self else { return }
-            self.detailController.commitActiveEdits()
+            self.flushAllPendingEdits()
             self.store.selectedID = id
             self.reloadAll()
         }
         listController.onOpenMode = { [weak self] id, mode in
             guard let self else { return }
-            self.detailController.commitActiveEdits()
+            self.flushAllPendingEdits()
             self.store.selectedID = id
             self.switchMode(mode)
         }
@@ -87,7 +87,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
 
         detailController.onJumpItemAndMode = { [weak self] id, mode in
             guard let self else { return }
-            self.detailController.commitActiveEdits()
+            self.flushAllPendingEdits()
             self.store.selectedID = id
             self.switchMode(mode)
         }
@@ -96,10 +96,13 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         inspectorView.onMutated = { [weak self] in self?.reloadAll() }
     }
 
+    private func flushAllPendingEdits() {
+        detailController.commitActiveEdits()
+        inspectorView.commitPendingEdits()
+    }
+
     func switchMode(_ mode: WorkspaceMode) {
-        if activeMode == .studio, mode != .studio {
-            detailController.commitActiveEdits()
-        }
+        flushAllPendingEdits()
         activeMode = mode
         listItem.isCollapsed = (mode == .inbox)
         reloadAll()
@@ -127,14 +130,14 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func commitCurrentEdits() {
-        detailController.commitActiveEdits()
+        flushAllPendingEdits()
         reloadAll()
     }
 
     @objc func selectRelativeItem(delta: Int) {
         let items = store.items
         guard !items.isEmpty else { return }
-        detailController.commitActiveEdits()
+        flushAllPendingEdits()
         let curIdx = store.selectedID.flatMap { id in items.firstIndex(where: { $0.id == id }) } ?? 0
         let nextIdx = max(0, min(items.count - 1, curIdx + delta))
         store.selectedID = items[nextIdx].id
@@ -142,7 +145,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func openTeleprompterForCurrentItem() {
-        detailController.commitActiveEdits()
+        flushAllPendingEdits()
         guard let item = store.selectedItem else { return }
         TeleprompterWindowController.shared.present(
             title: item.title,
@@ -153,7 +156,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func optimizeHookForCurrentItem() {
-        detailController.commitActiveEdits()
+        flushAllPendingEdits()
         store.generateHookVariant(preferRemote: true)
         reloadAll()
     }

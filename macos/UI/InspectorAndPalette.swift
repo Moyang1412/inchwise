@@ -20,6 +20,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
     private let provenanceLabel = PanelUI.makeCaption("", size: 10.5)
     private let receiptsLabel = PanelUI.makeCaption("", size: 10.5)
 
+    private var lastLoadedItemID: String?
     private let statusOptions = ["idea", "draft", "review", "ready", "scheduled", "published"]
 
     init(store: WorkspaceStore) {
@@ -169,14 +170,17 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         receiptsLabel.stringValue = receipts.isEmpty ? "暂无提交凭证" : "最近凭证：\n" + receipts.joined(separator: "\n")
 
         guard let item = store.selectedItem else {
+            lastLoadedItemID = nil
             titleField.stringValue = ""
             tagsField.stringValue = ""
             assetsSummaryLabel.stringValue = "未选中条目"
             provenanceLabel.stringValue = "state: \(store.snapshot.stateID)\nrev: r\(store.snapshot.revision) | \(store.snapshot.hash.prefix(18))…"
             return
         }
+        let itemSwitched = (lastLoadedItemID != item.id)
+        lastLoadedItemID = item.id
 
-        if window?.firstResponder !== titleField.currentEditor() {
+        if itemSwitched || window?.firstResponder !== titleField.currentEditor() {
             titleField.stringValue = item.title
         }
         if let idx = statusOptions.firstIndex(of: item.status) {
@@ -187,7 +191,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         } else {
             platformPopup.selectItem(at: 0)
         }
-        if window?.firstResponder !== tagsField.currentEditor() {
+        if itemSwitched || window?.firstResponder !== tagsField.currentEditor() {
             tagsField.stringValue = item.tags.joined(separator: ", ")
         }
         if let iso = item.scheduledAt, let date = ISO8601DateFormatter().date(from: iso) {
@@ -215,6 +219,30 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         assetsSummaryLabel.stringValue = "关联素材 \(assets.count) 个 (\(store.formatBytes(item.totalBytes)))\n首素材摘要: \(firstHash)\n目录: \(item.sourceDirectory ?? "工作台内置")\n\(bindLine)"
 
         provenanceLabel.stringValue = "id: \(item.id)\nobjectRev: r\(item.objectRevision) | storeRev: r\(store.snapshot.revision)\nhash: \(store.snapshot.hash.prefix(20))…\n语速估算: \(item.estimatedDurationSeconds)s @ \(item.wordsPerMinute) 字/分"
+    }
+
+    func commitPendingEdits() {
+        guard let targetID = lastLoadedItemID,
+              var item = store.items.first(where: { $0.id == targetID }) else { return }
+        let editedTitle = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newTitle = editedTitle.isEmpty ? item.title : editedTitle
+        let idx = statusPopup.indexOfSelectedItem
+        let newStatus = (idx >= 0 && idx < statusOptions.count) ? statusOptions[idx] : item.status
+        let plat = platformPopup.titleOfSelectedItem
+        let newPlatform: String? = (plat == "未指定") ? nil : plat
+        let newTags = tagsField.stringValue
+            .replacingOccurrences(of: "，", with: ",")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if newTitle == item.title && newStatus == item.status && newPlatform == item.platform && newTags == item.tags {
+            return
+        }
+        item.title = newTitle
+        item.status = newStatus
+        item.platform = newPlatform
+        item.tags = newTags
+        store.update(item: item)
     }
 
     @objc private func saveMetaTapped() {

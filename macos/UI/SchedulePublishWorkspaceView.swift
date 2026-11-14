@@ -114,7 +114,7 @@ final class CalendarMonthView: NSView {
     }
 }
 
-final class SchedulePublishWorkspaceView: NSView {
+final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private let store: WorkspaceStore
     var onMutated: (() -> Void)?
 
@@ -122,6 +122,9 @@ final class SchedulePublishWorkspaceView: NSView {
     private let calendarView = CalendarMonthView()
     private var displayedMonth: Date = Date()
     private var selectedDate: Date = Date()
+    private var lastLoadedItemID: String?
+    private var lastLoadedPlatform: String?
+    private var variantDirty = false
 
     private let platformPopup = SoftPopupButton()
     private let counterLabel = NSTextField(labelWithString: "")
@@ -182,6 +185,9 @@ final class SchedulePublishWorkspaceView: NSView {
         platformPopup.action = #selector(platformChanged)
         varTitleField.placeholderString = "平台专属标题"
         varTagsField.placeholderString = "标签（逗号分隔）"
+        varTitleField.delegate = self
+        varTagsField.delegate = self
+        varBodyView.delegate = self
         counterLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         counterLabel.textColor = .secondaryLabelColor
 
@@ -284,10 +290,43 @@ final class SchedulePublishWorkspaceView: NSView {
 
     private func loadVariantFields(itemID: String, platform: String) {
         let data = store.platformVariantData(for: itemID, platform: platform)
-        varTitleField.stringValue = data.title
-        varTagsField.stringValue = data.tags.joined(separator: ", ")
-        varBodyView.string = data.body
-        refreshSpecCheck(itemID: itemID, platform: platform, titleCount: data.title.count, tagCount: data.tags.count)
+        let contextChanged = (lastLoadedItemID != itemID || lastLoadedPlatform != platform)
+        lastLoadedItemID = itemID
+        lastLoadedPlatform = platform
+        if contextChanged || !variantDirty {
+            varTitleField.stringValue = data.title
+            varTagsField.stringValue = data.tags.joined(separator: ", ")
+            varBodyView.string = data.body
+            variantDirty = false
+        }
+        refreshSpecCheck(itemID: itemID, platform: platform, titleCount: varTitleField.stringValue.count, tagCount: data.tags.count)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        variantDirty = true
+    }
+
+    func textDidChange(_ notification: Notification) {
+        variantDirty = true
+    }
+
+    func commitPendingEdits() {
+        guard variantDirty,
+              let itemID = lastLoadedItemID,
+              let platform = lastLoadedPlatform,
+              store.items.contains(where: { $0.id == itemID }) else { return }
+        let existing = store.platformVariantData(for: itemID, platform: platform)
+        let newTitle = varTitleField.stringValue
+        let newBody = varBodyView.string
+        let newTags = varTagsField.stringValue
+            .replacingOccurrences(of: "，", with: ",")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if newTitle != existing.title || newBody != existing.body || newTags != existing.tags {
+            _ = store.upsertPlatformVariant(itemID: itemID, platform: platform, title: newTitle, body: newBody, tags: newTags)
+        }
+        variantDirty = false
     }
 
     private func refreshSpecCheck(itemID: String, platform: String, titleCount: Int, tagCount: Int) {
@@ -348,6 +387,7 @@ final class SchedulePublishWorkspaceView: NSView {
     }
 
     @objc private func platformChanged() {
+        commitPendingEdits()
         guard let item = store.selectedItem else { return }
         loadVariantFields(itemID: item.id, platform: platformPopup.titleOfSelectedItem ?? "小红书")
     }
@@ -357,11 +397,13 @@ final class SchedulePublishWorkspaceView: NSView {
         let platform = platformPopup.titleOfSelectedItem ?? "小红书"
         let tags = varTagsField.stringValue.replacingOccurrences(of: "，", with: ",").split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         _ = store.upsertPlatformVariant(itemID: item.id, platform: platform, title: varTitleField.stringValue, body: varBodyView.string, tags: tags)
+        variantDirty = false
         refreshSpecCheck(itemID: item.id, platform: platform, titleCount: varTitleField.stringValue.count, tagCount: tags.count)
         onMutated?()
     }
 
     @objc private func scheduleTapped() {
+        commitPendingEdits()
         guard let item = store.selectedItem else { return }
         let platform = platformPopup.titleOfSelectedItem ?? "小红书"
         _ = store.scheduleRelease(itemID: item.id, platform: platform, scheduledAt: ISO8601DateFormatter().string(from: selectedDate))
@@ -370,6 +412,7 @@ final class SchedulePublishWorkspaceView: NSView {
     }
 
     @objc private func clearScheduleTapped() {
+        commitPendingEdits()
         guard let item = store.selectedItem else { return }
         _ = store.scheduleRelease(itemID: item.id, platform: platformPopup.titleOfSelectedItem ?? "小红书", scheduledAt: nil)
         onMutated?()

@@ -161,6 +161,10 @@ final class WorkspaceDetailController: NSViewController {
         }
     }
 
-    func commitActiveEdits() { studioView.commitScriptEdits() }
+    func commitActiveEdits() {
+        studioView.commitAllEdits()
+        scheduleView.commitPendingEdits()
+        insightsView.commitPendingEdits()
+    }
 }
 

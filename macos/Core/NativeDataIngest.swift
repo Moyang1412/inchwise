@@ -281,7 +281,7 @@ final class VideoDataBundleJSONAdapter: VideoDataImportAdapter {
         for key in ["ctr", "twoSecExitRate", "fiveSecCompletion", "retention30s", "completionRate", "avgWatchSec"] {
             if let num = container[key] as? NSNumber {
                 doubles[key] = num.doubleValue
-            } else if let str = container[key] as? String, let parsed = parsePercentOrNumber(str) {
+            } else if let str = container[key] as? String, let parsed = VideoDataIngestEngine.parsePercentOrNumber(str) {
                 doubles[key] = parsed
             }
         }
@@ -371,7 +371,7 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
                 let raw = field(key)
                 if raw.isEmpty || raw.lowercased() == "null" {
                     ints[key] = nil
-                } else if let val = parseCleanInt(raw), val >= 0 {
+                } else if let val = VideoDataIngestEngine.parseCleanInt(raw), val >= 0 {
                     ints[key] = val
                 } else {
                     invalid = true
@@ -382,7 +382,7 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
 
             for key in ["impressions", "follows", "danmaku", "coins", "profileVisits", "dropOffTimeSec"] {
                 let raw = field(key)
-                if !raw.isEmpty, let val = parseCleanInt(raw), val >= 0 {
+                if !raw.isEmpty, let val = VideoDataIngestEngine.parseCleanInt(raw), val >= 0 {
                     ints[key] = val
                 }
             }
@@ -390,7 +390,7 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
             var doubles: [String: Double] = [:]
             for key in ["ctr", "twoSecExitRate", "fiveSecCompletion", "retention30s", "completionRate", "avgWatchSec"] {
                 let raw = field(key)
-                if !raw.isEmpty, let val = parsePercentOrNumber(raw), val >= 0 {
+                if !raw.isEmpty, let val = VideoDataIngestEngine.parsePercentOrNumber(raw), val >= 0 {
                     doubles[key] = val
                 }
             }
@@ -509,18 +509,24 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
     }
 }
 
+extension VideoDataIngestEngine {
+    static func parseCleanInt(_ raw: String) -> Int? {
+        let cleaned = raw.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let i = Int(cleaned) { return i }
+        if let d = Double(cleaned), d.isFinite { return Int(d.rounded()) }
+        return nil
+    }
+
+    static func parsePercentOrNumber(_ raw: String) -> Double? {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasSuffix("%") || cleaned.hasSuffix("％") {
+            cleaned = String(cleaned.dropLast())
+        } else if cleaned.lowercased().hasSuffix("s") || cleaned.hasSuffix("秒") {
+            cleaned = String(cleaned.dropLast())
+        }
+        cleaned = cleaned.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return Double(cleaned)
+    }
+}
+
 private func nilIfEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
-
-private func parseCleanInt(_ raw: String) -> Int? {
-    let cleaned = raw.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if let i = Int(cleaned) { return i }
-    if let d = Double(cleaned), d.isFinite { return Int(d.rounded()) }
-    return nil
-}
-
-private func parsePercentOrNumber(_ raw: String) -> Double? {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    let hasPercent = trimmed.hasSuffix("%")
-    let cleaned = (hasPercent ? String(trimmed.dropLast()) : trimmed).replacingOccurrences(of: ",", with: "")
-    return Double(cleaned)
-}

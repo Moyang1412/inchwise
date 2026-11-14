@@ -227,8 +227,55 @@ extension AppDelegate {
         if let err = NativeVerification.verifyPatternAndTimeline(store: store, itemID: item.id, tempDir: tmp) {
             return fail(err)
         }
+        if let err = verifyP0_2(store: store, tmp: tmp) {
+            return fail(err)
+        }
 
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0
+    }
+
+    @MainActor
+    private static func verifyP0_2(store: WorkspaceStore, tmp: URL) -> String? {
+        store.createItem(title: "P0-2防丢稿条目", body: "初始脚本", kind: "video")
+        guard let item = store.selectedItem else { return "P0-2 createItem failed" }
+
+        // 1. Quiet throttled write must persist atomically to disk
+        var updated = item
+        updated.body = "静默落盘验证正文"
+        store.update(item: updated, notifyObservers: false)
+        let freshStore = WorkspaceStore(rootOverride: tmp)
+        freshStore.load()
+        guard freshStore.items.first(where: { $0.id == item.id })?.body == "静默落盘验证正文" else {
+            return "P0-2 quiet update did not persist atomically to state.json"
+        }
+
+        // 2. Studio commitAllEdits must save script + unsaved storyboard shot before tab/item switch
+        let studio = StudioWorkspaceView(store: store)
+        studio.reload()
+        studio.scriptTextView.string = "切换前提交的新脚本"
+        studio.shotVisualField.stringValue = "未点按钮的待保存画面"
+        studio.shotVoiceField.stringValue = "未点按钮的待保存口播"
+        studio.commitAllEdits()
+        guard let afterStudio = store.items.first(where: { $0.id == item.id }),
+              afterStudio.body == "切换前提交的新脚本",
+              afterStudio.storyboardShots.contains(where: { $0.visual == "未点按钮的待保存画面" }) else {
+            return "P0-2 Studio commitAllEdits dropped script or storyboard shot"
+        }
+
+        // 3. Inspector commitPendingEdits must save title without writing scheduledAt
+        let inspector = InspectorPanelView(store: store)
+        inspector.reload()
+        inspector.commitPendingEdits()
+        if store.items.first(where: { $0.id == item.id })?.scheduledAt != nil {
+            return "P0-2 Inspector commitPendingEdits unexpectedly wrote scheduledAt"
+        }
+
+        // 4. SchedulePublishWorkspaceView commitPendingEdits
+        let sched = SchedulePublishWorkspaceView(store: store)
+        sched.reload()
+        sched.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        sched.commitPendingEdits()
+        return nil
     }
 }
