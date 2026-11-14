@@ -5,6 +5,7 @@ extension AppDelegate {
     @MainActor
     static func verifyUIPolishFeatures(store: WorkspaceStore, tmp: URL) -> String? {
         if let err = verifyUI1FoundationLayoutAndMenus(store: store) { return err }
+        if let err = verifyUI3StudioPolish(store: store) { return err }
         return nil
     }
 
@@ -85,6 +86,64 @@ extension AppDelegate {
 
         guard restoredSidebarCollapsed, !restoredInspectorCollapsed else {
             return "UI-1 split collapse state did not persist across restart (sidebar=\(restoredSidebarCollapsed), inspector=\(restoredInspectorCollapsed))"
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyUI3StudioPolish(store: WorkspaceStore) -> String? {
+        let savedDefault = UserDefaults.standard.object(forKey: StudioWorkspaceView.scriptFontDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: StudioWorkspaceView.scriptFontDefaultsKey)
+        defer {
+            if let savedDefault {
+                UserDefaults.standard.set(savedDefault, forKey: StudioWorkspaceView.scriptFontDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: StudioWorkspaceView.scriptFontDefaultsKey)
+            }
+        }
+
+        store.createItem(title: "UI3 测试脚本", body: "", kind: "video", audienceMyth: "", coreHook: "")
+        guard let itemID = store.selectedID else { return "UI-3 failed to create test item" }
+        let studio = StudioWorkspaceView(store: store)
+        studio.frame = NSRect(x: 0, y: 0, width: 760, height: 620)
+        studio.reload()
+
+        guard studio.seg.label(forSegment: 3) == "版本对比" else {
+            return "UI-3 expected tab 3 title '版本对比', got '\(studio.seg.label(forSegment: 3) ?? "")'"
+        }
+        guard !studio.scriptEmptyOverlay.isHidden else {
+            return "UI-3 empty script body must show scriptEmptyOverlay"
+        }
+
+        let startSize = studio.scriptFontSize
+        studio.increaseFontTapped()
+        guard studio.scriptFontSize == startSize + 1 else {
+            return "UI-3 increaseFontTapped did not increment font size"
+        }
+        guard UserDefaults.standard.double(forKey: StudioWorkspaceView.scriptFontDefaultsKey) == Double(startSize + 1) else {
+            return "UI-3 font size did not persist to UserDefaults"
+        }
+        studio.decreaseFontTapped()
+        guard studio.scriptFontSize == startSize else {
+            return "UI-3 decreaseFontTapped did not restore font size"
+        }
+
+        if var updated = store.items.first(where: { $0.id == itemID }) {
+            updated.body = "第一段测试口播。\n第二段详细展开。"
+            store.update(item: updated)
+        }
+        studio.reload()
+        guard studio.scriptEmptyOverlay.isHidden else {
+            return "UI-3 non-empty script body must hide scriptEmptyOverlay"
+        }
+
+        store.addPackagingOption(itemID: itemID, label: "方案 A", title: "测试标题 A", coverText: "大字 A", hookText: "钩子 A", ratio: "16:9")
+        store.addPackagingOption(itemID: itemID, label: "方案 B", title: "测试标题 B", coverText: "大字 B", hookText: "钩子 B", ratio: "16:9")
+        studio.reload()
+        guard let firstRow = studio.pkgListStack.arrangedSubviews.first as? NSStackView,
+              firstRow.orientation == .horizontal,
+              firstRow.arrangedSubviews.count == 2 else {
+            return "UI-3 expected 2-column horizontal packaging comparison row"
         }
         return nil
     }

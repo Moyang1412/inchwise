@@ -478,4 +478,9 @@ extension WorkspaceStore {
         }
     }
 
+    func isGenerating(episodeID: String) -> Bool {
+        let runs = rawState["generationRuns"] as? [[String: Any]] ?? []
+        return runs.contains { ($0["episodeId"] as? String) == episodeID && ($0["status"] as? String) == "running" }
+    }
+
 }

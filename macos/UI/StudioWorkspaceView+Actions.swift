@@ -2,6 +2,7 @@ import AppKit
 
 extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     func textDidChange(_ notification: Notification) {
+        updateScriptEmptyOverlay(hasItem: store.selectedItem != nil)
         updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue)
         scheduleThrottledSave()
     }
@@ -29,6 +30,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
 
     func scheduleThrottledSave() {
         cancelThrottledSave()
+        statusHintLabel.stringValue = "编辑中…"
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .milliseconds(600))
         timer.setEventHandler { [weak self] in
@@ -42,6 +44,146 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         }
         scriptAutoSaveTimer = timer
         timer.resume()
+    }
+
+    func updateActivityIndicator(for item: ContentItem) {
+        if store.isGenerating(episodeID: item.id) {
+            statusSpinner.startAnimation(nil)
+            statusHintLabel.stringValue = "AI 正在生成脚本…"
+        } else {
+            statusSpinner.stopAnimation(nil)
+            if statusHintLabel.stringValue == "AI 正在生成脚本…" {
+                statusHintLabel.stringValue = ""
+            }
+        }
+    }
+
+    func markSavedStatus() {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm:ss"
+        statusHintLabel.stringValue = "已保存 · \(fmt.string(from: Date()))"
+    }
+
+    func updateScriptEmptyOverlay(hasItem: Bool) {
+        guard hasItem else {
+            scriptEmptyOverlay.isHidden = true
+            return
+        }
+        scriptEmptyOverlay.isHidden = !scriptTextView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func applyScriptTypography() {
+        let font = NSFont.systemFont(ofSize: scriptFontSize)
+        let para = PanelUI.makeBodyParagraphStyle(lineSpacing: 6.5, paragraphSpacing: 8)
+        scriptTextView.font = font
+        scriptTextView.defaultParagraphStyle = para
+        scriptTextView.typingAttributes = [
+            .font: font,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: para,
+        ]
+        if let storage = scriptTextView.textStorage, storage.length > 0 {
+            storage.addAttributes([
+                .font: font,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: para,
+            ], range: NSRange(location: 0, length: storage.length))
+        }
+        fontSizeLabel.stringValue = "\(Int(scriptFontSize))pt"
+    }
+
+    @objc func decreaseFontTapped() {
+        scriptFontSize = max(13, scriptFontSize - 1)
+        UserDefaults.standard.set(Double(scriptFontSize), forKey: Self.scriptFontDefaultsKey)
+        applyScriptTypography()
+    }
+
+    @objc func increaseFontTapped() {
+        scriptFontSize = min(20, scriptFontSize + 1)
+        UserDefaults.standard.set(Double(scriptFontSize), forKey: Self.scriptFontDefaultsKey)
+        applyScriptTypography()
+    }
+
+    @objc func focusPackagingComposerTapped() {
+        window?.makeFirstResponder(pkgTitleField)
+    }
+
+    func reloadPackagingList(item: ContentItem) {
+        pkgListStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard !item.packagingOptions.isEmpty else {
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(
+                symbol: "rectangle.portrait.on.rectangle.portrait",
+                title: "暂无包装方案",
+                subtitle: "共用右侧封面底图，填写多组标题与封面大字即可左右对比点击效果。",
+                actionTitle: "填写第一组方案",
+                target: self,
+                action: #selector(focusPackagingComposerTapped)
+            ), to: pkgListStack)
+            return
+        }
+        var idx = 0
+        while idx < item.packagingOptions.count {
+            let first = makePackagingCompareCard(opt: item.packagingOptions[idx], index: idx)
+            if idx + 1 < item.packagingOptions.count {
+                let second = makePackagingCompareCard(opt: item.packagingOptions[idx + 1], index: idx + 1)
+                let pair = NSStackView(views: [first, second])
+                pair.orientation = .horizontal
+                pair.distribution = .fillEqually
+                pair.alignment = .top
+                pair.spacing = 10
+                PanelUI.addFullWidthRow(pair, to: pkgListStack)
+                idx += 2
+            } else {
+                let hintCard = PanelUI.makeCard(radius: 8, borderAlpha: 0.25)
+                let emptySlot = PanelUI.makeEmptyState(
+                    symbol: "plus.rectangle.on.rectangle",
+                    title: "再加一组方案即可左右对比",
+                    subtitle: "填写方案 B 的标题或封面大字，对比同一封面的不同表达。",
+                    actionTitle: "填写方案 B",
+                    target: self,
+                    action: #selector(focusPackagingComposerTapped)
+                )
+                PanelUI.pin(emptySlot, inside: hintCard, insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+                let pair = NSStackView(views: [first, hintCard])
+                pair.orientation = .horizontal
+                pair.distribution = .fillEqually
+                pair.alignment = .top
+                pair.spacing = 10
+                PanelUI.addFullWidthRow(pair, to: pkgListStack)
+                idx += 1
+            }
+        }
+    }
+
+    private func makePackagingCompareCard(opt: PackagingOption, index: Int) -> NSView {
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+        card.isSelectedCard = opt.isSelected
+        let badge = PillBadgeView(text: opt.label, tint: opt.isSelected ? ThemeTokens.brandBlue : .secondaryLabelColor)
+        let ratioBadge = PillBadgeView(text: opt.platformRatio, tint: .systemTeal)
+        let chooseBtn = PanelUI.makeActionButton(opt.isSelected ? "当前选用" : "设为当前", target: self, action: #selector(selectPackagingTapped(_:)))
+        chooseBtn.tag = index
+        chooseBtn.isEnabled = !opt.isSelected
+        let hdr = NSStackView(views: [badge, ratioBadge, NSView(), chooseBtn])
+        hdr.orientation = .horizontal
+        hdr.alignment = .centerY
+        hdr.spacing = 6
+
+        let titleLbl = NSTextField(labelWithString: "标题：\(opt.title)")
+        titleLbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLbl.lineBreakMode = .byWordWrapping
+        titleLbl.maximumNumberOfLines = 2
+        let coverLbl = PanelUI.makeCaption("封面大字：\(opt.coverText.isEmpty ? "未填写" : opt.coverText)", size: 11.5)
+        coverLbl.maximumNumberOfLines = 2
+        let hookLbl = PanelUI.makeCaption("副标钩子：\(opt.hookText.isEmpty ? "未填写" : opt.hookText)", size: 11)
+        hookLbl.maximumNumberOfLines = 1
+
+        let col = NSStackView(views: [hdr, titleLbl, coverLbl, hookLbl])
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 5
+        hdr.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
+        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+        return card
     }
 
     func cancelThrottledSave() {
@@ -196,9 +338,9 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     @objc func showWorkshopMenuTapped(_ sender: NSButton) {
         let menu = NSMenu(title: "创作 Pattern 与导出")
         let entries: [(String, Selector)] = [
-            ("生成 3 变体 5s 钩子 + CTR 标题矩阵 (hook_matrix_3x)", #selector(runHookMatrixPattern)),
-            ("浓缩参考素材 / 省 Token 弹药卡 (Fabric extract_wisdom)", #selector(runExtractWisdomPattern)),
-            ("按目标平台原生语境重写 (B站弹幕 / YouTube留存)", #selector(runPlatformNativePattern)),
+            ("生成 3 组开场钩子与点击率标题矩阵", #selector(runHookMatrixPattern)),
+            ("提炼参考素材要点卡", #selector(runExtractWisdomPattern)),
+            ("按平台语境重写口播（B站 / YouTube）", #selector(runPlatformNativePattern)),
         ]
         for (title, sel) in entries {
             let mi = NSMenuItem(title: title, action: sel, keyEquivalent: "")
@@ -338,8 +480,8 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         let oldIdx = oldVerPopup.indexOfSelectedItem
         let newIdx = newVerPopup.indexOfSelectedItem
         guard oldIdx >= 0, oldIdx < cachedVersions.count, newIdx >= 0, newIdx < cachedVersions.count else {
-            diffStatsLabel.stringValue = ""
-            diffTextView.string = "暂无可对比的草稿历史版本。生成或编辑新版本后，这里会自动保留每版快照供逐行 Diff。"
+            diffStatsLabel.stringValue = "暂无历史版本"
+            diffTextView.string = "当前还没有可对比的脚本历史版本。\n修改并保存脚本，或点击右上角「生成脚本框架 / AI 生成」后，系统会自动保留每版草稿供你逐行对比与采纳。"
             return
         }
         let lines = LineDiff.diff(old: cachedVersions[oldIdx].text, new: cachedVersions[newIdx].text)
@@ -381,6 +523,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         lastLoadedItemID = nil
         packagingDirty = false
         scriptTextView.string = ""
+        updateScriptEmptyOverlay(hasItem: false)
         mythField.stringValue = ""
         hookField.stringValue = ""
         wpmSlider.integerValue = 240

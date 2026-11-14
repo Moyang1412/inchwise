@@ -214,7 +214,14 @@ enum PanelUI {
         return container
     }
 
-    static func makeTextView(editable: Bool = true, font: NSFont = .systemFont(ofSize: 13.5), inset: NSSize = NSSize(width: 12, height: 10)) -> (NSScrollView, NSTextView) {
+    static func makeBodyParagraphStyle(lineSpacing: CGFloat = 6, paragraphSpacing: CGFloat = 8) -> NSMutableParagraphStyle {
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = lineSpacing
+        para.paragraphSpacing = paragraphSpacing
+        return para
+    }
+
+    static func makeTextView(editable: Bool = true, font: NSFont = .systemFont(ofSize: 14), inset: NSSize = NSSize(width: 20, height: 16), lineSpacing: CGFloat = 6, paragraphSpacing: CGFloat = 8) -> (NSScrollView, NSTextView) {
         let scroll = ThemedScrollView()
         configureScrollView(scroll)
         scroll.drawsBackground = true
@@ -230,9 +237,13 @@ enum PanelUI {
         tv.textContainerInset = inset
         tv.isVerticallyResizable = true
         tv.autoresizingMask = [.width]
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 4
+        let para = makeBodyParagraphStyle(lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing)
         tv.defaultParagraphStyle = para
+        tv.typingAttributes = [
+            .font: font,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: para,
+        ]
         scroll.documentView = tv
         return (scroll, tv)
     }
@@ -240,7 +251,10 @@ enum PanelUI {
     static func makeDiffAttributedString(old: String, new: String) -> NSAttributedString {
         let lines = LineDiff.diff(old: old, new: new)
         let result = NSMutableAttributedString()
-        let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 4
+        para.paragraphSpacing = 3
         for (idx, line) in lines.enumerated() {
             let prefix: String
             let fg: NSColor
@@ -249,11 +263,11 @@ enum PanelUI {
             case .added:
                 prefix = "+ "
                 fg = NSColor.systemGreen
-                bg = NSColor.systemGreen.withAlphaComponent(0.11)
+                bg = NSColor.systemGreen.withAlphaComponent(0.14)
             case .removed:
                 prefix = "- "
                 fg = NSColor.systemRed
-                bg = NSColor.systemRed.withAlphaComponent(0.11)
+                bg = NSColor.systemRed.withAlphaComponent(0.14)
             case .context:
                 prefix = "  "
                 fg = NSColor.secondaryLabelColor
@@ -264,10 +278,11 @@ enum PanelUI {
                 .font: font,
                 .foregroundColor: fg,
                 .backgroundColor: bg,
+                .paragraphStyle: para,
             ]))
         }
         if result.length == 0 {
-            return NSAttributedString(string: "两个版本内容完全一致，暂无差异。", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+            return NSAttributedString(string: "两个版本内容完全一致，暂无差异。", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para])
         }
         return result
     }

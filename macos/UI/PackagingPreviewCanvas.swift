@@ -65,14 +65,13 @@ final class PackagingPreviewCanvas: NSView {
         // Device chassis bezel
         let bezelRect = drawRect.insetBy(dx: -4, dy: -4)
         ThemeTokens.subtleSurface.setFill()
-        NSBezierPath(roundedRect: bezelRect, xRadius: 15, yRadius: 15).fill()
+        NSBezierPath(roundedRect: bezelRect, xRadius: ThemeTokens.Radius.lg, yRadius: ThemeTokens.Radius.lg).fill()
 
-        let framePath = NSBezierPath(roundedRect: drawRect, xRadius: 12, yRadius: 12)
-        let grad = NSGradient(starting: NSColor(calibratedRed: 0.13, green: 0.16, blue: 0.25, alpha: 1),
-                              ending: NSColor(calibratedRed: 0.07, green: 0.09, blue: 0.15, alpha: 1))
-        grad?.draw(in: framePath, angle: -90)
+        let framePath = NSBezierPath(roundedRect: drawRect, xRadius: ThemeTokens.Radius.md, yRadius: ThemeTokens.Radius.md)
+        NSColor(calibratedRed: 0.10, green: 0.12, blue: 0.16, alpha: 1).setFill()
+        framePath.fill()
         (isDropHighlighted ? ThemeTokens.brandCoral : ThemeTokens.hairlineBorder).setStroke()
-        framePath.lineWidth = isDropHighlighted ? 2.2 : 1.5
+        framePath.lineWidth = isDropHighlighted ? 2.0 : 1.0
         framePath.stroke()
 
         NSGraphicsContext.saveGraphicsState()
@@ -168,7 +167,7 @@ final class PackagingPreviewCanvas: NSView {
             .font: NSFont.systemFont(ofSize: 11),
             .foregroundColor: NSColor.secondaryLabelColor,
         ]
-        let legend = "绿色虚线框 = 推荐安全文字区   |   红色半透明区 = 平台状态栏 / 文案 / 按钮遮挡区"
+        let legend = "绿虚线框：安全文字区  ·  红区：平台状态栏 / 底部文案 / 右侧按钮遮挡区"
         (legend as NSString).draw(in: NSRect(x: outer.minX, y: outer.minY, width: outer.width, height: 18), withAttributes: legendAttr)
     }
 }

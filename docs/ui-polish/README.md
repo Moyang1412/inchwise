@@ -22,3 +22,15 @@
   - 在 `PanelUI.swift`、`WorkbenchModels.swift`、`InboxAccountOverviewSection.swift` 统一中文平台名（`bilibili -> B站` 等）、中文来源（`manual -> 手动录入`）与各模式简体中文副标题，并补齐无账号、无待办、无封面空态引导按钮。
 - **6 项自评**：首屏直接聚焦待办、账号与入口，封面比例统一且中文标题清晰截断，无半行裁切（9.5/10）。
 
+## UI-3：创作台（口播排版、包装对比、安全区预览与版本对比）
+
+- **Before**：[03-before-light.png](03-before-light.png) / [03-before-dark.png](03-before-dark.png)
+- **After**：[03-after-light.png](03-after-light.png) / [03-after-dark.png](03-after-dark.png)
+- **关键改动**：
+  - 在 `PanelUI.swift` 与 `StudioWorkspaceView.swift` / `StudioWorkspaceView+Actions.swift` 增强口播正文阅读舒适度（内边距 `24×18`、行距 `6.5`、段距 `8`），新增持久化 `A- / 15pt / A+` 字号调节（13~20pt）及空正文居中文案引导和一键生成入口。
+  - 在顶部工具栏增加保存状态文本与异步 AI 生成旋转指示器（通过 `WorkspaceStore.isGenerating(episodeID:)` 读取），去除工具栏与下拉菜单中的英文术语（`Audience Myth` / `Core Hook` / `hook_matrix_3x` / `Fabric extract_wisdom` / `版本 Diff` -> 全简体中文）。
+  - 在 `PackagingPreviewCanvas.swift` 与 `reloadPackagingList(item:)` 优化安全区预览框与圆角令牌（`10pt/8pt`），并在拥有 2 组以上包装方案时以左右并排双列卡片直观对比标题与封面大字（同一条目共用右侧封面底图）。
+  - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI3StudioPolish`（验证标签中文名、字号持久化、空正文引导显示切换、A/B 包装双列对比布局）。
+- **6 项自评**：编辑区阅读节奏舒适、浅深色对比稳定、空脚本不再呈死板空白框，A/B 对比与版本 Diff 可读性达标（9.5/10）。
+
+

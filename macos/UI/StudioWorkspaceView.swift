@@ -4,8 +4,10 @@ final class StudioWorkspaceView: NSView {
     let store: WorkspaceStore
     var onMutated: (() -> Void)?
 
-    let seg = NSSegmentedControl(labels: ["脚本与节奏", "包装与封面", "分镜表", "版本 Diff"], trackingMode: .selectOne, target: nil, action: nil)
+    let seg = NSSegmentedControl(labels: ["脚本与节奏", "包装与封面", "分镜表", "版本对比"], trackingMode: .selectOne, target: nil, action: nil)
     let tabContainer = NSView()
+    let statusSpinner = NSProgressIndicator()
+    let statusHintLabel = PanelUI.makeCaption("", size: 11.5)
 
     // Tab 0: Script & Pacing
     let scriptTab = NSView()
@@ -14,9 +16,19 @@ final class StudioWorkspaceView: NSView {
     let wpmSlider = NSSlider(value: 240, minValue: 150, maxValue: 360, target: nil, action: nil)
     let pacingBadge = PillBadgeView(text: "00:00", tint: .systemTeal)
     let pacingLabel = NSTextField(labelWithString: "")
-    let qaBadge = PillBadgeView(text: "质检通过", tint: .systemGreen)
+    let fontSizeLabel = PanelUI.makeCaption("15pt", size: 11.5)
+    let qaBadge = PillBadgeView(text: "自检通过", tint: .systemGreen)
     let qaBanner = PanelUI.makeCard(radius: 10)
     let qaBannerLabel = PanelUI.makeCaption("", size: 11.5)
+    let scriptEditorHost = NSView()
+    lazy var scriptEmptyOverlay = PanelUI.makeEmptyState(
+        symbol: "text.alignleft",
+        title: "还没有口播正文",
+        subtitle: "直接点击此处输入台词（自动保存草稿），或一键生成结构化脚本框架。",
+        actionTitle: "生成脚本框架",
+        target: self,
+        action: #selector(generateLocalTapped)
+    )
     let scriptScroll: NSScrollView
     let scriptTextView: NSTextView
 
@@ -46,7 +58,7 @@ final class StudioWorkspaceView: NSView {
     let diffTab = NSView()
     let oldVerPopup = SoftPopupButton()
     let newVerPopup = SoftPopupButton()
-    lazy var adoptDiffBtn = PanelUI.makeActionButton("采纳对比版本到正文", target: self, action: #selector(adoptDiffVersionTapped), prominent: true)
+    lazy var adoptDiffBtn = PanelUI.makeActionButton("采纳此版本为正文", target: self, action: #selector(adoptDiffVersionTapped), prominent: true)
     let diffStatsLabel = PanelUI.makeCaption("")
     let diffScroll: NSScrollView
     let diffTextView: NSTextView
@@ -55,13 +67,18 @@ final class StudioWorkspaceView: NSView {
     var lastLoadedItemID: String?
     var packagingDirty = false
     var scriptAutoSaveTimer: DispatchSourceTimer?
+    static let scriptFontDefaultsKey = "CutLoomStudioScriptFontSize"
+    var scriptFontSize: CGFloat
 
     init(store: WorkspaceStore) {
         self.store = store
-        (scriptScroll, scriptTextView) = PanelUI.makeTextView(editable: true, font: .systemFont(ofSize: 14), inset: NSSize(width: 16, height: 14))
-        (pkgScroll, pkgListStack) = PanelUI.makeScrollStack(spacing: 6)
+        let savedSize = UserDefaults.standard.double(forKey: Self.scriptFontDefaultsKey)
+        let initialSize = CGFloat(savedSize > 0 ? min(20, max(13, savedSize)) : 15)
+        self.scriptFontSize = initialSize
+        (scriptScroll, scriptTextView) = PanelUI.makeTextView(editable: true, font: .systemFont(ofSize: initialSize), inset: NSSize(width: 24, height: 18), lineSpacing: 6.5)
+        (pkgScroll, pkgListStack) = PanelUI.makeScrollStack(spacing: 8)
         (shotScroll, shotStack) = PanelUI.makeScrollStack(spacing: 8)
-        (diffScroll, diffTextView) = PanelUI.makeTextView(editable: false, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+        (diffScroll, diffTextView) = PanelUI.makeTextView(editable: false, font: .monospacedSystemFont(ofSize: 12.5, weight: .regular), inset: NSSize(width: 16, height: 14), lineSpacing: 4)
         super.init(frame: .zero)
         buildUI()
     }
@@ -74,12 +91,19 @@ final class StudioWorkspaceView: NSView {
         seg.target = self
         seg.action = #selector(tabChanged)
 
-        let genLocal = PanelUI.makeActionButton("按规则生成脚本 + 分镜", target: self, action: #selector(generateLocalTapped), prominent: true)
+        statusSpinner.style = .spinning
+        statusSpinner.controlSize = .small
+        statusSpinner.isDisplayedWhenStopped = false
+        statusHintLabel.textColor = .secondaryLabelColor
+        fontSizeLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        fontSizeLabel.stringValue = "\(Int(scriptFontSize))pt"
+
+        let genLocal = PanelUI.makeActionButton("生成脚本框架", target: self, action: #selector(generateLocalTapped), prominent: true)
         let genRemote = PanelUI.makeActionButton("AI 生成", target: self, action: #selector(generateRemoteTapped))
         let teleprompterBtn = PanelUI.makeActionButton("提词器 (⌘T)", target: self, action: #selector(openTeleprompterTapped))
         let saveScriptBtn = PanelUI.makeActionButton("保存脚本 (⌘S)", target: self, action: #selector(saveScriptTapped))
 
-        let topBar = NSStackView(views: [seg, NSView(), teleprompterBtn, saveScriptBtn, genLocal, genRemote])
+        let topBar = NSStackView(views: [seg, statusSpinner, statusHintLabel, NSView(), teleprompterBtn, saveScriptBtn, genLocal, genRemote])
         topBar.orientation = .horizontal
         topBar.alignment = .centerY
         topBar.spacing = 8
@@ -116,8 +140,8 @@ final class StudioWorkspaceView: NSView {
         mythField.delegate = self
         hookField.delegate = self
 
-        let mythLabeled = PanelUI.makeFormField(label: "受众典型误区 (Audience Myth)", control: mythField)
-        let hookLabeled = PanelUI.makeFormField(label: "前 5 秒核心钩子 (Core Hook)", control: hookField)
+        let mythLabeled = PanelUI.makeFormField(label: "受众常见误区", control: mythField)
+        let hookLabeled = PanelUI.makeFormField(label: "前 5 秒黄金钩子", control: hookField)
         let hookRow = NSStackView(views: [mythLabeled, hookLabeled])
         hookRow.orientation = .horizontal
         hookRow.distribution = .fillEqually
@@ -129,10 +153,12 @@ final class StudioWorkspaceView: NSView {
         wpmSlider.widthAnchor.constraint(equalToConstant: 105).isActive = true
         pacingLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         pacingLabel.textColor = .secondaryLabelColor
-        let hookBtn = PanelUI.makeActionButton("仅改 5s 钩子", target: self, action: #selector(hookOptimizeTapped))
-        let workshopBtn = PanelUI.makeActionButton("工坊 / 导出 ▾", target: self, action: #selector(showWorkshopMenuTapped(_:)))
-        let qaBtn = PanelUI.makeActionButton("机器质检", target: self, action: #selector(runCreatorLintTapped))
-        let pacingBar = NSStackView(views: [PanelUI.makeCaption("语速:"), wpmSlider, pacingBadge, pacingLabel, NSView(), hookBtn, workshopBtn, qaBtn, qaBadge])
+        let fontDecBtn = PanelUI.makeActionButton("A-", target: self, action: #selector(decreaseFontTapped))
+        let fontIncBtn = PanelUI.makeActionButton("A+", target: self, action: #selector(increaseFontTapped))
+        let hookBtn = PanelUI.makeActionButton("改 5 秒钩子", target: self, action: #selector(hookOptimizeTapped))
+        let workshopBtn = PanelUI.makeActionButton("重写与导出 ▾", target: self, action: #selector(showWorkshopMenuTapped(_:)))
+        let qaBtn = PanelUI.makeActionButton("发布前自检", target: self, action: #selector(runCreatorLintTapped))
+        let pacingBar = NSStackView(views: [PanelUI.makeCaption("语速:"), wpmSlider, pacingBadge, pacingLabel, fontDecBtn, fontSizeLabel, fontIncBtn, NSView(), hookBtn, workshopBtn, qaBtn, qaBadge])
         pacingBar.orientation = .horizontal
         pacingBar.alignment = .centerY
         pacingBar.spacing = 6
@@ -149,11 +175,20 @@ final class StudioWorkspaceView: NSView {
         PanelUI.pin(qaRow, inside: qaBanner, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 10))
 
         scriptScroll.translatesAutoresizingMaskIntoConstraints = false
-        let scriptCol = NSStackView(views: [hookRow, pacingBar, qaBanner, scriptScroll])
+        scriptEditorHost.translatesAutoresizingMaskIntoConstraints = false
+        scriptEmptyOverlay.translatesAutoresizingMaskIntoConstraints = false
+        PanelUI.pinFill(scriptScroll, inside: scriptEditorHost)
+        scriptEditorHost.addSubview(scriptEmptyOverlay)
+        NSLayoutConstraint.activate([
+            scriptEmptyOverlay.centerXAnchor.constraint(equalTo: scriptEditorHost.centerXAnchor),
+            scriptEmptyOverlay.centerYAnchor.constraint(equalTo: scriptEditorHost.centerYAnchor),
+            scriptEmptyOverlay.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
+        ])
+        let scriptCol = NSStackView(views: [hookRow, pacingBar, qaBanner, scriptEditorHost])
         scriptCol.orientation = .vertical
         scriptCol.alignment = .leading
         scriptCol.spacing = 10
-        [hookRow, pacingBar, qaBanner, scriptScroll].forEach {
+        [hookRow, pacingBar, qaBanner, scriptEditorHost].forEach {
             $0.widthAnchor.constraint(equalTo: scriptCol.widthAnchor).isActive = true
         }
         PanelUI.pin(scriptCol, inside: card, insets: NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
@@ -187,8 +222,9 @@ final class StudioWorkspaceView: NSView {
         let fCover = PanelUI.makeFormField(label: "封面视觉大字", control: pkgCoverField)
         let fHook = PanelUI.makeFormField(label: "封面副标 / 开场钩子", control: pkgHookField)
         let addBtn = PanelUI.makeActionButton("保存并应用到安全区预览", target: self, action: #selector(addPackagingTapped), prominent: true)
+        let sharedCoverNote = PanelUI.makeCaption("同一条目共用右侧封面底图，下方对比多组信息流标题与封面大字", size: 11)
 
-        let formStack = NSStackView(views: [PanelUI.makeSectionTitle("标题与封面包装方案"), topRow, fTitle, fCover, fHook, addBtn])
+        let formStack = NSStackView(views: [PanelUI.makeSectionTitle("标题与封面包装方案"), sharedCoverNote, topRow, fTitle, fCover, fHook, addBtn])
         formStack.orientation = .vertical
         formStack.alignment = .leading
         formStack.spacing = 8
@@ -338,7 +374,7 @@ final class StudioWorkspaceView: NSView {
         row.translatesAutoresizingMaskIntoConstraints = false
         diffScroll.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = PanelUI.makeSectionTitle("脚本版本对比（行级新增 / 删除 Diff）")
+        let title = PanelUI.makeSectionTitle("脚本版本对比（新增绿底 / 删除红底）")
         title.translatesAutoresizingMaskIntoConstraints = false
 
         card.addSubview(title)
@@ -396,9 +432,12 @@ final class StudioWorkspaceView: NSView {
         if itemSwitched || (!PanelUI.isEditing(scriptTextView) && scriptTextView.string != item.body) {
             let savedOrigin = scriptScroll.contentView.bounds.origin
             scriptTextView.string = item.body
+            applyScriptTypography()
             scriptScroll.contentView.scroll(to: savedOrigin)
             scriptScroll.reflectScrolledClipView(scriptScroll.contentView)
         }
+        updateActivityIndicator(for: item)
+        updateScriptEmptyOverlay(hasItem: true)
         updatePacingReadout(for: item.body, wpm: item.wordsPerMinute)
         updateQABadge(for: item)
 
@@ -409,39 +448,13 @@ final class StudioWorkspaceView: NSView {
         previewCanvas.hookText = selectedPkg?.hookText ?? item.coreHook
         previewCanvas.backgroundImage = store.coverImage(for: item)
 
-        pkgListStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if item.packagingOptions.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "rectangle.portrait.on.rectangle.portrait", title: "暂无包装方案", subtitle: "在上方填写封面视觉大字与标题，保存即可对比多组包装点击倾向。"), to: pkgListStack)
-        } else {
-            for (idx, opt) in item.packagingOptions.enumerated() {
-                let rowCard = PanelUI.makeCard(radius: 9)
-                rowCard.isSelectedCard = opt.isSelected
-                let ratioBadge = PillBadgeView(text: opt.platformRatio, tint: .systemIndigo)
-                let lbl = NSTextField(labelWithString: "\(opt.isSelected ? "★ " : "")\(opt.label) · \(opt.title)")
-                lbl.font = .systemFont(ofSize: 12, weight: .semibold)
-                lbl.lineBreakMode = .byTruncatingTail
-                let coverSub = PanelUI.makeCaption("封面大字：\(opt.coverText.isEmpty ? "未填" : opt.coverText)", size: 11)
-                let col = NSStackView(views: [lbl, coverSub])
-                col.orientation = .vertical
-                col.alignment = .leading
-                col.spacing = 2
-                let chooseBtn = PanelUI.makeActionButton(opt.isSelected ? "当前选用" : "设为当前", target: self, action: #selector(selectPackagingTapped(_:)))
-                chooseBtn.tag = idx
-                chooseBtn.isEnabled = !opt.isSelected
-                let r = NSStackView(views: [ratioBadge, col, NSView(), chooseBtn])
-                r.orientation = .horizontal
-                r.alignment = .centerY
-                r.spacing = 8
-                PanelUI.pin(r, inside: rowCard, insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
-                PanelUI.addFullWidthRow(rowCard, to: pkgListStack)
-            }
-        }
+        reloadPackagingList(item: item)
 
         shotStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let totalSec = item.storyboardShots.reduce(0) { $0 + $1.seconds }
         shotSummaryBadge.update(text: "\(item.storyboardShots.count) 镜头 • \(totalSec)s", tint: item.storyboardShots.isEmpty ? .secondaryLabelColor : .systemIndigo)
         if item.storyboardShots.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "film.stack", title: "暂无分镜镜头", subtitle: "点击右上角「从当前脚本一键拆分分镜」，或使用下方表单逐镜录入。"), to: shotStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "film.stack", title: "暂无分镜镜头", subtitle: "点击下方按钮从当前脚本一键拆分，或使用底部表单逐镜录入。", actionTitle: "从脚本拆分分镜", target: self, action: #selector(autoStoryboardTapped)), to: shotStack)
         } else {
             for (idx, shot) in item.storyboardShots.enumerated() {
                 let rowCard = PanelUI.makeCard(radius: 9)
@@ -497,7 +510,7 @@ final class StudioWorkspaceView: NSView {
         } else if !res.warnings.isEmpty {
             qaBadge.update(text: "\(res.warnings.count) 建议", tint: .systemOrange)
         } else {
-            qaBadge.update(text: "质检通过", tint: .systemGreen)
+            qaBadge.update(text: "自检通过", tint: .systemGreen)
         }
     }
 
@@ -521,6 +534,7 @@ final class StudioWorkspaceView: NSView {
         item.coreHook = newHook
         item.wordsPerMinute = newWpm
         store.update(item: item, notifyObservers: !quiet)
+        markSavedStatus()
         if !quiet {
             onMutated?()
         }
