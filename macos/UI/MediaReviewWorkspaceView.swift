@@ -30,7 +30,7 @@ final class MediaReviewWorkspaceView: NSView {
     private let qaTextView: NSTextView
     private let qaScroll: NSScrollView
 
-    private var assets: [[String: Any]] = []
+    private var assets: [ResolvedAssetItem] = []
     private var selectedAssetPath: String?
     private var probedAssetPath: String?
     private var latestProbeReport: MediaProbeReport?
@@ -211,23 +211,24 @@ final class MediaReviewWorkspaceView: NSView {
         reviewBadge.update(text: "审片: \(wf.review)", tint: wf.review == "passed" ? .systemGreen : (wf.review == "changes_requested" ? .systemOrange : .secondaryLabelColor))
         notesBadge.update(text: "\(openNotes) 条未解决批注", tint: openNotes > 0 ? .systemOrange : .systemGreen)
 
-        assets = store.linkedAssets(for: item.id)
+        assets = store.resolvedAssets(for: item.id)
+        if selectedAssetPath == nil || !assets.contains(where: { $0.resolvedPath == selectedAssetPath }) {
+            selectedAssetPath = assets.first(where: { !$0.resolvedPath.isEmpty })?.resolvedPath
+        }
         assetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if assets.isEmpty {
             PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "doc.badge.plus", title: "暂无关联素材", subtitle: "点击右上角导入素材或扫描项目目录"), to: assetStack)
             showPreview(path: nil)
         } else {
             for (idx, asset) in assets.enumerated() {
-                let role = asset["role"] as? String ?? "asset"
-                let name = asset["filename"] as? String ?? URL(fileURLWithPath: asset["path"] as? String ?? "").lastPathComponent
                 let rowCard = PanelUI.makeCard(radius: 8)
-                let path = asset["path"] as? String
-                rowCard.isSelectedCard = (path == selectedAssetPath)
-                let roleBadge = PillBadgeView(text: role, tint: .systemIndigo)
-                let btn = NSButton(title: name, target: self, action: #selector(selectAssetTapped(_:)))
+                rowCard.isSelectedCard = (!asset.resolvedPath.isEmpty && asset.resolvedPath == selectedAssetPath)
+                let roleBadge = PillBadgeView(text: asset.role, tint: .systemIndigo)
+                let btn = NSButton(title: asset.displayName, target: self, action: #selector(selectAssetTapped(_:)))
                 btn.isBordered = false
                 btn.alignment = .left
                 btn.font = .systemFont(ofSize: 12, weight: .medium)
+                btn.toolTip = asset.resolvedPath
                 btn.tag = idx
                 let r = NSStackView(views: [roleBadge, btn])
                 r.orientation = .horizontal
@@ -235,9 +236,6 @@ final class MediaReviewWorkspaceView: NSView {
                 r.spacing = 6
                 PanelUI.pin(r, inside: rowCard, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
                 PanelUI.addFullWidthRow(rowCard, to: assetStack)
-            }
-            if selectedAssetPath == nil, let firstPath = assets.first?["path"] as? String {
-                selectedAssetPath = firstPath
             }
             showPreview(path: selectedAssetPath)
         }
@@ -285,7 +283,7 @@ final class MediaReviewWorkspaceView: NSView {
         }
         let url = URL(fileURLWithPath: path)
         let ext = url.pathExtension.lowercased()
-        if ["mp4", "mov", "m4v", "mkv", "webm", "mp3", "wav", "m4a"].contains(ext) {
+        if ["mp4", "mov", "m4v", "mp3", "wav", "m4a"].contains(ext) {
             playerView.isHidden = false
             if (playerView.player?.currentItem?.asset as? AVURLAsset)?.url != url {
                 playerView.player = AVPlayer(url: url)
@@ -325,8 +323,8 @@ final class MediaReviewWorkspaceView: NSView {
     }
 
     @objc private func selectAssetTapped(_ sender: NSButton) {
-        guard sender.tag < assets.count else { return }
-        selectedAssetPath = assets[sender.tag]["path"] as? String
+        guard sender.tag >= 0, sender.tag < assets.count else { return }
+        selectedAssetPath = assets[sender.tag].resolvedPath
         reload()
     }
 
@@ -411,7 +409,7 @@ final class MediaReviewWorkspaceView: NSView {
     @objc private func auditAudioTapped() {
         guard let item = store.selectedItem else { return }
         guard let path = selectedAssetPath,
-              ["mp4", "mov", "m4v", "mkv", "webm", "mp3", "wav", "m4a"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) else {
+              ["mp4", "mov", "m4v", "mp3", "wav", "m4a"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) else {
             qaTextView.string = "请先在左侧选择一条关联的音频或视频素材，再运行音频/气口体检。"
             return
         }

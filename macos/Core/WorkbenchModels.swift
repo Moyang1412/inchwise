@@ -507,6 +507,16 @@ enum ThreeWayMerge {
     }
 }
 
+struct ResolvedAssetItem: Equatable {
+    var id: String
+    var displayName: String
+    var resolvedPath: String
+    var role: String
+    var status: String
+    var bytes: Int64
+    var sha256: String?
+}
+
 enum LineDiff {
     struct Line {
         enum Kind { case context, added, removed }

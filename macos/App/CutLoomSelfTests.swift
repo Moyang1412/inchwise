@@ -230,6 +230,9 @@ extension AppDelegate {
         if let err = verifyP0_2(store: store, tmp: tmp) {
             return fail(err)
         }
+        if let err = verifyP0_3(store: store, tmp: tmp) {
+            return fail(err)
+        }
 
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0
@@ -276,6 +279,48 @@ extension AppDelegate {
         sched.reload()
         sched.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         sched.commitPendingEdits()
+        return nil
+    }
+
+    @MainActor
+    private static func verifyP0_3(store: WorkspaceStore, tmp: URL) -> String? {
+        store.createItem(title: "P0-3审片资产测试A", body: "口播正文", kind: "video")
+        guard let itemA = store.selectedItem else { return "P0-3 createItem A failed" }
+
+        let sampleAsset = tmp.appendingPathComponent("口播样片-测试.txt")
+        try? "dummy clip".write(to: sampleAsset, atomically: true, encoding: .utf8)
+        _ = store.importAsset(at: sampleAsset)
+        let resolvedA = store.resolvedAssets(for: itemA.id)
+        guard let firstA = resolvedA.first,
+              firstA.displayName == "口播样片-测试.txt",
+              FileManager.default.fileExists(atPath: firstA.resolvedPath) else {
+            return "P0-3 resolvedAssets failed to resolve displayName or resolvedPath: \(resolvedA)"
+        }
+
+        store.createItem(title: "P0-3审片资产测试B", body: "口播正文B", kind: "video")
+        guard let itemB = store.selectedItem else { return "P0-3 createItem B failed" }
+        _ = store.importAsset(at: sampleAsset)
+        let resolvedB = store.resolvedAssets(for: itemB.id)
+        guard resolvedB.count == 1 && FileManager.default.fileExists(atPath: resolvedB[0].resolvedPath) else {
+            return "P0-3 importing duplicate digest asset for second item failed"
+        }
+
+        let reviewView = MediaReviewWorkspaceView(store: store)
+        reviewView.reload()
+
+        store.addReviewNote(itemID: itemB.id, timecodeSeconds: 5, category: "画面", note: "需要修")
+        let blockedPass = store.completeContentReview(contentID: itemB.id, evidence: "test")
+        guard blockedPass.contains("未解决") else {
+            return "P0-3 expected unresolved note to block review pass, got \(blockedPass)"
+        }
+        if let noteID = store.items.first(where: { $0.id == itemB.id })?.reviewNotes.first?.id {
+            store.toggleReviewNoteResolved(itemID: itemB.id, noteID: noteID)
+        }
+        let okPass = store.completeContentReview(contentID: itemB.id, evidence: "test")
+        guard okPass.contains("已通过"),
+              store.contentWorkflow(for: itemB.id).review == "passed" else {
+            return "P0-3 ordinary item review pass failed: \(okPass)"
+        }
         return nil
     }
 }

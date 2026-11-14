@@ -11,6 +11,44 @@ extension WorkspaceStore {
         return all.filter { ($0["episodeId"] as? String) == episodeID || ($0["contentId"] as? String) == episodeID }
     }
 
+    func resolvedAssets(for episodeID: String?) -> [ResolvedAssetItem] {
+        let assetsDir = appRoot.appendingPathComponent("assets", isDirectory: true)
+        return linkedAssets(for: episodeID).enumerated().map { idx, asset in
+            let id = (asset["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "asset-\(idx)"
+            var candidates: [String] = []
+            for key in ["path", "sourcePath"] {
+                if let p = asset[key] as? String, !p.isEmpty { candidates.append(p) }
+            }
+            if let rel = asset["relativePath"] as? String, !rel.isEmpty {
+                candidates.append(assetsDir.appendingPathComponent(rel).path)
+            }
+            if let ref = asset["sourceRef"] as? String, ref.hasPrefix("/") {
+                candidates.append(ref)
+            }
+            let resolvedPath = candidates.first(where: { fileManager.fileExists(atPath: $0) }) ?? candidates.first ?? ""
+            let displayName: String = {
+                if let fn = asset["filename"] as? String, !fn.isEmpty { return fn }
+                if let sp = asset["sourcePath"] as? String, !sp.isEmpty { return URL(fileURLWithPath: sp).lastPathComponent }
+                if let ref = asset["sourceRef"] as? String, !ref.isEmpty {
+                    let tail = URL(fileURLWithPath: ref).lastPathComponent
+                    if !tail.isEmpty { return tail }
+                }
+                if let rel = asset["relativePath"] as? String, !rel.isEmpty { return rel }
+                if !resolvedPath.isEmpty { return URL(fileURLWithPath: resolvedPath).lastPathComponent }
+                return "未命名素材"
+            }()
+            return ResolvedAssetItem(
+                id: id,
+                displayName: displayName,
+                resolvedPath: resolvedPath,
+                role: (asset["role"] as? String) ?? "asset",
+                status: (asset["status"] as? String) ?? "available",
+                bytes: (asset["bytes"] as? NSNumber)?.int64Value ?? 0,
+                sha256: asset["sha256"] as? String
+            )
+        }
+    }
+
     func importAsset(at url: URL) -> String {
         do {
             let data = try Data(contentsOf: url)
@@ -24,8 +62,34 @@ extension WorkspaceStore {
             if !fileManager.fileExists(atPath: destination.path) { try data.write(to: destination, options: .atomic) }
             securePermissions(destination, directory: false)
             var assets = rawState["assets"] as? [[String: Any]] ?? []
-            if !assets.contains(where: { ($0["id"] as? String) == "asset:file:\(digest)" }) {
-                assets.append(["id": "asset:file:\(digest)", "episodeId": selectedID ?? NSNull(), "role": SourceDirectoryScanner.role(for: ext.lowercased(), relativePath: url.lastPathComponent), "relativePath": filename, "mediaType": UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream", "bytes": data.count, "sha256": digest, "status": "available", "createdAt": ISO8601DateFormatter().string(from: Date()), "sourceRef": url.path])
+            let alreadyForSelected = assets.contains { row in
+                (row["sha256"] as? String) == digest && (row["episodeId"] as? String) == selectedID
+            }
+            if !alreadyForSelected {
+                if let orphanIdx = assets.firstIndex(where: { ($0["sha256"] as? String) == digest && ($0["episodeId"] == nil || $0["episodeId"] is NSNull) }),
+                   let sid = selectedID {
+                    assets[orphanIdx]["episodeId"] = sid
+                    assets[orphanIdx]["filename"] = url.lastPathComponent
+                    assets[orphanIdx]["sourcePath"] = destination.path
+                } else {
+                    let assetID = assets.contains(where: { ($0["id"] as? String) == "asset:file:\(digest)" })
+                        ? "asset:file:\(digest):\(selectedID ?? UUID().uuidString.lowercased())"
+                        : "asset:file:\(digest)"
+                    assets.append([
+                        "id": assetID,
+                        "episodeId": selectedID ?? NSNull(),
+                        "role": SourceDirectoryScanner.role(for: ext.lowercased(), relativePath: url.lastPathComponent),
+                        "filename": url.lastPathComponent,
+                        "relativePath": filename,
+                        "sourcePath": destination.path,
+                        "mediaType": UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream",
+                        "bytes": data.count,
+                        "sha256": digest,
+                        "status": "available",
+                        "createdAt": ISO8601DateFormatter().string(from: Date()),
+                        "sourceRef": url.path,
+                    ])
+                }
                 rawState["assets"] = assets
                 try persist(reason: "add_asset")
             }
@@ -39,7 +103,7 @@ extension WorkspaceStore {
                     }
                 }
             }
-            statusMessage = "已索引素材：\(filename)"
+            statusMessage = "已索引素材：\(url.lastPathComponent)"
             notify()
             return statusMessage
         } catch {
@@ -247,14 +311,29 @@ extension WorkspaceStore {
             rawState["contentRecords"] = records
             try? persist(reason: "run_automated_qa")
             notify()
+        } else if var rows = rawState["items"] as? [[String: Any]],
+                  let rowIdx = rows.firstIndex(where: { ($0["id"] as? String) == contentID }) {
+            rows[rowIdx]["qaState"] = passed ? "passed" : "failed"
+            rawState["items"] = rows
+            try? persist(reason: "run_automated_qa")
+            notify()
         }
         return (passed, checks)
     }
 
     func contentWorkflow(for contentID: String) -> (isImported: Bool, unresolved: Int, qa: String, review: String) {
-        guard let record = (rawState["contentRecords"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == contentID }) else { return (false, 0, "", "") }
-        let checkpoints = record["checkpoints"] as? [String: Any] ?? [:]
-        return (true, (record["unresolvedCount"] as? NSNumber)?.intValue ?? 0, checkpoints["qa"] as? String ?? "needs_review", checkpoints["review"] as? String ?? "needs_review")
+        if let record = (rawState["contentRecords"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == contentID }) {
+            let checkpoints = record["checkpoints"] as? [String: Any] ?? [:]
+            return (true, (record["unresolvedCount"] as? NSNumber)?.intValue ?? 0, checkpoints["qa"] as? String ?? "needs_review", checkpoints["review"] as? String ?? "needs_review")
+        }
+        if let row = (rawState["items"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == contentID }) {
+            let itemStatus = row["status"] as? String ?? "idea"
+            let qa = (row["qaState"] as? String) ?? "needs_review"
+            let defaultReview = ["ready", "scheduled", "published"].contains(itemStatus) ? "passed" : "needs_review"
+            let review = (row["reviewState"] as? String) ?? defaultReview
+            return (false, (row["unresolvedCount"] as? NSNumber)?.intValue ?? 0, qa, review)
+        }
+        return (false, 0, "needs_review", "needs_review")
     }
 
     func contentRecordSummary(for contentID: String) -> String? {
@@ -274,32 +353,66 @@ extension WorkspaceStore {
 
     func recordContentReview(contentID: String, state: String, evidence: String) -> String {
         guard ["passed", "changes_requested"].contains(state) else { return "审阅状态不受支持" }
-        guard var records = rawState["contentRecords"] as? [[String: Any]], let recordIndex = records.firstIndex(where: { ($0["id"] as? String) == contentID }) else { return "当前内容不是已索引的原始内容目录" }
-        let unresolved = (records[recordIndex]["unresolvedCount"] as? NSNumber)?.intValue ?? 0
-        let scanErrors = records[recordIndex]["scanErrors"] as? [String] ?? []
-        if state == "passed", unresolved + scanErrors.count > 0 { return "还有 \(unresolved + scanErrors.count) 个原始文件关系缺口，不能通过审阅" }
+        if state == "passed", let item = items.first(where: { $0.id == contentID }) {
+            let openNotes = item.reviewNotes.filter { !$0.resolved }.count
+            if openNotes > 0 {
+                errorMessage = "还有 \(openNotes) 条未解决的时间码审片批注，不能通过审阅"
+                notify()
+                return errorMessage!
+            }
+        }
         let now = ISO8601DateFormatter().string(from: Date())
-        var checkpoints = records[recordIndex]["checkpoints"] as? [String: Any] ?? [:]
-        checkpoints["qa"] = state == "passed" ? "passed" : "changes_requested"
-        checkpoints["review"] = state
-        checkpoints["staging"] = "blocked"
-        records[recordIndex]["checkpoints"] = checkpoints
-        records[recordIndex]["workflowState"] = state == "passed" ? "reviewed" : "changes_requested"
-        records[recordIndex]["updatedAt"] = now
         let reviewID = "review:\(UUID().uuidString.lowercased())"
         var reviews = rawState["reviews"] as? [[String: Any]] ?? []
-        reviews.append([
-            "id": reviewID, "contentId": contentID, "scope": "content-directory",
-            "reviewer": ["kind": "human", "id": "local-user"], "state": state,
-            "evidence": ["note": evidence, "confirmedAt": now],
-            "inputHash": records[recordIndex]["sourceHash"] ?? NSNull(),
-            "createdAt": now, "sourceRef": "native:manual-review:\(contentID)",
-        ])
-        rawState["contentRecords"] = records
+
+        if var records = rawState["contentRecords"] as? [[String: Any]],
+           let recordIndex = records.firstIndex(where: { ($0["id"] as? String) == contentID }) {
+            let unresolved = (records[recordIndex]["unresolvedCount"] as? NSNumber)?.intValue ?? 0
+            let scanErrors = records[recordIndex]["scanErrors"] as? [String] ?? []
+            if state == "passed", unresolved + scanErrors.count > 0 {
+                return "还有 \(unresolved + scanErrors.count) 个原始文件关系缺口，不能通过审阅"
+            }
+            var checkpoints = records[recordIndex]["checkpoints"] as? [String: Any] ?? [:]
+            checkpoints["qa"] = state == "passed" ? "passed" : "changes_requested"
+            checkpoints["review"] = state
+            checkpoints["staging"] = "blocked"
+            records[recordIndex]["checkpoints"] = checkpoints
+            records[recordIndex]["workflowState"] = state == "passed" ? "reviewed" : "changes_requested"
+            records[recordIndex]["updatedAt"] = now
+            reviews.append([
+                "id": reviewID, "contentId": contentID, "scope": "content-directory",
+                "reviewer": ["kind": "human", "id": "local-user"], "state": state,
+                "evidence": ["note": evidence, "confirmedAt": now],
+                "inputHash": records[recordIndex]["sourceHash"] ?? NSNull(),
+                "createdAt": now, "sourceRef": "native:manual-review:\(contentID)",
+            ])
+            rawState["contentRecords"] = records
+        } else if var rows = rawState["items"] as? [[String: Any]],
+                  let rowIndex = rows.firstIndex(where: { ($0["id"] as? String) == contentID }) {
+            rows[rowIndex]["qaState"] = state == "passed" ? "passed" : "changes_requested"
+            rows[rowIndex]["reviewState"] = state
+            if state == "passed", let curStatus = rows[rowIndex]["status"] as? String, ["idea", "draft", "review"].contains(curStatus) {
+                rows[rowIndex]["status"] = "ready"
+            } else if state == "changes_requested" {
+                rows[rowIndex]["status"] = "review"
+            }
+            rows[rowIndex]["objectRevision"] = ((rows[rowIndex]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
+            rawState["items"] = rows
+            reviews.append([
+                "id": reviewID, "contentId": contentID, "scope": "creator-item",
+                "reviewer": ["kind": "human", "id": "local-user"], "state": state,
+                "evidence": ["note": evidence, "confirmedAt": now],
+                "createdAt": now, "sourceRef": "native:manual-review:\(contentID)",
+            ])
+        } else {
+            return "未找到目标内容条目"
+        }
+
         rawState["reviews"] = reviews
         let receipt: [String: Any] = ["id": "receipt:\(UUID().uuidString.lowercased())", "kind": "review-receipt", "status": state, "reviewId": reviewID, "contentId": contentID, "remoteWrite": false, "revision": snapshot.revision + 1, "capturedAt": now]
         do {
             try persist(reason: state == "passed" ? "complete_content_review" : "request_content_changes", receipt: receipt)
+            rebuildItems()
             statusMessage = state == "passed" ? "人工审阅已通过，QA 已记录；请生成 staging" : "审阅已退回修改，staging 继续阻塞"
             errorMessage = nil
             notify()
