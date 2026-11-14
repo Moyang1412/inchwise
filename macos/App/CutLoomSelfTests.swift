@@ -236,6 +236,9 @@ extension AppDelegate {
         if let err = verifyP0_4(store: store, tmp: tmp) {
             return fail(err)
         }
+        if let err = verifyP0_5(store: store, tmp: tmp) {
+            return fail(err)
+        }
 
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0
@@ -364,6 +367,59 @@ extension AppDelegate {
               (lastVals["dropOffTimeSec"] as? NSNumber)?.intValue == 34,
               let ctr = (lastVals["ctr"] as? NSNumber)?.doubleValue, abs(ctr - 8.5) < 0.01 else {
             return "P0-4 retention30s/dropOffTimeSec/% parsing failed: \(afterRows)"
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyP0_5(store: WorkspaceStore, tmp: URL) -> String? {
+        // 1. Empty body -> generateLocalDraft & finishRemoteGeneration write directly to body
+        store.createItem(title: "P0-5空正文AI生成", body: "", kind: "video")
+        guard let emptyItem = store.selectedItem else { return "P0-5 emptyItem failed" }
+        let simResult = GenerationResult(text: "AI首次生成正文内容", shots: [], provider: "test", model: "gpt-test", promptVersion: "v1", inputHash: "h1", promptHash: "p1")
+        store.finishRemoteGeneration(result: simResult, runID: "generation:test-empty", episodeID: emptyItem.id)
+        guard store.items.first(where: { $0.id == emptyItem.id })?.body == "AI首次生成正文内容" else {
+            return "P0-5 expected empty body to receive AI output directly"
+        }
+
+        // 2. Non-empty body -> AI output goes only to draftVersions, body untouched
+        var edited = store.items.first(where: { $0.id == emptyItem.id })!
+        edited.body = "用户手写核心口播稿"
+        store.update(item: edited)
+        let simResult2 = GenerationResult(text: "AI改写候选题纲v2", shots: [], provider: "test", model: "gpt-test", promptVersion: "v1", inputHash: "h2", promptHash: "p2")
+        store.finishRemoteGeneration(result: simResult2, runID: "generation:test-nonempty", episodeID: emptyItem.id)
+        guard store.items.first(where: { $0.id == emptyItem.id })?.body == "用户手写核心口播稿" else {
+            return "P0-5 AI generation overwrote non-empty user body!"
+        }
+        let studio = StudioWorkspaceView(store: store)
+        studio.reload()
+        guard studio.cachedVersions.contains(where: { $0.text == "AI改写候选题纲v2" }) else {
+            return "P0-5 AI generation missing from Version Diff"
+        }
+
+        // 3. Adding packaging option auto-selects it and updates previewCanvas; WPM survives tab switch
+        studio.pkgLabelField.stringValue = "方案A"
+        studio.pkgTitleField.stringValue = "旧包装"
+        studio.pkgCoverField.stringValue = "旧大字"
+        studio.addPackagingTapped()
+        studio.pkgLabelField.stringValue = "方案B"
+        studio.pkgTitleField.stringValue = "新对比标题"
+        studio.pkgCoverField.stringValue = "新视觉大字"
+        studio.addPackagingTapped()
+        guard let afterPkg = store.items.first(where: { $0.id == emptyItem.id }),
+              afterPkg.packagingOptions.count == 2,
+              afterPkg.packagingOptions[1].isSelected,
+              !afterPkg.packagingOptions[0].isSelected,
+              studio.previewCanvas.coverText == "新视觉大字" else {
+            return "P0-5 adding second packaging option did not select it or refresh previewCanvas"
+        }
+
+        studio.wpmSlider.integerValue = 285
+        studio.wpmChanged()
+        studio.seg.selectedSegment = 1
+        studio.tabChanged()
+        guard store.items.first(where: { $0.id == emptyItem.id })?.wordsPerMinute == 285 else {
+            return "P0-5 WPM slider change lost on tab switch"
         }
         return nil
     }

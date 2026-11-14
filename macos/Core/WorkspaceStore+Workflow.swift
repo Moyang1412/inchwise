@@ -5,8 +5,10 @@ extension WorkspaceStore {
 
     func addPackagingOption(itemID: String, label: String, title: String, coverText: String, hookText: String, ratio: String) {
         guard var item = items.first(where: { $0.id == itemID }) else { return }
-        let shouldSelect = item.packagingOptions.isEmpty
-        item.packagingOptions.append(PackagingOption(label: label, title: title, coverText: coverText, hookText: hookText, platformRatio: ratio, isSelected: shouldSelect))
+        for index in item.packagingOptions.indices {
+            item.packagingOptions[index].isSelected = false
+        }
+        item.packagingOptions.append(PackagingOption(label: label, title: title, coverText: coverText, hookText: hookText, platformRatio: ratio, isSelected: true))
         update(item: item)
     }
 

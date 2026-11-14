@@ -34,30 +34,18 @@ extension WorkspaceStore {
         let now = ISO8601DateFormatter().string(from: Date())
         let runID = "generation:\(UUID().uuidString.lowercased())"
         let draftID = "draft:\(UUID().uuidString.lowercased())"
-        var drafts = rows[index]["drafts"] as? [String: Any] ?? [:]
-        drafts["script"] = ["text": result.text, "by": "system", "engine": result.provider, "at": now]
-        rows[index]["drafts"] = drafts
-        if (rows[index]["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            rows[index]["body"] = result.text
-        }
-        if !result.shots.isEmpty && (rows[index]["storyboardShots"] as? [[String: Any]] ?? []).isEmpty {
-            rows[index]["storyboardShots"] = result.shots.map { $0.toDict() }
-        }
-        if let status = rows[index]["status"] as? String, status == "idea" || status == "outline" { rows[index]["status"] = "draft" }
-        rows[index]["objectRevision"] = ((rows[index]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
-        rawState["items"] = rows
+        let wroteBody = applyGeneratedScript(result: result, episodeID: selectedID, rowIndex: index, actor: "system", engine: result.provider, runID: runID, draftID: draftID, at: now, rows: &rows)
 
         var runs = rawState["generationRuns"] as? [[String: Any]] ?? []
         runs.append(["id": runID, "episodeId": selectedID, "kind": "script", "status": "succeeded", "provider": result.provider, "model": result.model, "inputHash": result.inputHash, "promptHash": result.promptHash, "promptVersion": result.promptVersion, "startedAt": now, "finishedAt": now, "outputRefs": [draftID], "checkpoint": ["stage": "script", "progress": 1.0]])
         rawState["generationRuns"] = runs
-        var versions = rawState["draftVersions"] as? [[String: Any]] ?? []
-        versions.append(["id": draftID, "episodeId": selectedID, "format": "script", "text": result.text, "actor": "system", "generationRunId": runID, "createdAt": now, "sourceRef": "generation:\(runID)"])
-        rawState["draftVersions"] = versions
 
         do {
             try persist(reason: "generate_local_draft")
             rebuildItems()
-            statusMessage = "已按风格与规则生成视频脚本草稿"
+            statusMessage = wroteBody
+                ? "已按风格与规则生成脚本并写入正文"
+                : "当前已有正文未覆盖，生成结果已存入「版本 Diff」供对比采纳"
             errorMessage = nil
             notify()
         } catch {
@@ -65,6 +53,59 @@ extension WorkspaceStore {
             errorMessage = "生成草稿失败：\(error.localizedDescription)"
             notify()
         }
+    }
+
+    private func applyGeneratedScript(
+        result: GenerationResult,
+        episodeID: String,
+        rowIndex: Int,
+        actor: String,
+        engine: String,
+        runID: String,
+        draftID: String,
+        at now: String,
+        rows: inout [[String: Any]]
+    ) -> Bool {
+        let existingBody = rows[rowIndex]["body"] as? String ?? ""
+        let bodyWasEmpty = existingBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var drafts = rows[rowIndex]["drafts"] as? [String: Any] ?? [:]
+        drafts["script"] = ["text": bodyWasEmpty ? result.text : existingBody, "aiText": result.text, "by": actor, "engine": engine, "at": now]
+        rows[rowIndex]["drafts"] = drafts
+
+        var versions = rawState["draftVersions"] as? [[String: Any]] ?? []
+        if bodyWasEmpty {
+            rows[rowIndex]["body"] = result.text
+            var episodes = rawState["episodes"] as? [[String: Any]] ?? []
+            if let epIdx = episodes.firstIndex(where: { ($0["id"] as? String) == episodeID }) {
+                episodes[epIdx]["body"] = result.text
+                episodes[epIdx]["updatedAt"] = now
+                rawState["episodes"] = episodes
+            }
+        } else {
+            let lastVersionText = versions.last(where: { ($0["episodeId"] as? String) == episodeID })?["text"] as? String
+            if lastVersionText != existingBody {
+                versions.append([
+                    "id": "draft:\(UUID().uuidString.lowercased())",
+                    "episodeId": episodeID,
+                    "format": "script",
+                    "text": existingBody,
+                    "actor": "user",
+                    "generationRunId": NSNull(),
+                    "createdAt": now,
+                    "sourceRef": "native:pre-gen-snapshot:\(episodeID)",
+                ])
+            }
+        }
+        if !result.shots.isEmpty && (rows[rowIndex]["storyboardShots"] as? [[String: Any]] ?? []).isEmpty {
+            rows[rowIndex]["storyboardShots"] = result.shots.map { $0.toDict() }
+        }
+        if let status = rows[rowIndex]["status"] as? String, status == "idea" || status == "outline" { rows[rowIndex]["status"] = "draft" }
+        rows[rowIndex]["objectRevision"] = ((rows[rowIndex]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
+        rawState["items"] = rows
+
+        versions.append(["id": draftID, "episodeId": episodeID, "format": "script", "text": result.text, "actor": actor, "generationRunId": runID, "createdAt": now, "sourceRef": "generation:\(runID)"])
+        rawState["draftVersions"] = versions
+        return bodyWasEmpty
     }
 
     func generateRemoteDraft() {
@@ -117,12 +158,7 @@ extension WorkspaceStore {
         guard var rows = rawState["items"] as? [[String: Any]], let index = rows.firstIndex(where: { ($0["id"] as? String) == episodeID }) else { return }
         let now = ISO8601DateFormatter().string(from: Date())
         let draftID = "draft:\(UUID().uuidString.lowercased())"
-        var drafts = rows[index]["drafts"] as? [String: Any] ?? [:]
-        drafts["script"] = ["text": result.text, "by": "ai", "engine": result.model, "at": now, "aiText": result.text]
-        rows[index]["drafts"] = drafts
-        if let status = rows[index]["status"] as? String, status == "idea" || status == "outline" { rows[index]["status"] = "draft" }
-        rows[index]["objectRevision"] = ((rows[index]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
-        rawState["items"] = rows
+        let wroteBody = applyGeneratedScript(result: result, episodeID: episodeID, rowIndex: index, actor: "ai", engine: result.model, runID: runID, draftID: draftID, at: now, rows: &rows)
         var runs = rawState["generationRuns"] as? [[String: Any]] ?? []
         if let runIndex = runs.firstIndex(where: { ($0["id"] as? String) == runID }) {
             runs[runIndex]["status"] = "succeeded"
@@ -136,14 +172,13 @@ extension WorkspaceStore {
             runs[runIndex]["checkpoint"] = ["stage": "script", "progress": 1.0]
         }
         rawState["generationRuns"] = runs
-        var versions = rawState["draftVersions"] as? [[String: Any]] ?? []
-        versions.append(["id": draftID, "episodeId": episodeID, "format": "script", "text": result.text, "actor": "ai", "generationRunId": runID, "createdAt": now, "sourceRef": "generation:\(runID)"])
-        rawState["draftVersions"] = versions
         do {
             try persist(reason: "finish_generation")
             rebuildItems()
             selectedID = episodeID
-            statusMessage = "模型草稿已保存为独立版本"
+            statusMessage = wroteBody
+                ? "AI 脚本已生成并写入正文"
+                : "当前已有正文未覆盖，AI 生成结果已存入「版本 Diff」供对比采纳"
             errorMessage = nil
             notify()
         } catch {

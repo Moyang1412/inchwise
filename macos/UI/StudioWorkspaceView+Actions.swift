@@ -285,6 +285,10 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
             hookText: pkgHookField.stringValue,
             ratio: pkgRatioPopup.titleOfSelectedItem ?? "3:4"
         )
+        pkgLabelField.stringValue = ""
+        pkgTitleField.stringValue = ""
+        pkgCoverField.stringValue = ""
+        pkgHookField.stringValue = ""
         packagingDirty = false
         onMutated?()
         reload()
@@ -343,5 +347,18 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         let dels = lines.filter { $0.kind == .removed }.count
         diffStatsLabel.stringValue = "+\(adds) 行 / -\(dels) 行"
         diffTextView.textStorage?.setAttributedString(PanelUI.makeDiffAttributedString(old: cachedVersions[oldIdx].text, new: cachedVersions[newIdx].text))
+    }
+
+    @objc func adoptDiffVersionTapped() {
+        let newIdx = newVerPopup.indexOfSelectedItem
+        guard var item = store.selectedItem,
+              newIdx >= 0, newIdx < cachedVersions.count else { return }
+        let chosen = cachedVersions[newIdx]
+        item.body = chosen.text
+        store.update(item: item)
+        scriptTextView.string = chosen.text
+        store.statusMessage = "已采纳版本「\(chosen.label)」写入正文"
+        onMutated?()
+        reload()
     }
 }

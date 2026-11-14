@@ -46,6 +46,7 @@ final class StudioWorkspaceView: NSView {
     let diffTab = NSView()
     let oldVerPopup = SoftPopupButton()
     let newVerPopup = SoftPopupButton()
+    lazy var adoptDiffBtn = PanelUI.makeActionButton("采纳对比版本到正文", target: self, action: #selector(adoptDiffVersionTapped), prominent: true)
     let diffStatsLabel = PanelUI.makeCaption("")
     let diffScroll: NSScrollView
     let diffTextView: NSTextView
@@ -323,11 +324,13 @@ final class StudioWorkspaceView: NSView {
         oldVerPopup.action = #selector(refreshDiffTapped)
         newVerPopup.target = self
         newVerPopup.action = #selector(refreshDiffTapped)
+        adoptDiffBtn.target = self
+        adoptDiffBtn.action = #selector(adoptDiffVersionTapped)
 
         let row = NSStackView(views: [
             PanelUI.makeCaption("基准版本:"), oldVerPopup,
             PanelUI.makeCaption("对比版本:"), newVerPopup,
-            diffStatsLabel, NSView(),
+            diffStatsLabel, NSView(), adoptDiffBtn,
         ])
         row.orientation = .horizontal
         row.alignment = .centerY
