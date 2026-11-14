@@ -33,4 +33,16 @@
   - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI3StudioPolish`（验证标签中文名、字号持久化、空正文引导显示切换、A/B 包装双列对比布局）。
 - **6 项自评**：编辑区阅读节奏舒适、浅深色对比稳定、空脚本不再呈死板空白框，A/B 对比与版本 Diff 可读性达标（9.5/10）。
 
+## UI-4：审片室（16:9 播放器生命周期、异常提示与审片批注）
+
+- **Before**：[04-before-light.png](04-before-light.png) / [04-before-dark.png](04-before-dark.png)
+- **After**：[04-after-light.png](04-after-light.png) / [04-after-dark.png](04-after-dark.png)
+- **关键改动**：
+  - 将 `MediaReviewWorkspaceView.swift` 的自检与音频体检动作拆分至 `MediaReviewWorkspaceView+QA.swift`（均严格控制在 600 行以内）。
+  - 重构审片室预览舞台：采用 16:9 约束舞台承载 `AVPlayerView`，未关联视频时显示清晰空态引导（不再拉伸封面图充当假视频黑框）；补全缺失文件、未支持格式（如 `.mkv`/`.webm`）与 `AVPlayerItem.status == .failed` KVO 错误叠加层及「重新关联媒体文件…」入口；统一 `stopAndClearPlayer()` 暂停、替换当前项并释放 KVO 监听。
+  - 将顶部状态与按钮全量中文化（`待自检`/`自检通过`/`待审片`/`审片通过`/`退回修改`），为素材列表、时间码批注和门禁报告全部补齐「说明 + 可执行按钮」空态，并将时间码胶囊改为等宽数字可点击 `▶ mm:ss` 跳转按钮（精确零误差定位）。
+  - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI4ReviewPlayerLifecycle` 验证缺失文件提示、`.mkv` 格式提示及播放器清理状态。
+- **6 项自评**：播放器不再静默黑屏或残留释放隐患，四块卡片均具备明确首屏引导与 Light/Dark 一致性（9.5/10）。
+
+
 

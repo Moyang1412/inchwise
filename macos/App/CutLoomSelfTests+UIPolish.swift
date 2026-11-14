@@ -6,6 +6,7 @@ extension AppDelegate {
     static func verifyUIPolishFeatures(store: WorkspaceStore, tmp: URL) -> String? {
         if let err = verifyUI1FoundationLayoutAndMenus(store: store) { return err }
         if let err = verifyUI3StudioPolish(store: store) { return err }
+        if let err = verifyUI4ReviewPlayerLifecycle(store: store, tmp: tmp) { return err }
         return nil
     }
 
@@ -144,6 +145,39 @@ extension AppDelegate {
               firstRow.orientation == .horizontal,
               firstRow.arrangedSubviews.count == 2 else {
             return "UI-3 expected 2-column horizontal packaging comparison row"
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyUI4ReviewPlayerLifecycle(store: WorkspaceStore, tmp: URL) -> String? {
+        let review = MediaReviewWorkspaceView(store: store)
+        review.frame = NSRect(x: 0, y: 0, width: 820, height: 640)
+
+        let missingPath = tmp.appendingPathComponent("missing-\(UUID().uuidString).mp4").path
+        review.showPreview(path: missingPath)
+        guard review.isPlayerErrorVisible, review.playerErrorTitleText.contains("丢失"), !review.hasActivePlayer else {
+            return "UI-4 missing file must display explicit error state without active player"
+        }
+
+        let mkvURL = tmp.appendingPathComponent("sample-clip.mkv")
+        try? Data("mkv".utf8).write(to: mkvURL)
+        review.showPreview(path: mkvURL.path)
+        guard review.isPlayerErrorVisible, review.playerErrorTitleText.contains("MKV"), !review.hasActivePlayer else {
+            return "UI-4 unsupported .mkv format must display explicit error message"
+        }
+
+        let mp4URL = tmp.appendingPathComponent("sample-valid.mp4")
+        try? Data("mp4".utf8).write(to: mp4URL)
+        review.selectedAssetPath = mp4URL.path
+        review.showPreview(path: mp4URL.path)
+        guard review.hasActivePlayer, review.statusObservation != nil, !review.isPlayerErrorVisible else {
+            return "UI-4 supported .mp4 should mount player and attach status observation"
+        }
+
+        review.stopAndClearPlayer()
+        guard !review.hasActivePlayer, review.statusObservation == nil else {
+            return "UI-4 stopAndClearPlayer must pause, clear player item, and release KVO observation"
         }
         return nil
     }
