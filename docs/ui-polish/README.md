@@ -66,6 +66,18 @@
   - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI6InsightsAndAccountsPolish` 验证数值格式化、图表空态与悬停提示、账号来源中文化及快照表渲染。
 - **6 项自评**：图表刻度清晰无重叠，台账数字对齐规范、悬停读数跟手，中文化与空态引导完整（9.5/10）。
 
+## UI-7：提词器（生命周期定时清理、视线引导带与全屏/快捷键打磨）
+
+- **Before**：[07-before-light.png](07-before-light.png) / [07-before-dark.png](07-before-dark.png)
+- **After**：[07-after-light.png](07-after-light.png) / [07-after-dark.png](07-after-dark.png)
+- **关键改动**：
+  - 修复提词器滚动定时器泄漏：接入 `NSWindowDelegate` 在 `windowWillClose(_:)` 停止并释放 `DispatchSourceTimer` 与本地键盘监听器，监听 `NSApplication.willResignActiveNotification` 切出应用自动暂停，并在 `windowDidResize(_:)` 同步刷新镜像变换。
+  - 优化读词舞台与视觉层次：采用 `ThemeTokens.canvasBackground` 外框自适应 Light/Dark 工具栏与底部快捷键条，内嵌深色圆角专业读词舞台（高对比白字 + 珊瑚色段落时间标记）与穿透点击的水平视线引导带及 `▸`/`◂` 焦点刻度。
+  - 补全原生控制与快捷操作：新增全屏按钮（`collectionBehavior.insert(.fullScreenPrimary)` + 快捷键 `F` / `⌃⌘F`）及底部快捷键提示条（`空格` 播放/暂停、`↑↓` 语速、`+/-` 字号、`M` 镜像、`R` 回到开头、`Esc` 退出）。
+  - 在 `CutLoomSelfTests+UIPolish.swift` 新增 `verifyUI7TeleprompterTimerCleanup` 验证关闭窗口与失活通知后 `isTimerRunning == false`。
+- **6 项自评**：读词对比度与眼动引导带极佳，定时器与快捷键生命周期无泄漏（9.5/10）。
+
+
 
 
 

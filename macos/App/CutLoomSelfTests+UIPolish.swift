@@ -9,6 +9,7 @@ extension AppDelegate {
         if let err = verifyUI4ReviewPlayerLifecycle(store: store, tmp: tmp) { return err }
         if let err = verifyUI5SchedulePolish(store: store) { return err }
         if let err = verifyUI6InsightsAndAccountsPolish(store: store) { return err }
+        if let err = verifyUI7TeleprompterTimerCleanup() { return err }
         return nil
     }
 
@@ -271,6 +272,30 @@ extension AppDelegate {
         if let rep = trend.bitmapImageRepForCachingDisplay(in: trend.bounds) {
             trend.cacheDisplay(in: trend.bounds, to: rep)
         }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyUI7TeleprompterTimerCleanup() -> String? {
+        let tp = TeleprompterWindowController.shared
+        tp.present(title: "测试提词器", script: "[00:00-00:05 钩子]\n测试脚本内容。", coreHook: "测试钩子", wpm: 240)
+        guard !tp.isTimerRunning else { return "UI-7 teleprompter should start paused on present" }
+
+        tp.startScrollingForTest()
+        guard tp.isTimerRunning else { return "UI-7 expected timer running after startScrollingForTest" }
+
+        tp.window?.close()
+        guard !tp.isTimerRunning else { return "UI-7 expected windowWillClose to stop teleprompter timer" }
+
+        tp.present(title: "测试提词器", script: "继续测试。", coreHook: "", wpm: 240)
+        tp.startScrollingForTest()
+        guard tp.isTimerRunning else { return "UI-7 expected timer running before resign active" }
+
+        NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: NSApp)
+        guard !tp.isTimerRunning else { return "UI-7 expected willResignActiveNotification to stop teleprompter timer" }
+
+        tp.closeTeleprompter()
+        guard !tp.isTimerRunning else { return "UI-7 expected closeTeleprompter to leave timer stopped" }
         return nil
     }
 }
