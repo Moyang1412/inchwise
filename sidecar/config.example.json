@@ -1,0 +1,40 @@
+{
+  "driver": "direct",
+  "pluginDir": "/Users/milo/Project/mdldm-maitian-publisher",
+  "cutloomBin": "/Users/milo/Project/media-workbench/dist-next/CutLoom.app/Contents/MacOS/CutLoom",
+  "cutloomRoot": "",
+  "chromeBin": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "profiles": {
+    "墨点实验室": {
+      "key": "modian",
+      "chromePort": 9333,
+      "userDataDir": "~/Library/Application Support/CutLoomSidecar/profiles/modian",
+      "xHandle": ""
+    },
+    "莫扬": {
+      "key": "moyang",
+      "chromePort": 9334,
+      "userDataDir": "~/Library/Application Support/CutLoomSidecar/profiles/moyang",
+      "xHandle": ""
+    }
+  },
+  "defaultBrand": "墨点实验室",
+  "batches": [
+    ["bilibili", "douyin"],
+    ["xhs", "channels"],
+    ["youtube", "x", "instagram"]
+  ],
+  "keepAlive": ["channels", "bilibili"],
+  "keepAliveMinutes": 60,
+  "sampleHours": 6,
+  "feishuWebhook": "",
+  "web": {
+    "host": "0.0.0.0",
+    "port": 8787,
+    "widgetToken": "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN",
+    "name": "CutLoom",
+    "owner": "墨点实验室 · 莫扬",
+    "avatar": "",
+    "tunnelEnabled": false
+  }
+}

@@ -1,0 +1,236 @@
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function createChromeShim(profileCfg, deps = {}) {
+  const port = Number(profileCfg.chromePort);
+  const profileDir = profileCfg.userDataDir;
+  const chromeBin = profileCfg.chromeBin || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const fetchImpl = deps.fetch || globalThis.fetch;
+  const WebSocketImpl = deps.WebSocket || globalThis.WebSocket;
+  const spawnImpl = deps.spawn || spawn;
+  const fsImpl = deps.fs || fs;
+
+  if (!port || !profileDir) {
+    throw new Error(`品牌 Chrome Profile 配置不完整：port=${port}, userDataDir=${profileDir}`);
+  }
+
+  let ws = null;
+  let seq = 0;
+  let connecting = null;
+  let nextTab = 1000;
+  const waiting = new Map();
+  const tabs = new Map();
+  const byTarget = new Map();
+
+  async function version() {
+    const r = await fetchImpl(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }
+
+  async function launchChrome({ foreground = false } = {}) {
+    try {
+      await version();
+    } catch {
+      fsImpl.mkdirSync(profileDir, { recursive: true });
+      const args = [
+        `--user-data-dir=${profileDir}`,
+        `--remote-debugging-port=${port}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        '--disable-background-timer-throttling',
+        '--window-size=1500,1000',
+      ];
+      const child = spawnImpl(chromeBin, args, { detached: true, stdio: 'ignore' });
+      if (child && typeof child.unref === 'function') child.unref();
+      for (let i = 0; i < 30; i++) {
+        await sleep(500);
+        try {
+          await version();
+          break;
+        } catch {
+          if (i === 29) throw new Error(`品牌「${profileCfg.brand}」专用 Chrome（端口 ${port}）启动超时`);
+        }
+      }
+    }
+    if (foreground) {
+      try {
+        const pid = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN']).toString().trim().split('\n')[0];
+        if (pid) {
+          execFileSync('osascript', ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`]);
+        }
+      } catch {
+        // Optional foreground bring-up
+      }
+    }
+  }
+
+  function raw(method, params = {}, sessionId) {
+    return new Promise((resolve, reject) => {
+      const id = ++seq;
+      waiting.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      setTimeout(() => {
+        if (waiting.has(id)) {
+          waiting.delete(id);
+          reject(new Error(`${method} 超时`));
+        }
+      }, 180000).unref();
+    });
+  }
+
+  async function doConnect() {
+    await launchChrome();
+    const v = await version();
+    const sock = new WebSocketImpl(v.webSocketDebuggerUrl);
+    await new Promise((res, rej) => {
+      sock.onopen = res;
+      sock.onerror = () => rej(new Error(`连不上「${profileCfg.brand}」Chrome 调试端口 ${port}`));
+    });
+    ws = sock;
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.id && waiting.has(m.id)) {
+        const w = waiting.get(m.id);
+        waiting.delete(m.id);
+        m.error ? w.reject(new Error(m.error.message || String(m.error))) : w.resolve(m.result);
+        return;
+      }
+      // Prevent "Leave site?" modal dialogs from blocking unattended CDP tabs
+      if (m.method === 'Page.javascriptDialogOpening' && m.sessionId) {
+        raw('Page.handleJavaScriptDialog', { accept: true }, m.sessionId).catch(() => {});
+      }
+      if (m.method === 'Target.targetDestroyed') {
+        const t = byTarget.get(m.params?.targetId);
+        if (t) {
+          tabs.delete(t);
+          byTarget.delete(m.params.targetId);
+        }
+      }
+    };
+    ws.onclose = () => {
+      ws = null;
+      for (const w of waiting.values()) w.reject(new Error('专用 Chrome 连接已断开'));
+      waiting.clear();
+      tabs.clear();
+      byTarget.clear();
+    };
+    await raw('Target.setDiscoverTargets', { discover: true });
+  }
+
+  function connect() {
+    if (ws && ws.readyState === 1) return Promise.resolve();
+    return (connecting ||= doConnect().finally(() => { connecting = null; }));
+  }
+
+  function tabOf(id) {
+    const t = tabs.get(id);
+    if (!t) throw new Error(`No tab with id: ${id}.`);
+    return t;
+  }
+
+  async function session(id) {
+    const t = tabOf(id);
+    if (!t.sessionId) {
+      t.sessionId = (await raw('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId;
+      await raw('Page.enable', {}, t.sessionId).catch(() => {});
+    }
+    return t.sessionId;
+  }
+
+  const chrome = {
+    runtime: { id: `cutloom-sidecar-${profileCfg.key}` },
+    scripting: {
+      executeScript: async () => {
+        throw new Error('专用 Chrome 直连模式下不支持 chrome.scripting');
+      },
+    },
+    tabs: {
+      async create({ url, active = false }) {
+        await connect();
+        const { targetId } = await raw('Target.createTarget', { url: url || 'about:blank', background: !active });
+        const id = nextTab++;
+        tabs.set(id, { targetId });
+        byTarget.set(targetId, id);
+        return { id, url, windowId: port };
+      },
+      async get(id) {
+        await connect();
+        const { targetInfo } = await raw('Target.getTargetInfo', { targetId: tabOf(id).targetId });
+        return { id, url: targetInfo.url, title: targetInfo.title, windowId: port };
+      },
+      async query() {
+        return [];
+      },
+      async update(id, { active } = {}) {
+        await connect();
+        if (active) await raw('Target.activateTarget', { targetId: tabOf(id).targetId });
+        return { id };
+      },
+      async remove(ids) {
+        await connect();
+        for (const id of [].concat(ids)) {
+          const t = tabs.get(id);
+          if (!t) continue;
+          await session(id).catch(() => {});
+          await raw('Target.closeTarget', { targetId: t.targetId }).catch(() => {});
+        }
+      },
+    },
+    debugger: {
+      onDetach: { addListener() {} },
+      async attach({ tabId }) {
+        await connect();
+        await session(tabId);
+      },
+      async detach() {},
+      async sendCommand({ tabId }, method, params) {
+        await connect();
+        const sid = await session(tabId);
+        return raw(method, params, sid);
+      },
+    },
+    windows: {
+      async getAll() {
+        return [{ id: port, focused: false }];
+      },
+      async getCurrent() {
+        return { id: port };
+      },
+      async update() {
+        return { id: port };
+      },
+    },
+  };
+
+  async function adoptTargets(re) {
+    await connect();
+    const { targetInfos } = await raw('Target.getTargets');
+    const out = [];
+    for (const info of targetInfos || []) {
+      if (info.type !== 'page' || !re.test(info.url || '')) continue;
+      let id = byTarget.get(info.targetId);
+      if (!id) {
+        id = nextTab++;
+        tabs.set(id, { targetId: info.targetId });
+        byTarget.set(info.targetId, id);
+      }
+      await session(id).catch(() => {});
+      out.push(id);
+    }
+    return out;
+  }
+
+  function closeConnection() {
+    if (ws) {
+      try { ws.close(); } catch {}
+      ws = null;
+    }
+  }
+
+  return { profileCfg, launchChrome, adoptTargets, closeConnection, chrome };
+}

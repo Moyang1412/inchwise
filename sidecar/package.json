@@ -1,0 +1,15 @@
+{
+  "name": "cutloom-sidecar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CutLoom dual-brand Chrome Sidecar runner, strict pending telemetry bridge, Feishu cards, and read-only Widget gateway",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "hub": "node src/hub.mjs",
+    "widget": "node src/widget-server.mjs"
+  }
+}

@@ -1,0 +1,125 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const SIDECAR_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export const SLUG_TO_CN = {
+  bilibili: 'B站',
+  xhs: '小红书',
+  douyin: '抖音',
+  channels: '视频号',
+  youtube: 'YouTube',
+  x: 'X',
+  instagram: 'Instagram',
+};
+
+export const CN_TO_SLUG = Object.fromEntries(Object.entries(SLUG_TO_CN).map(([slug, cn]) => [cn, slug]));
+
+export const ALL_PLATFORMS = ['bilibili', 'xhs', 'douyin', 'channels', 'youtube', 'x', 'instagram'];
+
+export const LOGIN_PAGES = {
+  bilibili: 'https://member.bilibili.com/platform/upload/video/frame',
+  xhs: 'https://creator.xiaohongshu.com/publish/publish?source=official&target=video',
+  douyin: 'https://creator.douyin.com/creator-micro/content/upload',
+  channels: 'https://channels.weixin.qq.com/platform/post/create',
+  youtube: 'https://studio.youtube.com/',
+  x: 'https://x.com/home',
+  instagram: 'https://www.instagram.com/',
+};
+
+export function expandHome(p) {
+  if (!p) return '';
+  return p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
+}
+
+export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
+  const candidates = [
+    configPath,
+    path.join(SIDECAR_ROOT, 'config.json'),
+    path.join(SIDECAR_ROOT, 'config.example.json'),
+  ].filter(Boolean);
+
+  let raw = {};
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+      break;
+    }
+  }
+
+  const pluginDir = expandHome(process.env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '/Users/milo/Project/mdldm-maitian-publisher');
+  const cutloomBin = expandHome(
+    process.env.CUTLOOM_BIN
+      || raw.cutloomBin
+      || path.resolve(SIDECAR_ROOT, '../dist-next/CutLoom.app/Contents/MacOS/CutLoom')
+  );
+  const cutloomRoot = expandHome(process.env.CUTLOOM_ROOT || raw.cutloomRoot || '');
+
+  const rawProfiles = raw.profiles || {};
+  const profiles = {};
+  for (const [brand, entry] of Object.entries(rawProfiles)) {
+    profiles[brand] = {
+      brand,
+      key: entry.key || (brand.includes('莫扬') ? 'moyang' : 'modian'),
+      chromePort: Number(entry.chromePort || (brand.includes('莫扬') ? 9334 : 9333)),
+      userDataDir: expandHome(entry.userDataDir || `~/Library/Application Support/CutLoomSidecar/profiles/${entry.key || 'modian'}`),
+      xHandle: entry.xHandle || '',
+    };
+  }
+  if (!profiles['墨点实验室']) {
+    profiles['墨点实验室'] = {
+      brand: '墨点实验室',
+      key: 'modian',
+      chromePort: 9333,
+      userDataDir: expandHome('~/Library/Application Support/CutLoomSidecar/profiles/modian'),
+      xHandle: '',
+    };
+  }
+  if (!profiles['莫扬']) {
+    profiles['莫扬'] = {
+      brand: '莫扬',
+      key: 'moyang',
+      chromePort: 9334,
+      userDataDir: expandHome('~/Library/Application Support/CutLoomSidecar/profiles/moyang'),
+      xHandle: '',
+    };
+  }
+
+  return {
+    ...raw,
+    driver: process.env.SIDECAR_DRIVER || raw.driver || 'direct',
+    pluginDir,
+    cutloomBin,
+    cutloomRoot,
+    chromeBin: expandHome(raw.chromeBin || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+    defaultBrand: raw.defaultBrand || '墨点实验室',
+    profiles,
+    batches: raw.batches || [['bilibili', 'douyin'], ['xhs', 'channels'], ['youtube', 'x', 'instagram']],
+    keepAlive: raw.keepAlive || ['channels', 'bilibili'],
+    keepAliveMinutes: Number(raw.keepAliveMinutes || 60),
+    sampleHours: Number(raw.sampleHours || 6),
+    feishuWebhook: process.env.FEISHU_WEBHOOK || raw.feishuWebhook || '',
+    web: {
+      host: '0.0.0.0',
+      port: 8787,
+      widgetToken: '',
+      name: 'CutLoom',
+      owner: '墨点实验室 · 莫扬',
+      avatar: '',
+      tunnelEnabled: false,
+      ...(raw.web || {}),
+    },
+  };
+}
+
+export function resolveBrandProfile(brandOrKey, config) {
+  const clean = (brandOrKey || '').trim() || config.defaultBrand || '墨点实验室';
+  if (config.profiles[clean]) return config.profiles[clean];
+  const byKey = Object.values(config.profiles).find(
+    (p) => p.key === clean || p.brand.includes(clean)
+  );
+  if (byKey) return byKey;
+  throw new Error(`未找到品牌 Chrome Profile 配置：${clean}（可选：${Object.keys(config.profiles).join(' / ')}）`);
+}
