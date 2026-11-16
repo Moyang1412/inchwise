@@ -32,6 +32,8 @@ final class AccountsWorkspaceView: NSView {
 
     let chartHost = NSStackView()
     let snapshotsHost = NSStackView()
+    let sidecarHost = NSStackView()
+    let sidecarStatusLabel = PanelUI.makeCaption("", size: 11)
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -174,7 +176,7 @@ final class AccountsWorkspaceView: NSView {
     }
 
     private func configureRightStack() {
-        for host in [brandSummaryHost, pendingReviewHost, chartHost, snapshotsHost] {
+        for host in [brandSummaryHost, pendingReviewHost, sidecarHost, chartHost, snapshotsHost] {
             host.orientation = .vertical
             host.alignment = .leading
             host.spacing = 8
@@ -191,6 +193,7 @@ final class AccountsWorkspaceView: NSView {
 
         PanelUI.addFullWidthRow(brandSummaryHost, to: rightStack)
         PanelUI.addFullWidthRow(pendingReviewHost, to: rightStack)
+        PanelUI.addFullWidthRow(sidecarHost, to: rightStack)
         PanelUI.addFullWidthRow(detailHeaderCard, to: rightStack)
         PanelUI.addFullWidthRow(manualFormCard, to: rightStack)
         PanelUI.addFullWidthRow(chartHost, to: rightStack)
@@ -202,6 +205,7 @@ final class AccountsWorkspaceView: NSView {
         reloadAccountList()
         reloadBrandSummaryCards()
         reloadPendingReviewSection()
+        buildSidecarControlSection()
         reloadDetailHeader()
         reloadChartAndSnapshotsTable()
         let hasAccounts = !store.accounts.isEmpty

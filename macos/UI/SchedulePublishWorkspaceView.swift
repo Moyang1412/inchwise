@@ -151,10 +151,23 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         specTitle.translatesAutoresizingMaskIntoConstraints = false
         sidecarBrandPopup.addItems(withTitles: ["自动匹配品牌", "墨点实验室", "莫扬"])
         sidecarBrandPopup.setContentCompressionResistancePriority(.init(490), for: .horizontal)
-        let exportSidecarBtn = PanelUI.makeActionButton("导出 Sidecar 包", target: self, action: #selector(exportPublishBundleTapped))
-        let sidecarBar = NSStackView(views: [sidecarBrandPopup, exportSidecarBtn, NSView()])
-        sidecarBar.orientation = .horizontal
-        sidecarBar.alignment = .centerY
+        let exportSidecarBtn = PanelUI.makeActionButton("导出发布包", target: self, action: #selector(exportPublishBundleTapped))
+        let runSidecarBtn = PanelUI.makeActionButton("Chrome 自动填表", target: self, action: #selector(exportAndRunSidecarTapped), prominent: true)
+        let syncSidecarBtn = PanelUI.makeActionButton("回读发布链接", target: self, action: #selector(syncSidecarTapped))
+        [exportSidecarBtn, runSidecarBtn, syncSidecarBtn].forEach {
+            $0.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        }
+        let sidecarRow1 = NSStackView(views: [sidecarBrandPopup, exportSidecarBtn, NSView()])
+        sidecarRow1.orientation = .horizontal
+        sidecarRow1.alignment = .centerY
+        sidecarRow1.spacing = 6
+        let sidecarRow2 = NSStackView(views: [runSidecarBtn, syncSidecarBtn, NSView()])
+        sidecarRow2.orientation = .horizontal
+        sidecarRow2.alignment = .centerY
+        sidecarRow2.spacing = 6
+        let sidecarBar = NSStackView(views: [sidecarRow1, sidecarRow2])
+        sidecarBar.orientation = .vertical
+        sidecarBar.alignment = .leading
         sidecarBar.spacing = 6
         sidecarBar.translatesAutoresizingMaskIntoConstraints = false
         specScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -202,7 +215,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
-        itemControls = [schedBtn, clearSchedBtn, scheduleTimePicker, platformPopup, sidecarBrandPopup, varTitleField, varTagsField, saveVarBtn, stageBtn, exportSidecarBtn]
+        itemControls = [schedBtn, clearSchedBtn, scheduleTimePicker, platformPopup, sidecarBrandPopup, varTitleField, varTagsField, saveVarBtn, stageBtn, exportSidecarBtn, runSidecarBtn, syncSidecarBtn]
     }
 
     private func buildCalendarEntries() -> [CalendarScheduleEntry] {

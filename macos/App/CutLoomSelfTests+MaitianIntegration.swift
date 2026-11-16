@@ -9,6 +9,39 @@ extension AppDelegate {
         if let err = verifyBlurPadCoverGeneration(tmp: tmp) { return err }
         if let err = verifyVKImportAndPublishBundle(store: store, tmp: tmp) { return err }
         if let err = verifyCohortAndWidgetExport(store: store, tmp: tmp) { return err }
+        if let err = verifySidecarBridgeConfigGeneration(tmp: tmp) { return err }
+        return nil
+    }
+
+    @MainActor
+    private static func verifySidecarBridgeConfigGeneration(tmp: URL) -> String? {
+        let stubSidecar = tmp.appendingPathComponent("sidecar-bridge-test", isDirectory: true)
+        let srcDir = stubSidecar.appendingPathComponent("src", isDirectory: true)
+        try? FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        let hubFile = srcDir.appendingPathComponent("hub.mjs")
+        let exampleFile = stubSidecar.appendingPathComponent("config.example.json")
+        do {
+            try "export const ok = true;\n".write(to: hubFile, atomically: true, encoding: .utf8)
+            let sampleCfg = #"{"web":{"port":8787,"widgetToken":"REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN"},"cutloomBin":""}"#
+            try sampleCfg.write(to: exampleFile, atomically: true, encoding: .utf8)
+        } catch {
+            return "M4 bridge fixture write failed: \(error)"
+        }
+
+        guard let resolved = SidecarBridgeService.shared.resolveSidecarDirectory(explicitHint: stubSidecar),
+              resolved.standardizedFileURL == stubSidecar.standardizedFileURL else {
+            return "M4 resolveSidecarDirectory failed"
+        }
+        guard let cfgURL = SidecarBridgeService.shared.ensureConfigFile(in: stubSidecar, cutloomExecutablePath: "/bin/ls"),
+              let data = try? Data(contentsOf: cfgURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let web = obj["web"] as? [String: Any],
+              let token = web["widgetToken"] as? String,
+              token.count == 48,
+              token != "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN",
+              (obj["cutloomBin"] as? String) == "/bin/ls" else {
+            return "M4 ensureConfigFile did not generate valid config.json"
+        }
         return nil
     }
 
