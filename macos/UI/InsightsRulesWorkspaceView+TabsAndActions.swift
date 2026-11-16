@@ -4,10 +4,12 @@ extension InsightsRulesWorkspaceView {
     func buildHypTab() {
         let card = PanelUI.makeCard()
         let title = PanelUI.makeSectionTitle("选题与包装实验假设对照表")
+        title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
-        hypVarField.placeholderString = "实验变量（如：前 3 秒去掉片头动画，直接抛结果截图）"
-        hypPredField.placeholderString = "预期结果（如：2s 跳出率下降 8% 以上）"
-        let addBtn = PanelUI.makeActionButton("记录实验假设", target: self, action: #selector(addHypTapped), prominent: true)
+        hypVarField.placeholderString = "实验变量（如：前 3 秒去掉片头动画）"
+        hypPredField.placeholderString = "预期结果（如：2s 跳出下降 8%）"
+        let addBtn = PanelUI.makeActionButton("记录假设", target: self, action: #selector(addHypTapped), prominent: true)
+        addBtn.controlSize = .small
         itemControls.append(contentsOf: [hypVarField, hypPredField, addBtn])
         let composer = NSStackView(views: [
             PanelUI.makeFormField(label: "实验变量", control: hypVarField),
@@ -23,6 +25,7 @@ extension InsightsRulesWorkspaceView {
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -12),
             composer.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
             composer.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
             composer.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
@@ -37,9 +40,11 @@ extension InsightsRulesWorkspaceView {
     func buildCommentTab() {
         let card = PanelUI.makeCard()
         let title = PanelUI.makeSectionTitle("粘贴评论区原话（每行一条），自动提炼观众误区并转为新选题")
+        title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
         commentInputScroll.translatesAutoresizingMaskIntoConstraints = false
-        let analyzeBtn = PanelUI.makeActionButton("提炼评论区高频疑问与新选题", target: self, action: #selector(analyzeCommentsTapped), prominent: true)
+        let analyzeBtn = PanelUI.makeActionButton("提炼高频疑问与新选题", target: self, action: #selector(analyzeCommentsTapped), prominent: true)
+        analyzeBtn.controlSize = .small
         itemControls.append(analyzeBtn)
         analyzeBtn.translatesAutoresizingMaskIntoConstraints = false
         commentScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -48,6 +53,7 @@ extension InsightsRulesWorkspaceView {
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -12),
             commentInputScroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
             commentInputScroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
             commentInputScroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
@@ -64,13 +70,15 @@ extension InsightsRulesWorkspaceView {
 
     func buildStyleTab() {
         let left = PanelUI.makeCard()
-        let lTitle = PanelUI.makeSectionTitle("当前风格卡（注入本地与 AI 生成）")
+        let lTitle = PanelUI.makeSectionTitle("当前风格卡")
+        lTitle.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         styleNameField.placeholderString = "风格卡名称"
         styleToneField.placeholderString = "语气与表达密度"
-        styleOpenField.placeholderString = "开头策略（如：反常识结论先行）"
+        styleOpenField.placeholderString = "开头策略"
         styleAvoidField.placeholderString = "禁用词（逗号分隔）"
         [styleNameField, styleToneField, styleOpenField, styleAvoidField].forEach { $0.delegate = self }
         let saveStyleBtn = PanelUI.makeActionButton("保存风格卡", target: self, action: #selector(saveStyleTapped), prominent: true)
+        saveStyleBtn.controlSize = .small
         let lStack = NSStackView(views: [
             lTitle,
             PanelUI.makeFormField(label: "名称", control: styleNameField),
@@ -87,12 +95,14 @@ extension InsightsRulesWorkspaceView {
         PanelUI.pin(lStack, inside: left, insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
 
         let right = PanelUI.makeCard()
-        let rTitle = PanelUI.makeSectionTitle("复盘沉淀写作规则（可逐条启用 / 停用）")
+        let rTitle = PanelUI.makeSectionTitle("沉淀写作规则（可逐条启用/停用）")
+        rTitle.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         rTitle.translatesAutoresizingMaskIntoConstraints = false
         ruleNameField.placeholderString = "规则名"
-        ruleTextField.placeholderString = "写作硬规则（生成脚本时强制注入）"
+        ruleTextField.placeholderString = "硬规则（生成脚本注入）"
         ruleEvidenceField.placeholderString = "复盘依据"
         let addRuleBtn = PanelUI.makeActionButton("添加规则", target: self, action: #selector(addRuleTapped), prominent: true)
+        addRuleBtn.controlSize = .small
         let ruleComposer = NSStackView(views: [
             PanelUI.makeFormField(label: "名称", control: ruleNameField),
             PanelUI.makeFormField(label: "硬规则", control: ruleTextField),
@@ -108,6 +118,7 @@ extension InsightsRulesWorkspaceView {
         NSLayoutConstraint.activate([
             rTitle.topAnchor.constraint(equalTo: right.topAnchor, constant: 12),
             rTitle.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 12),
+            rTitle.trailingAnchor.constraint(lessThanOrEqualTo: right.trailingAnchor, constant: -12),
             ruleComposer.topAnchor.constraint(equalTo: rTitle.bottomAnchor, constant: 8),
             ruleComposer.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 12),
             ruleComposer.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -12),

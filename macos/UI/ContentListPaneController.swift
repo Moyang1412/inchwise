@@ -15,7 +15,11 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     private let searchField = NSSearchField()
     private let statusFilter = SoftPopupButton()
     private let viewModeSeg = NSSegmentedControl(labels: ["列表", "封面墙"], trackingMode: .selectOne, target: nil, action: nil)
-    private let countLabel = PanelUI.makeCaption("", size: 11)
+    private let countLabel: NSTextField = {
+        let lbl = PanelUI.makeInlineCaption("", size: 11)
+        lbl.lineBreakMode = .byClipping
+        return lbl
+    }()
     private let tableView = NSTableView()
     private let tableScroll = NSScrollView()
     private let gridScroll = NSScrollView()
@@ -67,7 +71,10 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         viewModeSeg.target = self
         viewModeSeg.action = #selector(viewModeChanged)
 
-        let syncCovBtn = PanelUI.makeActionButton("同步封面", target: self, action: #selector(syncCoversTapped))
+        viewModeSeg.controlSize = .small
+        viewModeSeg.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let syncCovBtn = PanelUI.makeActionButton("补封面", target: self, action: #selector(syncCoversTapped))
+        syncCovBtn.controlSize = .small
         let metaRow = NSStackView(views: [countLabel, NSView(), viewModeSeg, syncCovBtn])
         metaRow.orientation = .horizontal
         metaRow.alignment = .centerY
@@ -276,8 +283,8 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         let thumb = CoverThumbnailView()
         thumb.cornerRadius = ThemeTokens.Radius.sm
         thumb.configure(item: item, image: store.coverImage(for: item), compact: true)
-        thumb.widthAnchor.constraint(equalToConstant: 64).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        thumb.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        thumb.heightAnchor.constraint(equalToConstant: 32).isActive = true
         thumb.onDropFileURL = { [weak self] url in
             _ = self?.store.setCoverImage(itemID: item.id, from: url)
             self?.reload()

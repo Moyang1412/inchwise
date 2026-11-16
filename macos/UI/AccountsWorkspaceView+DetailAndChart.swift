@@ -273,7 +273,7 @@ extension AccountsWorkspaceView {
         noticeLbl.textColor = summary.hasDateMismatch ? .systemOrange : .secondaryLabelColor
         noticeLbl.lineBreakMode = .byWordWrapping
         noticeLbl.maximumNumberOfLines = 2
-        noticeLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        noticeLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
         let col = NSStackView(views: [hdr, totalLbl, breakdownLbl, noticeLbl])
         col.orientation = .vertical
@@ -325,13 +325,13 @@ extension AccountsWorkspaceView {
 
         let colHeaderCard = PanelUI.makeCard(radius: ThemeTokens.Radius.md, borderAlpha: 0.05)
         let colSpecs: [(String, CGFloat?, NSTextAlignment)] = [
-            ("日期", 88, .left),
-            ("粉丝", 86, .right),
-            ("播放/阅读", 90, .right),
-            ("获赞", 78, .right),
-            ("作品", 52, .right),
+            ("日期", 76, .left),
+            ("粉丝", 64, .right),
+            ("播放/阅读", 68, .right),
+            ("获赞", 52, .right),
+            ("作品", 40, .right),
             ("来源", nil, .left),
-            ("操作", 112, .right),
+            ("操作", 96, .right),
         ]
         let colHdrLabels = colSpecs.map { spec -> NSTextField in
             let lbl = NSTextField(labelWithString: spec.0)
@@ -342,13 +342,14 @@ extension AccountsWorkspaceView {
                 lbl.widthAnchor.constraint(equalToConstant: w).isActive = true
             } else {
                 lbl.setContentHuggingPriority(.init(1), for: .horizontal)
+                lbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
             }
             return lbl
         }
         let colHdrRow = NSStackView(views: colHdrLabels)
         colHdrRow.orientation = .horizontal
         colHdrRow.alignment = .centerY
-        colHdrRow.spacing = 10
+        colHdrRow.spacing = 6
         PanelUI.pin(colHdrRow, inside: colHeaderCard, insets: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
         PanelUI.addFullWidthRow(colHeaderCard, to: snapshotsHost)
 
@@ -366,51 +367,54 @@ extension AccountsWorkspaceView {
 
         let dateLbl = NSTextField(labelWithString: snap.date)
         dateLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        dateLbl.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        dateLbl.widthAnchor.constraint(equalToConstant: 76).isActive = true
 
         let followersLbl = NSTextField(labelWithString: PanelUI.formatMetricNumber(snap.followers))
         followersLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
         followersLbl.alignment = .right
-        followersLbl.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        followersLbl.widthAnchor.constraint(equalToConstant: 64).isActive = true
 
         let viewsLbl = NSTextField(labelWithString: snap.views.map { PanelUI.formatMetricNumber($0) } ?? "—")
         viewsLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         viewsLbl.textColor = .secondaryLabelColor
         viewsLbl.alignment = .right
-        viewsLbl.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        viewsLbl.widthAnchor.constraint(equalToConstant: 68).isActive = true
 
         let likesLbl = NSTextField(labelWithString: snap.likes.map { PanelUI.formatMetricNumber($0) } ?? "—")
         likesLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         likesLbl.textColor = .secondaryLabelColor
         likesLbl.alignment = .right
-        likesLbl.widthAnchor.constraint(equalToConstant: 78).isActive = true
+        likesLbl.widthAnchor.constraint(equalToConstant: 52).isActive = true
 
         let worksLbl = NSTextField(labelWithString: snap.works.map { PanelUI.formatMetricNumber($0) } ?? "—")
         worksLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         worksLbl.textColor = .secondaryLabelColor
         worksLbl.alignment = .right
-        worksLbl.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        worksLbl.widthAnchor.constraint(equalToConstant: 40).isActive = true
 
         let sourceLbl = NSTextField(labelWithString: PanelUI.displayDataSource(snap.source))
         sourceLbl.font = .systemFont(ofSize: 11.5)
         sourceLbl.textColor = .secondaryLabelColor
         sourceLbl.lineBreakMode = .byTruncatingTail
         sourceLbl.setContentHuggingPriority(.init(1), for: .horizontal)
+        sourceLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
         let editBtn = PanelUI.makeActionButton("编辑", target: self, action: #selector(editSnapshotRowTapped(_:)))
+        editBtn.controlSize = .small
         editBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
         let delBtn = PanelUI.makeActionButton("删除", target: self, action: #selector(deleteSnapshotRowTapped(_:)))
+        delBtn.controlSize = .small
         delBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
         let actRow = NSStackView(views: [editBtn, delBtn])
         actRow.orientation = .horizontal
-        actRow.spacing = 6
-        actRow.widthAnchor.constraint(greaterThanOrEqualToConstant: 112).isActive = true
+        actRow.spacing = 4
+        actRow.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
         actRow.setContentHuggingPriority(.required, for: .horizontal)
 
         let colsRow = NSStackView(views: [dateLbl, followersLbl, viewsLbl, likesLbl, worksLbl, sourceLbl, actRow])
         colsRow.orientation = .horizontal
         colsRow.alignment = .centerY
-        colsRow.spacing = 10
+        colsRow.spacing = 6
 
         var stackViews: [NSView] = [colsRow]
         if !snap.previousValuesNote.isEmpty {

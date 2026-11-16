@@ -137,9 +137,7 @@ extension SchedulePublishWorkspaceView {
             headerBadge = PillBadgeView(text: "Sidecar 发布包就绪", tint: .systemGreen)
         }
 
-        let brandCap = PanelUI.makeCaption("目标品牌：\(eval.resolvedBrand) · \(eval.activePlatforms.count) 端待填", size: 11)
-        brandCap.lineBreakMode = .byTruncatingTail
-        brandCap.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        let brandCap = PanelUI.makeInlineCaption("目标品牌：\(eval.resolvedBrand) · \(eval.activePlatforms.count) 端待填", size: 11, horizontalCompression: .init(249))
         let hdrRow = NSStackView(views: [headerBadge, brandCap, NSView()])
         hdrRow.orientation = .horizontal
         hdrRow.alignment = .centerY

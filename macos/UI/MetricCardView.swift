@@ -28,19 +28,26 @@ final class MetricCardView: ThemedLayerView {
         titleLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
         titleLabel.textColor = .secondaryLabelColor
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         valueLabel.stringValue = value
         valueLabel.font = .monospacedDigitSystemFont(ofSize: 25, weight: .bold)
         valueLabel.textColor = .labelColor
         valueLabel.lineBreakMode = .byTruncatingTail
+        valueLabel.maximumNumberOfLines = 1
+        valueLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
 
         captionLabel.stringValue = caption
         captionLabel.font = .systemFont(ofSize: 11)
         captionLabel.textColor = .tertiaryLabelColor
         captionLabel.lineBreakMode = .byTruncatingTail
+        captionLabel.maximumNumberOfLines = 1
+        captionLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         captionLabel.translatesAutoresizingMaskIntoConstraints = false
+        setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
         addSubview(titleLabel)
         addSubview(valueLabel)

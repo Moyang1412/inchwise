@@ -200,7 +200,10 @@ final class CalendarMonthView: NSView {
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium),
                     .foregroundColor: NSColor.secondaryLabelColor,
                 ]
-                ("+\(dayEntries.count - maxPills) 更多" as NSString).draw(at: NSPoint(x: rect.maxX - 38, y: rect.minY + 4), withAttributes: moreAttr)
+                let extra = dayEntries.count - maxPills
+                let moreText = rect.width < 96 ? "+\(extra)" : "+\(extra) 更多"
+                let moreW = ceil((moreText as NSString).size(withAttributes: moreAttr).width)
+                (moreText as NSString).draw(at: NSPoint(x: rect.maxX - moreW - 5, y: rect.minY + 4), withAttributes: moreAttr)
             }
         }
     }

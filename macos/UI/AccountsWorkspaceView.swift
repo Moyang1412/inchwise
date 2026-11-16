@@ -67,7 +67,7 @@ final class AccountsWorkspaceView: NSView {
             leftListScroll.topAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: 10),
             leftListScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             leftListScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            leftListScroll.widthAnchor.constraint(equalToConstant: 320),
+            leftListScroll.widthAnchor.constraint(equalToConstant: 268),
 
             rightScroll.topAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: 10),
             rightScroll.leadingAnchor.constraint(equalTo: leftListScroll.trailingAnchor, constant: 12),
@@ -85,12 +85,13 @@ final class AccountsWorkspaceView: NSView {
         titleCol.orientation = .vertical
         titleCol.alignment = .leading
         titleCol.spacing = 2
-        titleCol.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        titleCol.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
-        let scanBtn = PanelUI.makeActionButton("扫描 Agent 投递", target: self, action: #selector(scanAgentInboxTapped))
-        let seedBtn = PanelUI.makeActionButton("补齐 7 端账号", target: self, action: #selector(seedExtendedAccountsTapped))
+        let scanBtn = PanelUI.makeActionButton("扫描投递", target: self, action: #selector(scanAgentInboxTapped))
+        let seedBtn = PanelUI.makeActionButton("补齐 7 端", target: self, action: #selector(seedExtendedAccountsTapped))
         let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(addAccountTapped), prominent: true)
-        let csvImportBtn = PanelUI.makeActionButton("导入账号数据 CSV…", target: self, action: #selector(importAccountCSVTapped))
+        let csvImportBtn = PanelUI.makeActionButton("导入 CSV…", target: self, action: #selector(importAccountCSVTapped))
+        [scanBtn, seedBtn, addAccountBtn, csvImportBtn].forEach { $0.controlSize = .small }
         headerActionsStack.orientation = .horizontal
         headerActionsStack.alignment = .centerY
         headerActionsStack.spacing = 8
@@ -124,9 +125,9 @@ final class AccountsWorkspaceView: NSView {
         accountPopup.target = self
         accountPopup.action = #selector(accountPopupChanged)
         accountPopup.lineBreakMode = .byTruncatingTail
-        accountPopup.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        accountPopup.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         for field in [dateField, followersField, viewsField, likesField, worksField] {
-            field.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+            field.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         }
 
         let row1 = NSStackView(views: [
@@ -157,7 +158,7 @@ final class AccountsWorkspaceView: NSView {
         formErrorLabel.textColor = ThemeTokens.brandCoral
         formErrorLabel.lineBreakMode = .byWordWrapping
         formErrorLabel.maximumNumberOfLines = 2
-        formErrorLabel.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        formErrorLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         formErrorLabel.isHidden = true
 
         editingNoteLabel.isHidden = true
@@ -183,7 +184,7 @@ final class AccountsWorkspaceView: NSView {
         }
 
         detailTitleLabel.lineBreakMode = .byTruncatingTail
-        detailTitleLabel.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        detailTitleLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
         let detailCol = NSStackView(views: [detailTitleLabel, detailSubtitleLabel])
         detailCol.orientation = .vertical
@@ -268,7 +269,7 @@ final class AccountsWorkspaceView: NSView {
         let nameLbl = NSTextField(labelWithString: acc.displayName)
         nameLbl.font = .systemFont(ofSize: 13, weight: .semibold)
         nameLbl.lineBreakMode = .byTruncatingTail
-        nameLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        nameLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         let statusBadge = PillBadgeView(
             text: acc.enabled ? "启用" : "停用",
             tint: acc.enabled ? .systemGreen : .secondaryLabelColor
@@ -294,11 +295,12 @@ final class AccountsWorkspaceView: NSView {
         editBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
         let delBtn = PanelUI.makeActionButton("删除", target: self, action: #selector(deleteAccountTapped(_:)))
         delBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
+        [selectBtn, toggleBtn, editBtn, delBtn].forEach { $0.controlSize = .small }
 
         let btnRow = NSStackView(views: [selectBtn, toggleBtn, editBtn, delBtn, NSView()])
         btnRow.orientation = .horizontal
         btnRow.alignment = .centerY
-        btnRow.spacing = 6
+        btnRow.spacing = 4
 
         let col = NSStackView(views: [topRow, subLbl, btnRow])
         col.orientation = .vertical

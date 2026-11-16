@@ -87,17 +87,30 @@ final class MediaReviewWorkspaceView: NSView {
 
     private func buildUI() {
         let importAssetBtn = PanelUI.makeActionButton("关联素材…", target: self, action: #selector(importAssetTapped))
-        let scanDirBtn = PanelUI.makeActionButton("扫描项目目录…", target: self, action: #selector(scanDirTapped))
-        let audioBtn = PanelUI.makeActionButton("音频与气口体检", target: self, action: #selector(auditAudioTapped))
+        let scanDirBtn = PanelUI.makeActionButton("扫描目录…", target: self, action: #selector(scanDirTapped))
+        let audioBtn = PanelUI.makeActionButton("音频体检", target: self, action: #selector(auditAudioTapped))
         let qaBtn = PanelUI.makeActionButton("运行自检", target: self, action: #selector(runQATapped))
         let passBtn = PanelUI.makeActionButton("审片通过", target: self, action: #selector(passReviewTapped), prominent: true)
         let rejectBtn = PanelUI.makeActionButton("退回修改", target: self, action: #selector(requestChangesTapped))
+        [importAssetBtn, scanDirBtn, audioBtn, qaBtn, passBtn, rejectBtn].forEach { $0.controlSize = .small }
 
-        let topBar = NSStackView(views: [qaBadge, reviewBadge, notesBadge, NSView(), importAssetBtn, scanDirBtn, audioBtn, qaBtn, passBtn, rejectBtn])
-        topBar.orientation = .horizontal
-        topBar.alignment = .centerY
+        let topRow1 = NSStackView(views: [qaBadge, reviewBadge, notesBadge, NSView(), qaBtn, passBtn, rejectBtn])
+        topRow1.orientation = .horizontal
+        topRow1.alignment = .centerY
+        topRow1.spacing = 6
+        let assetCap = PanelUI.makeInlineCaption("素材与音频检测:", size: 11)
+        let topRow2 = NSStackView(views: [assetCap, importAssetBtn, scanDirBtn, audioBtn, NSView()])
+        topRow2.orientation = .horizontal
+        topRow2.alignment = .centerY
+        topRow2.spacing = 6
+
+        let topBar = NSStackView(views: [topRow1, topRow2])
+        topBar.orientation = .vertical
+        topBar.alignment = .leading
         topBar.spacing = 6
         topBar.translatesAutoresizingMaskIntoConstraints = false
+        topRow1.widthAnchor.constraint(equalTo: topBar.widthAnchor).isActive = true
+        topRow2.widthAnchor.constraint(equalTo: topBar.widthAnchor).isActive = true
 
         let assetCard = PanelUI.makeCard()
         let assetTitle = PanelUI.makeSectionTitle("关联素材文件")
@@ -106,7 +119,7 @@ final class MediaReviewWorkspaceView: NSView {
         assetCard.addSubview(assetTitle)
         assetCard.addSubview(assetScroll)
         NSLayoutConstraint.activate([
-            assetCard.widthAnchor.constraint(equalToConstant: 260),
+            assetCard.widthAnchor.constraint(equalToConstant: 220),
             assetTitle.topAnchor.constraint(equalTo: assetCard.topAnchor, constant: 12),
             assetTitle.leadingAnchor.constraint(equalTo: assetCard.leadingAnchor, constant: 12),
             assetTitle.trailingAnchor.constraint(equalTo: assetCard.trailingAnchor, constant: -12),
@@ -143,7 +156,7 @@ final class MediaReviewWorkspaceView: NSView {
             topBar.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             topBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            topBar.heightAnchor.constraint(equalToConstant: 36),
+            topBar.heightAnchor.constraint(equalToConstant: 58),
 
             middle.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 10),
             middle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
@@ -233,8 +246,10 @@ final class MediaReviewWorkspaceView: NSView {
     private func buildBottomArea() -> (NSView, [NSControl]) {
         let notesCard = PanelUI.makeCard()
         let notesTitle = PanelUI.makeSectionTitle("时间码审片批注")
-        let grabTcBtn = PanelUI.makeActionButton("@ 当前时间点", target: self, action: #selector(grabTimecodeTapped))
-        let frameCoverBtn = PanelUI.makeActionButton("截当前帧设封面", target: self, action: #selector(captureFrameCoverTapped))
+        notesTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let grabTcBtn = PanelUI.makeActionButton("@ 当前点", target: self, action: #selector(grabTimecodeTapped))
+        let frameCoverBtn = PanelUI.makeActionButton("截帧封面", target: self, action: #selector(captureFrameCoverTapped))
+        [grabTcBtn, frameCoverBtn].forEach { $0.controlSize = .small }
         let notesHeader = NSStackView(views: [notesTitle, NSView(), grabTcBtn, frameCoverBtn])
         notesHeader.orientation = .horizontal
         notesHeader.alignment = .centerY
@@ -379,6 +394,8 @@ final class MediaReviewWorkspaceView: NSView {
                 let btn = NSButton(title: asset.displayName, target: self, action: #selector(selectAssetTapped(_:)))
                 btn.isBordered = false
                 btn.alignment = .left
+                btn.lineBreakMode = .byTruncatingMiddle
+                btn.setContentCompressionResistancePriority(.init(249), for: .horizontal)
                 btn.font = .systemFont(ofSize: 12, weight: .medium)
                 btn.toolTip = asset.resolvedPath
                 btn.tag = idx

@@ -17,25 +17,26 @@ extension AccountsWorkspaceView {
         hdr.alignment = .centerY
         hdr.spacing = 8
 
-        let loginModianBtn = PanelUI.makeActionButton("登录墨点 Chrome (9333)", target: self, action: #selector(loginModianChromeTapped))
-        let loginMoyangBtn = PanelUI.makeActionButton("登录莫扬 Chrome (9334)", target: self, action: #selector(loginMoyangChromeTapped))
+        let loginModianBtn = PanelUI.makeActionButton("登录墨点 (9333)", target: self, action: #selector(loginModianChromeTapped))
+        let loginMoyangBtn = PanelUI.makeActionButton("登录莫扬 (9334)", target: self, action: #selector(loginMoyangChromeTapped))
         let docModianBtn = PanelUI.makeActionButton("体检墨点", target: self, action: #selector(doctorModianTapped))
         let docMoyangBtn = PanelUI.makeActionButton("体检莫扬", target: self, action: #selector(doctorMoyangTapped))
         let row1 = NSStackView(views: [loginModianBtn, loginMoyangBtn, docModianBtn, docMoyangBtn, NSView()])
         row1.orientation = .horizontal
         row1.alignment = .centerY
-        row1.spacing = 8
+        row1.spacing = 6
 
-        let collectBtn = PanelUI.makeActionButton("采集双品牌粉丝/播放 → 待审", target: self, action: #selector(collectSidecarTapped), prominent: true)
-        let widgetBtn = PanelUI.makeActionButton(running ? "停止小组件服务" : "启动小组件 (:8787)", target: self, action: #selector(toggleWidgetServerTapped))
-        let copyWidgetBtn = PanelUI.makeActionButton("复制小组件安装地址", target: self, action: #selector(copyWidgetInstallURLTapped))
+        let collectBtn = PanelUI.makeActionButton("采集双品牌 → 待审", target: self, action: #selector(collectSidecarTapped), prominent: true)
+        let widgetBtn = PanelUI.makeActionButton(running ? "停止小组件" : "启动小组件 (:8787)", target: self, action: #selector(toggleWidgetServerTapped))
+        let copyWidgetBtn = PanelUI.makeActionButton("复制小组件地址", target: self, action: #selector(copyWidgetInstallURLTapped))
         let row2 = NSStackView(views: [collectBtn, widgetBtn, copyWidgetBtn, NSView()])
         row2.orientation = .horizontal
         row2.alignment = .centerY
-        row2.spacing = 8
+        row2.spacing = 6
 
         for btn in [loginModianBtn, loginMoyangBtn, docModianBtn, docMoyangBtn, collectBtn, widgetBtn, copyWidgetBtn] {
-            btn.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+            btn.controlSize = .small
+            btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
 
         sidecarStatusLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)

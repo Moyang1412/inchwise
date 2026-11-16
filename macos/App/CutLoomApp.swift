@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.titlebarAppearsTransparent = true
         win.toolbarStyle = .unified
         win.collectionBehavior.insert(.fullScreenPrimary)
-        win.minSize = NSSize(width: 1120, height: 700)
+        win.minSize = NSSize(width: 1020, height: 660)
         win.contentViewController = split
         win.toolbar = split.makeToolbar()
         let hasSavedFrame = UserDefaults.standard.string(forKey: "NSWindow Frame \(Self.mainWindowAutosaveName)") != nil

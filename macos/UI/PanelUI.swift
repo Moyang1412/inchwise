@@ -39,9 +39,10 @@ enum PanelUI {
         case "douyin", "抖音": return "抖音"
         case "xiaohongshu", "xhs", "小红书": return "小红书"
         case "wechat", "gzh", "公众号": return "公众号"
-        case "shipinhao", "视频号": return "视频号"
+        case "shipinhao", "channels", "视频号": return "视频号"
         case "kuaishou", "快手": return "快手"
         case "tiktok": return "TikTok"
+        case "x", "twitter": return "X"
         case "instagram", "ig": return "Instagram"
         default: return trimmed
         }
@@ -102,7 +103,7 @@ enum PanelUI {
         label.lineBreakMode = .byTruncatingTail
         label.setContentHuggingPriority(.required, for: .vertical)
         label.setContentCompressionResistancePriority(.required, for: .vertical)
-        label.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        label.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         return label
     }
 
@@ -112,7 +113,23 @@ enum PanelUI {
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 0
-        label.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        label.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        return label
+    }
+
+    static func makeInlineCaption(
+        _ text: String,
+        size: CGFloat = 11.5,
+        horizontalCompression: NSLayoutConstraint.Priority = .required
+    ) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = NSFont.systemFont(ofSize: size)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.setContentHuggingPriority(.required, for: .vertical)
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
+        label.setContentCompressionResistancePriority(horizontalCompression, for: .horizontal)
         return label
     }
 
@@ -193,7 +210,7 @@ enum PanelUI {
         titleLbl.textColor = .secondaryLabelColor
         titleLbl.alignment = .center
         titleLbl.lineBreakMode = .byTruncatingTail
-        titleLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        titleLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
         let subLbl = NSTextField(labelWithString: subtitle)
         subLbl.font = .systemFont(ofSize: 11.5)
@@ -201,7 +218,7 @@ enum PanelUI {
         subLbl.alignment = .center
         subLbl.lineBreakMode = .byWordWrapping
         subLbl.maximumNumberOfLines = 3
-        subLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        subLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
         col.addArrangedSubview(img)
         col.addArrangedSubview(titleLbl)

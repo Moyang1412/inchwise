@@ -46,11 +46,13 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         let todayBtn = PanelUI.makeActionButton("回到今天", target: self, action: #selector(todayTapped))
         let nextBtn = PanelUI.makeActionButton("下月 ▶", target: self, action: #selector(nextMonthTapped))
         monthLabel.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        monthLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         scheduleTimePicker.datePickerStyle = .textFieldAndStepper
-        scheduleTimePicker.datePickerElements = .hourMinute
+        scheduleTimePicker.datePickerElements = [.hourMinute]
         scheduleTimePicker.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        let schedBtn = PanelUI.makeActionButton("排期当前平台", target: self, action: #selector(scheduleTapped), prominent: true)
-        let clearSchedBtn = PanelUI.makeActionButton("取消当前平台排期", target: self, action: #selector(clearScheduleTapped))
+        let schedBtn = PanelUI.makeActionButton("排期此平台", target: self, action: #selector(scheduleTapped), prominent: true)
+        let clearSchedBtn = PanelUI.makeActionButton("取消排期", target: self, action: #selector(clearScheduleTapped))
+        [prevBtn, todayBtn, nextBtn, schedBtn, clearSchedBtn].forEach { $0.controlSize = .small }
 
         let calHdr = NSStackView(views: [prevBtn, monthLabel, todayBtn, nextBtn, NSView(), scheduleTimePicker, schedBtn, clearSchedBtn])
         calHdr.orientation = .horizontal
@@ -58,8 +60,8 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         calHdr.spacing = 8
         calHdr.translatesAutoresizingMaskIntoConstraints = false
 
-        var legendViews: [NSView] = [PanelUI.makeCaption("平台图例（可拖拽排期胶囊改期）:", size: 11)]
-        for plat in ["bilibili", "youtube", "douyin", "xiaohongshu"] {
+        var legendViews: [NSView] = [PanelUI.makeInlineCaption("拖拽改期:", size: 11)]
+        for plat in ["bilibili", "xiaohongshu", "douyin", "channels", "youtube", "x", "instagram"] {
             legendViews.append(PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)))
         }
         legendViews.append(NSView())
@@ -85,7 +87,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         calCard.addSubview(legendBar)
         calCard.addSubview(calendarView)
         NSLayoutConstraint.activate([
-            calCard.heightAnchor.constraint(equalToConstant: 392),
+            calCard.heightAnchor.constraint(equalToConstant: 356),
             calHdr.topAnchor.constraint(equalTo: calCard.topAnchor, constant: 12),
             calHdr.leadingAnchor.constraint(equalTo: calCard.leadingAnchor, constant: 14),
             calHdr.trailingAnchor.constraint(equalTo: calCard.trailingAnchor, constant: -14),
@@ -111,13 +113,34 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         counterLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         counterLabel.textColor = .secondaryLabelColor
 
+        let varTitle = PanelUI.makeSectionTitle("多平台文案变体")
+        varTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        platformPopup.controlSize = .small
+        platformPopup.setContentCompressionResistancePriority(.required, for: .horizontal)
+        counterLabel.lineBreakMode = .byTruncatingTail
+        counterLabel.maximumNumberOfLines = 1
+        counterLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        let topVarRow1 = NSStackView(views: [varTitle, NSView(), platformPopup])
+        topVarRow1.orientation = .horizontal
+        topVarRow1.alignment = .centerY
+        topVarRow1.spacing = 6
+
         let saveVarBtn = PanelUI.makeActionButton("保存变体", target: self, action: #selector(saveVariantTapped), prominent: true)
+        saveVarBtn.controlSize = .small
         let stageBtn = PanelUI.makeActionButton("生成发布包", target: self, action: #selector(stageTapped))
-        let topVar = NSStackView(views: [PanelUI.makeSectionTitle("多平台文案变体"), platformPopup, counterLabel, NSView(), saveVarBtn, stageBtn])
-        topVar.orientation = .horizontal
-        topVar.alignment = .centerY
+        stageBtn.controlSize = .small
+        let topVarRow2 = NSStackView(views: [counterLabel, NSView(), saveVarBtn, stageBtn])
+        topVarRow2.orientation = .horizontal
+        topVarRow2.alignment = .centerY
+        topVarRow2.spacing = 6
+
+        let topVar = NSStackView(views: [topVarRow1, topVarRow2])
+        topVar.orientation = .vertical
+        topVar.alignment = .leading
         topVar.spacing = 6
         topVar.translatesAutoresizingMaskIntoConstraints = false
+        topVarRow1.widthAnchor.constraint(equalTo: topVar.widthAnchor).isActive = true
+        topVarRow2.widthAnchor.constraint(equalTo: topVar.widthAnchor).isActive = true
 
         let metaRow = NSStackView(views: [
             PanelUI.makeFormField(label: "平台标题", control: varTitleField),
@@ -150,10 +173,12 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         let specTitle = PanelUI.makeSectionTitle("发布规格检查与排期清单")
         specTitle.translatesAutoresizingMaskIntoConstraints = false
         sidecarBrandPopup.addItems(withTitles: ["自动匹配品牌", "墨点实验室", "莫扬"])
-        sidecarBrandPopup.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        sidecarBrandPopup.controlSize = .small
+        sidecarBrandPopup.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         let exportSidecarBtn = PanelUI.makeActionButton("导出发布包", target: self, action: #selector(exportPublishBundleTapped))
-        let runSidecarBtn = PanelUI.makeActionButton("Chrome 自动填表", target: self, action: #selector(exportAndRunSidecarTapped), prominent: true)
-        let syncSidecarBtn = PanelUI.makeActionButton("回读发布链接", target: self, action: #selector(syncSidecarTapped))
+        let runSidecarBtn = PanelUI.makeActionButton("Chrome 填表", target: self, action: #selector(exportAndRunSidecarTapped), prominent: true)
+        let syncSidecarBtn = PanelUI.makeActionButton("回读链接", target: self, action: #selector(syncSidecarTapped))
+        [exportSidecarBtn, runSidecarBtn, syncSidecarBtn].forEach { $0.controlSize = .small }
         [exportSidecarBtn, runSidecarBtn, syncSidecarBtn].forEach {
             $0.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         }
@@ -201,19 +226,20 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             specCard.leadingAnchor.constraint(equalTo: varCard.trailingAnchor, constant: 12),
             specCard.trailingAnchor.constraint(equalTo: bottom.trailingAnchor),
             specCard.bottomAnchor.constraint(equalTo: bottom.bottomAnchor),
-            varCard.widthAnchor.constraint(equalTo: specCard.widthAnchor, multiplier: 1.15),
+            varCard.widthAnchor.constraint(equalTo: specCard.widthAnchor, multiplier: 1.0),
         ])
 
-        addSubview(calCard)
-        addSubview(bottom)
+        let (pageScroll, pageStack) = PanelUI.makeScrollStack(spacing: 12, insets: NSEdgeInsets(top: 4, left: 4, bottom: 8, right: 4))
+        pageScroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pageScroll)
+        PanelUI.addFullWidthRow(calCard, to: pageStack)
+        PanelUI.addFullWidthRow(bottom, to: pageStack)
+        bottom.heightAnchor.constraint(greaterThanOrEqualToConstant: 420).isActive = true
         NSLayoutConstraint.activate([
-            calCard.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            calCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            calCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            bottom.topAnchor.constraint(equalTo: calCard.bottomAnchor, constant: 12),
-            bottom.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            pageScroll.topAnchor.constraint(equalTo: topAnchor),
+            pageScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pageScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pageScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         itemControls = [schedBtn, clearSchedBtn, scheduleTimePicker, platformPopup, sidecarBrandPopup, varTitleField, varTagsField, saveVarBtn, stageBtn, exportSidecarBtn, runSidecarBtn, syncSidecarBtn]
     }
@@ -331,7 +357,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
 
     private func refreshSpecCheck(itemID: String, platform: String, titleCount: Int, tagCount: Int) {
         let check = store.validatePlatformSpec(itemID: itemID, platform: platform)
-        counterLabel.stringValue = "标题 \(titleCount)/\(check.maxTitleChars) • 标签 \(tagCount)/\(check.maxTags) • \(check.recommendedRatio)"
+        counterLabel.stringValue = "\(titleCount)/\(check.maxTitleChars)字 • \(tagCount)/\(check.maxTags)标签 • \(check.recommendedRatio)"
 
         specStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let bannerCard = PanelUI.makeCard(radius: 8)

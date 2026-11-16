@@ -55,14 +55,14 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         sidebarItem.collapseBehavior = .useConstraints
 
         listItem = NSSplitViewItem(contentListWithViewController: listController)
-        listItem.minimumThickness = 220
-        listItem.maximumThickness = 320
+        listItem.minimumThickness = 264
+        listItem.maximumThickness = 340
         listItem.canCollapse = true
         listItem.collapseBehavior = .useConstraints
         listItem.isCollapsed = (activeMode == .inbox || activeMode == .accounts)
 
         detailItem = NSSplitViewItem(viewController: detailController)
-        detailItem.minimumThickness = 480
+        detailItem.minimumThickness = 440
         detailItem.holdingPriority = .defaultLow
 
         inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorVC)
@@ -129,7 +129,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             splitView.setPosition(CGFloat(targetSidebarW), ofDividerAt: 0)
         }
         let savedListW = layoutDefaults.double(forKey: LayoutKey.listWidth)
-        let targetListW = savedListW >= 220 ? min(320, savedListW) : 256
+        let targetListW = savedListW >= 264 ? min(340, savedListW) : 272
         if !listItem.isCollapsed {
             let leftOffset = sidebarItem.isCollapsed ? 0 : targetSidebarW
             splitView.setPosition(CGFloat(leftOffset + targetListW), ofDividerAt: 1)
@@ -193,7 +193,18 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     func switchMode(_ mode: WorkspaceMode) {
         flushAllPendingEdits()
         activeMode = mode
-        listItem.isCollapsed = (mode == .inbox || mode == .accounts)
+        let wantsList = (mode != .inbox && mode != .accounts)
+        let windowW = view.window?.frame.width ?? view.bounds.width
+        if wantsList, windowW > 0, windowW < 1280, !inspectorItem.isCollapsed {
+            inspectorItem.isCollapsed = true
+        }
+        listItem.isCollapsed = !wantsList
+        if wantsList && !listItem.isCollapsed && listController.view.frame.width < 264 {
+            let sidebarW = max(172, splitViewItems.first?.viewController.view.frame.width ?? 192)
+            let savedW = layoutDefaults.double(forKey: LayoutKey.listWidth)
+            let desiredListW = savedW >= 264 ? min(340, savedW) : 272
+            splitView.setPosition(sidebarW + desiredListW, ofDividerAt: 1)
+        }
         reloadAll()
     }
 
@@ -203,7 +214,16 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     func setInspectorCollapsed(_ collapsed: Bool) {
+        if !collapsed {
+            let windowW = view.window?.frame.width ?? view.bounds.width
+            if windowW > 0, windowW < 1280, !listItem.isCollapsed {
+                listItem.isCollapsed = true
+            }
+        }
         inspectorItem.isCollapsed = collapsed
+        if collapsed, activeMode != .inbox && activeMode != .accounts && listItem.isCollapsed {
+            listItem.isCollapsed = false
+        }
         if persistLayout { saveLayoutState() }
     }
 

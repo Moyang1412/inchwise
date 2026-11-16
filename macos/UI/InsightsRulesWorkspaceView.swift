@@ -82,6 +82,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
 
         chartView.translatesAutoresizingMaskIntoConstraints = false
 
+        seg.controlSize = .small
         seg.selectedSegment = 0
         seg.target = self
         seg.action = #selector(tabChanged)
@@ -95,6 +96,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         [metricsTab, hypTab, commentTab, styleTab].forEach { PanelUI.pinFill($0, inside: tabContainer) }
 
         let openAccountsBtn = PanelUI.makeActionButton("分账号数据 →", target: self, action: #selector(openAccountsTapped))
+        openAccountsBtn.controlSize = .small
         openAccountsBtn.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(kpiRow)
@@ -181,16 +183,19 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         row1b.translatesAutoresizingMaskIntoConstraints = false
 
         let dropHint = PanelUI.makeCaption("💡 支持直接将 B站 / 抖音 / 小红书 / YouTube 导出的 .csv / .tsv / .json 文件拖拽至此卡片内导入", size: 11)
+        dropHint.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         dropHint.translatesAutoresizingMaskIntoConstraints = false
 
         let noteFieldBox = PanelUI.makeFormField(label: "留存掉线归因笔记", control: retNoteField)
         noteFieldBox.setContentHuggingPriority(.init(1), for: .horizontal)
+        noteFieldBox.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         retNoteField.setContentHuggingPriority(.init(1), for: .horizontal)
-        noteFieldBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
-        let recordBtn = PanelUI.makeActionButton("记录复盘指标", target: self, action: #selector(recordVideoMetricTapped), prominent: true)
+        noteFieldBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        let recordBtn = PanelUI.makeActionButton("记录指标", target: self, action: #selector(recordVideoMetricTapped), prominent: true)
         let csvBtn = PanelUI.makeActionButton("导入发布数据 CSV…", target: self, action: #selector(importCSVTapped))
-        let accCsvBtn = PanelUI.makeActionButton("账号数据 CSV…", target: self, action: #selector(importAccountCSVTapped))
-        let tmplBtn = PanelUI.makeActionButton("导出模板", target: self, action: #selector(exportTemplateTapped))
+        let accCsvBtn = PanelUI.makeActionButton("账号 CSV…", target: self, action: #selector(importAccountCSVTapped))
+        let tmplBtn = PanelUI.makeActionButton("模板", target: self, action: #selector(exportTemplateTapped))
+        [recordBtn, csvBtn, accCsvBtn, tmplBtn].forEach { $0.controlSize = .small }
         itemControls.append(contentsOf: [metricPlatform, viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField, recordBtn])
         let row2 = NSStackView(views: [noteFieldBox, recordBtn, csvBtn, accCsvBtn, tmplBtn])
         row2.orientation = .horizontal
@@ -370,9 +375,11 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
 
                 let summaryLbl = PanelUI.makeCaption(summary, size: 12)
                 summaryLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                summaryLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+                let whenLbl = PanelUI.makeInlineCaption(when.isEmpty ? "快照" : when, size: 11)
                 let row = NSStackView(views: [
                     PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)),
-                    PanelUI.makeCaption(when.isEmpty ? "快照" : when, size: 11),
+                    whenLbl,
                     summaryLbl,
                 ])
                 row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 8
@@ -450,6 +457,8 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             btn.state = enabled ? .on : .off
             btn.tag = idx
             btn.font = .systemFont(ofSize: 12)
+            btn.lineBreakMode = .byTruncatingTail
+            btn.setContentCompressionResistancePriority(.init(249), for: .horizontal)
             PanelUI.pin(btn, inside: card, insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
             PanelUI.addFullWidthRow(card, to: rulesStack)
         }

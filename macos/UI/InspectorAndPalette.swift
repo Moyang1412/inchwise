@@ -137,6 +137,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
 
         let expMdBtn = PanelUI.makeActionButton("导出脚本 MD", target: self, action: #selector(exportMdTapped))
         let expJsonBtn = PanelUI.makeActionButton("导出数据包", target: self, action: #selector(exportJsonTapped))
+        [expMdBtn, expJsonBtn].forEach { $0.controlSize = .small }
         let expRow = NSStackView(views: [expMdBtn, expJsonBtn])
         expRow.orientation = .horizontal
         expRow.distribution = .fillEqually
@@ -144,6 +145,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         let bindBtn = PanelUI.makeActionButton("绑定发布链接/ID…", target: self, action: #selector(bindReleaseTapped))
         let dupBtn = PanelUI.makeActionButton("复制条目", target: self, action: #selector(duplicateItemTapped))
         let delBtn = PanelUI.makeActionButton("删除条目…", target: self, action: #selector(deleteItemTapped))
+        [bindBtn, dupBtn, delBtn].forEach { $0.controlSize = .small }
         let itemOpsRow = NSStackView(views: [dupBtn, delBtn])
         itemOpsRow.orientation = .horizontal
         itemOpsRow.distribution = .fillEqually
@@ -176,7 +178,8 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         receiptsLabel.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
         receiptsLabel.textColor = .tertiaryLabelColor
         receiptsLabel.isHidden = true
-        let provHeader = NSStackView(views: [PanelUI.makeCaption("版本与语速概览", size: 11.5), NSView(), provenanceToggleBtn])
+        provenanceToggleBtn.controlSize = .small
+        let provHeader = NSStackView(views: [PanelUI.makeInlineCaption("版本与语速", size: 11.5), NSView(), provenanceToggleBtn])
         provHeader.orientation = .horizontal
         provHeader.alignment = .centerY
         provHeader.spacing = 6

@@ -137,7 +137,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
                 let hintCard = PanelUI.makeCard(radius: 8, borderAlpha: 0.25)
                 let emptySlot = PanelUI.makeEmptyState(
                     symbol: "plus.rectangle.on.rectangle",
-                    title: "再加一组方案即可左右对比",
+                    title: "对比第二组包装",
                     subtitle: "填写方案 B 的标题或封面大字，对比同一封面的不同表达。",
                     actionTitle: "填写方案 B",
                     target: self,
@@ -160,19 +160,20 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         card.isSelectedCard = opt.isSelected
         let badge = PillBadgeView(text: opt.label, tint: opt.isSelected ? ThemeTokens.brandBlue : .secondaryLabelColor)
         let ratioBadge = PillBadgeView(text: opt.platformRatio, tint: .systemTeal)
-        let chooseBtn = PanelUI.makeActionButton(opt.isSelected ? "当前选用" : "设为当前", target: self, action: #selector(selectPackagingTapped(_:)))
+        let chooseBtn = PanelUI.makeActionButton(opt.isSelected ? "当前" : "选用", target: self, action: #selector(selectPackagingTapped(_:)))
+        chooseBtn.controlSize = .small
         chooseBtn.tag = index
         chooseBtn.isEnabled = !opt.isSelected
         let hdr = NSStackView(views: [badge, ratioBadge, NSView(), chooseBtn])
         hdr.orientation = .horizontal
         hdr.alignment = .centerY
-        hdr.spacing = 6
+        hdr.spacing = 4
 
         let titleLbl = NSTextField(labelWithString: "标题：\(opt.title)")
         titleLbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLbl.lineBreakMode = .byWordWrapping
         titleLbl.maximumNumberOfLines = 2
-        titleLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        titleLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         let coverLbl = PanelUI.makeCaption("封面大字：\(opt.coverText.isEmpty ? "未填写" : opt.coverText)", size: 11.5)
         coverLbl.maximumNumberOfLines = 2
         let hookLbl = PanelUI.makeCaption("副标钩子：\(opt.hookText.isEmpty ? "未填写" : opt.hookText)", size: 11)

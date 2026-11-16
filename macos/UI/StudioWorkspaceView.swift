@@ -97,16 +97,28 @@ final class StudioWorkspaceView: NSView {
         statusHintLabel.textColor = .secondaryLabelColor
         fontSizeLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         fontSizeLabel.stringValue = "\(Int(scriptFontSize))pt"
+        fontSizeLabel.lineBreakMode = .byClipping
+        fontSizeLabel.maximumNumberOfLines = 1
+        fontSizeLabel.alignment = .center
+        fontSizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        fontSizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        fontSizeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
 
-        let genLocal = PanelUI.makeActionButton("生成脚本框架", target: self, action: #selector(generateLocalTapped), prominent: true)
+        seg.controlSize = .small
+        let genLocal = PanelUI.makeActionButton("脚本框架", target: self, action: #selector(generateLocalTapped), prominent: true)
         let genRemote = PanelUI.makeActionButton("AI 生成", target: self, action: #selector(generateRemoteTapped))
-        let teleprompterBtn = PanelUI.makeActionButton("提词器 (⌘T)", target: self, action: #selector(openTeleprompterTapped))
-        let saveScriptBtn = PanelUI.makeActionButton("保存脚本 (⌘S)", target: self, action: #selector(saveScriptTapped))
+        let teleprompterBtn = PanelUI.makeActionButton("提词器", target: self, action: #selector(openTeleprompterTapped))
+        let saveScriptBtn = PanelUI.makeActionButton("保存", target: self, action: #selector(saveScriptTapped))
 
+        statusSpinner.isDisplayedWhenStopped = false
+        statusHintLabel.lineBreakMode = .byTruncatingTail
+        statusHintLabel.maximumNumberOfLines = 1
+        statusHintLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        [teleprompterBtn, saveScriptBtn, genLocal, genRemote].forEach { $0.controlSize = .small }
         let topBar = NSStackView(views: [seg, statusSpinner, statusHintLabel, NSView(), teleprompterBtn, saveScriptBtn, genLocal, genRemote])
         topBar.orientation = .horizontal
         topBar.alignment = .centerY
-        topBar.spacing = 8
+        topBar.spacing = 6
         topBar.translatesAutoresizingMaskIntoConstraints = false
 
         tabContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -150,20 +162,35 @@ final class StudioWorkspaceView: NSView {
 
         wpmSlider.target = self
         wpmSlider.action = #selector(wpmChanged)
-        wpmSlider.widthAnchor.constraint(equalToConstant: 105).isActive = true
+        wpmSlider.widthAnchor.constraint(equalToConstant: 86).isActive = true
         pacingLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         pacingLabel.textColor = .secondaryLabelColor
+        pacingLabel.lineBreakMode = .byTruncatingTail
+        pacingLabel.maximumNumberOfLines = 1
+        pacingLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         let fontDecBtn = PanelUI.makeActionButton("A-", target: self, action: #selector(decreaseFontTapped))
         let fontIncBtn = PanelUI.makeActionButton("A+", target: self, action: #selector(increaseFontTapped))
         let hookBtn = PanelUI.makeActionButton("改 5 秒钩子", target: self, action: #selector(hookOptimizeTapped))
         let workshopBtn = PanelUI.makeActionButton("重写与导出 ▾", target: self, action: #selector(showWorkshopMenuTapped(_:)))
         let qaBtn = PanelUI.makeActionButton("发布前自检", target: self, action: #selector(runCreatorLintTapped))
-        let pacingBar = NSStackView(views: [PanelUI.makeCaption("语速:"), wpmSlider, pacingBadge, pacingLabel, fontDecBtn, fontSizeLabel, fontIncBtn, NSView(), hookBtn, workshopBtn, qaBtn, qaBadge])
-        pacingBar.orientation = .horizontal
-        pacingBar.alignment = .centerY
+        [fontDecBtn, fontIncBtn, hookBtn, workshopBtn, qaBtn].forEach { $0.controlSize = .small }
+        let speedCaption = PanelUI.makeInlineCaption("语速:")
+        let pacingRow1 = NSStackView(views: [speedCaption, wpmSlider, pacingBadge, pacingLabel, NSView(), fontDecBtn, fontSizeLabel, fontIncBtn])
+        pacingRow1.orientation = .horizontal
+        pacingRow1.alignment = .centerY
+        pacingRow1.spacing = 6
+        let pacingRow2 = NSStackView(views: [hookBtn, workshopBtn, NSView(), qaBtn, qaBadge])
+        pacingRow2.orientation = .horizontal
+        pacingRow2.alignment = .centerY
+        pacingRow2.spacing = 6
+        let pacingBar = NSStackView(views: [pacingRow1, pacingRow2])
+        pacingBar.orientation = .vertical
+        pacingBar.alignment = .leading
         pacingBar.spacing = 6
         pacingBar.translatesAutoresizingMaskIntoConstraints = false
-        pacingBar.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        pacingRow1.widthAnchor.constraint(equalTo: pacingBar.widthAnchor).isActive = true
+        pacingRow2.widthAnchor.constraint(equalTo: pacingBar.widthAnchor).isActive = true
+        pacingBar.heightAnchor.constraint(equalToConstant: 56).isActive = true
 
         qaBanner.isHidden = true
         qaBannerLabel.maximumNumberOfLines = 6
@@ -221,10 +248,14 @@ final class StudioWorkspaceView: NSView {
         let fTitle = PanelUI.makeFormField(label: "信息流标题", control: pkgTitleField)
         let fCover = PanelUI.makeFormField(label: "封面视觉大字", control: pkgCoverField)
         let fHook = PanelUI.makeFormField(label: "封面副标 / 开场钩子", control: pkgHookField)
-        let addBtn = PanelUI.makeActionButton("保存并应用到安全区预览", target: self, action: #selector(addPackagingTapped), prominent: true)
+        let addBtn = PanelUI.makeActionButton("保存并预览", target: self, action: #selector(addPackagingTapped), prominent: true)
+        addBtn.controlSize = .small
         let sharedCoverNote = PanelUI.makeCaption("同一条目共用右侧封面底图，下方对比多组信息流标题与封面大字", size: 11)
+        sharedCoverNote.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
-        let formStack = NSStackView(views: [PanelUI.makeSectionTitle("标题与封面包装方案"), sharedCoverNote, topRow, fTitle, fCover, fHook, addBtn])
+        let pkgHdrTitle = PanelUI.makeSectionTitle("标题与封面包装方案")
+        pkgHdrTitle.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        let formStack = NSStackView(views: [pkgHdrTitle, sharedCoverNote, topRow, fTitle, fCover, fHook, addBtn])
         formStack.orientation = .vertical
         formStack.alignment = .leading
         formStack.spacing = 8
@@ -246,9 +277,11 @@ final class StudioWorkspaceView: NSView {
         ])
 
         let right = PanelUI.makeCard()
-        let rTitle = PanelUI.makeSectionTitle("手机端安全区模拟预览")
-        let upCoverBtn = PanelUI.makeActionButton("上传封面图…", target: self, action: #selector(uploadCoverForStudioTapped))
-        let syncCoverBtn = PanelUI.makeActionButton("拉取链接封面", target: self, action: #selector(syncCoverForStudioTapped))
+        let rTitle = PanelUI.makeSectionTitle("手机端安全区预览")
+        rTitle.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        let upCoverBtn = PanelUI.makeActionButton("上传封面…", target: self, action: #selector(uploadCoverForStudioTapped))
+        let syncCoverBtn = PanelUI.makeActionButton("拉取封面", target: self, action: #selector(syncCoverForStudioTapped))
+        [upCoverBtn, syncCoverBtn].forEach { $0.controlSize = .small }
         let rHdr = NSStackView(views: [rTitle, NSView(), upCoverBtn, syncCoverBtn])
         rHdr.orientation = .horizontal
         rHdr.alignment = .centerY
@@ -286,13 +319,17 @@ final class StudioWorkspaceView: NSView {
             right.leadingAnchor.constraint(equalTo: left.trailingAnchor, constant: 12),
             right.trailingAnchor.constraint(equalTo: packagingTab.trailingAnchor),
             right.bottomAnchor.constraint(equalTo: packagingTab.bottomAnchor),
-            left.widthAnchor.constraint(equalTo: right.widthAnchor),
+            right.widthAnchor.constraint(equalTo: left.widthAnchor, multiplier: 0.56),
         ])
     }
 
     func buildStoryboardTab() {
         let card = PanelUI.makeCard()
-        let hdr = NSStackView(views: [PanelUI.makeSectionTitle("镜头与口播分镜表"), shotSummaryBadge, NSView(), PanelUI.makeActionButton("从当前脚本一键拆分分镜", target: self, action: #selector(autoStoryboardTapped), prominent: true)])
+        let splitBoardBtn = PanelUI.makeActionButton("一键拆解分镜", target: self, action: #selector(autoStoryboardTapped), prominent: true)
+        splitBoardBtn.controlSize = .small
+        let boardTitle = PanelUI.makeSectionTitle("镜头与口播分镜表")
+        boardTitle.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        let hdr = NSStackView(views: [boardTitle, shotSummaryBadge, NSView(), splitBoardBtn])
         hdr.orientation = .horizontal
         hdr.alignment = .centerY
         hdr.spacing = 8
@@ -306,6 +343,7 @@ final class StudioWorkspaceView: NSView {
         shotSecField.placeholderString = "5"
         shotAssetField.placeholderString = "所需素材提示"
         let addBtn = PanelUI.makeActionButton("添加镜头", target: self, action: #selector(addShotTapped), prominent: true)
+        addBtn.controlSize = .small
 
         let row1 = NSStackView(views: [
             PanelUI.makeFormField(label: "景别", control: shotTypePopup),
@@ -314,7 +352,7 @@ final class StudioWorkspaceView: NSView {
         ])
         row1.orientation = .horizontal
         row1.spacing = 8
-        shotSecField.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        shotSecField.widthAnchor.constraint(equalToConstant: 56).isActive = true
 
         let row2 = NSStackView(views: [
             PanelUI.makeFormField(label: "口播台词", control: shotVoiceField),
@@ -363,18 +401,23 @@ final class StudioWorkspaceView: NSView {
         adoptDiffBtn.target = self
         adoptDiffBtn.action = #selector(adoptDiffVersionTapped)
 
+        diffStatsLabel.lineBreakMode = .byTruncatingTail
+        diffStatsLabel.maximumNumberOfLines = 1
+        diffStatsLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        adoptDiffBtn.controlSize = .small
         let row = NSStackView(views: [
-            PanelUI.makeCaption("基准版本:"), oldVerPopup,
-            PanelUI.makeCaption("对比版本:"), newVerPopup,
+            PanelUI.makeInlineCaption("基准:"), oldVerPopup,
+            PanelUI.makeInlineCaption("对比:"), newVerPopup,
             diffStatsLabel, NSView(), adoptDiffBtn,
         ])
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.spacing = 8
+        row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         diffScroll.translatesAutoresizingMaskIntoConstraints = false
 
         let title = PanelUI.makeSectionTitle("脚本版本对比（新增绿底 / 删除红底）")
+        title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
 
         card.addSubview(title)
@@ -465,7 +508,7 @@ final class StudioWorkspaceView: NSView {
                 visualLbl.font = .systemFont(ofSize: 12, weight: .medium)
                 visualLbl.lineBreakMode = .byWordWrapping
                 visualLbl.maximumNumberOfLines = 2
-                visualLbl.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+                visualLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
                 let voiceLbl = PanelUI.makeCaption("口播：\(shot.voice)", size: 11.5)
                 let textCol = NSStackView(views: [visualLbl, voiceLbl])
                 textCol.orientation = .vertical

@@ -233,18 +233,31 @@ enum NativeVerification {
             try? FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
         }
 
-        let appearances: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
-        for (appTag, appName) in appearances {
+        let appearances: [(String, NSAppearance.Name, NSSize, String?)] = [
+            ("light", .aqua, NSSize(width: 1400, height: 880), nil),
+            ("dark", .darkAqua, NSSize(width: 1400, height: 880), nil),
+            ("compact-light", .aqua, NSSize(width: 1060, height: 700), "compact-light"),
+        ]
+        for (appTag, appName, winSize, _) in appearances {
             win.appearance = NSAppearance(named: appName)
             for (name, mode, inspectorCollapsed) in checks {
+                win.setContentSize(winSize)
                 split.switchMode(mode)
                 split.setInspectorCollapsed(inspectorCollapsed)
                 contentView.layoutSubtreeIfNeeded()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                RunLoop.current.run(until: Date().addingTimeInterval(0.06))
                 contentView.layoutSubtreeIfNeeded()
 
                 let modeTag = "\(appTag):\(name)"
                 modesChecked.append(modeTag)
+                if contentView.bounds.width > winSize.width + 2 {
+                    let paneWidths = split.splitViewItems.map { item -> String in
+                        let w = Int(item.viewController.view.frame.width)
+                        let fw = Int(item.viewController.view.fittingSize.width)
+                        return "\(w)/fit=\(fw)\(item.isCollapsed ? "(c)" : "")"
+                    }.joined(separator: ",")
+                    issues.append(UIIssue(mode: modeTag, kind: "window-width-overflow", detail: "width=\(Int(contentView.bounds.width)) target=\(Int(winSize.width)) panes=[\(paneWidths)]"))
+                }
                 totalViews += auditHierarchy(view: contentView, mode: modeTag, windowRoot: contentView, issues: &issues)
 
                 if let snapshotDir {
@@ -291,6 +304,51 @@ enum NativeVerification {
                     issues.append(UIIssue(mode: mode, kind: "clipped-cover", detail: "cover=\(rectInWin) super=\(svRect)"))
                 }
             }
+        }
+
+        if let tf = view as? NSTextField,
+           !tf.isEditable,
+           !tf.stringValue.isEmpty,
+           !tf.stringValue.contains("\n"),
+           tf.stringValue.count <= 14 {
+            let isHorizontalChrome = (tf.superview as? NSStackView)?.orientation == .horizontal || tf.superview is PillBadgeView
+            if isHorizontalChrome {
+                let font = tf.font ?? NSFont.systemFont(ofSize: 12)
+                let ideal = (tf.stringValue as NSString).size(withAttributes: [.font: font])
+                if tf.frame.height > max(24, ceil(ideal.height) * 1.75) {
+                    issues.append(UIIssue(mode: mode, kind: "wrapped-inline-label", detail: "\(tf.stringValue) frame=\(tf.frame.size)"))
+                } else if ideal.width > 12, tf.frame.width + 2 < ideal.width * 0.78 {
+                    issues.append(UIIssue(mode: mode, kind: "crushed-inline-label", detail: "\(tf.stringValue) width=\(Int(tf.frame.width)) ideal=\(Int(ceil(ideal.width)))"))
+                }
+            }
+        }
+
+        if let btn = view as? NSButton,
+           !btn.title.isEmpty,
+           btn.frame.width > 0,
+           btn.imagePosition != .imageOnly,
+           !(btn.superview is NSSearchField),
+           !(btn.superview?.superview is NSSearchField),
+           !(!btn.isBordered && btn.lineBreakMode == .byTruncatingMiddle) {
+            let isCustom = (btn is AccentButton || btn is QuietButton)
+            let drawFont: NSFont = {
+                if isCustom && btn.controlSize == .small {
+                    return NSFont.systemFont(ofSize: 11, weight: (btn is AccentButton) ? .semibold : .medium)
+                }
+                return btn.font ?? NSFont.systemFont(ofSize: 12)
+            }()
+            let titleWidth = ceil((btn.title as NSString).size(withAttributes: [.font: drawFont]).width)
+            let requiredWidth = isCustom ? (titleWidth + 14) : (titleWidth - 2)
+            if btn.frame.width < requiredWidth {
+                issues.append(UIIssue(mode: mode, kind: "clipped-button", detail: "\(btn.title) width=\(Int(btn.frame.width)) reqW=\(Int(requiredWidth))"))
+            }
+        }
+
+        if let scroll = view as? NSScrollView,
+           scroll.superview != nil,
+           scroll.frame.width > 120,
+           scroll.frame.height < 36 {
+            issues.append(UIIssue(mode: mode, kind: "squashed-scroll", detail: "NSScrollView size=\(scroll.frame.size)"))
         }
 
         if let stack = view as? NSStackView {

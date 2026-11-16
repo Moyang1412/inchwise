@@ -29,9 +29,14 @@ final class PillBadgeView: ThemedLayerView {
         label.font = .systemFont(ofSize: 10.5, weight: .semibold)
         label.textColor = textColor ?? tint
         label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
         label.setContentCompressionResistancePriority(.required, for: .horizontal)
         label.setContentHuggingPriority(.required, for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
         addSubview(label)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -239,9 +244,21 @@ final class AccentButton: NSButton {
         contentTintColor = .white
     }
 
+    private func effectiveFont() -> NSFont {
+        if controlSize == .small {
+            return NSFont.systemFont(ofSize: 11, weight: .semibold)
+        }
+        return font ?? NSFont.systemFont(ofSize: 12, weight: .semibold)
+    }
+
     override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: base.width + 24, height: max(30, base.height + 12))
+        let drawFont = effectiveFont()
+        let textW = ceil((title as NSString).size(withAttributes: [.font: drawFont]).width)
+        let textH = ceil((title as NSString).size(withAttributes: [.font: drawFont]).height)
+        let padW: CGFloat = controlSize == .small ? 20 : 28
+        let minH: CGFloat = controlSize == .small ? 24 : 30
+        let minW: CGFloat = controlSize == .small ? 36 : 44
+        return NSSize(width: max(minW, textW + padW), height: max(minH, textH + (controlSize == .small ? 9 : 13)))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -265,7 +282,7 @@ final class AccentButton: NSButton {
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font ?? NSFont.systemFont(ofSize: 12, weight: .semibold),
+            .font: effectiveFont(),
             .foregroundColor: NSColor.white.withAlphaComponent(isEnabled ? 1.0 : 0.7),
             .paragraphStyle: para,
         ]
@@ -294,6 +311,7 @@ final class SoftPopupButton: NSPopUpButton {
         bezelStyle = .rounded
         controlSize = .regular
         font = .systemFont(ofSize: 12, weight: .medium)
+        setContentCompressionResistancePriority(.init(249), for: .horizontal)
     }
 }
 
@@ -343,11 +361,13 @@ final class SoftTextField: NSTextField {
         font = .systemFont(ofSize: 12.5)
         usesSingleLineMode = true
         lineBreakMode = .byTruncatingTail
+        setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        setContentHuggingPriority(.init(249), for: .horizontal)
     }
 
     override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: base.width, height: max(30, base.height + 12))
+        return NSSize(width: min(base.width, 96), height: max(30, base.height + 12))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -381,9 +401,21 @@ final class QuietButton: NSButton {
         font = .systemFont(ofSize: 12, weight: .medium)
     }
 
+    private func effectiveFont() -> NSFont {
+        if controlSize == .small {
+            return NSFont.systemFont(ofSize: 11, weight: .medium)
+        }
+        return font ?? NSFont.systemFont(ofSize: 12, weight: .medium)
+    }
+
     override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: base.width + 20, height: max(29, base.height + 10))
+        let drawFont = effectiveFont()
+        let textW = ceil((title as NSString).size(withAttributes: [.font: drawFont]).width)
+        let textH = ceil((title as NSString).size(withAttributes: [.font: drawFont]).height)
+        let padW: CGFloat = controlSize == .small ? 18 : 26
+        let minH: CGFloat = controlSize == .small ? 24 : 29
+        let minW: CGFloat = controlSize == .small ? 34 : 42
+        return NSSize(width: max(minW, textW + padW), height: max(minH, textH + (controlSize == .small ? 8 : 11)))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -399,7 +431,7 @@ final class QuietButton: NSButton {
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium),
+            .font: effectiveFont(),
             .foregroundColor: isEnabled ? NSColor.labelColor : NSColor.tertiaryLabelColor,
             .paragraphStyle: para,
         ]
