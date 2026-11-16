@@ -92,6 +92,28 @@ export function toFeishuCard(text, { brand = '', webUrl = '' } = {}) {
   };
 }
 
+export function formatCohortCardText(cohortPayload) {
+  const ep = cohortPayload?.episode;
+  if (!ep) return '📈 暂无同龄对比复盘数据';
+  const lines = [`📈 第 ${ep.title} 同龄对比复盘｜${ep.brand || '默认品牌'}`];
+  if (ep.headline) lines.push(ep.headline);
+  for (const b of ep.buckets || []) {
+    if (b.currentViews == null) continue;
+    const ratio = b.viewsRatio != null ? `（较上期「${b.peerTitle || ''}」 ${b.viewsRatio.toFixed(2)}x）` : '';
+    lines.push(`${b.bucket}：${Number(b.currentViews).toLocaleString('en-US')} 播放${ratio}`);
+  }
+  return lines.join('\n');
+}
+
+export function formatDailyTelemetryText({ brand, followersQueued = 0, proposalsCount = 0, recordCount = 0 } = {}) {
+  return [
+    `📊 ${brand || 'CutLoom'} 数据回读汇总（已入待审队列）`,
+    `粉丝待审快照：${followersQueued} 条`,
+    `作品流量提案：${proposalsCount} 份（${recordCount} 条平台记录）`,
+    '请打开 CutLoom「今天」与「账号」页面审核采纳，采纳后将自动刷新复盘与桌面小组件。',
+  ].join('\n');
+}
+
 function defaultTunnelUrl() {
   try {
     return JSON.parse(fs.readFileSync(path.join(SIDECAR_ROOT, 'data', 'tunnel.json'), 'utf8')).url || '';
