@@ -3,7 +3,7 @@ import AppKit
 // MARK: - 4. Schedule & Platform Variant Workspace (排期)
 
 final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
-    private let store: WorkspaceStore
+    let store: WorkspaceStore
     var onPickOrCreateItem: (() -> Void)?
     var onMutated: (() -> Void)?
 
@@ -19,13 +19,14 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
 
     private let scheduleTimePicker = NSDatePicker()
     private let platformPopup = SoftPopupButton()
+    let sidecarBrandPopup = SoftPopupButton()
     private let counterLabel = NSTextField(labelWithString: "")
     private let varTitleField = SoftTextField()
     private let varTagsField = SoftTextField()
     private let varScroll: NSScrollView
     private let varBodyView: NSTextView
     private let specScroll: NSScrollView
-    private let specStack: NSStackView
+    let specStack: NSStackView
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -148,14 +149,26 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         let specCard = PanelUI.makeCard()
         let specTitle = PanelUI.makeSectionTitle("发布规格检查与排期清单")
         specTitle.translatesAutoresizingMaskIntoConstraints = false
+        sidecarBrandPopup.addItems(withTitles: ["自动匹配品牌", "墨点实验室", "莫扬"])
+        sidecarBrandPopup.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        let exportSidecarBtn = PanelUI.makeActionButton("导出 Sidecar 包", target: self, action: #selector(exportPublishBundleTapped))
+        let sidecarBar = NSStackView(views: [sidecarBrandPopup, exportSidecarBtn, NSView()])
+        sidecarBar.orientation = .horizontal
+        sidecarBar.alignment = .centerY
+        sidecarBar.spacing = 6
+        sidecarBar.translatesAutoresizingMaskIntoConstraints = false
         specScroll.translatesAutoresizingMaskIntoConstraints = false
         specCard.addSubview(specTitle)
+        specCard.addSubview(sidecarBar)
         specCard.addSubview(specScroll)
         NSLayoutConstraint.activate([
             specTitle.topAnchor.constraint(equalTo: specCard.topAnchor, constant: 12),
             specTitle.leadingAnchor.constraint(equalTo: specCard.leadingAnchor, constant: 12),
             specTitle.trailingAnchor.constraint(equalTo: specCard.trailingAnchor, constant: -12),
-            specScroll.topAnchor.constraint(equalTo: specTitle.bottomAnchor, constant: 8),
+            sidecarBar.topAnchor.constraint(equalTo: specTitle.bottomAnchor, constant: 8),
+            sidecarBar.leadingAnchor.constraint(equalTo: specCard.leadingAnchor, constant: 12),
+            sidecarBar.trailingAnchor.constraint(equalTo: specCard.trailingAnchor, constant: -12),
+            specScroll.topAnchor.constraint(equalTo: sidecarBar.bottomAnchor, constant: 8),
             specScroll.leadingAnchor.constraint(equalTo: specCard.leadingAnchor, constant: 12),
             specScroll.trailingAnchor.constraint(equalTo: specCard.trailingAnchor, constant: -12),
             specScroll.bottomAnchor.constraint(equalTo: specCard.bottomAnchor, constant: -12),
@@ -189,7 +202,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
-        itemControls = [schedBtn, clearSchedBtn, scheduleTimePicker, platformPopup, varTitleField, varTagsField, saveVarBtn, stageBtn]
+        itemControls = [schedBtn, clearSchedBtn, scheduleTimePicker, platformPopup, sidecarBrandPopup, varTitleField, varTagsField, saveVarBtn, stageBtn, exportSidecarBtn]
     }
 
     private func buildCalendarEntries() -> [CalendarScheduleEntry] {
@@ -397,6 +410,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
                 PanelUI.addFullWidthRow(r, to: specStack)
             }
         }
+        appendSidecarGateRows(itemID: itemID)
     }
 
     @objc private func prevMonthTapped() {

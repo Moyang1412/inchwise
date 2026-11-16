@@ -334,6 +334,45 @@ extension WorkspaceStore {
         }
     }
 
+    @discardableResult
+    func seedExtendedPresetAccounts() -> Int {
+        var rows = rawState["accounts"] as? [[String: Any]] ?? []
+        let existingIDs = Set(rows.compactMap { $0["id"] as? String })
+        let existingPairs = Set(rows.compactMap { row -> String? in
+            guard let b = row["brand"] as? String, let p = row["platform"] as? String else { return nil }
+            return "\(b)|\(p)"
+        })
+
+        var added = 0
+        for preset in AccountRecord.extendedPresetAccounts {
+            let pair = "\(preset.brand)|\(preset.platform)"
+            if existingIDs.contains(preset.id) || existingPairs.contains(pair) { continue }
+            var dict = preset.toDict()
+            dict["sourceKind"] = "preset"
+            rows.append(dict)
+            added += 1
+        }
+        guard added > 0 else {
+            statusMessage = "视频号 / X / Instagram 预设账号已齐全，无需重复添加"
+            notify()
+            return 0
+        }
+        rawState["accounts"] = rows
+        do {
+            try persist(reason: "seed_extended_accounts")
+            rebuildItems()
+            statusMessage = "已补齐 \(added) 个视频号 / X / Instagram 频道账号"
+            errorMessage = nil
+            notify()
+            return added
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "补齐扩展账号失败：\(error.localizedDescription)"
+            notify()
+            return 0
+        }
+    }
+
     // MARK: - Overview Metrics (ACC-3)
 
     func accountOverviewMetrics(for account: AccountRecord, referenceDate: String? = nil) -> AccountOverviewCardMetrics {

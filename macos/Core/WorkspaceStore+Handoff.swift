@@ -51,6 +51,7 @@ extension WorkspaceStore {
         case "propose_platform_variant": summary = "平台变体适配 (\(op["platform"] as? String ?? ""))"
         case "append_qa_report": summary = "机器 QA 检查结果"
         case "propose_metrics": summary = "指标快照导入"
+        case "ingest_video_data": summary = "多平台发布与数据回读 (\(Self.countRecords(in: ops)) 条记录)"
         case "propose_rule": summary = "写作规则提案"
         default: summary = action
         }
@@ -498,6 +499,15 @@ extension WorkspaceStore {
     func exportHandoffText(target: String, itemID: String? = nil) -> String {
         if target == "ingest-template" {
             return exportIngestTemplateJSON(itemID: itemID)
+        }
+        if target == "widget-summary" {
+            return exportWidgetSummaryJSON()
+        }
+        if target == "cohort-review" {
+            return exportCohortReviewJSON(itemID: itemID)
+        }
+        if target == "accounts" {
+            return exportAccountsJSON()
         }
         let item = itemID.flatMap { wanted in items.first(where: { $0.id == wanted }) } ?? selectedItem
         guard let item else { return "" }

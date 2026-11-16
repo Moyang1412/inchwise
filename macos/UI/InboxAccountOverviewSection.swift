@@ -186,7 +186,7 @@ extension InboxDashboardView {
         title.lineBreakMode = .byTruncatingTail
         title.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
-        let viewsCount = store.metricsRows(for: item.id).compactMap { (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue }.reduce(0, +)
+        let viewsCount = store.deduplicatedCumulativeRows(for: item.id, latestPerPlatform: true).compactMap { (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue }.reduce(0, +)
         let platLabel = item.platform.map { PanelUI.displayPlatformName($0) }
         let subStr = viewsCount > 0 ? "\(platLabel ?? "视频") · \(ChineseNumberParser.format(viewsCount)) 播放" : (platLabel ?? PanelUI.statusPresentation(item.status).label)
         let sub = NSTextField(labelWithString: subStr)

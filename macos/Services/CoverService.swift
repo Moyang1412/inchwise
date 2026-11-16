@@ -349,4 +349,90 @@ final class CoverService: @unchecked Sendable {
         }
         return nil
     }
+
+    /// Generates a 1920x1080 16:9 blurred-background cover from a 4:3 (or portrait) cover image.
+    /// Uses local ffmpeg when available and falls back to CoreGraphics/AppKit soft downscale-blur compositing.
+    func deriveBlurred16x9Cover(from4x3URL sourceURL: URL, to destURL: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sourceURL.path) else { return false }
+        try? fm.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        if let ffmpegPath = ["/Users/milo/homebrew/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].first(where: { fm.isExecutableFile(atPath: $0) }) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: ffmpegPath)
+            proc.arguments = [
+                "-nostdin", "-y", "-i", sourceURL.path,
+                "-filter_complex", "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=40:2,eq=brightness=-0.06[bg];[0:v]scale=1920:1080:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2",
+                "-frames:v", "1", destURL.path,
+            ]
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            if (try? proc.run()) != nil {
+                proc.waitUntilExit()
+                if proc.terminationStatus == 0, fm.fileExists(atPath: destURL.path) {
+                    return true
+                }
+            }
+        }
+
+        guard let sourceImage = NSImage(contentsOf: sourceURL),
+              let cgSource = sourceImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return false
+        }
+
+        let targetW = 1920
+        let targetH = 1080
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+        // 1. Downscale onto tiny canvas to produce smooth multi-pass blur without external deps.
+        let blurW = 48
+        let blurH = 27
+        guard let blurCtx = CGContext(
+            data: nil,
+            width: blurW,
+            height: blurH,
+            bitsPerComponent: 8,
+            bytesPerRow: blurW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        blurCtx.interpolationQuality = .high
+        blurCtx.draw(cgSource, in: CGRect(x: 0, y: 0, width: blurW, height: blurH))
+        guard let tinyBlurred = blurCtx.makeImage() else { return false }
+
+        // 2. Compose 1920x1080: blurred background + subtle dark scrim + sharp centered foreground.
+        guard let outCtx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: targetW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        outCtx.interpolationQuality = .high
+        outCtx.draw(tinyBlurred, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        outCtx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.25))
+        outCtx.fill(CGRect(x: 0, y: 0, width: targetW, height: targetH))
+
+        let srcW = CGFloat(cgSource.width)
+        let srcH = CGFloat(cgSource.height)
+        if srcW > 0 && srcH > 0 {
+            let scale = min(CGFloat(targetW) / srcW, CGFloat(targetH) / srcH)
+            let drawW = srcW * scale
+            let drawH = srcH * scale
+            let drawRect = CGRect(x: (CGFloat(targetW) - drawW) / 2.0, y: (CGFloat(targetH) - drawH) / 2.0, width: drawW, height: drawH)
+            outCtx.draw(cgSource, in: drawRect)
+        }
+
+        guard let outCG = outCtx.makeImage() else { return false }
+        let rep = NSBitmapImageRep(cgImage: outCG)
+        guard let pngData = rep.representation(using: .png, properties: [:]) else { return false }
+        do {
+            try pngData.write(to: destURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
 }

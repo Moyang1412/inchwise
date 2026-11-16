@@ -137,6 +137,39 @@ enum NativeVerification {
             errors.append("存在 \(item.unresolvedCount) 个未确认素材映射")
         }
 
+        if let videoURL = VideoContainerChecks.primaryVideoAssetURL(for: item.id, store: store) {
+            let fs = VideoContainerChecks.inspectMP4Faststart(at: videoURL)
+            if fs.isMP4 && !fs.isFaststart {
+                warnings.append("成片 \(videoURL.lastPathComponent) 非 faststart（mdat 先于 moov），正式导出发布包将被阻塞")
+            }
+        }
+        let switches = PublishGateRules.resolveRuleSwitches(for: item, store: store)
+        let activePlatform = item.platform ?? ""
+        let targetPlatforms = activePlatform.isEmpty ? PublishGateRules.allTargetPlatforms : [activePlatform]
+        for p in targetPlatforms {
+            let v = store.platformVariantData(for: item.id, platform: p)
+            if v.title.isEmpty && v.body.isEmpty && p != activePlatform { continue }
+            let findings = PublishGateRules.evaluatePlatformGate(
+                item: item,
+                platform: p,
+                title: v.title.isEmpty ? item.title : v.title,
+                body: v.body.isEmpty ? item.body : v.body,
+                tags: v.tags.isEmpty ? item.tags : v.tags,
+                durationSec: item.estimatedDurationSeconds > 0 ? item.estimatedDurationSeconds : nil,
+                videoSizeBytes: nil,
+                faststart: nil,
+                hasCover: true,
+                hasVideo: true,
+                strictForPublishBundle: false,
+                enableModelWarning: switches.modelWarning,
+                enableCrossPlatformWarning: switches.crossPlatformWarning
+            )
+            for f in findings {
+                let text = "[\(p)] \(f.message)"
+                if !warnings.contains(text) { warnings.append(text) }
+            }
+        }
+
         return CreatorLintResult(ok: errors.isEmpty, itemId: item.id, title: item.title, errors: errors, warnings: warnings)
     }
 

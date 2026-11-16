@@ -30,13 +30,13 @@ enum PlatformSpecRegistry {
         case "抖音", "快手", "TikTok":
             return Spec(maxTitleChars: 30, maxBodyChars: 2000, maxTags: 5, recommendedRatio: "9:16", advice: "竖屏 9:16，右侧互动栏与底部文案区易遮挡，字幕避免贴边。")
         case "B站":
-            return Spec(maxTitleChars: 80, maxBodyChars: 2000, maxTags: 10, recommendedRatio: "16:9", advice: "横屏封面 16:9，右下角有播放时长角标。")
+            return Spec(maxTitleChars: 80, maxBodyChars: 2000, maxTags: 10, recommendedRatio: "4:3 / 16:9", advice: "横屏封面优先 4:3 / 16:9 同裁，右下角有播放时长角标。")
         case "YouTube":
             return Spec(maxTitleChars: 100, maxBodyChars: 5000, maxTags: 15, recommendedRatio: "16:9", advice: "标题前 45 字符在信息流中最完整；缩略图右下角避开时间角标。")
         case "公众号":
             return Spec(maxTitleChars: 64, maxBodyChars: 20000, maxTags: 5, recommendedRatio: "2.35:1", advice: "主图 2.35:1，次图 1:1；正文支持深度分段。")
         case "视频号":
-            return Spec(maxTitleChars: 30, maxBodyChars: 1000, maxTags: 6, recommendedRatio: "3:4", advice: "支持 3:4 或 6:7 信息流封面；标题精简有力。")
+            return Spec(maxTitleChars: 16, maxBodyChars: 1000, maxTags: 6, recommendedRatio: "3:4", advice: "支持 3:4 或 6:7 信息流封面；短标题需 6–16 字（导出严格校验）。")
         case "Instagram":
             return Spec(maxTitleChars: 60, maxBodyChars: 2200, maxTags: 15, recommendedRatio: "9:16", advice: "Reels 建议 9:16，个人主页网格会裁成 4:5。")
         case "X":
@@ -71,6 +71,25 @@ enum PlatformSpecRegistry {
             warnings.append("正文/简介为空")
         } else if trimmedBody.count > rule.maxBodyChars {
             warnings.append("\(platform) 正文共 \(trimmedBody.count) 字，超过建议上限 \(rule.maxBodyChars) 字")
+        }
+
+        if platform == "视频号" && !trimmedTitle.isEmpty && trimmedTitle.count < 6 {
+            warnings.append("视频号短标题仅 \(trimmedTitle.count) 字，建议 6–16 字")
+        }
+        if platform == "X" {
+            let tweetText = trimmedTitle.isEmpty ? trimmedBody : (trimmedBody.isEmpty ? trimmedTitle : "\(trimmedTitle)\n\n\(trimmedBody)")
+            let weight = PublishGateRules.xWeight(tweetText)
+            if weight > rule.maxBodyChars {
+                warnings.append("X 加权字符数 \(weight) 超过 \(rule.maxBodyChars)（汉字计 2、链接计 23）")
+            }
+        }
+        if PublishGateRules.strictDomesticShortPlatforms.contains(platform) {
+            for v in PublishGateRules.detectDomesticPromoViolations(text: "\(trimmedTitle)\n\(trimmedBody)") {
+                warnings.append("\(platform) 提示：\(v.detail)")
+            }
+        }
+        if platform == "YouTube", (trimmedTitle.contains("<") || trimmedTitle.contains(">") || trimmedBody.contains("<") || trimmedBody.contains(">")) {
+            warnings.append("YouTube 提示：标题与简介禁止包含 < 或 >")
         }
 
         if tags.count > rule.maxTags {

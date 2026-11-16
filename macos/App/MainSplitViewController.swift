@@ -366,6 +366,24 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         guard panel.runModal() == .OK, let dirURL = panel.url else { return }
+        if VibeKnowledgeImporter.looksLikeEpisodeDirectory(dirURL) {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "检测到 VibeKnowledge 期目录「\(dirURL.lastPathComponent)」"
+            alert.informativeText = "可直接提取 出片说明、多平台文案、4 尺寸封面与成片索引，或仅扫描原始文件目录。"
+            alert.addButton(withTitle: "导入期目录与文案")
+            alert.addButton(withTitle: "仅扫描原始文件")
+            alert.addButton(withTitle: "取消")
+            let resp = alert.runModal()
+            if resp == .alertFirstButtonReturn {
+                _ = store.importVibeKnowledgeEpisode(at: dirURL)
+                reloadAll()
+                switchMode(.studio)
+                return
+            } else if resp == .alertThirdButtonReturn {
+                return
+            }
+        }
         Task { @MainActor in
             guard let scan = await store.scanContentDirectory(at: dirURL) else { return }
             let reviewer = ContentImportReviewController(scan: scan)

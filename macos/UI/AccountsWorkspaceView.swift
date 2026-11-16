@@ -86,12 +86,14 @@ final class AccountsWorkspaceView: NSView {
         titleCol.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
         let scanBtn = PanelUI.makeActionButton("扫描 Agent 投递", target: self, action: #selector(scanAgentInboxTapped))
+        let seedBtn = PanelUI.makeActionButton("补齐 7 端账号", target: self, action: #selector(seedExtendedAccountsTapped))
         let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(addAccountTapped), prominent: true)
         let csvImportBtn = PanelUI.makeActionButton("导入账号数据 CSV…", target: self, action: #selector(importAccountCSVTapped))
         headerActionsStack.orientation = .horizontal
         headerActionsStack.alignment = .centerY
         headerActionsStack.spacing = 8
         headerActionsStack.addArrangedSubview(scanBtn)
+        headerActionsStack.addArrangedSubview(seedBtn)
         headerActionsStack.addArrangedSubview(csvImportBtn)
         headerActionsStack.addArrangedSubview(addAccountBtn)
         headerActionsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -436,6 +438,12 @@ final class AccountsWorkspaceView: NSView {
     @objc private func toggleAccountEnabledTapped(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let acc = store.account(byID: id) else { return }
         _ = store.setAccountEnabled(id: id, enabled: !acc.enabled)
+        reload()
+        onMutated?()
+    }
+
+    @objc private func seedExtendedAccountsTapped() {
+        _ = store.seedExtendedPresetAccounts()
         reload()
         onMutated?()
     }

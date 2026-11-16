@@ -292,9 +292,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func runCLIIfNeeded(args: [String], rootURL: URL?) -> Int32? {
         let cliFlags = [
             "--list", "--lint-item",
-            "--import-content-dir", "--complete-review", "--request-changes",
+            "--import-content-dir", "--import-vk-episode", "--complete-review", "--request-changes",
             "--import-asset", "--import-metrics", "--import-video-data", "--bind-release", "--set-cover", "--record-metric",
-            "--stage-release", "--schedule", "--export",
+            "--stage-release", "--schedule", "--export", "--export-publish-bundle", "--seed-extended-accounts",
             "--validate", "--approve", "--create-item",
         ]
         guard args.contains(where: { cliFlags.contains($0) }) else { return nil }
@@ -414,6 +414,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let msg = store.scheduleRelease(itemID: args[idx + 1], platform: args[idx + 2], scheduledAt: (iso == "none" || iso == "null") ? nil : iso)
             print(msg)
             return 0
+        }
+
+        if args.contains("--seed-extended-accounts") {
+            let added = store.seedExtendedPresetAccounts()
+            print("{\"ok\":true,\"added\":\(added),\"total\":\(store.accounts.count)}")
+            return 0
+        }
+
+        if let idx = args.firstIndex(of: "--import-vk-episode"), idx + 1 < args.count {
+            let dirURL = URL(fileURLWithPath: args[idx + 1])
+            var brandOpt: String?
+            if let bIdx = args.firstIndex(of: "--brand"), bIdx + 1 < args.count { brandOpt = args[bIdx + 1] }
+            let res = store.importVibeKnowledgeEpisode(at: dirURL, brand: brandOpt)
+            let payload: [String: Any] = [
+                "ok": res.ok,
+                "itemId": res.itemID,
+                "issueCode": res.issueCode,
+                "title": res.title,
+                "isUpdate": res.isUpdate,
+                "platforms": res.platformsImported,
+                "covers": res.coversFound,
+                "summary": res.summary,
+            ]
+            if let d = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+               let s = String(data: d, encoding: .utf8) {
+                print(s)
+            }
+            return res.ok ? 0 : 1
+        }
+
+        if let idx = args.firstIndex(of: "--export-publish-bundle"), idx + 1 < args.count {
+            let itemID = args[idx + 1]
+            var brandOpt: String?
+            if let bIdx = args.firstIndex(of: "--brand"), bIdx + 1 < args.count { brandOpt = args[bIdx + 1] }
+            var outDir: URL?
+            if let oIdx = args.firstIndex(of: "--out"), oIdx + 1 < args.count { outDir = URL(fileURLWithPath: args[oIdx + 1], isDirectory: true) }
+            let res = store.exportPublishBundle(itemID: itemID, brandOverride: brandOpt, outputDirectoryOverride: outDir)
+            let payload: [String: Any] = [
+                "ok": res.ok,
+                "bundleDir": res.bundleDir.path,
+                "publishJson": res.publishJSONURL.path,
+                "exportedPlatforms": res.exportedPlatforms,
+                "skippedPlatforms": res.skippedPlatforms,
+                "blockers": res.blockers.map { ["platform": $0.platform, "code": $0.code, "message": $0.message] },
+                "warnings": res.warnings.map { ["platform": $0.platform, "code": $0.code, "message": $0.message] },
+                "summary": res.summary,
+            ]
+            if let d = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+               let s = String(data: d, encoding: .utf8) {
+                print(s)
+            }
+            return res.ok ? 0 : 1
         }
 
         if let idx = args.firstIndex(of: "--export"), idx + 1 < args.count {

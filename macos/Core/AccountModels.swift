@@ -34,7 +34,7 @@ struct AccountRecord: Equatable {
     var enabled: Bool
     var notes: String
 
-    static let supportedPlatforms = ["B站", "YouTube", "抖音", "小红书"]
+    static let supportedPlatforms = ["B站", "小红书", "抖音", "视频号", "YouTube", "X", "Instagram"]
 
     static let presetAccounts: [AccountRecord] = [
         AccountRecord(id: "acct_modian_bilibili", brand: "墨点实验室", platform: "B站", displayName: "墨点实验室", url: "", enabled: true, notes: ""),
@@ -45,6 +45,15 @@ struct AccountRecord: Equatable {
         AccountRecord(id: "acct_moyang_youtube", brand: "莫扬", platform: "YouTube", displayName: "莫扬", url: "", enabled: true, notes: "我的世界频道"),
         AccountRecord(id: "acct_moyang_douyin", brand: "莫扬", platform: "抖音", displayName: "莫扬", url: "", enabled: true, notes: "我的世界频道"),
         AccountRecord(id: "acct_moyang_xiaohongshu", brand: "莫扬", platform: "小红书", displayName: "莫扬", url: "", enabled: true, notes: "我的世界频道"),
+    ]
+
+    static let extendedPresetAccounts: [AccountRecord] = [
+        AccountRecord(id: "acct_modian_channels", brand: "墨点实验室", platform: "视频号", displayName: "墨点实验室", url: "", enabled: true, notes: ""),
+        AccountRecord(id: "acct_modian_x", brand: "墨点实验室", platform: "X", displayName: "墨点实验室", url: "", enabled: true, notes: ""),
+        AccountRecord(id: "acct_modian_instagram", brand: "墨点实验室", platform: "Instagram", displayName: "墨点实验室", url: "", enabled: true, notes: ""),
+        AccountRecord(id: "acct_moyang_channels", brand: "莫扬", platform: "视频号", displayName: "莫扬", url: "", enabled: true, notes: "我的世界频道"),
+        AccountRecord(id: "acct_moyang_x", brand: "莫扬", platform: "X", displayName: "莫扬", url: "", enabled: true, notes: "我的世界频道"),
+        AccountRecord(id: "acct_moyang_instagram", brand: "莫扬", platform: "Instagram", displayName: "莫扬", url: "", enabled: true, notes: "我的世界频道"),
     ]
 
     init(id: String, brand: String, platform: String, displayName: String, url: String = "", enabled: Bool = true, notes: String = "") {
@@ -97,7 +106,7 @@ struct AccountRecord: Equatable {
         dict["notes"] = notes
         if dict["ownerScope"] == nil { dict["ownerScope"] = "self" }
         if dict["sourceKind"] == nil {
-            dict["sourceKind"] = AccountRecord.presetAccounts.contains(where: { $0.id == id }) ? "preset" : "manual"
+            dict["sourceKind"] = (AccountRecord.presetAccounts + AccountRecord.extendedPresetAccounts).contains(where: { $0.id == id }) ? "preset" : "manual"
         }
         if dict["sourceRef"] == nil { dict["sourceRef"] = "native:account:\(id)" }
         return dict

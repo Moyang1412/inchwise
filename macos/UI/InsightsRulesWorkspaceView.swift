@@ -250,9 +250,10 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         commentInputView.isEditable = true
 
         let rows = store.metricsRows(for: item.id)
+        let latestRows = store.deduplicatedCumulativeRows(for: item.id, latestPerPlatform: true)
 
         func sumInt(_ key: String) -> Int {
-            rows.compactMap { (($0["values"] as? [String: Any])?[key] as? NSNumber)?.intValue }.reduce(0, +)
+            latestRows.compactMap { (($0["values"] as? [String: Any])?[key] as? NSNumber)?.intValue }.reduce(0, +)
         }
         func avgDbl(_ key: String) -> Double? {
             let vals = rows.compactMap { (($0["values"] as? [String: Any])?[key] as? NSNumber)?.doubleValue }
@@ -342,6 +343,9 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
 
         // Metrics history cards
         metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if let cohortCard = buildCohortReviewCard(for: item.id) {
+            PanelUI.addFullWidthRow(cohortCard, to: metricsStack)
+        }
         if rows.isEmpty {
             PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tablecells.badge.ellipsis", title: "「\(item.title)」暂无复盘数据", subtitle: "主接入路径：点击「导入发布数据 CSV…」或直接拖入平台后台导出的表格，也可在上方补录快照。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
         } else {
