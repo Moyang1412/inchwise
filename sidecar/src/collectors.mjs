@@ -1,0 +1,137 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { SLUG_TO_CN, loadConfig, resolveBrandProfile } from './config.mjs';
+import { openSidecarDB } from './db.mjs';
+import { ChromeDriver } from './driver.mjs';
+import { createNotifier } from './feishu.mjs';
+import { scrapeFollowersForProfile } from './followers.mjs';
+import { platformMetricCollectors } from './metrics.mjs';
+import {
+  fetchCutLoomAccounts,
+  matchAccountId,
+  submitPendingFollowerSnapshot,
+  writeIngestVideoDataProposal,
+} from './cutloom-bridge.mjs';
+
+export async function collectBrandTelemetry({
+  config = loadConfig(),
+  db = openSidecarDB(),
+  brand,
+  rootOverride,
+  drvFactory,
+  notify,
+  only = null,
+  skip = [],
+  now = new Date(),
+} = {}) {
+  const profile = resolveBrandProfile(brand, config);
+  const sendNote = notify || createNotifier(config);
+  const drv = (drvFactory || ((p) => new ChromeDriver(config, p)))({ ...profile, chromeBin: config.chromeBin });
+  const bucketISO = now.toISOString().slice(0, 13);
+
+  try {
+    await drv.ensure();
+    const accounts = fetchCutLoomAccounts(config, { rootOverride });
+
+    // 1. Scrape brand followers & queue strictly as pending agent snapshots in CutLoom
+    const scrapedFollowers = await scrapeFollowersForProfile(drv, profile, { only, skip });
+    const followerResults = {};
+    for (const [slug, res] of Object.entries(scrapedFollowers)) {
+      if (!res || res.error) {
+        followerResults[slug] = res || { status: 'missing' };
+        continue;
+      }
+      const accountId = matchAccountId(accounts, profile.brand, slug);
+      if (!accountId) {
+        followerResults[slug] = { total: res.total, skippedReason: 'no_matching_cutloom_account' };
+        continue;
+      }
+      const queuedDays = [];
+      for (const point of res.series || []) {
+        const out = submitPendingFollowerSnapshot(config, {
+          accountId,
+          date: point.day,
+          followers: point.total,
+          source: 'agent:maitian-chrome',
+          rootOverride,
+        });
+        queuedDays.push({ date: point.day, followers: point.total, status: out.status || 'pending' });
+      }
+      followerResults[slug] = { accountId, total: res.total, queued: queuedDays };
+    }
+
+    // 2. Scrape metrics for this brand's published/recent episodes & batch into handoff/inbox/
+    const brandEpisodes = db.episodes().filter((e) => (e.brand || config.defaultBrand) === profile.brand);
+    const metricProposals = [];
+    for (const ep of brandEpisodes) {
+      let pj = null;
+      try {
+        pj = JSON.parse(fs.readFileSync(path.join(ep.dir, 'publish.json'), 'utf8'));
+      } catch {
+        continue;
+      }
+      const epID = pj.x_cutloom?.episodeId || ep.id;
+      const tasks = db.getTasks(ep.id);
+      const records = [];
+
+      for (const t of tasks) {
+        if ((only && !only.includes(t.platform)) || skip.includes(t.platform)) continue;
+        if (t.state !== 'published') continue;
+        const fn = platformMetricCollectors[t.platform];
+        if (!fn) continue;
+        const p = pj.platforms?.[t.platform] || {};
+        let collected = null;
+        try {
+          collected = await fn(drv, { url: t.url || '', p, detail: t.detail || '' });
+        } catch (e) {
+          db.log(ep.id, t.platform, 'collect-error', e.message);
+        }
+        if (!collected) continue;
+
+        records.push({
+          platform: t.platform,
+          url: t.url || undefined,
+          accountId: p.accountId || matchAccountId(accounts, profile.brand, t.platform),
+          observedAt: now.toISOString(),
+          metricKind: 'cumulative',
+          metrics: collected,
+        });
+      }
+
+      if (records.length) {
+        const queued = writeIngestVideoDataProposal(config, {
+          episodeId: epID,
+          brand: profile.brand,
+          records,
+          sampleBucketISO: bucketISO,
+          rootOverride,
+        });
+        if (queued) {
+          metricProposals.push({ episodeId: epID, count: records.length, filePath: queued.filePath });
+        }
+      }
+    }
+
+    const totalQueuedFollowers = Object.values(followerResults).reduce((n, x) => n + (x.queued?.length || 0), 0);
+    const totalMetricRecords = metricProposals.reduce((n, x) => n + x.count, 0);
+    if (totalQueuedFollowers > 0 || totalMetricRecords > 0) {
+      await sendNote(
+        `📥 数据采集已入 CutLoom 待审队列\n粉丝快照待审：${totalQueuedFollowers} 条｜作品数据提案：${metricProposals.length} 份（${totalMetricRecords} 条平台记录）\n请打开 CutLoom「今天」与「账号」页面确认采纳后正式生效。`,
+        { brand: profile.brand }
+      );
+    }
+
+    return { brand: profile.brand, followers: followerResults, metricProposals };
+  } finally {
+    await drv.close().catch(() => {});
+  }
+}
+
+export async function collectAll({ config = loadConfig(), db = openSidecarDB(), brand = null, ...rest } = {}) {
+  const brands = brand ? [brand] : Object.keys(config.profiles);
+  const results = {};
+  for (const b of brands) {
+    results[b] = await collectBrandTelemetry({ config, db, brand: b, ...rest });
+  }
+  return results;
+}

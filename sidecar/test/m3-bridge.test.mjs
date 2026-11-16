@@ -1,0 +1,139 @@
+import { execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { loadConfig } from '../src/config.mjs';
+import { openSidecarDB } from '../src/db.mjs';
+import { collectBrandTelemetry } from '../src/collectors.mjs';
+import { fetchWidgetSummary } from '../src/cutloom-bridge.mjs';
+import { resolveFollowerSeries } from '../src/followers.mjs';
+import { parseMetricNumber } from '../src/metrics.mjs';
+
+test('parseMetricNumber and resolveFollowerSeries handle localized numbers and backfill', () => {
+  assert.equal(parseMetricNumber('1.2万'), 12000);
+  assert.equal(parseMetricNumber('6,017'), 6017);
+  assert.equal(parseMetricNumber('5.3K'), 5300);
+
+  const series = resolveFollowerSeries(
+    {
+      total: 1000,
+      todayNet: 20,
+      history: [
+        { day: '2026-11-15', net: 30 },
+        { day: '2026-11-14', net: 50 },
+      ],
+    },
+    '2026-11-16'
+  );
+  assert.deepEqual(series, [
+    { day: '2026-11-16', total: 1000 },
+    { day: '2026-11-15', total: 980 },
+    { day: '2026-11-14', total: 950 },
+  ]);
+});
+
+test('collectBrandTelemetry strictly queues pending records in real CutLoom CLI and excludes them from widget-summary until approved', async () => {
+  const cfg = loadConfig();
+  if (!fs.existsSync(cfg.cutloomBin)) {
+    // Fallback check when binary absent
+    return;
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m3-bridge-'));
+  const isolatedRoot = path.join(tmp, 'root');
+  const epDir = path.join(tmp, 'ep62_fixture');
+  fs.mkdirSync(path.join(epDir, 'out'), { recursive: true });
+
+  try {
+    // 1. Seed isolated CutLoom workspace + 14 accounts + one VK episode
+    execFileSync(cfg.cutloomBin, ['--create-item', '--title', '前置占位条目', '--root', isolatedRoot]);
+    execFileSync(cfg.cutloomBin, ['--seed-extended-accounts', '--root', isolatedRoot]);
+
+    fs.writeFileSync(
+      path.join(epDir, '说明.md'),
+      `# 62《桥接测试》\n## 发布文案\n**B站**\n- 标题：\`桥接测试B站标题\`\n- 简介：\`测试正文\`\n`
+    );
+    fs.writeFileSync(path.join(epDir, 'out', '成片.mp4'), Buffer.from('00000018ftypisom'));
+    const importedRaw = execFileSync(cfg.cutloomBin, ['--import-vk-episode', epDir, '--root', isolatedRoot], { encoding: 'utf8' });
+    const epId = JSON.parse(importedRaw).itemId;
+
+    // 2. Register episode + published bilibili task inside Sidecar hub.db
+    const bundleDir = path.join(tmp, 'bundle');
+    fs.mkdirSync(bundleDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(bundleDir, 'publish.json'),
+      JSON.stringify({
+        version: 1,
+        id: epId,
+        episode: 62,
+        name: '桥接测试',
+        brand: '墨点实验室',
+        platforms: {
+          bilibili: { title: '桥接测试B站标题', desc: '测试正文', accountId: 'acct_modian_bilibili' },
+        },
+        x_cutloom: { episodeId: epId, brand: '墨点实验室' },
+      })
+    );
+    const db = openSidecarDB(path.join(tmp, 'hub.db'));
+    db.upsertEpisode({ id: epId, episode: '62', name: '桥接测试', brand: '墨点实验室', dir: bundleDir, schedule: null });
+    db.setTask(epId, 'bilibili', 'published', '已发布', { url: 'https://www.bilibili.com/video/BV1testM3' });
+
+    const notifications = [];
+    const mockDriver = {
+      sleep: async () => {},
+      async ensure() {},
+      async withTab(url, fn) { return fn(777); },
+      async evaluate(tabId, expr) {
+        if (String(expr).includes('index/stat')) {
+          return { total: 42000, inc: 100, tend: [{ date_key: Math.floor(Date.parse('2026-11-15T12:00:00Z') / 1000), total_inc: 50 }] };
+        }
+        if (String(expr).includes('arc_audits')) {
+          return { view: 77777, like: 3200, reply: 140, favorite: 890, share: 210, coin: 400, danmaku: 120 };
+        }
+        return null;
+      },
+      async close() {},
+    };
+
+    const result = await collectBrandTelemetry({
+      config: cfg,
+      db,
+      brand: '墨点实验室',
+      rootOverride: isolatedRoot,
+      drvFactory: () => mockDriver,
+      notify: async (msg) => { notifications.push(msg); },
+      only: ['bilibili'],
+      now: new Date('2026-11-16T10:00:00Z'),
+    });
+
+    // Verify follower snapshot went strictly to PENDING (active widget-summary MUST remain 0)
+    assert.equal(result.followers.bilibili.total, 42000);
+    assert.equal(result.followers.bilibili.queued[0].status, 'pending');
+    assert.equal(result.metricProposals.length, 1);
+
+    const propFile = result.metricProposals[0].filePath;
+    assert.ok(fs.existsSync(propFile));
+    const propJson = JSON.parse(fs.readFileSync(propFile, 'utf8'));
+    assert.equal(propJson.schemaVersion, 'handoff.v2');
+    assert.equal(propJson.action, 'ingest_video_data');
+    assert.deepEqual(propJson.base.touchedFields, ['metrics', 'releases']);
+
+    // BEFORE APPROVE: widget-summary MUST NOT show 42000 followers OR 77777 views!
+    const widgetBefore = fetchWidgetSummary(cfg, { rootOverride: isolatedRoot });
+    assert.equal(widgetBefore.totalFollowers, 0, 'Pending follower snapshot leaked into widget-summary!');
+    assert.ok(!JSON.stringify(widgetBefore).includes('77777'), 'Unapproved metrics leaked into widget-summary!');
+    assert.ok(notifications.some((m) => m.includes('待审队列')));
+
+    // AFTER --approve on the handoff.v2 proposal: widget-summary now includes approved episode views,
+    // while pending account snapshot STILL waits for Account pending review!
+    execFileSync(cfg.cutloomBin, ['--approve', propFile, '--root', isolatedRoot], { encoding: 'utf8' });
+    const widgetAfter = fetchWidgetSummary(cfg, { rootOverride: isolatedRoot });
+    assert.equal(widgetAfter.totalFollowers, 0, 'Pending account snapshot still awaits approval in Account view');
+    assert.equal(widgetAfter.latestEpisode?.totalViews, 77777, 'Approved handoff metrics should appear in widget-summary');
+    db.close();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

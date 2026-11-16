@@ -1,0 +1,171 @@
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { CN_TO_SLUG, SLUG_TO_CN } from './config.mjs';
+
+export function resolveCutLoomRoot(config, rootOverride) {
+  return rootOverride || config.cutloomRoot || path.join(os.homedir(), 'Library', 'Application Support', 'MediaWorkbench');
+}
+
+export function runCutLoomCLI(config, cliArgs, { rootOverride } = {}) {
+  const bin = config.cutloomBin;
+  if (!bin || !fs.existsSync(bin)) {
+    throw new Error(`找不到 CutLoom 可执行文件：${bin}`);
+  }
+  const fullArgs = [...cliArgs];
+  const effectiveRoot = rootOverride || config.cutloomRoot;
+  if (effectiveRoot && !fullArgs.includes('--root')) {
+    fullArgs.push('--root', effectiveRoot);
+  }
+  const stdout = execFileSync(bin, fullArgs, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
+  return stdout;
+}
+
+export function fetchCutLoomAccounts(config, opts = {}) {
+  const raw = runCutLoomCLI(config, ['--export', 'accounts'], opts);
+  const parsed = JSON.parse(raw);
+  return parsed.accounts || [];
+}
+
+export function matchAccountId(accounts, brand, platformSlugOrName) {
+  const cnName = SLUG_TO_CN[platformSlugOrName] || platformSlugOrName;
+  const hit = accounts.find(
+    (a) => a.enabled && a.brand === brand && (a.platform === cnName || CN_TO_SLUG[a.platform] === platformSlugOrName)
+  );
+  return hit ? hit.id : null;
+}
+
+/// Strictly submits via `--source agent:maitian-chrome` so CutLoom holds the snapshot in `pending` review.
+export function submitPendingFollowerSnapshot(config, {
+  accountId,
+  date,
+  followers,
+  source = 'agent:maitian-chrome',
+  rootOverride,
+} = {}) {
+  if (!accountId) throw new Error('submitPendingFollowerSnapshot 缺少 accountId');
+  const safeSource = String(source || '').startsWith('agent:') ? source : `agent:${source || 'maitian-chrome'}`;
+  const stdout = runCutLoomCLI(
+    config,
+    [
+      'account', 'snapshot', 'add',
+      '--account', accountId,
+      '--date', date,
+      '--followers', String(Math.round(followers)),
+      '--source', safeSource,
+    ],
+    { rootOverride }
+  );
+  return JSON.parse(stdout);
+}
+
+export function fetchEpisodeAgentManifest(config, episodeId, opts = {}) {
+  const stdout = runCutLoomCLI(config, ['--export', 'agent', '--id', episodeId], opts);
+  return JSON.parse(stdout);
+}
+
+export function writeIngestVideoDataProposal(config, {
+  episodeId,
+  brand,
+  records,
+  sampleBucketISO = new Date().toISOString().slice(0, 13),
+  rootOverride,
+} = {}) {
+  if (!episodeId || !Array.isArray(records) || !records.length) return null;
+  const manifest = fetchEpisodeAgentManifest(config, episodeId, { rootOverride });
+  const baseMeta = manifest.base || {};
+  if (!baseMeta.stateId || !baseMeta.hash) {
+    throw new Error(`CutLoom --export agent 缺少 base 元数据（episode=${episodeId}）`);
+  }
+
+  const nowISO = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const normalizedRecords = records.map((rec) => {
+    const platName = SLUG_TO_CN[rec.platform] || rec.platform;
+    return {
+      match: {
+        episodeId,
+        platform: platName,
+        ...(rec.platformPostId ? { platformPostId: rec.platformPostId } : {}),
+        ...(rec.url ? { url: rec.url } : {}),
+      },
+      binding: {
+        platform: platName,
+        ...(rec.platformPostId ? { platformPostId: rec.platformPostId } : {}),
+        ...(rec.url ? { url: rec.url } : {}),
+        ...(rec.publishedAt ? { publishedAt: rec.publishedAt } : {}),
+        ...(rec.accountId ? { accountId: rec.accountId } : {}),
+      },
+      metrics: [
+        {
+          observedAt: String(rec.observedAt || nowISO).replace(/\.\d{3}Z$/, 'Z'),
+          metricKind: rec.metricKind || 'cumulative',
+          sourceRef: `maitian:sample:${episodeId}:${rec.platform}:${sampleBucketISO}`,
+          values: {
+            ...(rec.metrics?.views != null ? { views: Math.round(rec.metrics.views) } : {}),
+            ...(rec.metrics?.likes != null ? { likes: Math.round(rec.metrics.likes) } : {}),
+            ...(rec.metrics?.comments != null ? { comments: Math.round(rec.metrics.comments) } : {}),
+            ...(rec.metrics?.shares != null ? { shares: Math.round(rec.metrics.shares) } : {}),
+            ...(rec.metrics?.favorites != null ? { saves: Math.round(rec.metrics.favorites) } : {}),
+          },
+        },
+      ],
+    };
+  });
+
+  const digest = crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ episodeId, brand, sampleBucketISO, normalizedRecords }))
+    .digest('hex')
+    .slice(0, 12);
+
+  const proposal = {
+    schemaVersion: 'handoff.v2',
+    kind: 'proposal',
+    action: 'ingest_video_data',
+    id: `prop_maitian_${episodeId.replace(/[^A-Za-z0-9_-]/g, '_')}_${digest}`,
+    createdAt: nowISO,
+    correlationId: `maitian-collect-${episodeId}-${sampleBucketISO}`,
+    idempotencyKey: `maitian:sweep:${episodeId}:${sampleBucketISO}:${digest}`,
+    actor: { id: 'maitian-chrome', kind: 'agent' },
+    base: {
+      stateId: baseMeta.stateId,
+      objectId: episodeId,
+      revision: baseMeta.revision,
+      hash: baseMeta.hash,
+      objectRevision: baseMeta.objectRevision ?? 0,
+      touchedFields: ['metrics', 'releases'],
+    },
+    ops: [
+      {
+        op: 'ingest_video_data',
+        records: normalizedRecords,
+      },
+    ],
+  };
+
+  const root = resolveCutLoomRoot(config, rootOverride);
+  const inboxDir = path.join(root, 'handoff', 'inbox');
+  fs.mkdirSync(inboxDir, { recursive: true });
+  const safeEp = episodeId.replace(/[^A-Za-z0-9._-]/g, '_');
+  const filePath = path.join(inboxDir, `maitian-telemetry-${safeEp}-${sampleBucketISO.replace(/[^A-Za-z0-9]/g, '')}-${digest.slice(0, 6)}.json`);
+  fs.writeFileSync(filePath, JSON.stringify(proposal, null, 2));
+
+  const validateMsg = runCutLoomCLI(config, ['--validate', filePath], { rootOverride });
+  if (!validateMsg.includes('proposal 可预演')) {
+    throw new Error(`CutLoom --validate 未通过：${validateMsg}`);
+  }
+  return { filePath, proposal, validateMessage: validateMsg.trim() };
+}
+
+export function fetchWidgetSummary(config, opts = {}) {
+  const stdout = runCutLoomCLI(config, ['--export', 'widget-summary'], opts);
+  return JSON.parse(stdout);
+}
+
+export function fetchCohortReview(config, itemId = null, opts = {}) {
+  const args = ['--export', 'cohort-review', ...(itemId ? ['--id', itemId] : [])];
+  const stdout = runCutLoomCLI(config, args, opts);
+  return JSON.parse(stdout);
+}
