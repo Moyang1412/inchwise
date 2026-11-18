@@ -9,6 +9,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
 
     private let monthLabel = NSTextField(labelWithString: "")
     private let calendarView = CalendarMonthView()
+    private let legendBar = SchedulePlatformLegend()
     private var displayedMonth: Date = Date()
     private var selectedDate: Date = Date()
     private var lastLoadedItemID: String?
@@ -16,6 +17,9 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
     private var variantDirty = false
     private var itemControls: [NSControl] = []
     private var lastStagingFeedback: (isError: Bool, text: String)?
+    private weak var selectedItemArea: NSView?
+    private weak var emptyItemHint: NSView?
+    private weak var publishingOptions: NSStackView?
 
     private let scheduleTimePicker = NSDatePicker()
     private let platformPopup = SoftPopupButton()
@@ -26,7 +30,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
     private let varScroll: NSScrollView
     private let varBodyView: NSTextView
     private let specScroll: NSScrollView
-    let specStack: NSStackView
+    private let specStack: NSStackView
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -59,17 +63,6 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         calHdr.alignment = .centerY
         calHdr.spacing = 8
         calHdr.translatesAutoresizingMaskIntoConstraints = false
-
-        var legendViews: [NSView] = [PanelUI.makeInlineCaption("拖拽改期:", size: 11)]
-        for plat in ["bilibili", "xiaohongshu", "douyin", "channels", "youtube", "x", "instagram"] {
-            legendViews.append(PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)))
-        }
-        legendViews.append(NSView())
-        let legendBar = NSStackView(views: legendViews)
-        legendBar.orientation = .horizontal
-        legendBar.alignment = .centerY
-        legendBar.spacing = 6
-        legendBar.translatesAutoresizingMaskIntoConstraints = false
 
         calendarView.translatesAutoresizingMaskIntoConstraints = false
         calendarView.onSelectDate = { [weak self] d in
@@ -176,7 +169,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         sidecarBrandPopup.controlSize = .small
         sidecarBrandPopup.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         let exportSidecarBtn = PanelUI.makeActionButton("导出发布包", target: self, action: #selector(exportPublishBundleTapped))
-        let runSidecarBtn = PanelUI.makeActionButton("Chrome 填表", target: self, action: #selector(exportAndRunSidecarTapped), prominent: true)
+        let runSidecarBtn = PanelUI.makeActionButton("Chrome 填表", target: self, action: #selector(exportAndRunSidecarTapped))
         let syncSidecarBtn = PanelUI.makeActionButton("回读链接", target: self, action: #selector(syncSidecarTapped))
         [exportSidecarBtn, runSidecarBtn, syncSidecarBtn].forEach { $0.controlSize = .small }
         [exportSidecarBtn, runSidecarBtn, syncSidecarBtn].forEach {
@@ -190,9 +183,17 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         sidecarRow2.orientation = .horizontal
         sidecarRow2.alignment = .centerY
         sidecarRow2.spacing = 6
-        let sidecarBar = NSStackView(views: [sidecarRow1, sidecarRow2])
+        let options = NSStackView(views: [sidecarRow1, sidecarRow2])
+        options.orientation = .vertical
+        options.alignment = .width
+        options.spacing = 6
+        options.isHidden = true
+        publishingOptions = options
+        let disclosure = PanelUI.makeActionButton("展开发布包与填表…", target: self, action: #selector(togglePublishingOptions(_:)))
+        let disclosureRow = NSStackView(views: [disclosure, NSView()])
+        let sidecarBar = NSStackView(views: [disclosureRow, options])
         sidecarBar.orientation = .vertical
-        sidecarBar.alignment = .leading
+        sidecarBar.alignment = .width
         sidecarBar.spacing = 6
         sidecarBar.translatesAutoresizingMaskIntoConstraints = false
         specScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -234,6 +235,10 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         addSubview(pageScroll)
         PanelUI.addFullWidthRow(calCard, to: pageStack)
         PanelUI.addFullWidthRow(bottom, to: pageStack)
+        selectedItemArea = bottom
+        let empty = PanelUI.makeEmptyState(symbol: "calendar.badge.clock", title: "未选中内容条目", subtitle: "选中作品后可编辑平台文案、安排发布时间和生成发布包。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped))
+        PanelUI.addFullWidthRow(empty, to: pageStack)
+        emptyItemHint = empty
         bottom.heightAnchor.constraint(greaterThanOrEqualToConstant: 420).isActive = true
         NSLayoutConstraint.activate([
             pageScroll.topAnchor.constraint(equalTo: topAnchor),
@@ -266,15 +271,18 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
     }
 
     func reload() {
+        legendBar.reload(accounts: store.accounts)
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy年 M月"
         monthLabel.stringValue = fmt.string(from: displayedMonth)
         calendarView.displayedMonth = displayedMonth
         calendarView.selectedDate = selectedDate
         calendarView.scheduleEntries = buildCalendarEntries()
+        selectedItemArea?.isHidden = store.selectedItem == nil
+        emptyItemHint?.isHidden = store.selectedItem != nil
 
         if let item = store.selectedItem {
-            itemControls.forEach { $0.isEnabled = true }
+            PanelUI.setItemControls(itemControls, hasSelection: true)
             varBodyView.isEditable = true
             if lastLoadedItemID != item.id, let plat = item.platform, PlatformSpecRegistry.supportedPlatforms.contains(plat) {
                 platformPopup.selectItem(withTitle: plat)
@@ -291,13 +299,18 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             varBodyView.isEditable = false
             counterLabel.stringValue = "无选中条目"
             specStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "calendar.badge.clock", title: "未选中内容条目", subtitle: "请先在左侧选择一条内容后再设置多平台变体与排期。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: specStack)
-            itemControls.forEach { $0.isEnabled = false }
+            PanelUI.setItemControls(itemControls, hasSelection: false)
         }
     }
 
     @objc private func pickOrCreateItemTapped() {
         onPickOrCreateItem?()
+    }
+
+    @objc private func togglePublishingOptions(_ sender: NSButton) {
+        guard let publishingOptions else { return }
+        publishingOptions.isHidden.toggle()
+        sender.title = publishingOptions.isHidden ? "展开发布包与填表…" : "收起发布包与填表"
     }
 
     private func loadVariantFields(itemID: String, platform: String) {
@@ -340,26 +353,38 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         variantDirty = true
     }
 
-    func commitPendingEdits() {
+    @discardableResult
+    func commitPendingEdits() -> Bool {
         guard variantDirty,
               let itemID = lastLoadedItemID,
               let platform = lastLoadedPlatform,
-              store.items.contains(where: { $0.id == itemID }) else { return }
+              store.items.contains(where: { $0.id == itemID }) else { return true }
         let existing = store.platformVariantData(for: itemID, platform: platform)
         let newTitle = varTitleField.stringValue
         let newBody = varBodyView.string
         let newTags = parsedTags()
         if newTitle != existing.title || newBody != existing.body || newTags != existing.tags {
-            _ = store.upsertPlatformVariant(itemID: itemID, platform: platform, title: newTitle, body: newBody, tags: newTags)
+            let result = store.upsertPlatformVariant(itemID: itemID, platform: platform, title: newTitle, body: newBody, tags: newTags)
+            guard result.hasPrefix("已保存 ") else { store.errorMessage = result; return false }
+            store.errorMessage = nil
         }
         variantDirty = false
+        return true
+    }
+
+    func discardPendingEdits() {
+        variantDirty = false
+        reload()
     }
 
     private func refreshSpecCheck(itemID: String, platform: String, titleCount: Int, tagCount: Int) {
         let check = store.validatePlatformSpec(itemID: itemID, platform: platform)
         counterLabel.stringValue = "\(titleCount)/\(check.maxTitleChars)字 • \(tagCount)/\(check.maxTags)标签 • \(check.recommendedRatio)"
 
-        specStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let rows = NSStackView()
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = specStack.spacing
         let bannerCard = PanelUI.makeCard(radius: 8)
         let bannerRow = NSStackView(views: [
             PillBadgeView(text: check.isValid ? "门禁通过" : "禁止发布", tint: check.isValid ? .systemGreen : .systemRed),
@@ -369,7 +394,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
         bannerRow.alignment = .centerY
         bannerRow.spacing = 8
         PanelUI.pin(bannerRow, inside: bannerCard, insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
-        PanelUI.addFullWidthRow(bannerCard, to: specStack)
+        PanelUI.addFullWidthRow(bannerCard, to: rows)
 
         let existingRel = store.scheduledRelease(for: itemID, platform: platform)
         let feedback: (isError: Bool, text: String)? = lastStagingFeedback ?? (existingRel?["stagingPath"] as? String).flatMap {
@@ -384,19 +409,19 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             fbRow.orientation = .horizontal
             fbRow.spacing = 6
             PanelUI.pin(fbRow, inside: fbCard, insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
-            PanelUI.addFullWidthRow(fbCard, to: specStack)
+            PanelUI.addFullWidthRow(fbCard, to: rows)
         }
 
         let itemReleases = store.scheduledReleases(for: itemID)
         if !itemReleases.isEmpty {
             let schedTitle = PanelUI.makeSectionTitle("当前条目各平台独立排期", size: 12)
-            PanelUI.addFullWidthRow(schedTitle, to: specStack)
+            PanelUI.addFullWidthRow(schedTitle, to: rows)
             for rel in itemReleases {
                 let plat = rel["platform"] as? String ?? ""
                 let when = CalendarMonthView.formatMonthDayMinute(rel["scheduledAt"] as? String ?? "")
                 let r = NSStackView(views: [PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)), PanelUI.makeCaption(when)])
                 r.orientation = .horizontal; r.spacing = 6
-                PanelUI.addFullWidthRow(r, to: specStack)
+                PanelUI.addFullWidthRow(r, to: rows)
             }
         } else {
             let emptySched = PanelUI.makeCard(radius: ThemeTokens.Radius.md, borderAlpha: 0.25)
@@ -409,7 +434,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
                 action: #selector(scheduleTapped)
             )
             PanelUI.pin(sRow, inside: emptySched, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
-            PanelUI.addFullWidthRow(emptySched, to: specStack)
+            PanelUI.addFullWidthRow(emptySched, to: rows)
         }
 
         for b in check.blockers {
@@ -419,20 +444,20 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
             let s = NSStackView(views: [PillBadgeView(text: "阻塞", tint: .systemRed), PanelUI.makeCaption(b), NSView(), fixBtn])
             s.orientation = .horizontal; s.alignment = .centerY; s.spacing = 6
             PanelUI.pin(s, inside: row, insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
-            PanelUI.addFullWidthRow(row, to: specStack)
+            PanelUI.addFullWidthRow(row, to: rows)
         }
         for w in check.warnings {
             let row = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
             let s = NSStackView(views: [PillBadgeView(text: "提醒", tint: .systemOrange), PanelUI.makeCaption(w)])
             s.orientation = .horizontal; s.alignment = .centerY; s.spacing = 6
             PanelUI.pin(s, inside: row, insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
-            PanelUI.addFullWidthRow(row, to: specStack)
+            PanelUI.addFullWidthRow(row, to: rows)
         }
 
         let releases = store.allReleases()
         if !releases.isEmpty {
             let title = PanelUI.makeSectionTitle("最近排期与发布记录", size: 12.5)
-            PanelUI.addFullWidthRow(title, to: specStack)
+            PanelUI.addFullWidthRow(title, to: rows)
             for rel in releases.prefix(10) {
                 let plat = rel["platform"] as? String ?? ""
                 let st = PanelUI.statusPresentation(rel["status"] as? String ?? "")
@@ -446,10 +471,12 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
                     PanelUI.makeCaption("\(when) · \(ep)\(pathSuffix)"),
                 ])
                 r.orientation = .horizontal; r.spacing = 6
-                PanelUI.addFullWidthRow(r, to: specStack)
+                PanelUI.addFullWidthRow(r, to: rows)
             }
         }
-        appendSidecarGateRows(itemID: itemID)
+        appendSidecarGateRows(itemID: itemID, to: rows)
+        specStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        PanelUI.addFullWidthRow(rows, to: specStack)
     }
 
     @objc private func prevMonthTapped() {
@@ -478,7 +505,10 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
     }
 
     @objc private func platformChanged() {
-        commitPendingEdits()
+        guard commitPendingEdits() else {
+            if let platform = lastLoadedPlatform { platformPopup.selectItem(withTitle: platform) }
+            return
+        }
         guard let item = store.selectedItem else { return }
         loadVariantFields(itemID: item.id, platform: platformPopup.titleOfSelectedItem ?? "小红书")
     }

@@ -279,13 +279,13 @@ final class DeterministicTemplateProvider: TextGenerationProvider {
     }
 }
 
-/// Optional OpenAI-compatible provider. Configuration is read from environment
-/// variables so secrets never enter the workspace snapshot:
-/// MEDIA_WORKBENCH_LLM_ENDPOINT, MEDIA_WORKBENCH_LLM_API_KEY, MEDIA_WORKBENCH_LLM_MODEL.
 final class OpenAICompatibleTextProvider {
     let endpoint: URL
-    let apiKey: String
+    private let apiKey: String
     let model: String
+    let providerID: String
+    let promptVersion = "openai-compatible-video-v3-cached"
+    private let deepSeek: DeepSeekClient?
 
     init?(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let endpointText = environment["MEDIA_WORKBENCH_LLM_ENDPOINT"], let endpoint = URL(string: endpointText),
@@ -294,11 +294,20 @@ final class OpenAICompatibleTextProvider {
         self.endpoint = endpoint
         self.apiKey = apiKey
         self.model = model
+        providerID = "openai-compatible"
+        deepSeek = nil
+    }
+
+    init(deepSeekKey: String) {
+        endpoint = IntegrationProvider.deepSeek.baseURL.appendingPathComponent("chat/completions")
+        apiKey = deepSeekKey
+        model = DeepSeekClient.model
+        providerID = "deepseek"
+        deepSeek = DeepSeekClient(key: deepSeekKey)
     }
 
     @available(macOS 13.0, *)
     func generate(_ request: GenerationRequest) async throws -> GenerationResult {
-        let promptVersion = "openai-compatible-video-v3-cached"
         // Deterministic static prefix first to maximize provider Prompt Cache hit rates.
         var systemParts = [
             "你是专业短视频/长视频编导与口播脚本助手。只输出可直接录制和编辑的中文口播脚本（包含 [00:00-00:05] 时间分段），禁止元解释与空洞开场套话。",
@@ -360,12 +369,30 @@ final class OpenAICompatibleTextProvider {
         }
         let userInput = userParts.joined(separator: "\n")
 
+        let text: String
+        if let deepSeek {
+            text = try await deepSeek.generateScript(system: systemPrompt, user: userInput)
+        } else {
+            text = try await generateCompatible(system: systemPrompt, user: userInput)
+        }
+        return GenerationResult(
+            text: text,
+            shots: [],
+            provider: providerID,
+            model: model,
+            promptVersion: promptVersion,
+            inputHash: hash(request.contextFingerprint),
+            promptHash: hash(promptVersion + "\n" + systemPrompt + "\n" + userInput)
+        )
+    }
+
+    private func generateCompatible(system: String, user: String) async throws -> String {
         let payload: [String: Any] = [
             "model": model,
             "temperature": 0.65,
             "messages": [
-                ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": userInput],
+                ["role": "system", "content": system],
+                ["role": "user", "content": user],
             ],
         ]
         var urlRequest = URLRequest(url: endpoint)
@@ -384,15 +411,7 @@ final class OpenAICompatibleTextProvider {
               let text = message["content"] as? String, !text.isEmpty else {
             throw NSError(domain: "MediaWorkbench.Generation", code: 2, userInfo: [NSLocalizedDescriptionKey: "模型响应缺少 choices[0].message.content"])
         }
-        return GenerationResult(
-            text: text,
-            shots: [],
-            provider: "openai-compatible",
-            model: model,
-            promptVersion: promptVersion,
-            inputHash: hash(request.contextFingerprint),
-            promptHash: hash(promptVersion + "\n" + systemPrompt + "\n" + userInput)
-        )
+        return text
     }
 
     private func hash(_ value: String) -> String {

@@ -10,6 +10,38 @@ extension AppDelegate {
         if let err = verifyACC_4(tmp: tmp) { return err }
         if let err = verifyACC_5(tmp: tmp) { return err }
         if let err = verifyACC_6(tmp: tmp) { return err }
+        if let error = verifyImportControls(store: store, tmp: tmp) { return error }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyImportControls(store: WorkspaceStore, tmp: URL) -> String? {
+        let controller = AccountCSVImportPanelController(store: store)
+        guard let root = controller.panel.contentView else { return "CSV: missing panel" }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let controls = descendants(root)
+        guard let commit = controls.compactMap({ $0 as? NSButton }).first(where: { $0.title == "确认写入" }),
+              let options = controls.compactMap({ $0 as? NSButton }).first(where: { $0.title == "调整列对应与模板" }),
+              !commit.isEnabled, options.state == .off else { return "CSV: incorrect initial state" }
+        let file = tmp.appendingPathComponent("simplified-account.csv")
+        let before = store.snapshot.hash
+        do {
+            try "备注,粉丝数,日期\r\n测试,42,2026-01-01".write(to: file, atomically: true, encoding: .utf8)
+            controller.loadCSV(at: file)
+            guard commit.isEnabled, options.state == .off else { return "CSV: reordered headers did not auto-preview" }
+            try "A,B\n2026-01-02,100".write(to: file, atomically: true, encoding: .utf8)
+            controller.loadCSV(at: file)
+            guard !commit.isEnabled, options.state == .on else { return "CSV: unknown columns must require a selection" }
+            let columns = controls.compactMap { $0 as? NSPopUpButton }.filter { $0.item(at: 0)?.title == "请选择列" }
+            guard columns.count == 2 else { return "CSV: no manual selection" }
+            for (popup, name) in zip(columns, ["A", "B"]) {
+                popup.selectItem(withTitle: name)
+                _ = popup.sendAction(popup.action, to: popup.target)
+            }
+            guard commit.isEnabled else { return "CSV: manual selection did not refresh preview" }
+            controller.loadCSV(at: tmp.appendingPathComponent("does-not-exist.csv"))
+            guard !commit.isEnabled, store.snapshot.hash == before else { return "CSV: stale preview or unconfirmed write" }
+        } catch { return error.localizedDescription }
         return nil
     }
 
@@ -239,6 +271,11 @@ extension AppDelegate {
         let root = tmp.appendingPathComponent("acc3-overview")
         let s = WorkspaceStore(rootOverride: root)
         let bID = "acct_modian_bilibili"
+        let section = InboxAccountOverviewSection()
+        func descendants(of view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap { descendants(of: $0) }
+        }
+        func labels() -> [String] { descendants(of: section).compactMap { ($0 as? NSTextField)?.stringValue } }
 
         // Single day -> insufficient for 7d and 30d
         _ = s.recordAccountSnapshot(accountId: bID, date: "2026-11-12", followers: 10_000, source: "manual")
@@ -261,11 +298,12 @@ extension AppDelegate {
         _ = s.recordAccountSnapshot(accountId: bID, date: "2026-11-04", followers: 9_200, source: "manual")
         _ = s.recordAccountSnapshot(accountId: bID, date: "2026-10-10", followers: 8_000, source: "manual")
         let m3 = s.accountOverviewMetrics(for: s.account(byID: bID)!, referenceDate: "2026-11-14")
-        guard m3.delta7dText == "+800", m3.delta30dText == "+2,000", !m3.isStaleOver7Days else {
+        guard m3.delta7dText == "数据不足", m3.delta30dText == "+2,000", !m3.isStaleOver7Days else {
             return "ACC-3 7d/30d delta mismatch: 7d=\(m3.delta7dText) 30d=\(m3.delta30dText)"
         }
 
-        // Over 7 days stale check
+        _ = s.recordAccountSnapshot(accountId: bID, date: "2026-11-05", followers: 9_215, source: "api:TikHub")
+        guard s.accountOverviewMetrics(for: s.account(byID: bID)!).delta7dText == "+785" else { return "Exact weekly baseline not used" }
         let mStale = s.accountOverviewMetrics(for: s.account(byID: bID)!, referenceDate: "2026-11-25")
         guard mStale.isStaleOver7Days, mStale.daysSinceUpdate == 13 else {
             return "ACC-3 expected stale over 7 days at 13d gap"
@@ -281,15 +319,15 @@ extension AppDelegate {
         }
 
         // UI section grouped by brand & excludes disabled accounts
-        let section = InboxAccountOverviewSection()
         section.reload(store: s, referenceDate: "2026-11-14")
-        guard section.renderedCardAccountIDs.count == 8,
+        guard section.renderedCardAccountIDs == [bID],
+              labels().filter({ $0 == "另有 3 个账号还没有数据" }).count == 1,
               section.renderedMetricsByAccountID[bID]?.pendingAgentCount == 1 else {
-            return "ACC-3 section expected 8 cards, got \(section.renderedCardAccountIDs.count)"
+            return "ACC-3 section must render one populated card and summarize missing data"
         }
-        _ = s.setAccountEnabled(id: "acct_moyang_xiaohongshu", enabled: false)
+        _ = s.setAccountEnabled(id: bID, enabled: false)
         section.reload(store: s, referenceDate: "2026-11-14")
-        guard section.renderedCardAccountIDs.count == 7 else {
+        guard section.renderedCardAccountIDs.isEmpty else {
             return "ACC-3 disabled account still appeared on Today overview cards"
         }
         return nil

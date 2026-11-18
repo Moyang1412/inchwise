@@ -9,7 +9,7 @@ import Foundation
 }
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var mainSplit: MainSplitViewController?
     private let rootOverride: URL?
@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.collectionBehavior.insert(.fullScreenPrimary)
         win.minSize = NSSize(width: 1020, height: 660)
         win.contentViewController = split
+        win.delegate = self
         win.toolbar = split.makeToolbar()
         let hasSavedFrame = UserDefaults.standard.string(forKey: "NSWindow Frame \(Self.mainWindowAutosaveName)") != nil
         win.setFrameAutosaveName(Self.mainWindowAutosaveName)
@@ -63,9 +64,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window else { return true }
+        NSApp.terminate(nil)
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let mainSplit, !mainSplit.flushAllPendingEdits() else { return .terminateNow }
+        DispatchQueue.main.async {
+            mainSplit.resolveFailedEdits { sender.reply(toApplicationShouldTerminate: $0) }
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         SidecarBridgeService.shared.stopWidgetServer()
-        mainSplit?.commitCurrentEdits()
         mainSplit?.saveLayoutState()
     }
 
@@ -89,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "CutLoom")
         appMenu.addItem(withTitle: "关于 CutLoom", action: #selector(menuAbout), keyEquivalent: "")
+        appMenu.addItem(withTitle: "服务设置…", action: #selector(menuIntegrationSettings), keyEquivalent: ",")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏 CutLoom", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
@@ -99,11 +114,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "文件")
         fileMenu.addItem(withTitle: "新建选题", action: #selector(menuNewIdea), keyEquivalent: "n")
-        let capItem = NSMenuItem(title: "快速捕获灵感", action: #selector(menuQuickCapture), keyEquivalent: "N")
+        let capItem = NSMenuItem(title: "快速记一笔", action: #selector(menuQuickCapture), keyEquivalent: "N")
         capItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(capItem)
         fileMenu.addItem(withTitle: "保存脚本", action: #selector(menuSave), keyEquivalent: "s")
         fileMenu.addItem(withTitle: "搜索内容", action: #selector(menuSearch), keyEquivalent: "f")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "创建整库备份", action: #selector(menuBackup), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "从最近备份恢复整库…", action: #selector(menuRestore), keyEquivalent: "")
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = fileMenu
@@ -148,6 +166,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
 
+        let toolsItem = NSMenuItem()
+        let toolsMenu = NSMenu(title: "创作工具")
+        toolsMenu.addItem(withTitle: "AI 与数据工具…", action: #selector(menuIntegrationTools), keyEquivalent: "")
+        toolsMenu.addItem(withTitle: "TikHub 作品查询…", action: #selector(menuTikHub), keyEquivalent: "")
+        toolsItem.submenu = toolsMenu
+        mainMenu.addItem(toolsItem)
+
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "窗口")
         windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -165,9 +190,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.windowsMenu = windowMenu
     }
 
-    @objc private func menuAbout() {
+    @MainActor @objc private func menuAbout() {
+        let revision = mainSplit.map { "\n工作区修订：r\($0.store.snapshot.revision)" } ?? ""
         let credits = NSAttributedString(
-            string: "织帧 · 视频全流程创作台\n灵感编织 · 口播节奏 · 封面安全区 · 跨平台复盘",
+            string: "织帧 · 视频全流程创作台\n灵感编织 · 口播节奏 · 封面安全区 · 跨平台复盘\(revision)",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
         )
         NSApp.orderFrontStandardAboutPanel(options: [
@@ -178,8 +204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func menuNewIdea() { mainSplit?.createNewIdea() }
     @objc private func menuQuickCapture() { mainSplit?.presentQuickCaptureSheet() }
+    @objc private func menuIntegrationSettings() { mainSplit?.presentIntegrationSettings() }
+    @objc private func menuIntegrationTools() { mainSplit?.presentIntegrationTools() }
+    @objc private func menuTikHub() { mainSplit?.presentIntegrationTools(.postLookup) }
     @objc private func menuSave() { mainSplit?.commitCurrentEdits() }
     @objc private func menuSearch() { mainSplit?.focusSearchField() }
+    @objc private func menuBackup() { mainSplit?.backupWorkspace() }
+    @objc private func menuRestore() { mainSplit?.confirmWorkspaceRestore() }
     @objc private func menuPalette() { mainSplit?.showCommandPalette() }
     @objc private func menuToggleSidebar() { mainSplit?.toggleSidebarPane() }
     @objc private func menuToggleList() { mainSplit?.toggleListPane() }
@@ -205,6 +236,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--self-test") {
             let code = runSelfTests()
             Foundation.exit(code)
+        }
+
+        if args.contains("--self-test-integrations") {
+            Task.detached { Foundation.exit(await IntegrationSelfTests.run()) }
+            dispatchMain()
         }
 
         if args.contains("--verify-ui") {

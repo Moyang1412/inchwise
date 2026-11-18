@@ -4,23 +4,30 @@ import Foundation
 // MARK: - Main 4-Pane NSSplitViewController
 
 final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
-    private let store: WorkspaceStore
+    enum UnsavedDecision { case retry, discard, cancel }
+    var decideUnsavedEdits: ((String) -> UnsavedDecision)?
+    var awaitingEditDecision = false
+    var startupDrafts: [DraftBuffer] = []
+    var draftBannerText: String? { detailController.draftBannerText }
+    let store: WorkspaceStore
     private let persistLayout: Bool
-    private let layoutDefaults: UserDefaults
-    private var activeMode: WorkspaceMode = .inbox
+    let layoutDefaults: UserDefaults
+    var activeMode: WorkspaceMode = .inbox
+    var pickingManualReviewItem = false
     private var isRestoringLayout = false
 
-    private let sidebarController: SidebarPaneController
-    private let listController: ContentListPaneController
-    private let detailController: WorkspaceDetailController
-    private let inspectorView: InspectorPanelView
+    let sidebarController: SidebarPaneController
+    let listController: ContentListPaneController
+    let detailController: WorkspaceDetailController
+    let inspectorView: InspectorPanelView
     private(set) var sidebarItem: NSSplitViewItem!
     private(set) var listItem: NSSplitViewItem!
     private(set) var detailItem: NSSplitViewItem!
     private(set) var inspectorItem: NSSplitViewItem!
     private let paletteController = CommandPaletteController()
+    private var integrationWindow: IntegrationToolsWindow?
 
-    private enum LayoutKey {
+    enum LayoutKey {
         static let sidebarCollapsed = "CutLoom.layout.sidebarCollapsed"
         static let inspectorCollapsed = "CutLoom.layout.inspectorCollapsed"
         static let sidebarWidth = "CutLoom.layout.sidebarWidth"
@@ -59,7 +66,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         listItem.maximumThickness = 340
         listItem.canCollapse = true
         listItem.collapseBehavior = .useConstraints
-        listItem.isCollapsed = (activeMode == .inbox || activeMode == .accounts)
+        listItem.isCollapsed = true
 
         detailItem = NSSplitViewItem(viewController: detailController)
         detailItem.minimumThickness = 440
@@ -82,6 +89,14 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         }
 
         wireCallbacks()
+        startupDrafts = store.pendingDraftBuffers().filter { draft in
+            if let (itemID, path) = scriptField(for: draft.key),
+               store.items.first(where: { $0.id == itemID })?[keyPath: path] == draft.text {
+                store.clearDraftBuffer(key: draft.key)
+                return false
+            }
+            return true
+        }
         store.onChange = { [weak self] in
             DispatchQueue.main.async { self?.reloadAll() }
         }
@@ -138,21 +153,19 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
 
     private func wireCallbacks() {
         sidebarController.onSelectMode = { [weak self] mode in self?.switchMode(mode) }
-        sidebarController.onCommandPalette = { [weak self] in self?.showCommandPalette() }
-        sidebarController.onBackup = { [weak self] in self?.store.backupNow(); self?.reloadAll() }
-        sidebarController.onRestore = { [weak self] in _ = self?.store.restoreLatestBackup(); self?.reloadAll() }
+        detailController.onRestoreDrafts = { [weak self] in self?.restoreStartupDrafts() }
+        detailController.onDiscardDrafts = { [weak self] in self?.confirmDiscardDrafts() }
+        detailController.beforeCreatingFollowUp = { [weak self] action in self?.afterSavingEdits(action) }
+        listController.beforeSelectionMutation = { [weak self] action in self?.afterSavingEdits(action) }
+        inspectorView.beforeSelectionMutation = { [weak self] action in self?.afterSavingEdits(action) }
 
         listController.onSelectionChanged = { [weak self] id in
             guard let self else { return }
-            self.flushAllPendingEdits()
-            self.store.selectedID = id
-            self.reloadAll()
+            self.selectItem(id)
         }
         listController.onOpenMode = { [weak self] id, mode in
             guard let self else { return }
-            self.flushAllPendingEdits()
-            self.store.selectedID = id
-            self.switchMode(mode)
+            self.switchMode(mode, itemID: id, showPostReviewDetail: mode == .insights)
         }
         listController.onMutated = { [weak self] in self?.reloadAll() }
         listController.onNewIdea = { [weak self] in self?.createNewIdea() }
@@ -160,52 +173,67 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
 
         detailController.onJumpItemAndMode = { [weak self] id, mode in
             guard let self else { return }
-            self.flushAllPendingEdits()
-            self.store.selectedID = id
-            self.switchMode(mode)
+            self.switchMode(mode, itemID: id, showPostReviewDetail: mode == .insights)
         }
         detailController.onSelectMode = { [weak self] mode in
             self?.switchMode(mode)
         }
+        detailController.onBrowseReviewItems = { [weak self] in
+            guard let self else { return }
+            self.switchMode(.insights, showPostReviewDetail: true, browseReviewItems: true) { self.listController.focusSearch() }
+        }
+        detailController.onPickManualReviewItem = { [weak self] in
+            guard let self else { return }
+            self.switchMode(.insights, showPostReviewDetail: true, browseReviewItems: true) {
+                self.pickingManualReviewItem = true
+                self.store.statusMessage = "请从列表选择要补录数据的作品"
+                self.reloadAll()
+                self.listController.focusSearch()
+            }
+        }
+        detailController.onBindReviewRelease = { [weak self] in self?.inspectorView.bindReleaseTapped() }
         detailController.onNewIdea = { [weak self] in self?.createNewIdea() }
         detailController.onQuickCapture = { [weak self] in self?.presentQuickCaptureSheet() }
         detailController.onScanDirectory = { [weak self] in self?.openScanDirectorySheet() }
         detailController.onPickOrCreateItem = { [weak self] in
             guard let self else { return }
-            self.flushAllPendingEdits()
             if let first = self.store.items.first {
-                self.store.selectedID = first.id
-                self.reloadAll()
+                self.selectItem(first.id)
             } else {
                 self.createNewIdea()
             }
         }
         detailController.onMutated = { [weak self] in self?.reloadAll() }
         inspectorView.onMutated = { [weak self] in self?.reloadAll() }
-        inspectorView.onNewIdea = { [weak self] in self?.createNewIdea() }
     }
 
-    private func flushAllPendingEdits() {
-        detailController.commitActiveEdits()
-        inspectorView.commitPendingEdits()
+    func backupWorkspace() {
+        afterSavingEdits { [self] in store.backupNow(); reloadAll() }
     }
 
-    func switchMode(_ mode: WorkspaceMode) {
-        flushAllPendingEdits()
-        activeMode = mode
-        let wantsList = (mode != .inbox && mode != .accounts)
-        let windowW = view.window?.frame.width ?? view.bounds.width
-        if wantsList, windowW > 0, windowW < 1280, !inspectorItem.isCollapsed {
-            inspectorItem.isCollapsed = true
+    func confirmWorkspaceRestore() {
+        let alert = NSAlert()
+        guard let backup = store.latestBackup() else {
+            alert.messageText = "没有可用的整库备份"
+            alert.informativeText = "可通过「文件 → 创建整库备份」保存当前工作台。"
+            alert.runModal()
+            return
         }
-        listItem.isCollapsed = !wantsList
-        if wantsList && !listItem.isCollapsed && listController.view.frame.width < 264 {
-            let sidebarW = max(172, splitViewItems.first?.viewController.view.frame.width ?? 192)
-            let savedW = layoutDefaults.double(forKey: LayoutKey.listWidth)
-            let desiredListW = savedW >= 264 ? min(340, savedW) : 272
-            splitView.setPosition(sidebarW + desiredListW, ofDividerAt: 1)
+        alert.alertStyle = .warning
+        alert.messageText = "恢复整库工作台状态？"
+        let date = (try? backup.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let time = date.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .medium) } ?? "时间未知"
+        alert.informativeText = "备份：\(time)。选题、账号数据、排期与复盘记录等会一起回退；这不是单条撤销，不会恢复外部素材文件。保存恢复结果前，应用会备份磁盘上的当前状态。"
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "恢复整库").hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        afterSavingEdits { [self] in
+            let result = store.restoreBackup(at: backup)
+            reloadAll()
+            let feedback = NSAlert()
+            feedback.messageText = result
+            feedback.runModal()
         }
-        reloadAll()
     }
 
     func setSidebarCollapsed(_ collapsed: Bool) {
@@ -214,6 +242,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     func setInspectorCollapsed(_ collapsed: Bool) {
+        let revealedInspector = !collapsed && inspectorItem.isCollapsed
+        let listWasCollapsed = listItem.isCollapsed
         if !collapsed {
             let windowW = view.window?.frame.width ?? view.bounds.width
             if windowW > 0, windowW < 1280, !listItem.isCollapsed {
@@ -221,26 +251,34 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             }
         }
         inspectorItem.isCollapsed = collapsed
-        if collapsed, activeMode != .inbox && activeMode != .accounts && listItem.isCollapsed {
+        if collapsed, activeMode != .inbox && activeMode != .accounts && activeMode != .insights && listItem.isCollapsed {
             listItem.isCollapsed = false
         }
+        if revealedInspector { inspectorView.reload() }
+        if listWasCollapsed && !listItem.isCollapsed { listController.refreshForStoreChanges() }
         if persistLayout { saveLayoutState() }
     }
 
     func reloadAll() {
-        sidebarController.reload(activeMode: activeMode)
-        listController.reload()
+        if !sidebarItem.isCollapsed { sidebarController.reload(activeMode: activeMode) }
+        if !listItem.isCollapsed { listController.refreshForStoreChanges() }
+        detailController.setDraftCount(startupDrafts.filter(isRecoverableDraft).count)
         detailController.reload(mode: activeMode)
-        inspectorView.reload()
+        if !inspectorItem.isCollapsed { inspectorView.reload() }
     }
 
     @objc func createNewIdea() {
-        store.createItem(title: "新视频选题 \(store.items.count + 1)")
-        switchMode(.studio)
+        afterSavingEdits { [self] in
+            store.createItem(title: "新视频选题 \(store.items.count + 1)")
+            showMode(.studio)
+        }
     }
 
     @objc func focusSearchField() {
-        if listItem.isCollapsed { listItem.isCollapsed = false }
+        if listItem.isCollapsed {
+            listItem.isCollapsed = false
+            listController.refreshForStoreChanges()
+        }
         listController.focusSearch()
     }
 
@@ -252,15 +290,13 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     @objc func selectRelativeItem(delta: Int) {
         let items = store.items
         guard !items.isEmpty else { return }
-        flushAllPendingEdits()
         let curIdx = store.selectedID.flatMap { id in items.firstIndex(where: { $0.id == id }) } ?? 0
         let nextIdx = max(0, min(items.count - 1, curIdx + delta))
-        store.selectedID = items[nextIdx].id
-        reloadAll()
+        selectItem(items[nextIdx].id)
     }
 
     @objc func openTeleprompterForCurrentItem() {
-        flushAllPendingEdits()
+        guard flushAllPendingEdits() else { return }
         guard let item = store.selectedItem else { return }
         TeleprompterWindowController.shared.present(
             title: item.title,
@@ -271,23 +307,29 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func optimizeHookForCurrentItem() {
-        flushAllPendingEdits()
+        guard flushAllPendingEdits() else { return }
         store.generateHookVariant(preferRemote: true)
         reloadAll()
     }
 
     @objc func toggleSidebarPane() {
-        sidebarItem.animator().isCollapsed = !sidebarItem.isCollapsed
+        let revealing = sidebarItem.isCollapsed
+        sidebarItem.animator().isCollapsed = !revealing
+        if revealing { sidebarController.reload(activeMode: activeMode) }
         if persistLayout { saveLayoutState() }
     }
 
     @objc func toggleListPane() {
-        listItem.animator().isCollapsed = !listItem.isCollapsed
+        let revealing = listItem.isCollapsed
+        listItem.animator().isCollapsed = !revealing
+        if revealing { listController.refreshForStoreChanges() }
         if persistLayout { saveLayoutState() }
     }
 
     @objc func toggleInspectorPane() {
-        inspectorItem.animator().isCollapsed = !inspectorItem.isCollapsed
+        let revealing = inspectorItem.isCollapsed
+        inspectorItem.animator().isCollapsed = !revealing
+        if revealing { inspectorView.reload() }
         if persistLayout { saveLayoutState() }
     }
 
@@ -297,8 +339,14 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
                 self?.switchMode(mode)
             }
         }
-        actions.append(PaletteAction(title: "快速捕获灵感 / 对标参考链接", subtitle: "新建选题并记录受众误区与钩子", shortcut: "⇧⌘N") { [weak self] in
+        actions.append(PaletteAction(title: "快速记一笔", subtitle: "新建选题并记录受众误区与钩子", shortcut: "⇧⌘N") { [weak self] in
             self?.presentQuickCaptureSheet()
+        })
+        actions.append(PaletteAction(title: "AI 与数据工具", subtitle: "DeepSeek 网页搜索、转写、识字、配音与 TikHub 作品查询", shortcut: "") { [weak self] in
+            self?.presentIntegrationTools()
+        })
+        actions.append(PaletteAction(title: "TikHub 作品查询", subtitle: "从分享链接提取公开作品数据", shortcut: "") { [weak self] in
+            self?.presentIntegrationTools(.postLookup)
         })
         actions.append(PaletteAction(title: "按当前风格与规则生成脚本 + 分镜", subtitle: "离线模板 + 风格卡与规则注入", shortcut: "") { [weak self] in
             self?.store.generateLocalDraft()
@@ -316,22 +364,47 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         actions.append(PaletteAction(title: "扫描本地内容目录（支持隔离其他文件）", subtitle: "识别分镜/脚本/QA/字幕/封面素材", shortcut: "") { [weak self] in
             self?.openScanDirectorySheet()
         })
-        actions.append(PaletteAction(title: "立即备份快照到 backups/", subtitle: "保留完整 Core Envelope 状态快照", shortcut: "") { [weak self] in
-            self?.store.backupNow()
-            self?.reloadAll()
-        })
         for item in store.items.prefix(15) {
             actions.append(PaletteAction(title: "打开：\(item.title)", subtitle: "[\(PanelUI.statusPresentation(item.status).label)] \(item.platform ?? "未定平台")", shortcut: "") { [weak self] in
-                self?.store.selectedID = item.id
-                self?.switchMode(.studio)
+                self?.switchMode(.studio, itemID: item.id)
             })
         }
         paletteController.present(over: view.window, actions: actions)
     }
 
+    func presentIntegrationSettings() {
+        if let integrationWindow, integrationWindow.window?.isKeyWindow == true {
+            integrationWindow.showSettings()
+            return
+        }
+        guard let window = view.window else { return }
+        window.makeKeyAndOrderFront(nil)
+        IntegrationSettings.present(over: window, credentials: store.integrationCredentials)
+    }
+
+    func presentIntegrationTools(_ initial: IntegrationTool? = nil) {
+        if integrationWindow == nil {
+            integrationWindow = IntegrationToolsWindow(credentials: store.integrationCredentials, currentScript: { [weak self] in
+                guard let self, self.flushAllPendingEdits() else { return nil }
+                return self.store.selectedItem?.body
+            }, saveReference: { [weak self] result in
+                guard let self, self.flushAllPendingEdits() else { return false }
+                let previous = self.store.selectedID
+                self.store.createItem(title: result.title, body: result.text, sourceURL: result.sourceURL?.absoluteString,
+                                      platform: result.platform, tags: ["创作参考"])
+                return self.store.selectedID != previous && self.store.errorMessage == nil
+            })
+        }
+        integrationWindow?.present(initial)
+    }
+
     @objc func presentQuickCaptureSheet() {
+        afterSavingEdits { [self] in showQuickCaptureSheet() }
+    }
+
+    private func showQuickCaptureSheet() {
         let alert = NSAlert()
-        alert.messageText = "快速捕获视频灵感"
+        alert.messageText = "快速记一笔"
         alert.informativeText = "粘贴 B站 / YouTube / 抖音 / 小红书链接可一键解析标题与封面，或手动录入选题："
 
         let titleField = NSTextField(frame: NSRect(x: 0, y: 118, width: 410, height: 24))
@@ -377,11 +450,15 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
                     self?.reloadAll()
                 }
             }
-            switchMode(.studio)
+            showMode(.studio)
         }
     }
 
     private func openScanDirectorySheet() {
+        afterSavingEdits { [self] in showScanDirectorySheet() }
+    }
+
+    private func showScanDirectorySheet() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -398,7 +475,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             if resp == .alertFirstButtonReturn {
                 _ = store.importVibeKnowledgeEpisode(at: dirURL)
                 reloadAll()
-                switchMode(.studio)
+                showMode(.studio)
                 return
             } else if resp == .alertThirdButtonReturn {
                 return
@@ -428,7 +505,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarAllowedItemIdentifiers(toolbar)
+        [.init("sidebar"), .init("list"), .flexibleSpace, .init("inspector")]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -447,8 +524,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             item.target = self
             item.action = #selector(toggleListPane)
         case "capture":
-            item.label = "快速捕获"
-            item.toolTip = "快速捕获视频灵感 (⇧⌘N)"
+            item.label = "快速记一笔"
+            item.toolTip = "快速记一笔 (⇧⌘N)"
             item.image = NSImage(systemSymbolName: "plus.bubble", accessibilityDescription: "Quick Capture")
             item.target = self
             item.action = #selector(presentQuickCaptureSheet)

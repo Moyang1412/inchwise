@@ -53,7 +53,7 @@ final class AccountTrendChartView: NSView {
         (chartTitle as NSString).draw(at: NSPoint(x: card.minX + 14, y: card.maxY - 24), withAttributes: titleAttr)
 
         if points.isEmpty {
-            drawCenteredNotice("暂无生效快照数据，录入快照或采纳 Agent 投递后显示粉丝趋势折线", in: card)
+            drawCenteredNotice("暂无生效快照；成功刷新后显示粉丝趋势。", in: card)
             return
         }
         if points.count == 1 {
@@ -248,16 +248,17 @@ extension AccountsWorkspaceView {
         let card = PanelUI.makeCard(radius: 11)
 
         let brandLbl = PanelUI.makeSectionTitle(summary.brand, size: 13.5)
-        let badge = PillBadgeView(
-            text: summary.hasDateMismatch ? "日期不一致" : "日期同步",
-            tint: summary.hasDateMismatch ? .systemOrange : .systemGreen
-        )
+        let hasData = summary.accountsWithDataCount > 0
+        let isPartial = summary.accountsWithDataCount < summary.enabledAccountCount
+        let badgeText = !hasData ? "暂无快照" : isPartial ? "部分账号未采集" : summary.hasDateMismatch ? "日期不一致" : summary.enabledAccountCount > 1 ? "日期同步" : "已采集"
+        let badgeTint: NSColor = !hasData ? .secondaryLabelColor : summary.hasDateMismatch || isPartial ? .systemOrange : .systemGreen
+        let badge = PillBadgeView(text: badgeText, tint: badgeTint)
         let hdr = NSStackView(views: [brandLbl, NSView(), badge])
         hdr.orientation = .horizontal
         hdr.alignment = .centerY
         hdr.spacing = 6
 
-        let totalLbl = NSTextField(labelWithString: "\(ChineseNumberParser.format(summary.totalFollowers)) 粉")
+        let totalLbl = NSTextField(labelWithString: hasData ? "\(isPartial ? "已采集 " : "")\(ChineseNumberParser.format(summary.totalFollowers)) 粉" : "—")
         totalLbl.font = .monospacedDigitSystemFont(ofSize: 19, weight: .bold)
         totalLbl.textColor = .labelColor
 
@@ -305,7 +306,7 @@ extension AccountsWorkspaceView {
         }
         PanelUI.addFullWidthRow(trendChartView, to: chartHost)
 
-        let tableHdr = PanelUI.makeSectionTitle("快照台账明细（\(activeAsc.count) 条生效记录 · 支持编辑与删除）", size: 13.5)
+        let tableHdr = PanelUI.makeSectionTitle("历史快照（\(activeAsc.count) 条生效记录）", size: 13.5)
         snapshotsHost.addArrangedSubview(tableHdr)
 
         guard !activeAsc.isEmpty else {
@@ -313,8 +314,8 @@ extension AccountsWorkspaceView {
             let emptyView = PanelUI.makeEmptyState(
                 symbol: "chart.line.uptrend.xyaxis",
                 title: "暂无已生效快照",
-                subtitle: "手动录入当日粉丝数或导入平台后台 CSV 后，这里将展示明细并绘制趋势折线。",
-                actionTitle: "录入第一条快照",
+                subtitle: "在复盘首页确认平台账号后，查询成功的粉丝数会显示在这里。",
+                actionTitle: "查找账号…",
                 target: self,
                 action: #selector(focusManualSnapshotFormTapped)
             )
@@ -359,7 +360,7 @@ extension AccountsWorkspaceView {
     }
 
     @objc func focusManualSnapshotFormTapped() {
-        window?.makeFirstResponder(followersField)
+        onAddPlatform?()
     }
 
     private func makeSnapshotTableRow(_ snap: AccountSnapshotRecord) -> NSView {
@@ -405,7 +406,7 @@ extension AccountsWorkspaceView {
         let delBtn = PanelUI.makeActionButton("删除", target: self, action: #selector(deleteSnapshotRowTapped(_:)))
         delBtn.controlSize = .small
         delBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
-        let actRow = NSStackView(views: [editBtn, delBtn])
+        let actRow = NSStackView(views: [delBtn])
         actRow.orientation = .horizontal
         actRow.spacing = 4
         actRow.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true

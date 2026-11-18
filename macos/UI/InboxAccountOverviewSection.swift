@@ -5,10 +5,11 @@ final class InboxAccountOverviewSection: NSView {
 
     private let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
     private let contentStack = NSStackView()
-    private let manageBtn = QuietButton(title: "管理账号 / 录入 →", target: nil, action: nil)
+    private let manageBtn = QuietButton(title: "管理账号 →", target: nil, action: nil)
     private(set) var renderedCardAccountIDs: [String] = []
     private(set) var renderedMetricsByAccountID: [String: AccountOverviewCardMetrics] = [:]
     private var cardAccountByRecognizer: [ObjectIdentifier: String] = [:]
+    private var renderedGroups: [(brand: String, cards: [AccountOverviewCardMetrics])]?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -28,13 +29,18 @@ final class InboxAccountOverviewSection: NSView {
     }
 
     func reload(store: WorkspaceStore, referenceDate: String? = nil) {
+        let groups = store.brandGroupedOverviewMetrics(referenceDate: referenceDate)
+        if let renderedGroups, renderedGroups.elementsEqual(groups, by: { $0.brand == $1.brand && $0.cards == $1.cards }) { return }
+        renderedGroups = groups
         contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         renderedCardAccountIDs.removeAll()
         renderedMetricsByAccountID.removeAll()
         cardAccountByRecognizer.removeAll()
 
         let headerTitle = PanelUI.makeSectionTitle("分账号数据 · 按品牌分组")
-        let headerSub = PanelUI.makeCaption("近 7 天 / 近 30 天增减，历史节点不足时不估算，点击卡片查看趋势详情", size: 11)
+        let headerSub = PanelUI.makeCaption("近 7 天 / 近 30 天增减；历史数据不足时不估算", size: 11)
+        headerSub.toolTip = "点击账号卡片查看趋势详情"
+        headerSub.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         let titleCol = NSStackView(views: [headerTitle, headerSub])
         titleCol.orientation = .vertical
         titleCol.alignment = .leading
@@ -48,13 +54,12 @@ final class InboxAccountOverviewSection: NSView {
         hdrRow.spacing = 8
         PanelUI.addFullWidthRow(hdrRow, to: contentStack)
 
-        let groups = store.brandGroupedOverviewMetrics(referenceDate: referenceDate)
         guard !groups.isEmpty else {
             let empty = PanelUI.makeEmptyState(
                 symbol: "person.2.slash",
                 title: "暂无启用的分账号",
                 subtitle: "前往「账号」页面新增或启用平台账号后，即可在此查看各账号粉丝变化。",
-                actionTitle: "管理账号 / 录入 →",
+                actionTitle: "管理账号 →",
                 target: self,
                 action: #selector(manageAllTapped)
             )
@@ -63,12 +68,22 @@ final class InboxAccountOverviewSection: NSView {
         }
 
         for group in groups {
+            let cards = group.cards.filter { $0.latestFollowers != nil }
+            let missingCount = group.cards.count - cards.count
+            if cards.isEmpty {
+                let label = PanelUI.makeCaption("\(group.brand) · \(missingCount) 个账号还没有数据")
+                let recordButton = PanelUI.makeActionButton("录入数据…", target: self, action: #selector(manageAllTapped))
+                let emptyRow = NSStackView(views: [label, NSView(), recordButton])
+                emptyRow.alignment = .centerY
+                PanelUI.addFullWidthRow(emptyRow, to: contentStack)
+                continue
+            }
             let groupTitle = PanelUI.makeSectionTitle("\(group.brand)（\(group.cards.count) 个启用账号）", size: 12.5)
             contentStack.addArrangedSubview(groupTitle)
 
-            for rowStart in stride(from: 0, to: group.cards.count, by: 4) {
-                let rowEnd = min(rowStart + 4, group.cards.count)
-                let slice = Array(group.cards[rowStart..<rowEnd])
+            for rowStart in stride(from: 0, to: cards.count, by: 4) {
+                let rowEnd = min(rowStart + 4, cards.count)
+                let slice = cards[rowStart..<rowEnd]
                 var rowViews: [NSView] = slice.map { metrics in
                     renderedCardAccountIDs.append(metrics.account.id)
                     renderedMetricsByAccountID[metrics.account.id] = metrics
@@ -83,6 +98,9 @@ final class InboxAccountOverviewSection: NSView {
                 gridRow.alignment = .top
                 gridRow.spacing = 8
                 PanelUI.addFullWidthRow(gridRow, to: contentStack)
+            }
+            if missingCount > 0 {
+                contentStack.addArrangedSubview(PanelUI.makeCaption("另有 \(missingCount) 个账号还没有数据", size: 11))
             }
         }
     }
@@ -134,7 +152,7 @@ final class InboxAccountOverviewSection: NSView {
             if let date = metrics.lastUpdatedDate {
                 return "更新 \(date) · \(PanelUI.displayDataSource(metrics.lastSource))"
             }
-            return "点击卡片录入首条快照"
+            return "暂无粉丝快照"
         }()
         let footerLbl = NSTextField(labelWithString: footerText)
         footerLbl.font = .systemFont(ofSize: 10.5)

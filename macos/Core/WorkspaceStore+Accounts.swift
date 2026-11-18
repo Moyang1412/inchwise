@@ -293,9 +293,9 @@ extension WorkspaceStore {
                 accountId: incoming.accountId,
                 date: incoming.date,
                 followers: incoming.followers,
-                views: incoming.views,
-                likes: incoming.likes,
-                works: incoming.works,
+                views: incoming.views ?? (incoming.source == "api:TikHub" ? existing.views : nil),
+                likes: incoming.likes ?? (incoming.source == "api:TikHub" ? existing.likes : nil),
+                works: incoming.works ?? (incoming.source == "api:TikHub" ? existing.works : nil),
                 source: incoming.source,
                 capturedAt: incoming.capturedAt,
                 status: AccountSnapshotStatus.active.rawValue,
@@ -485,7 +485,7 @@ extension WorkspaceStore {
 
     private func computeWindowDelta(activeSnaps: [AccountSnapshotRecord], latest: AccountSnapshotRecord, windowDays: Int) -> String {
         guard let cutoffDate = Self.shiftDateString(latest.date, byDays: -windowDays),
-              let baseline = activeSnaps.last(where: { $0.date <= cutoffDate && $0.id != latest.id }) else {
+              let baseline = activeSnaps.last(where: { (windowDays == 7 ? $0.date == cutoffDate : $0.date <= cutoffDate) && $0.id != latest.id }) else {
             return "数据不足"
         }
         let diff = latest.followers - baseline.followers

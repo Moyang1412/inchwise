@@ -3,6 +3,15 @@ import AppKit
 final class StudioWorkspaceView: NSView {
     let store: WorkspaceStore
     var onMutated: (() -> Void)?
+    var onNewIdea: (() -> Void)?
+
+    private let editorToolbar = NSStackView()
+    private lazy var emptySelectionView = PanelUI.makeEmptyState(
+        symbol: "text.alignleft", title: "选一条内容开始写", subtitle: "从左侧列表选择，或新建一条",
+        actionTitle: "新建选题", target: self, action: #selector(newIdeaTapped)
+    )
+    private lazy var quietSaveButton = PanelUI.makeActionButton("保存", target: self, action: #selector(saveScriptTapped))
+    private lazy var primarySaveButton = PanelUI.makeActionButton("保存", target: self, action: #selector(saveScriptTapped), prominent: true)
 
     let seg = NSSegmentedControl(labels: ["脚本与节奏", "包装与封面", "分镜表", "版本对比"], trackingMode: .selectOne, target: nil, action: nil)
     let tabContainer = NSView()
@@ -65,7 +74,13 @@ final class StudioWorkspaceView: NSView {
     var cachedVersions: [(id: String, label: String, text: String)] = []
 
     var lastLoadedItemID: String?
-    var packagingDirty = false
+    var packagingDirty = false { didSet { updateSaveButton() } }
+    var scriptDirty = false { didSet { updateSaveButton() } }
+    var discardingScriptEdits = false
+    lazy var editDrafts = EditDrafts(store: store)
+    static let bufferedFields: [(String, WritableKeyPath<ContentItem, String>)] = [
+        ("body", \ContentItem.body), ("audienceMyth", \ContentItem.audienceMyth), ("coreHook", \ContentItem.coreHook),
+    ]
     var scriptAutoSaveTimer: DispatchSourceTimer?
     static let scriptFontDefaultsKey = "CutLoomStudioScriptFontSize"
     var scriptFontSize: CGFloat
@@ -105,17 +120,19 @@ final class StudioWorkspaceView: NSView {
         fontSizeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
 
         seg.controlSize = .small
-        let genLocal = PanelUI.makeActionButton("脚本框架", target: self, action: #selector(generateLocalTapped), prominent: true)
+        let genLocal = PanelUI.makeActionButton("脚本框架", target: self, action: #selector(generateLocalTapped))
         let genRemote = PanelUI.makeActionButton("AI 生成", target: self, action: #selector(generateRemoteTapped))
+        genRemote.toolTip = "发送当前稿件及写作规则给已配置的模型，可能产生 API 费用。"
         let teleprompterBtn = PanelUI.makeActionButton("提词器", target: self, action: #selector(openTeleprompterTapped))
-        let saveScriptBtn = PanelUI.makeActionButton("保存", target: self, action: #selector(saveScriptTapped))
 
         statusSpinner.isDisplayedWhenStopped = false
         statusHintLabel.lineBreakMode = .byTruncatingTail
         statusHintLabel.maximumNumberOfLines = 1
         statusHintLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        [teleprompterBtn, saveScriptBtn, genLocal, genRemote].forEach { $0.controlSize = .small }
-        let topBar = NSStackView(views: [seg, statusSpinner, statusHintLabel, NSView(), teleprompterBtn, saveScriptBtn, genLocal, genRemote])
+        [teleprompterBtn, quietSaveButton, primarySaveButton, genLocal, genRemote].forEach { $0.controlSize = .small }
+        let topBar = editorToolbar
+        [seg, statusSpinner, statusHintLabel, NSView(), teleprompterBtn, quietSaveButton, primarySaveButton, genLocal, genRemote].forEach { topBar.addArrangedSubview($0) }
+        updateSaveButton()
         topBar.orientation = .horizontal
         topBar.alignment = .centerY
         topBar.spacing = 6
@@ -130,6 +147,8 @@ final class StudioWorkspaceView: NSView {
 
         addSubview(topBar)
         addSubview(tabContainer)
+        PanelUI.pinFill(emptySelectionView, inside: self)
+        updateSelectionVisibility()
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
@@ -448,6 +467,7 @@ final class StudioWorkspaceView: NSView {
     }
 
     func reload() {
+        updateSelectionVisibility()
         guard let item = store.selectedItem else {
             clearForEmptySelection()
             return
@@ -456,6 +476,7 @@ final class StudioWorkspaceView: NSView {
         let itemSwitched = (lastLoadedItemID != item.id)
         lastLoadedItemID = item.id
         if itemSwitched {
+            scriptDirty = false
             packagingDirty = false
             pkgLabelField.stringValue = ""
             pkgTitleField.stringValue = ""
@@ -465,14 +486,14 @@ final class StudioWorkspaceView: NSView {
             shotVoiceField.stringValue = ""
             shotAssetField.stringValue = ""
         }
-        if itemSwitched || !PanelUI.isEditing(mythField) {
+        if itemSwitched || (!scriptDirty && !PanelUI.isEditing(mythField)) {
             mythField.stringValue = item.audienceMyth
         }
-        if itemSwitched || !PanelUI.isEditing(hookField) {
+        if itemSwitched || (!scriptDirty && !PanelUI.isEditing(hookField)) {
             hookField.stringValue = item.coreHook
         }
-        wpmSlider.integerValue = item.wordsPerMinute
-        if itemSwitched || (!PanelUI.isEditing(scriptTextView) && scriptTextView.string != item.body) {
+        if !scriptDirty { wpmSlider.integerValue = item.wordsPerMinute }
+        if itemSwitched || (!scriptDirty && !PanelUI.isEditing(scriptTextView) && scriptTextView.string != item.body) {
             let savedOrigin = scriptScroll.contentView.bounds.origin
             scriptTextView.string = item.body
             applyScriptTypography()
@@ -539,6 +560,21 @@ final class StudioWorkspaceView: NSView {
         refreshDiffTapped()
     }
 
+    private func updateSaveButton() {
+        let hasChanges = scriptDirty || packagingDirty
+        quietSaveButton.isHidden = hasChanges
+        primarySaveButton.isHidden = !hasChanges
+    }
+
+    private func updateSelectionVisibility() {
+        let hasSelection = store.selectedItem != nil
+        editorToolbar.isHidden = !hasSelection
+        tabContainer.isHidden = !hasSelection
+        emptySelectionView.isHidden = hasSelection
+    }
+
+    @objc private func newIdeaTapped() { onNewIdea?() }
+
     func updatePacingReadout(for text: String, wpm: Int) {
         let chars = text.replacingOccurrences(of: "\\s+", with: "", options: .regularExpression).count
         let secs = chars == 0 ? 0 : max(1, Int(ceil(Double(chars) / (Double(wpm) / 60.0))))
@@ -558,30 +594,4 @@ final class StudioWorkspaceView: NSView {
         }
     }
 
-    func commitScriptEdits(force: Bool = false, quiet: Bool = false) {
-        cancelThrottledSave()
-        // Only flush once Studio has actually loaded an item; unmounted Studio has empty text controls.
-        guard let targetID = lastLoadedItemID,
-              var item = store.items.first(where: { $0.id == targetID }) else { return }
-        let newBody = scriptTextView.string
-        let newMyth = mythField.stringValue
-        let newHook = hookField.stringValue
-        let newWpm = wpmSlider.integerValue
-        if !force,
-           item.body == newBody,
-           item.audienceMyth == newMyth,
-           item.coreHook == newHook,
-           item.wordsPerMinute == newWpm {
-            return
-        }
-        item.body = newBody
-        item.audienceMyth = newMyth
-        item.coreHook = newHook
-        item.wordsPerMinute = newWpm
-        store.update(item: item, notifyObservers: !quiet)
-        markSavedStatus()
-        if !quiet {
-            onMutated?()
-        }
-    }
 }

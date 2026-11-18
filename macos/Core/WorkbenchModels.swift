@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 enum WorkspaceMode: Int, CaseIterable {
@@ -363,89 +362,6 @@ struct PlatformSpecCheck {
     let maxBodyChars: Int
     let maxTags: Int
     let recommendedRatio: String
-}
-
-enum CanonicalJSON {
-    static func hashText(_ value: String) -> String {
-        let digest = SHA256.hash(data: Data(value.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func stateHash(for state: [String: Any]) -> String {
-        var payload = state
-        payload.removeValue(forKey: "coreMeta")
-        let canonical = encode(payload)
-        let digest = SHA256.hash(data: canonical)
-        return "sha256:" + digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func encode(_ value: Any) -> Data {
-        var output = ""
-        append(value, to: &output)
-        return Data(output.utf8)
-    }
-
-    private static func append(_ value: Any, to output: inout String) {
-        if value is NSNull {
-            output += "null"
-        } else if let value = value as? String {
-            output += escaped(value)
-        } else if let value = value as? NSNumber {
-            let type = String(cString: value.objCType)
-            if type == "c" {
-                output += value.boolValue ? "true" : "false"
-            } else if let data = try? JSONSerialization.data(withJSONObject: [value]), let text = String(data: data, encoding: .utf8) {
-                output += String(text.dropFirst().dropLast())
-            }
-        } else if let value = value as? Bool {
-            output += value ? "true" : "false"
-        } else if let value = value as? [Any] {
-            output += "["
-            for (index, element) in value.enumerated() {
-                if index > 0 { output += "," }
-                append(element, to: &output)
-            }
-            output += "]"
-        } else if let value = value as? [String: Any] {
-            output += "{"
-            let keys = value.keys.sorted { utf16Less($0, $1) }
-            for (index, key) in keys.enumerated() {
-                if index > 0 { output += "," }
-                output += escaped(key)
-                output += ":"
-                append(value[key] ?? NSNull(), to: &output)
-            }
-            output += "}"
-        } else {
-            output += "null"
-        }
-    }
-
-    private static func utf16Less(_ lhs: String, _ rhs: String) -> Bool {
-        let a = Array(lhs.utf16)
-        let b = Array(rhs.utf16)
-        for (left, right) in zip(a, b) where left != right { return left < right }
-        return a.count < b.count
-    }
-
-    private static func escaped(_ value: String) -> String {
-        var output = "\""
-        for scalar in value.unicodeScalars {
-            switch scalar.value {
-            case 0x08: output += "\\b"
-            case 0x09: output += "\\t"
-            case 0x0A: output += "\\n"
-            case 0x0C: output += "\\f"
-            case 0x0D: output += "\\r"
-            case 0x22: output += "\\\""
-            case 0x5C: output += "\\\\"
-            case 0...0x1F: output += String(format: "\\u%04x", scalar.value)
-            default: output.unicodeScalars.append(scalar)
-            }
-        }
-        output += "\""
-        return output
-    }
 }
 
 /// Faithful Swift port of JS `revertChange` (three-way selective undo) from `src/store.js`

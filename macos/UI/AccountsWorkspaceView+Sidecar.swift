@@ -6,7 +6,7 @@ extension AccountsWorkspaceView {
         sidecarHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let card = PanelUI.makeCard(radius: 12)
 
-        let title = PanelUI.makeSectionTitle("Chrome 自动化登录 · 数据回流 · 小组件", size: 13.5)
+        let title = PanelUI.makeActionButton(sidecarExpanded ? "收起采集与诊断" : "展开采集与诊断…", target: self, action: #selector(toggleSidecarDetails(_:)))
         let running = SidecarBridgeService.shared.isWidgetServerRunning
         let statusPill = PillBadgeView(
             text: running ? "小组件网关运行中" : "Sidecar 就绪",
@@ -44,18 +44,29 @@ extension AccountsWorkspaceView {
         sidecarStatusLabel.lineBreakMode = .byWordWrapping
         sidecarStatusLabel.maximumNumberOfLines = 10
         sidecarStatusLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        if sidecarStatusLabel.stringValue.isEmpty {
-            sidecarStatusLabel.stringValue = "双品牌 Profile 物理隔离；所有平台仅自动填表不自动发布，抓取的粉丝与播放一律先入待审队列。"
-        }
-
-        let stack = NSStackView(views: [hdr, row1, row2, sidecarStatusLabel])
+        let scanBtn = PanelUI.makeActionButton("扫描投递", target: self, action: #selector(scanAgentInboxTapped))
+        let seedBtn = PanelUI.makeActionButton("补齐 7 端", target: self, action: #selector(seedExtendedAccountsTapped))
+        let row3 = NSStackView(views: [scanBtn, seedBtn, NSView()])
+        let details = NSStackView(views: [row1, row2, row3])
+        details.orientation = .vertical
+        details.alignment = .width
+        details.spacing = 6
+        details.isHidden = !sidecarExpanded
+        sidecarDetails = details
+        let stack = NSStackView(views: [hdr, details, sidecarStatusLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        [hdr, row1, row2, sidecarStatusLabel].forEach { $0.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        [hdr, details, sidecarStatusLabel].forEach { $0.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
 
         PanelUI.pin(stack, inside: card, insets: NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14))
         PanelUI.addFullWidthRow(card, to: sidecarHost)
+    }
+
+    @objc private func toggleSidecarDetails(_ sender: NSButton) {
+        sidecarExpanded.toggle()
+        sidecarDetails?.isHidden = !sidecarExpanded
+        sender.title = sidecarExpanded ? "收起采集与诊断" : "展开采集与诊断…"
     }
 
     @objc func loginModianChromeTapped() {

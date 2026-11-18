@@ -330,23 +330,17 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
     }
 
     func parse(url: URL, content: String, defaultPlatform: String?) throws -> [IngestVideoRecord] {
-        let lines = splitCSVLines(content)
-        guard let headerRaw = lines.first else {
-            throw NSError(domain: "MediaWorkbench.Ingest", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSV 文件为空"])
-        }
-        let delimiter: Character = url.pathExtension.lowercased() == "tsv" ? "\t" : ","
-        let headers = parseCSVRow(headerRaw, delimiter: delimiter).map { normalizeHeader($0) }
-
+        let table = try DelimitedTable.parse(content, separator: url.pathExtension.lowercased() == "tsv" ? "\t" : nil)
+        guard !table.headers.isEmpty else { throw NSError(domain: "MediaWorkbench.Ingest", code: 400, userInfo: [NSLocalizedDescriptionKey: "CSV 文件为空"]) }
+        let headers = table.headers.map(normalizeHeader)
         let colIndex: [String: Int] = Dictionary(headers.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         if colIndex["platform"] == nil && (defaultPlatform?.isEmpty ?? true) {
             throw NSError(domain: "MediaWorkbench.Ingest", code: 422, userInfo: [NSLocalizedDescriptionKey: "CSV 缺少 platform/平台 列"])
         }
 
         var records: [IngestVideoRecord] = []
-        for (idx, line) in lines.dropFirst().enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            let cols = parseCSVRow(line, delimiter: delimiter)
+        for row in table.rows {
+            let cols = row.fields
             func field(_ canonical: String) -> String {
                 guard let i = colIndex[canonical], i < cols.count else { return "" }
                 return cols[i].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -395,7 +389,7 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
                 }
             }
 
-            let sourceRef = field("sourceRef").isEmpty ? "csv:\(url.lastPathComponent):\(idx + 2)" : field("sourceRef")
+            let sourceRef = field("sourceRef").isEmpty ? "csv:\(url.lastPathComponent):\(row.lineNumber)" : field("sourceRef")
             let metric = IngestMetricPayload(
                 observedAt: nilIfEmpty(field("observedAt")),
                 metricKind: field("metricKind").isEmpty ? "cumulative" : field("metricKind"),
@@ -406,7 +400,7 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
                 retentionCurve: [],
                 trafficSources: [:],
                 sourceRef: sourceRef,
-                rawHash: CanonicalJSON.hashText(line)
+                rawHash: CanonicalJSON.hashText(row.raw)
             )
 
             let binding: IngestReleaseBinding? = (match.platformPostId != nil || match.url != nil)
@@ -463,57 +457,14 @@ final class PlatformAnalyticsCSVAdapter: VideoDataImportAdapter {
         return aliases[key] ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func splitCSVLines(_ text: String) -> [String] {
-        var rows: [String] = []
-        var current = ""
-        var inQuotes = false
-        for ch in text {
-            if ch == "\"" {
-                inQuotes.toggle()
-                current.append(ch)
-            } else if (ch == "\n" || ch == "\r") && !inQuotes {
-                if !current.isEmpty { rows.append(current); current = "" }
-            } else {
-                current.append(ch)
-            }
-        }
-        if !current.isEmpty { rows.append(current) }
-        return rows
-    }
 
-    private func parseCSVRow(_ line: String, delimiter: Character) -> [String] {
-        var result: [String] = []
-        var field = ""
-        var inQuotes = false
-        let chars = Array(line)
-        var i = 0
-        while i < chars.count {
-            let ch = chars[i]
-            if ch == "\"" {
-                if inQuotes, i + 1 < chars.count, chars[i + 1] == "\"" {
-                    field.append("\"")
-                    i += 1
-                } else {
-                    inQuotes.toggle()
-                }
-            } else if ch == delimiter && !inQuotes {
-                result.append(field)
-                field = ""
-            } else {
-                field.append(ch)
-            }
-            i += 1
-        }
-        result.append(field)
-        return result
-    }
 }
 
 extension VideoDataIngestEngine {
     static func parseCleanInt(_ raw: String) -> Int? {
         let cleaned = raw.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         if let i = Int(cleaned) { return i }
-        if let d = Double(cleaned), d.isFinite { return Int(d.rounded()) }
+        if let d = Double(cleaned), d.isFinite { return Int(exactly: d.rounded()) }
         return nil
     }
 
@@ -525,7 +476,7 @@ extension VideoDataIngestEngine {
             cleaned = String(cleaned.dropLast())
         }
         cleaned = cleaned.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return Double(cleaned)
+        guard let value = Double(cleaned), value.isFinite else { return nil }; return value
     }
 }
 

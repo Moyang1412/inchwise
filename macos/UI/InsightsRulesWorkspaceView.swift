@@ -5,14 +5,19 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     var onMutated: (() -> Void)?
     var onOpenAccounts: (() -> Void)?
     var onPickOrCreateItem: (() -> Void)?
+    var onBackToOverview: (() -> Void)?
+    var onRecordData: ((NSView) -> Void)?
+    var onOpenFollowUp: ((String) -> Void)?
+    var beforeCreatingFollowUp: ((@escaping () -> Void) -> Void)?
     var loadedItemID: String?
+    var cohortTask: Task<Void, Never>?
     var styleDirty = false
+    let styleSaveFeedback = PanelUI.makeCaption("")
     var itemControls: [NSControl] = []
 
     let kpiViews = MetricCardView(title: "累计播放量")
     let kpiEngage = MetricCardView(title: "累计赞/藏/评/转")
     let kpiRate = MetricCardView(title: "平均互动 / 完播率")
-    let kpiRules = MetricCardView(title: "已沉淀规则与衍生选题")
 
     let seg = NSSegmentedControl(labels: ["数据与趋势", "假设对照表", "评论区挖选题", "风格与写作规则"], trackingMode: .selectOne, target: nil, action: nil)
     let tabContainer = NSView()
@@ -20,6 +25,12 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
 
     // Tab 0: Video Metrics
     let metricsTab = NSView()
+    let manualMetricForm = NSStackView()
+    let detailedMetricFields = NSStackView()
+    var metricDrafts: [String: (platform: String, values: [String], observedAt: Date)] = [:]
+    let metricObservedAt = NSDatePicker()
+    var metricFields: [NSTextField] { [viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField] }
+    lazy var conclusionButton = PanelUI.makeActionButton("写复盘结论…", target: self, action: #selector(editPostReviewConclusion), prominent: true)
     let metricPlatform = SoftPopupButton()
     let viewsField = SoftTextField()
     let ctrField = SoftTextField()
@@ -74,7 +85,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func buildUI() {
-        let kpiRow = NSStackView(views: [kpiViews, kpiEngage, kpiRate, kpiRules])
+        let kpiRow = NSStackView(views: [kpiViews, kpiEngage, kpiRate])
         kpiRow.orientation = .horizontal
         kpiRow.distribution = .fillEqually
         kpiRow.spacing = 12
@@ -99,13 +110,22 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         openAccountsBtn.controlSize = .small
         openAccountsBtn.translatesAutoresizingMaskIntoConstraints = false
 
+        let back = PanelUI.makeActionButton("返回总览", target: self, action: #selector(backToOverviewTapped))
+        let record = PanelUI.makeActionButton("数据选项…", target: self, action: #selector(recordDataTapped(_:)))
+        let actions = NSStackView(views: [back, NSView(), record, conclusionButton])
+        actions.spacing = 8
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(actions)
         addSubview(kpiRow)
         addSubview(chartView)
         addSubview(seg)
         addSubview(openAccountsBtn)
         addSubview(tabContainer)
         NSLayoutConstraint.activate([
-            kpiRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            actions.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            actions.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            kpiRow.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 8),
             kpiRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             kpiRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             kpiRow.heightAnchor.constraint(equalToConstant: 96),
@@ -133,21 +153,20 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         onOpenAccounts?()
     }
 
+    @objc private func backToOverviewTapped() { onBackToOverview?() }
+    @objc private func recordDataTapped(_ sender: NSButton) { onRecordData?(sender) }
+
+    func focusManualMetricEntry() {
+        guard store.selectedItem != nil else { return }
+        seg.selectedSegment = 0
+        showTab()
+        if manualMetricForm.isHidden, metricDrafts[loadedItemID ?? ""] == nil { metricObservedAt.dateValue = Date() }
+        manualMetricForm.isHidden = false
+        window?.makeFirstResponder(viewsField)
+    }
+
     func buildMetricsTab() {
         let card = PanelUI.makeCard()
-        card.acceptedDropExtensions = ["csv", "tsv", "json"]
-        card.onDropFileURL = { [weak self] url in
-            guard let self else { return }
-            let report = self.store.importVideoDataFile(at: url, defaultItemID: self.store.selectedID)
-            self.onMutated?()
-            self.reload()
-            if !report.errors.isEmpty || report.unmatchedCount > 0 {
-                let alert = NSAlert()
-                alert.messageText = report.errors.isEmpty ? "部分记录未自动匹配" : "导入完成但存在警告"
-                alert.informativeText = report.summaryText + (report.details.isEmpty ? "" : "\n\n" + report.details.prefix(8).joined(separator: "\n"))
-                alert.runModal()
-            }
-        }
         metricPlatform.addItems(withTitles: PlatformSpecRegistry.supportedPlatforms)
         viewsField.placeholderString = "5600"
         ctrField.placeholderString = "6.5"
@@ -163,8 +182,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             PanelUI.makeFormField(label: "平台", control: metricPlatform),
             PanelUI.makeFormField(label: "播放量", control: viewsField),
             PanelUI.makeFormField(label: "封面点击率%", control: ctrField),
-            PanelUI.makeFormField(label: "2s跳出%", control: exit2sField),
-            PanelUI.makeFormField(label: "5s完播%", control: comp5sField),
+            PanelUI.makeFormField(label: "总完播%", control: compFullField),
         ])
         row1a.orientation = .horizontal
         row1a.distribution = .fillEqually
@@ -172,8 +190,9 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         row1a.translatesAutoresizingMaskIntoConstraints = false
 
         let row1b = NSStackView(views: [
+            PanelUI.makeFormField(label: "2s跳出%", control: exit2sField),
+            PanelUI.makeFormField(label: "5s完播%", control: comp5sField),
             PanelUI.makeFormField(label: "30s留存%", control: ret30sField),
-            PanelUI.makeFormField(label: "总完播%", control: compFullField),
             PanelUI.makeFormField(label: "均播(秒)", control: avgSecField),
             PanelUI.makeFormField(label: "掉线(秒)", control: dropSecField),
         ])
@@ -182,9 +201,6 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         row1b.spacing = 8
         row1b.translatesAutoresizingMaskIntoConstraints = false
 
-        let dropHint = PanelUI.makeCaption("💡 支持直接将 B站 / 抖音 / 小红书 / YouTube 导出的 .csv / .tsv / .json 文件拖拽至此卡片内导入", size: 11)
-        dropHint.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        dropHint.translatesAutoresizingMaskIntoConstraints = false
 
         let noteFieldBox = PanelUI.makeFormField(label: "留存掉线归因笔记", control: retNoteField)
         noteFieldBox.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -192,42 +208,40 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         retNoteField.setContentHuggingPriority(.init(1), for: .horizontal)
         noteFieldBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
         let recordBtn = PanelUI.makeActionButton("记录指标", target: self, action: #selector(recordVideoMetricTapped), prominent: true)
-        let csvBtn = PanelUI.makeActionButton("导入发布数据 CSV…", target: self, action: #selector(importCSVTapped))
-        let accCsvBtn = PanelUI.makeActionButton("账号 CSV…", target: self, action: #selector(importAccountCSVTapped))
-        let tmplBtn = PanelUI.makeActionButton("模板", target: self, action: #selector(exportTemplateTapped))
-        [recordBtn, csvBtn, accCsvBtn, tmplBtn].forEach { $0.controlSize = .small }
+        recordBtn.controlSize = .small
         itemControls.append(contentsOf: [metricPlatform, viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField, recordBtn])
-        let row2 = NSStackView(views: [noteFieldBox, recordBtn, csvBtn, accCsvBtn, tmplBtn])
+        let details = PanelUI.makeActionButton("展开详细指标…", target: self, action: #selector(toggleDetailedMetricFields(_:)))
+        let row2 = NSStackView(views: [details, NSView(), recordBtn])
         row2.orientation = .horizontal
         row2.alignment = .bottom
         row2.spacing = 8
         row2.translatesAutoresizingMaskIntoConstraints = false
 
-        metricsScroll.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(row1a)
-        card.addSubview(row1b)
-        card.addSubview(row2)
-        card.addSubview(dropHint)
-        card.addSubview(metricsScroll)
-        NSLayoutConstraint.activate([
-            row1a.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            row1a.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            row1a.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            row1b.topAnchor.constraint(equalTo: row1a.bottomAnchor, constant: 8),
-            row1b.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            row1b.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            row2.topAnchor.constraint(equalTo: row1b.bottomAnchor, constant: 8),
-            row2.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            row2.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            dropHint.topAnchor.constraint(equalTo: row2.bottomAnchor, constant: 6),
-            dropHint.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            dropHint.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            metricsScroll.topAnchor.constraint(equalTo: dropHint.bottomAnchor, constant: 8),
-            metricsScroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            metricsScroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            metricsScroll.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-        ])
+        manualMetricForm.orientation = .vertical
+        manualMetricForm.alignment = .width
+        manualMetricForm.spacing = 8
+        metricObservedAt.datePickerElements = [.yearMonthDay, .hourMinute]
+        metricObservedAt.datePickerStyle = .textFieldAndStepper
+        metricObservedAt.setAccessibilityLabel("采样时间（本地时间）")
+        let observationRow = NSStackView(views: [PanelUI.makeFormField(label: "采样时间（本地时间）", control: metricObservedAt), NSView()])
+        detailedMetricFields.orientation = .vertical
+        detailedMetricFields.alignment = .width
+        detailedMetricFields.spacing = 8
+        [row1b, noteFieldBox].forEach { detailedMetricFields.addArrangedSubview($0) }
+        detailedMetricFields.isHidden = true
+        [observationRow, row1a, detailedMetricFields, row2].forEach { manualMetricForm.addArrangedSubview($0) }
+        manualMetricForm.isHidden = true
+        let layout = NSStackView(views: [manualMetricForm, metricsScroll])
+        layout.orientation = .vertical
+        layout.alignment = .width
+        layout.spacing = 8
+        PanelUI.pin(layout, inside: card, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
         PanelUI.pinFill(card, inside: metricsTab)
+    }
+
+    @objc private func toggleDetailedMetricFields(_ sender: NSButton) {
+        detailedMetricFields.isHidden.toggle()
+        sender.title = detailedMetricFields.isHidden ? "展开详细指标…" : "收起详细指标"
     }
 
 
@@ -237,11 +251,8 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
     }
 
     func reload() {
-        let enabledRules = store.writingRules().filter { ($0["enabled"] as? Bool) ?? true }.count
-        let convertedIdeas = store.commentInsights(for: nil).filter { $0.convertedItemID != nil }.count
-        kpiRules.update(value: "\(enabledRules)", caption: "启用规则 • 评论转化选题 \(convertedIdeas) 条")
-
         guard let item = store.selectedItem else {
+            cancelCohortReview()
             clearForEmptySelection()
             reloadStyleAndRules()
             return
@@ -250,8 +261,20 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         loadedItemID = item.id
         if itemSwitched {
             clearPendingDraftInputs()
+            manualMetricForm.isHidden = true
+            metricObservedAt.dateValue = Date()
+            if let draft = metricDrafts[item.id] {
+                metricPlatform.selectItem(withTitle: draft.platform)
+                metricObservedAt.dateValue = draft.observedAt
+                for (field, value) in zip(metricFields, draft.values) { field.stringValue = value }
+            } else if let platform = item.platform, metricPlatform.itemTitles.contains(platform) {
+                metricPlatform.selectItem(withTitle: platform)
+            } else {
+                metricPlatform.selectItem(at: 0)
+            }
         }
-        itemControls.forEach { $0.isEnabled = true }
+        PanelUI.setItemControls(itemControls + [conclusionButton], hasSelection: true)
+        conclusionButton.title = store.postReviewConclusion(itemID: item.id).isEmpty ? "写复盘结论…" : "查看／编辑结论…"
         commentInputView.isEditable = true
 
         let rows = store.metricsRows(for: item.id)
@@ -274,14 +297,24 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         let engagements = likes + saves + comments + shares
         let engRate = views > 0 ? Double(engagements) / Double(views) * 100.0 : 0.0
 
-        kpiViews.update(value: PanelUI.formatMetricNumber(views), caption: rows.isEmpty ? "当前视频暂无快照（请导入 CSV 或录入）" : "当前内容 \(rows.count) 条快照")
-        kpiEngage.update(value: PanelUI.formatMetricNumber(engagements), caption: "赞 \(PanelUI.formatMetricNumber(likes)) • 藏 \(PanelUI.formatMetricNumber(saves)) • 评 \(PanelUI.formatMetricNumber(comments)) • 转 \(PanelUI.formatMetricNumber(shares))")
+        func hasLatestValue(_ key: String) -> Bool {
+            latestRows.contains { ($0["values"] as? [String: Any])?[key] is NSNumber }
+        }
+        let hasEngagement = ["likes", "saves", "comments", "shares"].contains(where: hasLatestValue)
+        let completeEngagement = !latestRows.isEmpty && latestRows.allSatisfy { row in
+            ["views", "likes", "saves", "comments", "shares"].allSatisfy { (row["values"] as? [String: Any])?[$0] is NSNumber }
+        }
+        func latestText(_ key: String, _ value: Int) -> String { hasLatestValue(key) ? PanelUI.formatMetricNumber(value) : "—" }
+        kpiViews.update(value: latestText("views", views), caption: rows.isEmpty ? "当前视频暂无快照" : "各平台最新累计样本")
+        kpiEngage.update(value: hasEngagement ? PanelUI.formatMetricNumber(engagements) : "—", caption: "赞 \(latestText("likes", likes)) • 藏 \(latestText("saves", saves)) • 评 \(latestText("comments", comments)) • 转 \(latestText("shares", shares))")
         if rows.isEmpty {
-            kpiRate.update(value: "0.0%", caption: "导入平台后台 CSV 后自动计算")
+            kpiRate.update(value: "—", caption: "暂无样本")
         } else if let comp = avgDbl("completionRate") {
-            kpiRate.update(value: String(format: "%.1f%%", comp), caption: String(format: "平均完播率 • 互动率 %.1f%%", engRate))
-        } else {
+            kpiRate.update(value: String(format: "%.1f%%", comp), caption: completeEngagement && views > 0 ? String(format: "平均完播率 • 互动率 %.1f%%", engRate) : "平均完播率 • 互动样本不全")
+        } else if completeEngagement && views > 0 {
             kpiRate.update(value: String(format: "%.1f%%", engRate), caption: "综合互动率 (赞藏评转/播放)")
+        } else {
+            kpiRate.update(value: "—", caption: "互动或完播样本不足")
         }
 
         let latestCurve: [FunnelChartView.CurvePoint] = {
@@ -303,7 +336,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             chartView.curvePoints = []
             chartView.bars = []
             chartView.chartTitle = "「\(item.title)」暂无复盘指标"
-            chartView.emptyNoticeText = "点击下方「导入发布数据 CSV…」或补录一条指标快照后自动绘制趋势图"
+            chartView.emptyNoticeText = "这条作品暂无历史快照。可在复盘首页查看账号最近作品。"
         } else if latestCurve.count >= 2 {
             chartView.chartTitle = "当前视频秒级留存曲线"
             chartView.curvePoints = latestCurve
@@ -318,27 +351,22 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                 ("30s 留存", "retention30s", .systemIndigo),
                 ("总完播率", "completionRate", .systemGreen),
             ]
-            chartView.bars = specs.map { label, key, color in
-                let v = avgDbl(key) ?? 0
+            chartView.bars = specs.compactMap { label, key, color in
+                guard let v = avgDbl(key) else { return nil }
                 return FunnelChartView.BarPoint(label: label, value: v, displayText: String(format: "%.1f%%", v), color: color)
             }
         } else {
             chartView.curvePoints = []
             chartView.chartTitle = "当前内容各平台表现对比"
-            let grouped = Dictionary(grouping: rows, by: { ($0["platform"] as? String) ?? "未知" })
-            let platformTotals = grouped.map { plat, list -> (plat: String, views: Int, eng: Int) in
-                let v = list.compactMap { (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue }.reduce(0, +)
-                let e = list.compactMap { r -> Int in
-                    let vals = r["values"] as? [String: Any] ?? [:]
-                    return ["likes", "saves", "comments", "shares"].compactMap { (vals[$0] as? NSNumber)?.intValue }.reduce(0, +)
-                }.reduce(0, +)
-                return (plat, v, e)
+            let platformTotals = latestRows.compactMap { row -> (plat: String, views: Int)? in
+                guard let views = (row["values"] as? [String: Any])?["views"] as? NSNumber else { return nil }
+                return (row["platform"] as? String ?? "未知", views.intValue)
             }.sorted { $0.views > $1.views }
 
             chartView.bars = platformTotals.prefix(6).map { entry in
                 let pName = PanelUI.displayPlatformName(entry.plat)
                 return FunnelChartView.BarPoint(
-                    label: "\(pName) (互动\(PanelUI.formatMetricNumber(entry.eng, compact: true)))",
+                    label: pName,
                     value: Double(entry.views),
                     displayText: PanelUI.formatMetricNumber(entry.views, compact: true),
                     color: PanelUI.platformColor(entry.plat)
@@ -348,24 +376,20 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
 
         // Metrics history cards
         metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if let cohortCard = buildCohortReviewCard(for: item.id) {
-            PanelUI.addFullWidthRow(cohortCard, to: metricsStack)
-        }
+        loadCohortReview(for: item.id)
         if rows.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tablecells.badge.ellipsis", title: "「\(item.title)」暂无复盘数据", subtitle: "主接入路径：点击「导入发布数据 CSV…」或直接拖入平台后台导出的表格，也可在上方补录快照。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
+            PanelUI.addFullWidthRow(PanelUI.makeCaption("暂无历史作品快照。"), to: metricsStack)
         } else {
             for r in rows.reversed().prefix(25) {
                 let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
                 let vals = r["values"] as? [String: Any] ?? [:]
                 let plat = r["platform"] as? String ?? "未知"
-                let v = (vals["views"] as? NSNumber)?.intValue ?? 0
-                let l = (vals["likes"] as? NSNumber)?.intValue ?? 0
-                let s = (vals["saves"] as? NSNumber)?.intValue ?? 0
-                let c = (vals["comments"] as? NSNumber)?.intValue ?? 0
-                let sh = (vals["shares"] as? NSNumber)?.intValue ?? 0
+                func metricText(_ key: String) -> String {
+                    (vals[key] as? NSNumber).map { PanelUI.formatMetricNumber($0.intValue) } ?? "—"
+                }
                 let when = String((r["observedAt"] as? String ?? "").prefix(10))
                 let note = r["retentionNotes"] as? String ?? ""
-                var summary = "播放 \(PanelUI.formatMetricNumber(v))  •  赞 \(PanelUI.formatMetricNumber(l))  •  藏 \(PanelUI.formatMetricNumber(s))  •  评 \(PanelUI.formatMetricNumber(c))  •  转 \(PanelUI.formatMetricNumber(sh))"
+                var summary = "播放 \(metricText("views"))  •  赞 \(metricText("likes"))  •  藏 \(metricText("saves"))  •  评 \(metricText("comments"))  •  转 \(metricText("shares"))"
                 if let ctr = (vals["ctr"] as? NSNumber)?.doubleValue { summary += String(format: "  •  点击率 %.1f%%", ctr) }
                 if let r30 = (vals["retention30s"] as? NSNumber)?.doubleValue { summary += String(format: "  •  30s留存 %.1f%%", r30) }
                 if let comp = (vals["completionRate"] as? NSNumber)?.doubleValue { summary += String(format: "  •  完播 %.1f%%", comp) }
@@ -430,10 +454,17 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         reloadStyleAndRules()
     }
 
+    func discardStyleEdits() {
+        styleDirty = false
+        styleSaveFeedback.stringValue = ""
+        [styleNameField, styleToneField, styleOpenField, styleAvoidField].forEach { $0.stringValue = "" }
+        reloadStyleAndRules()
+    }
+
     private func reloadStyleAndRules() {
         // Style & Rules
         let styles = store.styleCards()
-        if let active = styles.first(where: { ($0["id"] as? String) == store.activeStyleID() }) ?? styles.first {
+        if !styleDirty, let active = styles.first(where: { ($0["id"] as? String) == store.activeStyleID() }) ?? styles.first {
             if !PanelUI.isEditing(styleNameField) {
                 styleNameField.stringValue = active["name"] as? String ?? ""
             }
@@ -447,7 +478,6 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                 let avoidArr = (active["avoid"] as? [String]) ?? (active["forbiddenPhrases"] as? [String]) ?? []
                 styleAvoidField.stringValue = avoidArr.joined(separator: ", ")
             }
-            styleDirty = false
         }
         rulesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (idx, r) in store.writingRules().enumerated() {

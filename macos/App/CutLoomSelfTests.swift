@@ -12,6 +12,18 @@ extension AppDelegate {
             return 1
         }
 
+        if let failure = checkPostReviewWorkflow(root: tmp.appendingPathComponent("post-review")) { return fail(failure) }
+        if let failure = checkFollowerWorks(root: tmp.appendingPathComponent("follower-works")) { return fail(failure) }
+        do { try checkNoLostWork(root: tmp.appendingPathComponent("no-lost-work")) }
+        catch { return fail("no-lost-work: \(error.localizedDescription)") }
+        do { try checkNoLostWorkUI(root: tmp.appendingPathComponent("no-lost-work-ui")) }
+        catch { return fail("no-lost-work-ui: \(error.localizedDescription)") }
+        do {
+            let sample = try DelimitedTable.parse("\u{FEFF}日期,粉丝数,备注\r\n\r\n周一,20,\"两行\r\n带\"\"引号\"\"\"\r\n周二,0,")
+            guard sample.headers == ["日期", "粉丝数", "备注"], sample.rows.map(\.lineNumber) == [3, 5], sample.rows.first?.fields.last == "两行\n带\"引号\"", sample.rows.last?.fields.last == "",
+                  (try? DelimitedTable.parse("date,followers\n\"bad,3")) == nil, VideoDataIngestEngine.parseCleanInt("1e100") == nil else { return fail("CSV quoting, row provenance or numeric overflow") }
+        } catch { return fail(error.localizedDescription) }
+
         // P0-1 regression test: CoverThumbnailView must safely render Chinese + emoji titles/issue chips without monospacedSystemFont crash
         for compact in [true, false] {
             let thumb = CoverThumbnailView()
@@ -375,6 +387,7 @@ extension AppDelegate {
             return "P0-4 empty metric form was not rejected"
         }
 
+        insights.reload()
         insights.ctrField.stringValue = "8.5%"
         insights.ret30sField.stringValue = "46.2%"
         insights.dropSecField.stringValue = "34s"

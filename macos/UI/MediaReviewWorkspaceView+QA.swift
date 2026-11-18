@@ -73,10 +73,31 @@ extension MediaReviewWorkspaceView {
         guard let item = store.selectedItem else { return }
         let msg = noteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !msg.isEmpty else { return }
-        store.addReviewNote(itemID: item.id, timecodeSeconds: parseTimecode(tcField.stringValue), category: noteCategory.titleOfSelectedItem ?? "画面", note: msg, assetPath: selectedAssetPath)
+        guard store.addReviewNote(itemID: item.id, timecodeSeconds: parseTimecode(tcField.stringValue), category: noteCategory.titleOfSelectedItem ?? "画面", note: msg, assetPath: selectedAssetPath) else { return }
+        noteDrafts.clear("review-note:\(item.id)")
+        restoredNotes.removeValue(forKey: item.id)
         noteField.stringValue = ""
         onMutated?()
         reload()
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard notification.object as? NSTextField === noteField, let itemID = lastLoadedItemID else { return }
+        restoredNotes[itemID] = noteField.stringValue
+        let key = "review-note:\(itemID)"
+        if noteField.stringValue.isEmpty { noteDrafts.clear(key) }
+        else { noteDrafts.schedule(key: key, text: noteField.stringValue) }
+    }
+
+    func restoreNote(itemID: String, text: String) {
+        restoredNotes[itemID] = text
+        if lastLoadedItemID == itemID { noteField.stringValue = text }
+    }
+
+    func discardNote(itemID: String) {
+        restoredNotes.removeValue(forKey: itemID)
+        if lastLoadedItemID == itemID { noteField.stringValue = "" }
+        noteDrafts.clear("review-note:\(itemID)")
     }
 
     @objc func seekToNoteTapped(_ sender: NSButton) {

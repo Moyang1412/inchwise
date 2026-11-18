@@ -217,6 +217,7 @@ enum NativeVerification {
             ("review", .review, true),
             ("schedule", .schedule, true),
             ("insights", .insights, true),
+            ("insights-detail", .insights, true),
             ("accounts", .accounts, true),
             ("studio-inspector", .studio, false),
         ]
@@ -242,7 +243,7 @@ enum NativeVerification {
             win.appearance = NSAppearance(named: appName)
             for (name, mode, inspectorCollapsed) in checks {
                 win.setContentSize(winSize)
-                split.switchMode(mode)
+                split.switchMode(mode, showPostReviewDetail: name == "insights-detail")
                 split.setInspectorCollapsed(inspectorCollapsed)
                 contentView.layoutSubtreeIfNeeded()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.06))
@@ -270,6 +271,36 @@ enum NativeVerification {
                     }
                 }
             }
+        }
+
+        let tools = IntegrationToolsWindow(credentials: IntegrationCredentials(usesKeychain: false, environment: [:]),
+                                           currentScript: { nil }, saveReference: { _ in false })
+        if let panel = tools.window, let toolsContent = panel.contentView {
+            panel.orderBack(nil)
+            let size = NSSize(width: 630, height: 550)
+            for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                panel.appearance = NSAppearance(named: appearance)
+                for (index, tool) in IntegrationTool.allCases.enumerated() {
+                    panel.setContentSize(size)
+                    tools.selectTool(tool)
+                    toolsContent.layoutSubtreeIfNeeded()
+                    let mode = "\(name):integration:\(tool.rawValue)"
+                    modesChecked.append(mode)
+                    if toolsContent.bounds.width > size.width + 2 || toolsContent.bounds.height > size.height + 2 {
+                        issues.append(UIIssue(mode: mode, kind: "window-size-overflow", detail: "\(toolsContent.bounds.size) vs \(size)"))
+                    }
+                    totalViews += auditHierarchy(view: toolsContent, mode: mode, windowRoot: toolsContent, issues: &issues)
+                    if let snapshotDir, let rep = toolsContent.bitmapImageRepForCachingDisplay(in: toolsContent.bounds) {
+                        toolsContent.cacheDisplay(in: toolsContent.bounds, to: rep)
+                        if let png = rep.representation(using: .png, properties: [:]) {
+                            try? png.write(to: snapshotDir.appendingPathComponent("\(name)-integration-\(index).png"))
+                        }
+                    }
+                }
+            }
+            panel.close()
+        } else {
+            issues.append(UIIssue(mode: "integration", kind: "missing-window", detail: "AI and data tools window did not load"))
         }
 
         win.close()

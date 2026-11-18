@@ -2,12 +2,38 @@ import AppKit
 import Foundation
 
 extension InsightsRulesWorkspaceView {
-    func buildCohortReviewCard(for itemID: String) -> NSView? {
-        guard let review = store.computeCohortReview(for: itemID) else { return nil }
+    func loadCohortReview(for itemID: String) {
+        cancelCohortReview()
+        guard let input = store.cohortReviewInput(for: itemID) else { return }
+        let snapshot = store.snapshot
+        let generation = store.itemsGeneration
+        let host = NSStackView()
+        host.orientation = .vertical
+        PanelUI.addFullWidthRow(PanelUI.makeCaption("正在计算…"), to: host)
+        PanelUI.addFullWidthRow(host, to: metricsStack)
+        cohortTask = Task { [weak self, weak host] in
+            guard !Task.isCancelled else { return }
+            let review = await Task.detached(priority: .userInitiated) { CohortReviewEngine.compute(input) }.value
+            guard !Task.isCancelled, let self, let host,
+                  metricsStack.arrangedSubviews.contains(where: { $0 === host }), store.selectedID == itemID,
+                  store.itemsGeneration == generation,
+                  store.snapshot.stateID == snapshot.stateID, store.snapshot.revision == snapshot.revision,
+                  store.snapshot.hash == snapshot.hash else { return }
+            host.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            PanelUI.addFullWidthRow(buildCohortReviewCard(review), to: host)
+        }
+    }
+
+    func cancelCohortReview() {
+        cohortTask?.cancel()
+        cohortTask = nil
+    }
+
+    private func buildCohortReviewCard(_ review: EpisodeCohortReview) -> NSView {
         let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
         card.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
-        let title = PanelUI.makeSectionTitle("同龄对比复盘（D+1 / D+3 / D+7）", size: 13.5)
+        let title = PanelUI.makeSectionTitle("历史对照 · D+1 / D+3 / D+7", size: 13.5)
         let badgeText = review.brand.isEmpty ? "默认品牌" : review.brand
         let brandPill = PillBadgeView(text: badgeText, tint: ThemeTokens.brandBlue)
         let topRow = NSStackView(views: [title, brandPill, NSView()])

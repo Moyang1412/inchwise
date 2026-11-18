@@ -26,6 +26,7 @@ fi
 echo 'independent-runtime: PASS'
 
 "$APP" --self-test
+"$APP" --self-test-integrations
 "$APP" --create-item --title "隔离测试初始条目" --body "前5秒抛出结论冲突" --root "$NATIVE_ROOT" >/dev/null
 "$APP" --export agent --root "$NATIVE_ROOT" >/dev/null
 

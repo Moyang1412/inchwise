@@ -2,20 +2,17 @@ import AppKit
 
 // MARK: - Collapsible Right Inspector (⌘I)
 
-final class InspectorPanelView: ThemedPaneBackgroundView {
+final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
     private let store: WorkspaceStore
     var onMutated: (() -> Void)?
-    var onNewIdea: (() -> Void)?
+    var beforeSelectionMutation: ((@escaping () -> Void) -> Void)?
 
     private let stackScroll: NSScrollView
     private let stack: NSStackView
     private lazy var emptySelectionCard = PanelUI.makeEmptyState(
         symbol: "sidebar.right",
         title: "尚未选中内容",
-        subtitle: "在左侧列表点击任意视频，或新建一条选题开始整理属性。",
-        actionTitle: "+ 新建选题",
-        target: self,
-        action: #selector(newIdeaTapped)
+        subtitle: "用 ⌘L 显示内容列表并选中一条作品；也可用 ⌘N 新建选题。"
     )
 
     let titleField = SoftTextField()
@@ -34,8 +31,11 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
 
     private var showTechnicalDetails = false
     private var lastLoadedItemID: String?
+    private var metadataDirty = false
+    private let saveFeedback = NSTextField(wrappingLabelWithString: "")
     private var scheduleDirty = false
     private var itemControls: [NSControl] = []
+    private var itemCards: [NSView] = []
     private let statusOptions = ["idea", "draft", "review", "ready", "scheduled", "published"]
 
     init(store: WorkspaceStore) {
@@ -61,6 +61,12 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         }
         platformPopup.addItems(withTitles: ["未指定"] + PlatformSpecRegistry.supportedPlatforms)
         tagsField.placeholderString = "标签（逗号分隔）"
+        titleField.delegate = self
+        tagsField.delegate = self
+        for popup in [statusPopup, platformPopup] {
+            popup.target = self
+            popup.action = #selector(metadataChanged)
+        }
         enableScheduleCheck.target = self
         enableScheduleCheck.action = #selector(scheduleToggleChanged)
         schedulePicker.datePickerStyle = .textFieldAndStepper
@@ -95,6 +101,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
             PanelUI.makeFormField(label: "标签", control: tagsField),
             PanelUI.makeFormField(label: "排期时间", control: schedRow),
             saveMetaBtn,
+            saveFeedback,
         ])
         attrCol.orientation = .vertical
         attrCol.alignment = .leading
@@ -105,6 +112,8 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
             }
         }
         saveMetaBtn.widthAnchor.constraint(equalTo: attrCol.widthAnchor).isActive = true
+        saveFeedback.widthAnchor.constraint(equalTo: attrCol.widthAnchor).isActive = true
+        saveFeedback.isHidden = true
         PanelUI.pin(attrCol, inside: attrCard, insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
         PanelUI.addFullWidthRow(attrCard, to: stack)
 
@@ -198,6 +207,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         receiptsLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
         PanelUI.pin(provCol, inside: provCard, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
         PanelUI.addFullWidthRow(provCard, to: stack)
+        itemCards = [attrCard, exportCard, provCard]
         itemControls = [titleField, statusPopup, platformPopup, tagsField, enableScheduleCheck, saveMetaBtn, clearSchedBtn, upCoverBtn, syncCoverBtn, expMdBtn, expJsonBtn, bindBtn, dupBtn, delBtn]
     }
 
@@ -211,6 +221,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         }
         receiptsLabel.stringValue = receipts.isEmpty ? "暂无提交凭证" : "最近凭证：\n" + receipts.joined(separator: "\n")
 
+        itemCards.forEach { $0.isHidden = store.selectedItem == nil }
         guard let item = store.selectedItem else {
             lastLoadedItemID = nil
             scheduleDirty = false
@@ -222,29 +233,30 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
             schedStatusBadge.update(text: "未选中", tint: .secondaryLabelColor)
             coverPreview.configureEmpty()
             assetsSummaryLabel.stringValue = "未选中条目 · 请先在左侧选择或新建内容"
-            speedSummaryLabel.stringValue = "工作区已就绪 · 共 \(store.items.count) 条内容"
+            speedSummaryLabel.stringValue = "工作区已就绪"
             provenanceLabel.stringValue = "state: \(store.snapshot.stateID)\nrev: r\(store.snapshot.revision) | \(store.snapshot.hash.prefix(18))…"
-            itemControls.forEach { $0.isEnabled = false }
+            PanelUI.setItemControls(itemControls, hasSelection: false)
             return
         }
         emptySelectionCard.isHidden = true
-        itemControls.forEach { $0.isEnabled = true }
+        PanelUI.setItemControls(itemControls, hasSelection: true)
         let itemSwitched = (lastLoadedItemID != item.id)
+        if itemSwitched { metadataDirty = false; saveFeedback.isHidden = true }
         if itemSwitched { scheduleDirty = false }
         lastLoadedItemID = item.id
 
-        if itemSwitched || !PanelUI.isEditing(titleField) {
+        if itemSwitched || (!metadataDirty && !PanelUI.isEditing(titleField)) {
             titleField.stringValue = item.title
         }
-        if let idx = statusOptions.firstIndex(of: item.status) {
-            statusPopup.selectItem(at: idx)
+        if !metadataDirty {
+            if let idx = statusOptions.firstIndex(of: item.status) { statusPopup.selectItem(at: idx) }
+            if let plat = item.platform, PlatformSpecRegistry.supportedPlatforms.contains(plat) {
+                platformPopup.selectItem(withTitle: plat)
+            } else {
+                platformPopup.selectItem(at: 0)
+            }
         }
-        if let plat = item.platform, PlatformSpecRegistry.supportedPlatforms.contains(plat) {
-            platformPopup.selectItem(withTitle: plat)
-        } else {
-            platformPopup.selectItem(at: 0)
-        }
-        if itemSwitched || !PanelUI.isEditing(tagsField) {
+        if itemSwitched || (!metadataDirty && !PanelUI.isEditing(tagsField)) {
             tagsField.stringValue = item.tags.joined(separator: ", ")
         }
         if !scheduleDirty {
@@ -262,7 +274,6 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         }
 
         let assets = store.linkedAssets(for: item.id)
-        let firstHash = (assets.first?["sha256"] as? String)?.prefix(12) ?? "-"
         coverPreview.configure(item: item, image: store.coverImage(for: item), compact: false)
         let releases = store.releaseRecords(for: item.id)
         let boundRel = releases.first(where: { ($0["publishedUrl"] as? String)?.isEmpty == false || ($0["platformPostId"] as? String)?.isEmpty == false })
@@ -277,7 +288,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         }
         let assetText = assets.isEmpty
             ? "关联素材 0 个 · 目录：\(item.sourceDirectory ?? "工作台内置")"
-            : "关联素材 \(assets.count) 个 (\(store.formatBytes(item.totalBytes))) · 摘要 \(firstHash)\n目录：\(item.sourceDirectory ?? "工作台内置")"
+            : "关联素材 \(assets.count) 个 (\(store.formatBytes(item.totalBytes)))\n目录：\(item.sourceDirectory ?? "工作台内置")"
         assetsSummaryLabel.stringValue = "\(assetText)\n\(bindLine)"
 
         speedSummaryLabel.stringValue = "第 \(item.objectRevision) 版 · 约 \(item.estimatedDurationSeconds) 秒（\(item.wordsPerMinute) 字/分）"
@@ -291,13 +302,11 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         provenanceToggleBtn.title = showTechnicalDetails ? "收起技术溯源 ▾" : "技术溯源 ▸"
     }
 
-    @objc private func newIdeaTapped() {
-        onNewIdea?()
-    }
 
-    func commitPendingEdits() {
+    @discardableResult
+    func commitPendingEdits() -> Bool {
         guard let targetID = lastLoadedItemID,
-              var item = store.items.first(where: { $0.id == targetID }) else { return }
+              var item = store.items.first(where: { $0.id == targetID }) else { return true }
         let editedTitle = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let newTitle = editedTitle.isEmpty ? item.title : editedTitle
         let idx = statusPopup.indexOfSelectedItem
@@ -321,16 +330,34 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         }
         if newTitle == item.title && newStatus == item.status && newPlatform == item.platform && newTags == item.tags && nextScheduledAt == item.scheduledAt {
             scheduleDirty = false
-            return
+            metadataDirty = false
+            return true
         }
         item.title = newTitle
         item.status = newStatus
         item.platform = newPlatform
         item.tags = newTags
         item.scheduledAt = nextScheduledAt
-        scheduleDirty = false
-        store.update(item: item)
+        return reportMetadataSave(store.update(item: item))
     }
+
+    @discardableResult
+    private func reportMetadataSave(_ success: Bool) -> Bool {
+        metadataDirty = !success
+        if success { scheduleDirty = false }
+        EditDrafts.showResult(success, store: store, on: saveFeedback)
+        saveFeedback.isHidden = false
+        return success
+    }
+
+    func discardPendingEdits() {
+        lastLoadedItemID = nil
+        reload()
+    }
+
+    @objc private func metadataChanged() { metadataDirty = true }
+
+    func controlTextDidChange(_ notification: Notification) { metadataChanged() }
 
     @objc private func scheduleToggleChanged() {
         scheduleDirty = true
@@ -357,19 +384,19 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         item.scheduledAt = (enableScheduleCheck.state == .on)
             ? ISO8601DateFormatter().string(from: schedulePicker.dateValue)
             : nil
-        scheduleDirty = false
-        store.update(item: item)
+        scheduleDirty = true
+        guard reportMetadataSave(store.update(item: item)) else { return }
         onMutated?()
         reload()
     }
 
     @objc private func clearScheduleTapped() {
         guard var item = store.selectedItem else { return }
-        scheduleDirty = false
+        scheduleDirty = true
         enableScheduleCheck.state = .off
         schedulePicker.isEnabled = false
         item.scheduledAt = nil
-        store.update(item: item)
+        guard reportMetadataSave(store.update(item: item)) else { return }
         onMutated?()
         reload()
     }
@@ -409,7 +436,10 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
                     changed = true
                 }
                 if changed {
-                    self.store.update(item: current)
+                    let success = self.store.update(item: current)
+                    EditDrafts.showResult(success, store: self.store, on: self.saveFeedback)
+                    self.saveFeedback.isHidden = false
+                    guard success else { return }
                     self.onMutated?()
                     self.reload()
                 }
@@ -423,9 +453,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
 
     @objc private func duplicateItemTapped() {
         guard let item = store.selectedItem else { return }
-        _ = store.duplicateItem(id: item.id)
-        onMutated?()
-        reload()
+        mutateSelection { _ = self.store.duplicateItem(id: item.id) }
     }
 
     @objc private func deleteItemTapped() {
@@ -433,17 +461,20 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "删除「\(item.title)」？"
-        alert.informativeText = "将从内容队列与本地 episodes 索引中移除此条目；你可以通过侧边栏「恢复最近快照」撤销。"
+        alert.informativeText = "将从内容队列与本地索引中移除此条目。没有单条撤销；「文件 → 从最近备份恢复整库…」也会回退其他改动。"
         alert.addButton(withTitle: "确认删除")
         alert.addButton(withTitle: "取消")
         if alert.runModal() == .alertFirstButtonReturn {
-            _ = store.deleteItem(id: item.id)
-            onMutated?()
-            reload()
+            mutateSelection { _ = self.store.deleteItem(id: item.id) }
         }
     }
 
-    @objc private func bindReleaseTapped() {
+    private func mutateSelection(_ mutation: @escaping () -> Void) {
+        let apply = { [self] in mutation(); onMutated?(); reload() }
+        if let beforeSelectionMutation { beforeSelectionMutation(apply) } else { apply() }
+    }
+
+    @objc func bindReleaseTapped() {
         guard let item = store.selectedItem else { return }
         let alert = NSAlert()
         alert.messageText = "绑定已发布视频链接 / 作品 ID"
@@ -462,21 +493,48 @@ final class InspectorPanelView: ThemedPaneBackgroundView {
         urlField.placeholderString = "发布链接 URL（https://...）"
         urlField.stringValue = (rel?["publishedUrl"] as? String) ?? item.sourceURL ?? ""
 
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 86))
-        container.addSubview(platField)
-        container.addSubview(pidField)
-        container.addSubview(urlField)
+        let publishedAt = NSDatePicker()
+        publishedAt.datePickerElements = [.yearMonthDay, .hourMinute]
+        publishedAt.datePickerStyle = .textFieldAndStepper
+        publishedAt.dateValue = CohortReviewEngine.parseFlexibleDate(rel?["publishedAt"] as? String) ?? Date()
+        let accounts = NSPopUpButton()
+        accounts.addItem(withTitle: "不新增／修改关联账号")
+        for account in store.accounts.filter(\.enabled) {
+            let entry = NSMenuItem(title: "\(account.platform) · \(account.brand) · \(account.displayName)", action: nil, keyEquivalent: "")
+            entry.representedObject = account.id
+            accounts.menu?.addItem(entry)
+            if rel?["accountId"] as? String == account.id { accounts.select(entry) }
+        }
+        let fields = [("平台", platField), ("平台作品 ID", pidField), ("发布链接", urlField)].map { PanelUI.makeFormField(label: $0.0, control: $0.1) }
+        let layout = NSStackView(views: fields + [PanelUI.makeFormField(label: "实际发布时间（本地时间）", control: publishedAt),
+                                                  PanelUI.makeFormField(label: "关联账号（选填）", control: accounts)])
+        layout.orientation = .vertical
+        layout.alignment = .width
+        layout.spacing = 8
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 280))
+        PanelUI.pinFill(layout, inside: container)
         alert.accessoryView = container
 
-        if alert.runModal() == .alertFirstButtonReturn {
-            _ = store.bindPublishedRelease(
+        while alert.runModal() == .alertFirstButtonReturn {
+            let platform = platField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let accountID = accounts.selectedItem?.representedObject as? String
+            guard !platform.isEmpty, publishedAt.dateValue <= Date(),
+                  accountID == nil || store.accounts.contains(where: { $0.id == accountID && $0.platform == platform }) else {
+                alert.informativeText = "请填写平台和实际发布时间；所选账号必须与平台一致。"
+                continue
+            }
+            let result = store.bindPublishedRelease(
                 itemID: item.id,
-                platform: platField.stringValue,
+                platform: platform,
                 platformPostId: pidField.stringValue,
-                url: urlField.stringValue
+                url: urlField.stringValue,
+                publishedAt: ISO8601DateFormatter().string(from: publishedAt.dateValue),
+                accountID: accountID
             )
+            guard result.hasPrefix("已绑定") else { alert.informativeText = result; continue }
             onMutated?()
             reload()
+            return
         }
     }
 

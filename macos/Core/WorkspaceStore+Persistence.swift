@@ -24,19 +24,23 @@ extension WorkspaceStore {
         return changed
     }
 
-    func syncRelease(for item: ContentItem) {
+    @discardableResult
+    func syncRelease(for item: ContentItem) -> IndexSet {
         var releases = rawState["releases"] as? [[String: Any]] ?? []
+        var changed = IndexSet()
         let platform = item.platform ?? "unassigned"
         if item.scheduledAt == nil && item.platform == nil {
             for index in releases.indices where (releases[index]["episodeId"] as? String) == item.id && (releases[index]["status"] as? String) != "published" {
                 releases[index]["status"] = "ready"
                 releases[index]["scheduledAt"] = NSNull()
+                changed.insert(index)
             }
             rawState["releases"] = releases
-            return
+            return changed
         }
         let releaseID = "release:\(item.id):\(platform)"
         if let index = releases.firstIndex(where: { ($0["id"] as? String) == releaseID }) {
+            changed.insert(index)
             if item.scheduledAt == nil, (releases[index]["status"] as? String) != "published" {
                 releases[index]["status"] = "ready"
                 releases[index]["scheduledAt"] = NSNull()
@@ -57,6 +61,7 @@ extension WorkspaceStore {
             ])
         }
         rawState["releases"] = releases
+        return changed
     }
 
     func existingReceipt(idempotencyKey: String) -> [String: Any]? {
@@ -103,10 +108,11 @@ extension WorkspaceStore {
 
     func reloadFromDiskAfterFailure() {
         guard fileManager.fileExists(atPath: stateURL.path), let state = try? readObject(from: stateURL) else { return }
+        let previousSelection = selectedID
         rawState = state
         _ = ensureCoreMeta()
         rebuildItems()
-        selectedID = items.first?.id
+        selectedID = items.first(where: { $0.id == previousSelection })?.id ?? items.first?.id
     }
 
     func securePermissions(_ url: URL, directory: Bool) {
@@ -124,31 +130,42 @@ extension WorkspaceStore {
         }.first
     }
 
-    func recoverPendingCommit() throws {
-        guard fileManager.fileExists(atPath: pendingCommitURL.path), let pending = try? readObject(from: pendingCommitURL) else { return }
-        let afterHash = pending["afterHash"] as? String
-        if afterHash == snapshot.hash || afterHash == (rawState["coreMeta"] as? [String: Any])?["stateHash"] as? String {
-            if let event = pending["event"] as? [String: Any], let eid = event["id"] as? String, !hasEvent(id: eid) {
+    private func pendingRecords(stateHash: String) throws -> [[String: Any]] {
+        var records: [[String: Any]] = []
+        if fileManager.fileExists(atPath: pendingEventURL.path) {
+            let event = try readObject(from: pendingEventURL)
+            if event["afterHash"] as? String == stateHash { records.append(["event": event]) }
+        }
+        if fileManager.fileExists(atPath: pendingCommitURL.path) {
+            var pending = try readObject(from: pendingCommitURL)
+            records += pending.removeValue(forKey: "previousCommits") as? [[String: Any]] ?? []
+            if pending["afterHash"] as? String == stateHash { records.append(pending) }
+        }
+        return records
+    }
+
+    func recoverPendingRecords(stateHash: String) throws {
+        try appendPendingRecords(pendingRecords(stateHash: stateHash))
+        try removePendingJournals()
+    }
+
+    private func appendPendingRecords(_ records: [[String: Any]]) throws {
+        for record in records {
+            if let event = record["event"] as? [String: Any], let eventID = event["id"] as? String, !hasEvent(id: eventID) {
                 try appendEvent(event)
             }
-            if let receipt = pending["receipt"] as? [String: Any] {
+            if let receipt = record["receipt"] as? [String: Any] {
                 if !hasReceipt(id: receipt["id"] as? String, idempotencyKey: receipt["idempotencyKey"] as? String) {
                     try appendReceipt(receipt)
                 }
             }
         }
-        try? fileManager.removeItem(at: pendingCommitURL)
     }
 
-    func recoverPendingEvent() throws {
-        guard fileManager.fileExists(atPath: pendingEventURL.path), let pending = try? readObject(from: pendingEventURL) else { return }
-        let afterHash = pending["afterHash"] as? String
-        if afterHash == snapshot.hash || afterHash == (rawState["coreMeta"] as? [String: Any])?["stateHash"] as? String {
-            if let eid = pending["id"] as? String, !hasEvent(id: eid) {
-                try appendEvent(pending)
-            }
+    private func removePendingJournals() throws {
+        for journal in [pendingEventURL, pendingCommitURL] where fileManager.fileExists(atPath: journal.path) {
+            try fileManager.removeItem(at: journal)
         }
-        try? fileManager.removeItem(at: pendingEventURL)
     }
 
     func importLegacyState() throws {
@@ -231,7 +248,7 @@ extension WorkspaceStore {
     }
 
     @discardableResult
-    func ensureCoreMeta() -> Bool {
+    func ensureCoreMeta(knownHash: String? = nil, calculateHash: Bool = true) -> Bool {
         var changed = false
         var meta = rawState["coreMeta"] as? [String: Any] ?? [:]
         if meta["protocol"] as? String != "media-workbench/core" { meta["protocol"] = "media-workbench/core"; changed = true }
@@ -239,8 +256,8 @@ extension WorkspaceStore {
         if meta["hashAlgorithm"] as? String != "canonical-json-v1" { meta["hashAlgorithm"] = "canonical-json-v1"; changed = true }
         if meta["stateId"] as? String == nil { meta["stateId"] = UUID().uuidString.lowercased(); changed = true }
         if meta["revision"] as? Int == nil { meta["revision"] = 0; changed = true }
-        let hash = stateHash()
-        if meta["stateHash"] as? String != hash { meta["stateHash"] = hash; changed = true }
+        let hash = knownHash ?? (calculateHash ? stateHash() : nil)
+        if let hash, meta["stateHash"] as? String != hash { meta["stateHash"] = hash; changed = true }
         if meta["source"] == nil { meta["source"] = ["kind": "native-import", "ref": legacyStateURL.path]; changed = true }
         rawState["protocol"] = "media-workbench/core"
         rawState["schemaVersion"] = 2
@@ -248,7 +265,9 @@ extension WorkspaceStore {
         rawState["stateId"] = meta["stateId"]
         rawState["revision"] = meta["revision"]
         rawState["coreMeta"] = meta
-        snapshot = CoreSnapshot(stateID: meta["stateId"] as? String ?? "", revision: meta["revision"] as? Int ?? 0, hash: hash)
+        if let hash {
+            snapshot = CoreSnapshot(stateID: meta["stateId"] as? String ?? "", revision: meta["revision"] as? Int ?? 0, hash: hash)
+        }
         return changed
     }
 
@@ -324,19 +343,24 @@ extension WorkspaceStore {
         securePermissions(eventURL, directory: false)
     }
 
-    func persist(reason: String, receipt: [String: Any]? = nil) throws {
+    func persist(reason: String, receipt: [String: Any]? = nil, incrementalPayload: CanonicalJSON.StatePayload? = nil) throws {
         try acquireLock()
         defer { releaseLock() }
         let beforeHash = snapshot.hash
         let beforeRevision = snapshot.revision
         if fileManager.fileExists(atPath: stateURL.path) && reason != "initialize" && reason != "migrate" && reason != "recover_backup" {
-            let disk = try readObject(from: stateURL)
-            let diskHash = stateHash(for: disk)
+            let diskBytes = try Data(contentsOf: stateURL)
+            let diskHash: String
+            if let verifiedStateBytes, diskBytes == verifiedStateBytes.data {
+                diskHash = verifiedStateBytes.hash
+            } else {
+                diskHash = stateHash(for: try decodeStateObject(diskBytes))
+            }
             guard diskHash == beforeHash else {
                 throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试"])
             }
         }
-        _ = ensureCoreMeta()
+        _ = ensureCoreMeta(calculateHash: false)
         var meta = rawState["coreMeta"] as? [String: Any] ?? [:]
         if reason != "migrate" && reason != "initialize" && reason != "recover_backup" {
             meta["revision"] = (meta["revision"] as? Int ?? 0) + 1
@@ -348,7 +372,9 @@ extension WorkspaceStore {
         rawState["stateId"] = meta["stateId"]
         rawState["revision"] = meta["revision"]
         rawState["updatedAt"] = meta["updatedAt"]
-        let afterHash = stateHash()
+        var payload = incrementalPayload ?? CanonicalJSON.StatePayload(rawState)
+        payload.updateHeader(from: rawState)
+        let afterHash = payload.hash()
         meta["stateHash"] = afterHash
         rawState["coreMeta"] = meta
 
@@ -377,43 +403,34 @@ extension WorkspaceStore {
             receipt["afterHash"] = afterHash
             commitJournal["receipt"] = receipt
         }
+        let journalBaseHash: String
+        if reason == "recover_backup" {
+            journalBaseHash = (try? readObject(from: stateURL)).map { stateHash(for: $0) } ?? ""
+        } else {
+            journalBaseHash = beforeHash
+        }
+        let previousCommits = try pendingRecords(stateHash: journalBaseHash)
+        if !previousCommits.isEmpty { commitJournal["previousCommits"] = previousCommits }
         let journalData = try JSONSerialization.data(withJSONObject: commitJournal, options: [.prettyPrinted, .sortedKeys])
         try journalData.write(to: pendingCommitURL, options: .atomic)
         securePermissions(pendingCommitURL, directory: false)
 
         try data.write(to: stateURL, options: .atomic)
         securePermissions(stateURL, directory: false)
+        verifiedStateBytes = (data, afterHash, payload)
+        canonicalPayload = payload
 
-        try appendEvent(event)
-        if let committedReceipt = commitJournal["receipt"] as? [String: Any] {
-            try appendReceipt(committedReceipt)
-        }
-        try? fileManager.removeItem(at: pendingCommitURL)
         snapshot = CoreSnapshot(stateID: meta["stateId"] as? String ?? "", revision: meta["revision"] as? Int ?? 0, hash: afterHash)
+        do {
+            try appendPendingRecords(previousCommits)
+            try appendEvent(event)
+            if let committedReceipt = commitJournal["receipt"] as? [String: Any] { try appendReceipt(committedReceipt) }
+            try removePendingJournals()
+            lastPersistWarning = nil
+        } catch {
+            lastPersistWarning = "已保存。操作记录暂时写不进去，下次启动会自动补写。"
+        }
         pruneBackups()
-    }
-
-    func createBackup() throws -> URL {
-        let backupDirectory = appRoot.appendingPathComponent("backups", isDirectory: true)
-        try fileManager.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
-        securePermissions(backupDirectory, directory: true)
-        let backupURL = backupDirectory.appendingPathComponent("state-\(UUID().uuidString.lowercased()).json")
-        if fileManager.fileExists(atPath: stateURL.path) {
-            try fileManager.copyItem(at: stateURL, to: backupURL)
-            securePermissions(backupURL, directory: false)
-        }
-        return backupURL
-    }
-
-    func pruneBackups(keep: Int = 50) {
-        let directory = appRoot.appendingPathComponent("backups", isDirectory: true)
-        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
-        let backups = files.filter { $0.pathExtension == "json" }.sorted { lhs, rhs in
-            let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return l > r
-        }
-        for url in backups.dropFirst(keep) { try? fileManager.removeItem(at: url) }
     }
 
     func rebuildItems() {
@@ -447,7 +464,10 @@ extension WorkspaceStore {
     }
 
     func readObject(from url: URL) throws -> [String: Any] {
-        let data = try Data(contentsOf: url)
+        try decodeStateObject(Data(contentsOf: url))
+    }
+
+    func decodeStateObject(_ data: Data) throws -> [String: Any] {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "MediaWorkbench", code: 1, userInfo: [NSLocalizedDescriptionKey: "JSON 不是对象"])
         }

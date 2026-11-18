@@ -119,7 +119,7 @@ extension SchedulePublishWorkspaceView {
         return nil
     }
 
-    func appendSidecarGateRows(itemID: String) {
+    func appendSidecarGateRows(itemID: String, to stack: NSStackView) {
         let eval = store.evaluatePublishBundleGates(
             for: itemID,
             brandOverride: selectedSidecarBrandOverride(),
@@ -142,7 +142,7 @@ extension SchedulePublishWorkspaceView {
         hdrRow.orientation = .horizontal
         hdrRow.alignment = .centerY
         hdrRow.spacing = 6
-        PanelUI.addFullWidthRow(hdrRow, to: specStack)
+        PanelUI.addFullWidthRow(hdrRow, to: stack)
 
         for f in eval.findings.prefix(6) {
             let dot = f.severity == .blocker ? "✗" : "⚠"
@@ -151,7 +151,7 @@ extension SchedulePublishWorkspaceView {
             lbl.textColor = color
             lbl.lineBreakMode = .byWordWrapping
             lbl.maximumNumberOfLines = 2
-            PanelUI.addFullWidthRow(lbl, to: specStack)
+            PanelUI.addFullWidthRow(lbl, to: stack)
         }
     }
 }

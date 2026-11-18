@@ -18,6 +18,7 @@ final class InboxDashboardView: NSView {
     private weak var mutCardView: NSView?
     private var agentLayoutConstraints: [NSLayoutConstraint] = []
     private var queueHeightConstraint: NSLayoutConstraint?
+    private var renderedContent: (generation: Int, hash: String)?
     private weak var uploadCoverBtn: NSButton?
     private weak var syncCoversBtn: NSButton?
     private let summaryBadge = PillBadgeView(text: "在制 0 · 已排期 0", tint: ThemeTokens.brandBlue)
@@ -67,8 +68,9 @@ final class InboxDashboardView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func buildUI() {
-        let newIdeaBtn = PanelUI.makeActionButton("+ 新建选题", target: self, action: #selector(newIdeaTapped), prominent: true)
-        let captureBtn = PanelUI.makeActionButton("快速捕获 (⇧⌘N)", target: self, action: #selector(quickCaptureTapped))
+        let newIdeaBtn = PanelUI.makeActionButton("新建选题", target: self, action: #selector(newIdeaTapped), prominent: true)
+        let captureBtn = PanelUI.makeActionButton("快速记一笔", target: self, action: #selector(quickCaptureTapped))
+        captureBtn.toolTip = "快速记一笔 (⇧⌘N)"
         let scanBtn = PanelUI.makeActionButton("导入目录…", target: self, action: #selector(scanDirTapped))
         let quickBar = NSStackView(views: [newIdeaBtn, captureBtn, scanBtn, NSView(), summaryBadge])
         quickBar.orientation = .horizontal
@@ -239,6 +241,14 @@ final class InboxDashboardView: NSView {
     func reload() {
         proposals = store.listInboxProposals()
         if selectedProposalIndex >= proposals.count { selectedProposalIndex = 0 }
+        accountOverviewSection.reload(store: store)
+        reloadAgentSections()
+        uploadCoverBtn?.isEnabled = store.selectedItem != nil
+        uploadCoverBtn?.toolTip = store.selectedItem == nil ? "先在左侧选一条内容" : nil
+        syncCoversBtn?.isEnabled = !store.items.isEmpty
+        syncCoversBtn?.toolTip = store.items.isEmpty ? "先新建选题并绑定作品链接" : "从已绑定的作品链接为缺少封面的选题补图"
+        if let renderedContent, renderedContent.generation == store.itemsGeneration, renderedContent.hash == store.snapshot.hash { return }
+        renderedContent = (store.itemsGeneration, store.snapshot.hash)
 
         let unresolvedNotes = store.items.reduce(0) { $0 + $1.reviewNotes.filter { !$0.resolved }.count }
         let blockedImports = store.items.reduce(0) { $0 + $1.unresolvedCount }
@@ -246,47 +256,19 @@ final class InboxDashboardView: NSView {
         let activeCount = store.items.count - publishedCount
         let scheduledCount = store.items.filter { !($0.scheduledAt ?? "").isEmpty }.count
         let blockerTotal = unresolvedNotes + blockedImports
-        let mutations = store.recentAgentMutations()
 
         let sumText = blockerTotal > 0
             ? "在制 \(activeCount) · 已排期 \(scheduledCount) · 阻塞 \(blockerTotal) · 已发 \(publishedCount)"
             : "在制 \(activeCount) · 已排期 \(scheduledCount) · 已发 \(publishedCount)"
         summaryBadge.update(text: sumText, tint: blockerTotal > 0 ? .systemOrange : ThemeTokens.brandBlue)
 
-        let showAgent = !proposals.isEmpty
-        if !showAgent {
-            agentLayoutConstraints.forEach { $0.isActive = false }
-        }
-        leftCardView?.isHidden = !showAgent
-        mutCardView?.isHidden = !showAgent
-        agentRowView?.isHidden = !showAgent
-        if showAgent {
-            agentLayoutConstraints.forEach { $0.isActive = true }
-        }
-        uploadCoverBtn?.isEnabled = !store.items.isEmpty
-        syncCoversBtn?.isEnabled = !store.items.isEmpty
-
-        accountOverviewSection.reload(store: store)
         coverStripStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if store.items.isEmpty {
-            coverStripStack.addArrangedSubview(PanelUI.makeEmptyState(symbol: "photo.on.rectangle.angled", title: "暂无封面内容", subtitle: "点击上方「+ 新建选题」或「快速捕获」创建第一条视频", actionTitle: "+ 新建选题", target: self, action: #selector(newIdeaTapped)))
+            coverStripStack.addArrangedSubview(PanelUI.makeEmptyState(symbol: "photo.on.rectangle.angled", title: "暂无封面内容", subtitle: "添加作品封面后会显示在这里。"))
         } else {
             for item in store.items.prefix(20) {
                 coverStripStack.addArrangedSubview(makeCoverPosterCard(item))
             }
-        }
-
-        proposalsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if !proposals.isEmpty {
-            for (idx, p) in proposals.enumerated() {
-                PanelUI.addFullWidthRow(makeProposalRow(p, index: idx), to: proposalsStack)
-            }
-            updateSelectedDiffPreview()
-        }
-
-        mutationsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (idx, m) in mutations.prefix(12).enumerated() {
-            PanelUI.addFullWidthRow(makeMutationRow(m, index: idx), to: mutationsStack)
         }
 
         queueStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -304,13 +286,32 @@ final class InboxDashboardView: NSView {
 
         if displayItems.isEmpty {
             let title = store.items.isEmpty ? "工作台暂无内容" : "今日待办已全部完成"
-            let subtitle = store.items.isEmpty ? "点击上方「+ 新建选题」、快速捕获（⇧⌘N）或导入本地目录开始创作。" : "当前条目均已发布；新建下一期选题即可继续排产。"
-            let empty = PanelUI.makeEmptyState(symbol: "sparkles", title: title, subtitle: subtitle, actionTitle: "+ 新建选题", target: self, action: #selector(newIdeaTapped))
+            let subtitle = store.items.isEmpty ? "点击上方「新建选题」「快速记一笔」（⇧⌘N）或导入本地目录开始创作。" : "当前条目均已发布；新建下一期选题即可继续排产。"
+            let empty = PanelUI.makeEmptyState(symbol: "sparkles", title: title, subtitle: subtitle)
             PanelUI.addFullWidthRow(empty, to: queueStack)
         } else {
             for item in displayItems.prefix(15) {
                 PanelUI.addFullWidthRow(makeQueueRow(item), to: queueStack)
             }
+        }
+    }
+
+    private func reloadAgentSections() {
+        let showAgent = !proposals.isEmpty
+        if !showAgent { NSLayoutConstraint.deactivate(agentLayoutConstraints) }
+        leftCardView?.isHidden = !showAgent
+        mutCardView?.isHidden = !showAgent
+        agentRowView?.isHidden = !showAgent
+        guard showAgent else { return }
+        NSLayoutConstraint.activate(agentLayoutConstraints)
+        proposalsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, proposal) in proposals.enumerated() {
+            PanelUI.addFullWidthRow(makeProposalRow(proposal, index: index), to: proposalsStack)
+        }
+        updateSelectedDiffPreview()
+        mutationsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, mutation) in store.recentAgentMutations().prefix(12).enumerated() {
+            PanelUI.addFullWidthRow(makeMutationRow(mutation, index: index), to: mutationsStack)
         }
     }
 
@@ -426,7 +427,7 @@ final class InboxDashboardView: NSView {
         textCol.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.widthAnchor.constraint(lessThanOrEqualTo: textCol.widthAnchor).isActive = true
 
-        let targetMode: WorkspaceMode = (openNotes > 0 || item.unresolvedCount > 0) ? .review : (item.status == "published" ? .insights : .studio)
+        let targetMode: WorkspaceMode = item.status == "published" ? .insights : (openNotes > 0 || item.unresolvedCount > 0) ? .review : .studio
         let goTitle = targetMode == .review ? "去审片" : (targetMode == .insights ? "去复盘" : "去写稿")
         let goBtn = PanelUI.makeActionButton(goTitle, target: self, action: #selector(jumpToItemTapped(_:)))
         goBtn.identifier = NSUserInterfaceItemIdentifier(item.id)
@@ -500,8 +501,7 @@ final class InboxDashboardView: NSView {
     }
 
     @objc private func uploadSelectedCoverTapped() {
-        let targetID = store.selectedID ?? store.items.first?.id
-        guard let targetID else { return }
+        guard let targetID = store.selectedItem?.id else { return }
         let panel = NSOpenPanel()
         panel.title = "为当前选题上传封面图或视频帧"
         panel.canChooseFiles = true

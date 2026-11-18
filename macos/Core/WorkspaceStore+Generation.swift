@@ -109,13 +109,16 @@ extension WorkspaceStore {
     }
 
     func generateRemoteDraft() {
-        guard let provider = remoteGenerationProvider else {
-            statusMessage = "未配置模型：请设置 MEDIA_WORKBENCH_LLM_ENDPOINT、MEDIA_WORKBENCH_LLM_API_KEY、MEDIA_WORKBENCH_LLM_MODEL"
+        guard let selectedID, let item = items.first(where: { $0.id == selectedID }) else {
+            errorMessage = "先选择一条内容"
             notify()
             return
         }
-        guard let selectedID, let item = items.first(where: { $0.id == selectedID }) else {
-            errorMessage = "先选择一条内容"
+        let provider: OpenAICompatibleTextProvider
+        do {
+            provider = try configuredRemoteGenerationProvider()
+        } catch {
+            errorMessage = error.localizedDescription
             notify()
             return
         }
@@ -133,7 +136,7 @@ extension WorkspaceStore {
         )
         let runID = "generation:\(UUID().uuidString.lowercased())"
         let now = ISO8601DateFormatter().string(from: Date())
-        rawState["generationRuns"] = (rawState["generationRuns"] as? [[String: Any]] ?? []) + [["id": runID, "episodeId": selectedID, "kind": "script", "status": "running", "provider": "openai-compatible", "model": provider.model, "inputHash": hashText(request.contextFingerprint), "promptVersion": "openai-compatible-video-v2", "startedAt": now, "checkpoint": ["stage": "request", "progress": 0.1]]]
+        rawState["generationRuns"] = (rawState["generationRuns"] as? [[String: Any]] ?? []) + [["id": runID, "episodeId": selectedID, "kind": "script", "status": "running", "provider": provider.providerID, "model": provider.model, "inputHash": hashText(request.contextFingerprint), "promptVersion": provider.promptVersion, "startedAt": now, "checkpoint": ["stage": "request", "progress": 0.1]]]
         do {
             try persist(reason: "start_generation")
         } catch {

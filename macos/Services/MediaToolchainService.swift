@@ -97,7 +97,7 @@ struct MediaProbeReport {
     }
 }
 
-final class MediaToolchainService {
+final class MediaToolchainService: Sendable {
     static let shared = MediaToolchainService()
     private let queue = DispatchQueue(label: "cutloom.toolchain", qos: .userInitiated)
 
@@ -323,6 +323,29 @@ final class MediaToolchainService {
     }
 
     var hasFFMPEG: Bool { findBinary("ffmpeg") != nil }
+
+    func prepareSpeechAudio(at source: URL, in directory: URL) async throws {
+        try Task.checkCancellation()
+        guard let ffmpeg = findBinary("ffmpeg") else {
+            throw IntegrationError.message("没有找到 FFmpeg。请安装 FFmpeg 后再转写音频或视频。")
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                let args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file",
+                            "-format_whitelist", "wav,mp3,aac,mov,matroska,webm,flac,ogg,aiff,caf,mpegts,avi,mpeg,asf",
+                            "-i", source.path, "-map", "0:a:0", "-vn", "-sn", "-dn",
+                            "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-t", "1801", "-f", "segment",
+                            "-segment_time", "110", "-reset_timestamps", "1", "-segment_format", "wav",
+                            directory.appendingPathComponent("speech-%04d.wav").path]
+                if self.runProcess(executableURL: ffmpeg, arguments: args, timeoutSeconds: 150) != nil {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: IntegrationError.message("无法提取音轨。请确认本地文件有可读音轨，或先导出为 WAV、MP3 或 MP4。"))
+                }
+            }
+        }
+        try Task.checkCancellation()
+    }
 
     func analyzeAudioHealthSync(at fileURL: URL) -> AudioHealthReport? {
         guard let ffmpeg = findBinary("ffmpeg"),

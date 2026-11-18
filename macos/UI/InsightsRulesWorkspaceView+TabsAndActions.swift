@@ -86,6 +86,7 @@ extension InsightsRulesWorkspaceView {
             PanelUI.makeFormField(label: "开头策略", control: styleOpenField),
             PanelUI.makeFormField(label: "禁用套话", control: styleAvoidField),
             saveStyleBtn,
+            styleSaveFeedback,
             NSView(),
         ])
         lStack.orientation = .vertical
@@ -151,27 +152,39 @@ extension InsightsRulesWorkspaceView {
         }
     }
 
-    func commitPendingEdits() {
+    @discardableResult
+    func commitPendingEdits() -> Bool {
         if styleDirty {
             let anyStyleText = [styleNameField, styleToneField, styleOpenField, styleAvoidField]
                 .contains { !$0.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             if anyStyleText {
-                store.saveStyleCard(name: styleNameField.stringValue, summary: "口播深度创作卡", tone: styleToneField.stringValue, opening: styleOpenField.stringValue, avoidCSV: styleAvoidField.stringValue)
+                guard persistStyleFields() else { return false }
             }
             styleDirty = false
         }
 
-        let metricFields = [viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField]
-        let hasPendingMetric = metricFields.contains { !$0.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if hasPendingMetric, let targetID = loadedItemID ?? store.selectedID {
-            _ = collectAndRecordMetric(for: targetID, silentIfEmpty: true)
+        if let targetID = loadedItemID {
+            let values = metricFields.map(\.stringValue)
+            if values.contains(where: { !$0.isEmpty }) {
+                metricDrafts[targetID] = (metricPlatform.titleOfSelectedItem ?? "B站", values, metricObservedAt.dateValue)
+            } else {
+                metricDrafts.removeValue(forKey: targetID)
+            }
         }
+        return true
+    }
+
+    private func persistStyleFields() -> Bool {
+        let saved = store.saveStyleCard(name: styleNameField.stringValue, summary: "口播深度创作卡", tone: styleToneField.stringValue, opening: styleOpenField.stringValue, avoidCSV: styleAvoidField.stringValue)
+        EditDrafts.showResult(saved, store: store, on: styleSaveFeedback)
+        styleDirty = !saved
+        return saved
     }
 
     @discardableResult
-    private func collectAndRecordMetric(for targetID: String?, silentIfEmpty: Bool) -> Bool {
+    private func collectAndRecordMetric(for targetID: String) -> Bool {
         let plat = metricPlatform.titleOfSelectedItem ?? "B站"
-        let dropSec = VideoDataIngestEngine.parsePercentOrNumber(dropSecField.stringValue).map { Int($0.rounded()) }
+        let dropSec = VideoDataIngestEngine.parsePercentOrNumber(dropSecField.stringValue).flatMap { Int(exactly: $0.rounded()) }
         let ints: [String: Int?] = [
             "views": VideoDataIngestEngine.parseCleanInt(viewsField.stringValue),
             "dropOffTimeSec": dropSec,
@@ -187,13 +200,17 @@ extension InsightsRulesWorkspaceView {
         let notes = retNoteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let anyParsed = ints.values.contains(where: { $0 != nil }) || doubles.values.contains(where: { $0 != nil }) || !notes.isEmpty
         guard anyParsed else {
-            if !silentIfEmpty {
-                store.errorMessage = "请至少填写一项有效的复盘指标（支持带 % 或秒数）后再记录"
-            }
+            store.errorMessage = "请至少填写一项有效的复盘指标（支持带 % 或秒数）后再记录"
             return false
         }
-        _ = store.recordVideoMetric(itemID: targetID, platform: plat, intValues: ints, doubleValues: doubles, variantID: nil, retentionNotes: notes)
-        [viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField].forEach { $0.stringValue = "" }
+        let result = store.recordVideoMetric(itemID: targetID, platform: plat, intValues: ints, doubleValues: doubles, variantID: nil, retentionNotes: notes, observedAt: metricObservedAt.dateValue)
+        guard result == "已记录指标快照" else {
+            store.errorMessage = result
+            return false
+        }
+        store.errorMessage = nil
+        metricDrafts.removeValue(forKey: targetID)
+        metricFields.forEach { $0.stringValue = "" }
         return true
     }
 
@@ -204,34 +221,76 @@ extension InsightsRulesWorkspaceView {
     }
 
     @objc func recordVideoMetricTapped() {
-        _ = collectAndRecordMetric(for: store.selectedID, silentIfEmpty: false)
+        guard let selected = store.selectedID, selected == loadedItemID else { return }
+        _ = collectAndRecordMetric(for: selected)
         onMutated?()
         reload()
     }
 
     @objc func importCSVTapped() {
         let panel = NSOpenPanel()
-        panel.title = "选择平台导出的发布数据（CSV / JSON）"
+        panel.title = "选择平台导出的作品数据（CSV / TSV / JSON）"
         panel.canChooseFiles = true
         panel.allowedContentTypes = []
+        let templateButton = PanelUI.makeActionButton("导出作品数据模板…", target: self, action: #selector(exportTemplateTapped))
+        templateButton.sizeToFit()
+        panel.accessoryView = templateButton
+        panel.isAccessoryViewDisclosed = true
         if panel.runModal() == .OK, let url = panel.url {
-            let report = store.importVideoDataFile(at: url, defaultItemID: store.selectedID)
-            onMutated?()
-            reload()
-            if !report.errors.isEmpty || report.unmatchedCount > 0 {
-                let alert = NSAlert()
-                alert.messageText = report.errors.isEmpty ? "部分记录未自动匹配" : "导入完成但存在警告"
-                alert.informativeText = report.summaryText + (report.details.isEmpty ? "" : "\n\n" + report.details.prefix(8).joined(separator: "\n"))
-                alert.runModal()
-            }
+            previewVideoImport(at: url)
         }
     }
 
-    @objc func importAccountCSVTapped() {
-        let controller = AccountCSVImportPanelController(store: store)
-        if controller.runModal(over: window) {
+    func previewVideoImport(at url: URL) {
+        do {
+            let records = try VideoDataIngestEngine.parseFile(at: url)
+            let items = store.rawState["items"] as? [[String: Any]] ?? []
+            let indices = records.map { record in
+                let hint = record.match
+                let noIdentifier = [hint.episodeId, hint.externalId, hint.platformPostId, hint.url, hint.issueCode, hint.title].allSatisfy {
+                    $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+                }
+                if noIdentifier, let item = store.selectedItem, window != nil, !isHiddenOrHasHiddenAncestor {
+                    return items.firstIndex { $0["id"] as? String == item.id }
+                }
+                return store.resolveEpisodeIndex(match: hint, in: items, defaultItemID: nil, requireUnique: true)
+            }
+            let targets = indices.map { index in index.flatMap { items[$0]["id"] as? String } }
+            let lines = records.enumerated().map { offset, record in
+                let hint = [record.match.title, record.match.issueCode, record.match.platformPostId, record.match.episodeId, record.match.externalId, record.match.url].compactMap { $0 }.first
+                guard targets[offset] != nil, let index = indices[offset] else { return "第 \(offset + 1) 条 · 跳过：\(hint ?? "无作品标识")（无法唯一匹配）" }
+                let entry = items[index]
+                let platform = record.binding?.platform ?? record.match.platform ?? entry["platform"] as? String ?? "通用"
+                let scope = [record.binding != nil ? "发布绑定" : nil, record.coverPath != nil || record.coverUrl != nil ? "封面" : nil,
+                             record.comments.isEmpty ? nil : "评论", record.hypothesisOutcomes.isEmpty ? nil : "假设结论"].compactMap { $0 }
+                let dates = Array(Set(record.metrics.map { $0.observedAt ?? "未填采样时间，按导入时间记录" })).sorted().joined(separator: "、")
+                let extras = (["\(record.metrics.count) 条指标"] + scope).joined(separator: "、")
+                let basis = hint == nil ? "（无作品标识，确认后写入当前作品）" : ""
+                return "第 \(offset + 1) 条 → \(entry["title"] as? String ?? "未命名") [\(platform)]\(basis) · \(extras)\(dates.isEmpty ? "" : " · \(dates)")"
+            }
+            let matched = targets.compactMap { $0 }.count
+            let alert = NSAlert()
+            alert.messageText = "预览作品数据导入"
+            alert.informativeText = "\(url.lastPathComponent) · 匹配 \(matched) 条 / 跳过 \(records.count - matched) 条。只写入下方列出的目标；未匹配项不会写入当前作品。指标按现有规则去重。"
+            let (scroll, text) = PanelUI.makeTextView(editable: false, font: .systemFont(ofSize: 12))
+            scroll.frame = NSRect(x: 0, y: 0, width: 500, height: 200)
+            text.string = lines.isEmpty ? "文件没有可导入记录。" : lines.joined(separator: "\n")
+            alert.accessoryView = scroll
+            if matched > 0 { alert.addButton(withTitle: "确认写入") }
+            alert.addButton(withTitle: matched > 0 ? "取消" : "关闭")
+            guard alert.runModal() == .alertFirstButtonReturn, matched > 0 else { return }
+            let report = store.applyVideoDataRecords(records, sourceName: url.lastPathComponent, previewTargets: targets)
+            if report.errors.isEmpty {
+                store.errorMessage = nil
+                store.statusMessage = report.summaryText
+            } else {
+                store.errorMessage = report.errors.joined(separator: "\n")
+            }
             onMutated?()
-            reload()
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.messageText = "无法预览作品数据"
+            alert.runModal()
         }
     }
 
@@ -241,7 +300,13 @@ extension InsightsRulesWorkspaceView {
         panel.title = "导出复盘数据导入模板"
         panel.nameFieldStringValue = "video-data-template.json"
         if panel.runModal() == .OK, let url = panel.url {
-            try? jsonText.write(to: url, atomically: true, encoding: .utf8)
+            do {
+                try jsonText.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                let alert = NSAlert(error: error)
+                alert.messageText = "无法导出模板"
+                alert.runModal()
+            }
         }
     }
 
@@ -286,8 +351,7 @@ extension InsightsRulesWorkspaceView {
     }
 
     @objc func saveStyleTapped() {
-        store.saveStyleCard(name: styleNameField.stringValue, summary: "口播深度创作卡", tone: styleToneField.stringValue, opening: styleOpenField.stringValue, avoidCSV: styleAvoidField.stringValue)
-        styleDirty = false
+        guard persistStyleFields() else { return }
         onMutated?()
         reload()
     }
@@ -322,7 +386,8 @@ extension InsightsRulesWorkspaceView {
     func clearForEmptySelection() {
         loadedItemID = nil
         clearPendingDraftInputs()
-        itemControls.forEach { $0.isEnabled = false }
+        manualMetricForm.isHidden = true
+        PanelUI.setItemControls(itemControls + [conclusionButton], hasSelection: false)
         commentInputView.isEditable = false
 
         kpiViews.update(value: "—", caption: "未选中内容条目")
@@ -334,7 +399,7 @@ extension InsightsRulesWorkspaceView {
         chartView.emptyNoticeText = "请先从左侧列表选择一条内容以查看复盘趋势图"
 
         metricsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "chart.bar", title: "未选中内容条目", subtitle: "选中一条视频后可导入平台 CSV 或录入过程复盘指标。", actionTitle: "导入发布数据 CSV…", target: self, action: #selector(importCSVTapped)), to: metricsStack)
+        PanelUI.addFullWidthRow(PanelUI.makeCaption("请从内容列表选择一条作品；批量导入可用上方「录入数据」。"), to: metricsStack)
         hypStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "未选中内容条目", subtitle: "选中一条内容后可记录与复盘实验假设。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: hypStack)
         commentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }

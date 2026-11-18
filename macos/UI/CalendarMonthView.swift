@@ -1,5 +1,34 @@
 import AppKit
 
+final class SchedulePlatformLegend: NSStackView {
+    private var renderedPlatforms: [String] = []
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        orientation = .horizontal
+        alignment = .centerY
+        spacing = 6
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func reload(accounts: [AccountRecord]) {
+        let enabled = Set(accounts.filter(\.enabled).map { PanelUI.displayPlatformName($0.platform) })
+        let platforms = accounts.isEmpty ? FollowerAPI.platforms : enabled.sorted()
+        isHidden = platforms.isEmpty
+        guard platforms != renderedPlatforms else { return }
+        renderedPlatforms = platforms
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard !platforms.isEmpty else { return }
+        addArrangedSubview(PanelUI.makeInlineCaption("拖拽改期:", size: 11))
+        for platform in platforms {
+            addArrangedSubview(PillBadgeView(text: platform, tint: PanelUI.platformColor(platform)))
+        }
+        addArrangedSubview(NSView())
+    }
+}
+
 struct CalendarScheduleEntry {
     let itemID: String
     let title: String

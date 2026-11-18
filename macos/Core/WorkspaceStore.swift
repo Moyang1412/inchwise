@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceStore {
-    var items: [ContentItem] = []
+    var items: [ContentItem] = [] { didSet { itemsGeneration &+= 1 } }
+    private(set) var itemsGeneration = 0
     var accounts: [AccountRecord] = []
     var accountSnapshots: [AccountSnapshotRecord] = []
     var snapshot = CoreSnapshot(stateID: "", revision: 0, hash: "")
@@ -12,24 +13,29 @@ final class WorkspaceStore {
     var selectedAccountID: String?
     var statusMessage = ""
     var errorMessage: String?
+    var lastPersistWarning: String?
     var onChange: (() -> Void)?
 
     let fileManager = FileManager.default
     let generationProvider: TextGenerationProvider = DeterministicTemplateProvider()
     let remoteGenerationProvider: OpenAICompatibleTextProvider?
+    let integrationCredentials: IntegrationCredentials
     let appRoot: URL
     let stateURL: URL
     let lockURL: URL
     let pendingEventURL: URL
     let pendingCommitURL: URL
     let legacyStateURL: URL
-    var rawState: [String: Any] = [:]
+    var rawState: [String: Any] = [:] { didSet { canonicalPayload = nil } }
+    var canonicalPayload: CanonicalJSON.StatePayload?
+    var verifiedStateBytes: (data: Data, hash: String, payload: CanonicalJSON.StatePayload)?
     var pendingContentScan: ContentDirectoryScan?
     var inboxMonitorSource: DispatchSourceFileSystemObject?
 
     init(rootOverride: URL? = nil) {
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         remoteGenerationProvider = OpenAICompatibleTextProvider()
+        integrationCredentials = IntegrationCredentials(usesKeychain: rootOverride == nil)
         appRoot = rootOverride ?? support.appendingPathComponent("MediaWorkbench", isDirectory: true)
         stateURL = appRoot.appendingPathComponent("state.json")
         lockURL = appRoot.appendingPathComponent("state.lock")
@@ -43,6 +49,11 @@ final class WorkspaceStore {
 
     deinit {
         inboxMonitorSource?.cancel()
+    }
+
+    func configuredRemoteGenerationProvider() throws -> OpenAICompatibleTextProvider {
+        if let custom = remoteGenerationProvider { return custom }
+        return OpenAICompatibleTextProvider(deepSeekKey: try integrationCredentials.credential(for: .deepSeek))
     }
 
     var selectedItem: ContentItem? {
@@ -71,6 +82,8 @@ final class WorkspaceStore {
     // MARK: - Load & Recovery
 
     func load(scanAccountInbox: Bool = true, readOnlyDryRun: Bool = false) {
+        var invalidState = false
+        var recoveryError: String?
         do {
             if !readOnlyDryRun {
                 try fileManager.createDirectory(at: appRoot, withIntermediateDirectories: true)
@@ -83,13 +96,38 @@ final class WorkspaceStore {
                 }
             }
             if fileManager.fileExists(atPath: stateURL.path) {
-                rawState = try readObject(from: stateURL)
+                invalidState = true
+                let data = try Data(contentsOf: stateURL)
+                rawState = try decodeStateObject(data)
                 let loadedMeta = rawState["coreMeta"] as? [String: Any] ?? [:]
+                let payload: CanonicalJSON.StatePayload
+                let loadedHash: String
+                if let verifiedStateBytes, data == verifiedStateBytes.data {
+                    payload = verifiedStateBytes.payload
+                    loadedHash = verifiedStateBytes.hash
+                } else {
+                    payload = CanonicalJSON.StatePayload(rawState)
+                    loadedHash = payload.hash()
+                }
+                if let storedHash = loadedMeta["stateHash"], storedHash as? String != loadedHash {
+                    throw NSError(domain: "MediaWorkbench", code: 1, userInfo: [NSLocalizedDescriptionKey: "状态哈希校验失败"])
+                }
+                invalidState = false
+                verifiedStateBytes = (data, loadedHash, payload)
                 snapshot = CoreSnapshot(
                     stateID: loadedMeta["stateId"] as? String ?? "",
                     revision: loadedMeta["revision"] as? Int ?? 0,
-                    hash: stateHash(for: rawState)
+                    hash: loadedHash
                 )
+                if !readOnlyDryRun, fileManager.fileExists(atPath: pendingCommitURL.path) || fileManager.fileExists(atPath: pendingEventURL.path) {
+                    do {
+                        try acquireLock()
+                        defer { releaseLock() }
+                        try recoverPendingRecords(stateHash: stateHash(for: readObject(from: stateURL)))
+                    } catch {
+                        recoveryError = "操作记录无法写入（\(error.localizedDescription)）。内容已正常加载，修复后重启会自动补写。"
+                    }
+                }
             } else {
                 rawState = emptyState()
                 _ = migrateToEnvelope()
@@ -104,14 +142,13 @@ final class WorkspaceStore {
             let reconciled = reconcileEpisodeProjection()
             let indexed = readOnlyDryRun ? false : indexNativeAssets()
             let seededAccounts = ensurePresetAccountsIfNeeded()
-            let metaUpdated = ensureCoreMeta()
+            let knownHash = (migrated || reconciled || indexed || seededAccounts) ? nil : snapshot.hash
+            let metaUpdated = ensureCoreMeta(knownHash: knownHash)
             if !readOnlyDryRun && (migrated || reconciled || indexed || seededAccounts || metaUpdated) {
                 snapshot = preReconcileSnapshot
                 try persist(reason: migrated ? "migrate" : "reconcile")
-            }
-            if !readOnlyDryRun {
-                try recoverPendingCommit()
-                try recoverPendingEvent()
+            } else if knownHash != nil, !metaUpdated, let verifiedStateBytes, verifiedStateBytes.hash == snapshot.hash {
+                canonicalPayload = verifiedStateBytes.payload
             }
             rebuildItems()
             selectedID = items.first?.id
@@ -119,19 +156,29 @@ final class WorkspaceStore {
             if scanAccountInbox && !readOnlyDryRun {
                 _ = scanAgentAccountInbox()
             }
-            errorMessage = nil
+            if !readOnlyDryRun { pruneBackups() }
+            errorMessage = recoveryError
         } catch {
-            if let backup = latestBackup(), let restored = try? readObject(from: backup) {
+            if invalidState, !readOnlyDryRun, let backup = latestBackup(), let restored = try? readObject(from: backup) {
                 let broken = appRoot.appendingPathComponent("corrupt-\(timestampedName())")
-                try? fileManager.moveItem(at: stateURL, to: broken)
-                rawState = restored
-                _ = migrateToEnvelope()
-                _ = ensureCoreMeta()
-                try? persist(reason: "recover_backup")
-                rebuildItems()
-                selectedID = items.first?.id
-                statusMessage = "检测到状态损坏，已从最近备份恢复"
-                errorMessage = nil
+                do {
+                    try fileManager.moveItem(at: stateURL, to: broken)
+                    rawState = restored
+                    _ = migrateToEnvelope()
+                    _ = ensureCoreMeta()
+                    do {
+                        try persist(reason: "recover_backup")
+                    } catch {
+                        try? fileManager.moveItem(at: broken, to: stateURL)
+                        throw error
+                    }
+                    rebuildItems()
+                    selectedID = items.first?.id
+                    statusMessage = "检测到状态损坏，已从最近备份恢复"
+                    errorMessage = nil
+                } catch {
+                    errorMessage = "恢复备份失败：\(error.localizedDescription)"
+                }
             } else {
                 errorMessage = "读取工作台失败：\(error.localizedDescription)"
             }
@@ -141,7 +188,7 @@ final class WorkspaceStore {
 
     // MARK: - Core Item CRUD & Timing
 
-    func createItem(title: String = "新想法", body: String = "", kind: String = "note", audienceMyth: String = "", coreHook: String = "", sourceURL: String? = nil, platform: String? = nil, tags: [String] = []) {
+    func createItem(title: String = "新想法", body: String = "", kind: String = "note", audienceMyth: String = "", coreHook: String = "", sourceURL: String? = nil, platform: String? = nil, tags: [String] = [], sourceReviewItemID: String? = nil) {
         let id = "native_" + UUID().uuidString.lowercased()
         let now = ISO8601DateFormatter().string(from: Date())
         var row: [String: Any] = [
@@ -164,6 +211,7 @@ final class WorkspaceStore {
             "hypotheses": [[String: Any]](),
         ]
         if let sourceURL, !sourceURL.isEmpty { row["url"] = sourceURL }
+        if let sourceReviewItemID { row["sourceReviewItemID"] = sourceReviewItemID }
         var rows = rawState["items"] as? [[String: Any]] ?? []
         rows.insert(row, at: 0)
         rawState["items"] = rows
@@ -172,7 +220,7 @@ final class WorkspaceStore {
         episodes.insert([
             "id": id, "title": title, "body": body, "kind": kind,
             "status": "idea", "tags": tags, "createdAt": now, "updatedAt": now,
-            "sourceRefs": ["native:item:\(id)"],
+            "sourceRefs": ["native:item:\(id)"] + (sourceReviewItemID.map { ["native:item:\($0)"] } ?? []),
         ], at: 0)
         rawState["episodes"] = episodes
 
@@ -189,9 +237,11 @@ final class WorkspaceStore {
         notify()
     }
 
-    func update(item: ContentItem, notifyObservers: Bool = true) {
+    @discardableResult
+    func update(item: ContentItem, notifyObservers: Bool = true) -> Bool {
         var rows = rawState["items"] as? [[String: Any]] ?? []
-        guard let index = rows.firstIndex(where: { ($0["id"] as? String) == item.id }) else { return }
+        guard let index = rows.firstIndex(where: { ($0["id"] as? String) == item.id }) else { return false }
+        var payload = canonicalPayload
         let now = ISO8601DateFormatter().string(from: Date())
         let nextObjectRev = ((rows[index]["objectRevision"] as? NSNumber)?.intValue ?? item.objectRevision) + 1
         rows[index]["title"] = item.title
@@ -218,9 +268,11 @@ final class WorkspaceStore {
             rows[index]["drafts"] = drafts
         }
         rawState["items"] = rows
+        payload?.replaceRows("items", with: rows, changed: IndexSet(integer: index))
 
         var episodes = rawState["episodes"] as? [[String: Any]] ?? []
-        if let epIndex = episodes.firstIndex(where: { ($0["id"] as? String) == item.id }) {
+        let existingEpisodeIndex = episodes.firstIndex(where: { ($0["id"] as? String) == item.id })
+        if let epIndex = existingEpisodeIndex {
             episodes[epIndex]["title"] = item.title
             episodes[epIndex]["body"] = item.body
             episodes[epIndex]["status"] = item.status == "published" ? "ready" : item.status
@@ -234,10 +286,12 @@ final class WorkspaceStore {
             ])
         }
         rawState["episodes"] = episodes
-        syncRelease(for: item)
+        payload?.replaceRows("episodes", with: episodes, changed: existingEpisodeIndex.map { IndexSet(integer: $0) } ?? [])
+        let changedReleases = syncRelease(for: item)
+        payload?.replaceRows("releases", with: rawState["releases"] as? [[String: Any]] ?? [], changed: changedReleases)
 
         do {
-            try persist(reason: "update_item")
+            try persist(reason: "update_item", incrementalPayload: payload)
             rebuildItems()
             selectedID = item.id
             statusMessage = "已保存更改"
@@ -249,6 +303,7 @@ final class WorkspaceStore {
         if notifyObservers || errorMessage != nil {
             notify()
         }
+        return errorMessage == nil
     }
 
     @discardableResult

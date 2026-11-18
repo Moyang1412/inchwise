@@ -4,7 +4,7 @@ import AppKit
 
 // MARK: - 3. Media Review Workspace (审片: 16:9 AVPlayerView + @mm:ss + QA)
 
-final class MediaReviewWorkspaceView: NSView {
+final class MediaReviewWorkspaceView: NSView, NSTextFieldDelegate {
     static let supportedMediaExtensions = ["mp4", "mov", "m4v", "mp3", "wav", "m4a"]
     static let unsupportedVideoExtensions = ["mkv", "webm", "avi", "flv", "wmv"]
 
@@ -34,6 +34,8 @@ final class MediaReviewWorkspaceView: NSView {
     let tcField = SoftTextField()
     let noteCategory = SoftPopupButton()
     let noteField = SoftTextField()
+    lazy var noteDrafts = EditDrafts(store: store)
+    var restoredNotes: [String: String] = [:]
     let notesScroll: NSScrollView
     let notesStack: NSStackView
     let qaTextView: NSTextView
@@ -54,6 +56,7 @@ final class MediaReviewWorkspaceView: NSView {
     var lastLoadedItemID: String?
     var itemControls: [NSControl] = []
     var statusObservation: NSKeyValueObservation?
+    private var mediaDependentControls: [NSView] = []
 
     var hasActivePlayer: Bool { playerView.player != nil }
     var isItemActionEnabled: Bool { itemControls.allSatisfy(\.isEnabled) }
@@ -168,6 +171,7 @@ final class MediaReviewWorkspaceView: NSView {
             bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
         itemControls = [importAssetBtn, scanDirBtn, audioBtn, qaBtn, passBtn, rejectBtn] + bottomControls
+        mediaDependentControls = [assetCap, importAssetBtn, audioBtn] + Array(bottomControls.prefix(2))
     }
 
     private func buildPlayerCard() -> NSView {
@@ -184,10 +188,7 @@ final class MediaReviewWorkspaceView: NSView {
         emptyPreviewView = PanelUI.makeEmptyState(
             symbol: "film.stack",
             title: "尚未关联可播放的音视频成片",
-            subtitle: "从本地关联 MP4 / MOV 成片或扫描项目目录后，可在此 16:9 审片区原位播放并用「@ 当前时间点」记录批注。",
-            actionTitle: "关联本地视频…",
-            target: self,
-            action: #selector(importAssetTapped)
+            subtitle: "从素材列表关联本地音视频后，可在此播放并记录时间码批注。"
         )
 
         setupPlayerErrorOverlay()
@@ -259,6 +260,7 @@ final class MediaReviewWorkspaceView: NSView {
         tcField.widthAnchor.constraint(equalToConstant: 60).isActive = true
         noteCategory.addItems(withTitles: ["画面", "节奏", "字幕", "音频", "钩子"])
         noteField.placeholderString = "写下具体修改意见…"
+        noteField.delegate = self
         let addNoteBtn = PanelUI.makeActionButton("添加批注", target: self, action: #selector(addNoteTapped), prominent: true)
         let composer = NSStackView(views: [tcField, noteCategory, noteField, addNoteBtn])
         composer.orientation = .horizontal
@@ -329,6 +331,7 @@ final class MediaReviewWorkspaceView: NSView {
 
     func reload() {
         guard let item = store.selectedItem else {
+            mediaDependentControls.forEach { $0.isHidden = true }
             lastLoadedItemID = nil
             assets = []
             selectedAssetPath = nil
@@ -341,16 +344,16 @@ final class MediaReviewWorkspaceView: NSView {
             assetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "tray", title: "未选中内容条目", subtitle: "请先从左侧列表选择一条内容后再关联成片与时间码批注。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: assetStack)
             notesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "text.bubble", title: "暂无时间码批注", subtitle: "选中内容后可添加或跳转时间码批注。", actionTitle: "选择或新建条目", target: self, action: #selector(pickOrCreateItemTapped)), to: notesStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "text.bubble", title: "暂无时间码批注", subtitle: "选中内容后可添加或跳转时间码批注。"), to: notesStack)
             qaTextView.string = ""
             updateQAEmptyOverlay()
             imagePreview.image = nil
             textPreview.string = ""
             showPreview(path: nil)
-            itemControls.forEach { $0.isEnabled = false }
+            PanelUI.setItemControls(itemControls, hasSelection: false)
             return
         }
-        itemControls.forEach { $0.isEnabled = true }
+        PanelUI.setItemControls(itemControls, hasSelection: true)
         if lastLoadedItemID != item.id {
             lastLoadedItemID = item.id
             selectedAssetPath = nil
@@ -358,7 +361,7 @@ final class MediaReviewWorkspaceView: NSView {
             latestProbeReport = nil
             stopAndClearPlayer()
             tcField.stringValue = ""
-            noteField.stringValue = ""
+            noteField.stringValue = restoredNotes[item.id] ?? ""
             qaTextView.string = ""
         }
         updateQAEmptyOverlay()
@@ -372,6 +375,7 @@ final class MediaReviewWorkspaceView: NSView {
         notesBadge.update(text: "\(openNotes) 条未解决批注", tint: openNotes > 0 ? .systemOrange : .systemGreen)
 
         assets = store.resolvedAssets(for: item.id)
+        mediaDependentControls.forEach { $0.isHidden = assets.isEmpty }
         if selectedAssetPath == nil || !assets.contains(where: { $0.resolvedPath == selectedAssetPath }) {
             selectedAssetPath = assets.first(where: { !$0.resolvedPath.isEmpty })?.resolvedPath
         }
@@ -524,7 +528,7 @@ final class MediaReviewWorkspaceView: NSView {
         errorTitleLabel.stringValue = title
         errorDetailLabel.stringValue = detail
         errorActionBtn.title = buttonTitle
-        errorActionBtn.isEnabled = (store.selectedItem != nil)
+        PanelUI.setItemControls([errorActionBtn], hasSelection: store.selectedItem != nil)
         playerErrorOverlay.isHidden = false
     }
 

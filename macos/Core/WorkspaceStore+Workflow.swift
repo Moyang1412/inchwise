@@ -3,13 +3,14 @@ import Foundation
 extension WorkspaceStore {
     // MARK: - Packaging, Storyboard, Timecoded Review, Variants, Hypotheses, Comments
 
-    func addPackagingOption(itemID: String, label: String, title: String, coverText: String, hookText: String, ratio: String) {
-        guard var item = items.first(where: { $0.id == itemID }) else { return }
+    @discardableResult
+    func addPackagingOption(itemID: String, label: String, title: String, coverText: String, hookText: String, ratio: String) -> Bool {
+        guard var item = items.first(where: { $0.id == itemID }) else { return false }
         for index in item.packagingOptions.indices {
             item.packagingOptions[index].isSelected = false
         }
         item.packagingOptions.append(PackagingOption(label: label, title: title, coverText: coverText, hookText: hookText, platformRatio: ratio, isSelected: true))
-        update(item: item)
+        return update(item: item)
     }
 
     func selectPackagingOption(itemID: String, optionID: String) {
@@ -39,10 +40,11 @@ extension WorkspaceStore {
         notify()
     }
 
-    func addStoryboardShot(itemID: String, shotType: String, visual: String, voice: String, seconds: Int, assetHint: String) {
-        guard var item = items.first(where: { $0.id == itemID }) else { return }
+    @discardableResult
+    func addStoryboardShot(itemID: String, shotType: String, visual: String, voice: String, seconds: Int, assetHint: String) -> Bool {
+        guard var item = items.first(where: { $0.id == itemID }) else { return false }
         item.storyboardShots.append(StoryboardShot(index: item.storyboardShots.count + 1, shotType: shotType, visual: visual, voice: voice, seconds: seconds, assetHint: assetHint))
-        update(item: item)
+        return update(item: item)
     }
 
     func removeStoryboardShot(itemID: String, shotID: String) {
@@ -52,13 +54,15 @@ extension WorkspaceStore {
         update(item: item)
     }
 
-    func addReviewNote(itemID: String, timecodeSeconds: Double, category: String, note: String, assetPath: String? = nil) {
-        guard var item = items.first(where: { $0.id == itemID }), !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    @discardableResult
+    func addReviewNote(itemID: String, timecodeSeconds: Double, category: String, note: String, assetPath: String? = nil) -> Bool {
+        guard var item = items.first(where: { $0.id == itemID }), !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         item.reviewNotes.append(TimecodedReviewNote(timecodeSeconds: timecodeSeconds, category: category, note: note.trimmingCharacters(in: .whitespacesAndNewlines), resolved: false, assetPath: assetPath))
         item.reviewNotes.sort { $0.timecodeSeconds < $1.timecodeSeconds }
-        update(item: item)
+        guard update(item: item) else { return false }
         statusMessage = "已添加审片批注"
         notify()
+        return true
     }
 
     func toggleReviewNoteResolved(itemID: String, noteID: String) {
@@ -426,7 +430,8 @@ extension WorkspaceStore {
         return parts.joined(separator: "\n")
     }
 
-    func saveStyleCard(name: String, summary: String, tone: String, opening: String, avoidCSV: String) {
+    @discardableResult
+    func saveStyleCard(name: String, summary: String, tone: String, opening: String, avoidCSV: String) -> Bool {
         var styles = styleCards()
         let avoid = avoidCSV
             .replacingOccurrences(of: "，", with: ",")
@@ -448,9 +453,16 @@ extension WorkspaceStore {
         var meta = rawState["coreMeta"] as? [String: Any] ?? [:]
         meta["activeStyleId"] = id
         rawState["coreMeta"] = meta
-        try? persist(reason: "save_style_card")
-        statusMessage = "已保存风格卡：\(name)"
+        do {
+            try persist(reason: "save_style_card")
+            statusMessage = "已保存风格卡：\(name)"
+            errorMessage = nil
+        } catch {
+            reloadFromDiskAfterFailure()
+            errorMessage = "保存失败：\(error.localizedDescription)"
+        }
         notify()
+        return errorMessage == nil
     }
 
     func writingRules() -> [[String: Any]] {

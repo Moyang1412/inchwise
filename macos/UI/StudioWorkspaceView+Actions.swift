@@ -8,6 +8,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     func textDidEndEditing(_ notification: Notification) {
+        guard !discardingScriptEdits else { return }
         commitScriptEdits(force: false, quiet: false)
     }
 
@@ -22,7 +23,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        guard let tf = obj.object as? NSTextField else { return }
+        guard !discardingScriptEdits, let tf = obj.object as? NSTextField else { return }
         if tf === mythField || tf === hookField {
             commitScriptEdits(force: false, quiet: false)
         }
@@ -30,7 +31,10 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
 
     func scheduleThrottledSave() {
         cancelThrottledSave()
+        scriptDirty = true
+        bufferScriptEdits()
         statusHintLabel.stringValue = "编辑中…"
+        statusHintLabel.textColor = .secondaryLabelColor
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .milliseconds(600))
         timer.setEventHandler { [weak self] in
@@ -58,10 +62,10 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         }
     }
 
-    func markSavedStatus() {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "HH:mm:ss"
-        statusHintLabel.stringValue = "已保存 · \(fmt.string(from: Date()))"
+    @discardableResult
+    func reportSave(_ success: Bool) -> Bool {
+        EditDrafts.showResult(success, store: store, on: statusHintLabel)
+        return success
     }
 
     func updateScriptEmptyOverlay(hasItem: Bool) {
@@ -193,10 +197,11 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         scriptAutoSaveTimer = nil
     }
 
-    func commitAllEdits() {
-        commitScriptEdits(force: false, quiet: false)
+    @discardableResult
+    func commitAllEdits() -> Bool {
+        guard commitScriptEdits(force: false, quiet: true) else { return false }
         guard let targetID = lastLoadedItemID,
-              var item = store.items.first(where: { $0.id == targetID }) else { return }
+              var item = store.items.first(where: { $0.id == targetID }) else { return true }
 
         if packagingDirty {
             let lbl = pkgLabelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -210,16 +215,16 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
                     if !cov.isEmpty { item.packagingOptions[selIdx].coverText = cov }
                     if !hk.isEmpty { item.packagingOptions[selIdx].hookText = hk }
                     item.packagingOptions[selIdx].platformRatio = ratio
-                    store.update(item: item)
+                    guard reportSave(store.update(item: item)) else { return false }
                 } else {
-                    store.addPackagingOption(
+                    guard reportSave(store.addPackagingOption(
                         itemID: targetID,
                         label: lbl.isEmpty ? "方案 \(item.packagingOptions.count + 1)" : lbl,
                         title: ttl.isEmpty ? item.title : ttl,
                         coverText: cov,
                         hookText: hk,
                         ratio: ratio
-                    )
+                    )) else { return false }
                     pkgLabelField.stringValue = ""
                     pkgTitleField.stringValue = ""
                     pkgCoverField.stringValue = ""
@@ -233,18 +238,19 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         let shotVoice = shotVoiceField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !shotVisual.isEmpty || !shotVoice.isEmpty {
             let secs = Int(shotSecField.stringValue) ?? 5
-            store.addStoryboardShot(
+            guard reportSave(store.addStoryboardShot(
                 itemID: targetID,
                 shotType: shotTypePopup.titleOfSelectedItem ?? "中景口播",
                 visual: shotVisual,
                 voice: shotVoice,
                 seconds: secs,
                 assetHint: shotAssetField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
+            )) else { return false }
             shotVisualField.stringValue = ""
             shotVoiceField.stringValue = ""
             shotAssetField.stringValue = ""
         }
+        return true
     }
 
     @objc func tabChanged() {
@@ -252,14 +258,14 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         showActiveTab()
         reload()
     }
-    @objc func saveScriptTapped() { commitAllEdits(); reload() }
+    @objc func saveScriptTapped() { if commitAllEdits() { onMutated?(); reload() } }
     @objc func wpmChanged() {
         updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue)
         scheduleThrottledSave()
     }
 
     @objc func generateLocalTapped() {
-        commitScriptEdits()
+        guard commitScriptEdits() else { return }
         store.generateLocalDraft()
         onMutated?()
         reload()
@@ -286,21 +292,21 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     @objc func generateRemoteTapped() {
-        commitScriptEdits()
+        guard commitScriptEdits() else { return }
         store.generateRemoteDraft()
         onMutated?()
         reload()
     }
 
     @objc func hookOptimizeTapped() {
-        commitScriptEdits()
+        guard commitScriptEdits() else { return }
         store.generateHookVariant()
         onMutated?()
         reload()
     }
 
     @objc func runCreatorLintTapped() {
-        commitScriptEdits()
+        guard commitScriptEdits() else { return }
         guard let item = store.selectedItem else { return }
         let res = NativeVerification.evaluateCreatorItem(item: item, store: store)
         updateQABadge(for: item)
@@ -327,7 +333,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     @objc func openTeleprompterTapped() {
-        commitScriptEdits(force: false)
+        guard commitScriptEdits(force: false) else { return }
         guard let item = store.selectedItem else { return }
         TeleprompterWindowController.shared.present(
             title: item.title,
@@ -360,21 +366,21 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     @objc func runHookMatrixPattern() {
-        commitScriptEdits(force: false)
+        guard commitScriptEdits(force: false) else { return }
         _ = store.runCreatorPattern("hook_matrix_3x", preferRemote: true)
         onMutated?()
         reload()
     }
 
     @objc func runExtractWisdomPattern() {
-        commitScriptEdits(force: false)
+        guard commitScriptEdits(force: false) else { return }
         _ = store.runCreatorPattern("extract_wisdom_broll", preferRemote: true)
         onMutated?()
         reload()
     }
 
     @objc func runPlatformNativePattern() {
-        commitScriptEdits(force: false)
+        guard commitScriptEdits(force: false) else { return }
         _ = store.runCreatorPattern("platform_native_rewrite", preferRemote: true)
         onMutated?()
         reload()
@@ -421,14 +427,14 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         guard let item = store.selectedItem else { return }
         let label = pkgLabelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = pkgTitleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        store.addPackagingOption(
+        guard reportSave(store.addPackagingOption(
             itemID: item.id,
             label: label.isEmpty ? "方案 \(item.packagingOptions.count + 1)" : label,
             title: title.isEmpty ? item.title : title,
             coverText: pkgCoverField.stringValue,
             hookText: pkgHookField.stringValue,
             ratio: pkgRatioPopup.titleOfSelectedItem ?? "3:4"
-        )
+        )) else { packagingDirty = true; return }
         pkgLabelField.stringValue = ""
         pkgTitleField.stringValue = ""
         pkgCoverField.stringValue = ""
@@ -446,7 +452,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     @objc func autoStoryboardTapped() {
-        commitScriptEdits()
+        guard commitScriptEdits() else { return }
         guard let item = store.selectedItem else { return }
         store.generateStoryboardFromScript(itemID: item.id)
         onMutated?()
@@ -456,14 +462,14 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     @objc func addShotTapped() {
         guard let item = store.selectedItem else { return }
         let secs = Int(shotSecField.stringValue) ?? 5
-        store.addStoryboardShot(
+        guard reportSave(store.addStoryboardShot(
             itemID: item.id,
             shotType: shotTypePopup.titleOfSelectedItem ?? "中景口播",
             visual: shotVisualField.stringValue,
             voice: shotVoiceField.stringValue,
             seconds: secs,
             assetHint: shotAssetField.stringValue
-        )
+        )) else { return }
         shotVisualField.stringValue = ""
         shotVoiceField.stringValue = ""
         shotAssetField.stringValue = ""
@@ -499,7 +505,8 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
               newIdx >= 0, newIdx < cachedVersions.count else { return }
         let chosen = cachedVersions[newIdx]
         item.body = chosen.text
-        store.update(item: item)
+        guard reportSave(store.update(item: item)) else { return }
+        editDrafts.clear("item:\(item.id):body")
         scriptTextView.string = chosen.text
         store.statusMessage = "已采纳版本「\(chosen.label)」写入正文"
         onMutated?()
@@ -524,6 +531,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         cancelThrottledSave()
         lastLoadedItemID = nil
         packagingDirty = false
+        scriptDirty = false
         scriptTextView.string = ""
         updateScriptEmptyOverlay(hasItem: false)
         mythField.stringValue = ""

@@ -21,6 +21,35 @@ struct EpisodeCohortReview: Equatable {
     let headlineText: String
 }
 
+struct CohortReviewInput: Sendable {
+    struct Work: Sendable {
+        let id: String
+        let title: String
+        let brand: String
+        let scheduledAt: String?
+    }
+
+    struct Release: Sendable {
+        let episodeID: String
+        let publishedAt: String
+    }
+
+    struct Metric: Sendable {
+        let episodeID: String
+        let timestamp: String
+        let platform: String
+        let views: Int
+        let likes: Int
+        let engagement: Int
+    }
+
+    let itemID: String
+    let title: String
+    let works: [Work]
+    let releases: [Release]
+    let metrics: [Metric]
+}
+
 enum CohortReviewEngine {
     static func parseFlexibleDate(_ raw: String?) -> Date? {
         guard let raw else { return nil }
@@ -79,8 +108,8 @@ extension WorkspaceStore {
             let plat = (row["platform"] as? String) ?? "通用"
             let ts = CohortReviewEngine.timestampKey(for: row)
             let kind = (row["metricKind"] as? String ?? "cumulative").lowercased()
-            if !latestPerPlatform && kind == "delta" {
-                passthroughRows.append(row)
+            if kind != "cumulative" {
+                if !latestPerPlatform && kind == "delta" { passthroughRows.append(row) }
                 continue
             }
             let day = String(ts.prefix(10))
@@ -98,45 +127,89 @@ extension WorkspaceStore {
     }
 
     func computeCohortReview(for itemID: String) -> EpisodeCohortReview? {
+        cohortReviewInput(for: itemID).map(CohortReviewEngine.compute)
+    }
+
+    func cohortReviewInput(for itemID: String) -> CohortReviewInput? {
         guard let item = items.first(where: { $0.id == itemID }) else { return nil }
-        let rows = rawState["items"] as? [[String: Any]] ?? []
-        let row = rows.first { ($0["id"] as? String) == itemID }
-        let brand = (row?["brand"] as? String) ?? "墨点实验室"
+        let works = (rawState["items"] as? [[String: Any]] ?? []).compactMap { row -> CohortReviewInput.Work? in
+            guard let id = row["id"] as? String else { return nil }
+            return .init(id: id, title: row["title"] as? String ?? id,
+                         brand: row["brand"] as? String ?? "墨点实验室", scheduledAt: row["scheduledAt"] as? String)
+        }
+        let releases = allReleases().compactMap { row -> CohortReviewInput.Release? in
+            guard let id = row["episodeId"] as? String, let date = row["publishedAt"] as? String else { return nil }
+            return .init(episodeID: id, publishedAt: date)
+        }
+        let metrics = (rawState["metricSnapshots"] as? [[String: Any]] ?? []).compactMap { row -> CohortReviewInput.Metric? in
+            guard let id = row["episodeId"] as? String, CohortReviewEngine.isActiveMetricRow(row) else { return nil }
+            let values = row["values"] as? [String: Any] ?? [:]
+            let likes = CohortReviewEngine.intMetric(values, key: "likes")
+            let engagement = ["comments", "shares", "saves"].reduce(likes) { $0 + CohortReviewEngine.intMetric(values, key: $1) }
+            return .init(episodeID: id, timestamp: CohortReviewEngine.timestampKey(for: row),
+                         platform: row["platform"] as? String ?? "通用", views: CohortReviewEngine.intMetric(values, key: "views"),
+                         likes: likes, engagement: engagement)
+        }
+        return .init(itemID: itemID, title: item.title, works: works, releases: releases, metrics: metrics)
+    }
+}
 
-        let currentAnchor = resolveEpisodePublishedDate(itemID: itemID, row: row)
-        let currentByBucket = aggregateAgeBuckets(for: itemID, anchorDate: currentAnchor)
+extension CohortReviewEngine {
+    private typealias DatedMetric = (metric: CohortReviewInput.Metric, date: Date)
+    private typealias BucketStats = (views: Int, likes: Int, engRate: Double)
+    private static let windows: [(label: String, targetH: Double, minH: Double, maxH: Double)] = [
+        ("D+1", 24, 6, 42), ("D+3", 72, 42, 108), ("D+7", 168, 108, 240),
+    ]
 
-        let peerItems = rows.compactMap { peerRow -> (id: String, title: String, brand: String, publishedAt: Date)? in
-            guard let peerID = peerRow["id"] as? String, peerID != itemID else { return nil }
-            let peerBrand = (peerRow["brand"] as? String) ?? "墨点实验室"
-            guard let peerAnchor = resolveEpisodePublishedDate(itemID: peerID, row: peerRow) else { return nil }
-            return (peerID, (peerRow["title"] as? String) ?? peerID, peerBrand, peerAnchor)
+    static func compute(_ input: CohortReviewInput) -> EpisodeCohortReview {
+        var parsedDates: [String: Date?] = [:]
+        func date(_ text: String?) -> Date? {
+            guard let text else { return nil }
+            if let cached = parsedDates[text] { return cached }
+            let parsed = parseFlexibleDate(text)
+            parsedDates.updateValue(parsed, forKey: text)
+            return parsed
+        }
+        var published: [String: Date] = [:]
+        for release in input.releases {
+            guard let parsed = date(release.publishedAt) else { continue }
+            published[release.episodeID] = min(published[release.episodeID] ?? parsed, parsed)
+        }
+        var metrics: [String: [DatedMetric]] = [:]
+        var earliestMetric: [String: Date] = [:]
+        for metric in input.metrics {
+            guard let parsed = date(metric.timestamp) else { continue }
+            metrics[metric.episodeID, default: []].append((metric, parsed))
+            earliestMetric[metric.episodeID] = min(earliestMetric[metric.episodeID] ?? parsed, parsed)
+        }
+        let itemID = input.itemID
+        let current = input.works.first { $0.id == itemID }
+        let brand = current?.brand ?? "墨点实验室"
+        let currentAnchor = published[itemID] ?? date(current?.scheduledAt) ?? earliestMetric[itemID]
+        let currentByBucket = aggregateAgeBuckets(metrics[itemID] ?? [], anchorDate: currentAnchor)
+        let peerItems = input.works.compactMap { work -> (id: String, title: String, brand: String, publishedAt: Date)? in
+            guard work.id != itemID, let anchor = published[work.id] ?? date(work.scheduledAt) ?? earliestMetric[work.id] else { return nil }
+            return (work.id, work.title, work.brand, anchor)
         }
         .sorted { $0.publishedAt > $1.publishedAt }
 
         let preferredPeers = peerItems.filter { $0.brand == brand }
         let candidatePeers = preferredPeers.isEmpty ? peerItems : preferredPeers
 
-        let bucketSpecs: [(label: String, targetH: Double, minH: Double, maxH: Double)] = [
-            ("D+1", 24, 6, 42),
-            ("D+3", 72, 42, 108),
-            ("D+7", 168, 108, 240),
-        ]
+        var peerMatches: [String: (title: String, stats: BucketStats)] = [:]
+        for peer in candidatePeers {
+            for (label, stats) in aggregateAgeBuckets(metrics[peer.id] ?? [], anchorDate: peer.publishedAt)
+                where stats.views > 0 && peerMatches[label] == nil {
+                peerMatches[label] = (peer.title, stats)
+            }
+            if peerMatches.count == windows.count { break }
+        }
 
         var buckets: [CohortAgeBucketSummary] = []
-        for spec in bucketSpecs {
+        for spec in windows {
             let cur = currentByBucket[spec.label]
-            var matchedPeerTitle: String?
-            var matchedPeerStats: (views: Int, engRate: Double)?
-
-            for peer in candidatePeers {
-                let peerBuckets = aggregateAgeBuckets(for: peer.id, anchorDate: peer.publishedAt)
-                if let pb = peerBuckets[spec.label], pb.views > 0 {
-                    matchedPeerTitle = peer.title
-                    matchedPeerStats = (pb.views, pb.engRate)
-                    break
-                }
-            }
+            let matchedPeerTitle = peerMatches[spec.label]?.title
+            let matchedPeerStats = peerMatches[spec.label]?.stats
 
             let ratio: Double? = {
                 guard let c = cur, let p = matchedPeerStats, p.views > 0 else { return nil }
@@ -169,8 +242,8 @@ extension WorkspaceStore {
             : summaryParts.joined(separator: "  ·  ")
 
         return EpisodeCohortReview(
-            itemID: item.id,
-            title: item.title,
+            itemID: itemID,
+            title: input.title,
             brand: brand,
             publishedAt: currentAnchor.map { ISO8601DateFormatter().string(from: $0) },
             buckets: buckets,
@@ -178,6 +251,29 @@ extension WorkspaceStore {
         )
     }
 
+    private static func aggregateAgeBuckets(_ snaps: [DatedMetric], anchorDate: Date?) -> [String: BucketStats] {
+        guard let anchorDate, !snaps.isEmpty else { return [:] }
+        var result: [String: BucketStats] = [:]
+        for window in windows {
+            var bestPerPlatform: [String: (diff: Double, metric: CohortReviewInput.Metric)] = [:]
+            for (metric, date) in snaps {
+                let hours = date.timeIntervalSince(anchorDate) / 3600
+                guard hours >= window.minH && hours <= window.maxH else { continue }
+                let diff = abs(hours - window.targetH)
+                if let best = bestPerPlatform[metric.platform], best.diff <= diff { continue }
+                bestPerPlatform[metric.platform] = (diff, metric)
+            }
+            guard !bestPerPlatform.isEmpty else { continue }
+            let views = bestPerPlatform.values.reduce(0) { $0 + $1.metric.views }
+            let likes = bestPerPlatform.values.reduce(0) { $0 + $1.metric.likes }
+            let engagement = bestPerPlatform.values.reduce(0) { $0 + $1.metric.engagement }
+            result[window.label] = (views, likes, views > 0 ? Double(engagement) / Double(views) * 100 : 0)
+        }
+        return result
+    }
+}
+
+extension WorkspaceStore {
     func exportCohortReviewJSON(itemID: String? = nil) -> String {
         let targetID = itemID ?? selectedID ?? items.first?.id
         var payload: [String: Any] = [
@@ -223,57 +319,4 @@ extension WorkspaceStore {
         return text
     }
 
-    private func resolveEpisodePublishedDate(itemID: String, row: [String: Any]?) -> Date? {
-        let rels = releaseRecords(for: itemID)
-        let pubDates = rels.compactMap { CohortReviewEngine.parseFlexibleDate($0["publishedAt"] as? String) }.sorted()
-        if let first = pubDates.first { return first }
-        if let sched = CohortReviewEngine.parseFlexibleDate(row?["scheduledAt"] as? String) { return sched }
-        let snapDates = (rawState["metricSnapshots"] as? [[String: Any]] ?? [])
-            .filter { ($0["episodeId"] as? String) == itemID && CohortReviewEngine.isActiveMetricRow($0) }
-            .compactMap { CohortReviewEngine.parseFlexibleDate(CohortReviewEngine.timestampKey(for: $0)) }
-            .sorted()
-        return snapDates.first
-    }
-
-    private func aggregateAgeBuckets(for itemID: String, anchorDate: Date?) -> [String: (views: Int, likes: Int, engRate: Double)] {
-        guard let anchorDate else { return [:] }
-        let snaps = (rawState["metricSnapshots"] as? [[String: Any]] ?? [])
-            .filter { ($0["episodeId"] as? String) == itemID && CohortReviewEngine.isActiveMetricRow($0) }
-        guard !snaps.isEmpty else { return [:] }
-
-        let windows: [(label: String, targetH: Double, minH: Double, maxH: Double)] = [
-            ("D+1", 24, 6, 42),
-            ("D+3", 72, 42, 108),
-            ("D+7", 168, 108, 240),
-        ]
-
-        var result: [String: (views: Int, likes: Int, engRate: Double)] = [:]
-        for w in windows {
-            var bestPerPlatform: [String: (diff: Double, views: Int, likes: Int, eng: Int)] = [:]
-            for s in snaps {
-                guard let obs = CohortReviewEngine.parseFlexibleDate(CohortReviewEngine.timestampKey(for: s)) else { continue }
-                let hours = obs.timeIntervalSince(anchorDate) / 3600.0
-                guard hours >= w.minH && hours <= w.maxH else { continue }
-                let plat = (s["platform"] as? String) ?? "通用"
-                let vals = s["values"] as? [String: Any] ?? [:]
-                let views = CohortReviewEngine.intMetric(vals, key: "views")
-                let likes = CohortReviewEngine.intMetric(vals, key: "likes")
-                let comments = CohortReviewEngine.intMetric(vals, key: "comments")
-                let shares = CohortReviewEngine.intMetric(vals, key: "shares")
-                let saves = CohortReviewEngine.intMetric(vals, key: "saves")
-                let eng = likes + comments + shares + saves
-                let diff = abs(hours - w.targetH)
-                if let cur = bestPerPlatform[plat], cur.diff <= diff { continue }
-                bestPerPlatform[plat] = (diff, views, likes, eng)
-            }
-            if !bestPerPlatform.isEmpty {
-                let totalV = bestPerPlatform.values.map(\.views).reduce(0, +)
-                let totalL = bestPerPlatform.values.map(\.likes).reduce(0, +)
-                let totalE = bestPerPlatform.values.map(\.eng).reduce(0, +)
-                let rate = totalV > 0 ? (Double(totalE) / Double(totalV) * 100.0) : 0
-                result[w.label] = (totalV, totalL, rate)
-            }
-        }
-        return result
-    }
 }

@@ -7,3 +7,4 @@ macos/.build-app/
 dist/
 dist-next/
 node_modules/
+test/quality/out/

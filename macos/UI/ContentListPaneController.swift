@@ -8,6 +8,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     var onSelectionChanged: ((String?) -> Void)?
     var onOpenMode: ((String, WorkspaceMode) -> Void)?
     var onMutated: (() -> Void)?
+    var beforeSelectionMutation: ((@escaping () -> Void) -> Void)?
     var onNewIdea: (() -> Void)?
     var onQuickCapture: (() -> Void)?
     private var contextMenuItemID: String?
@@ -26,6 +27,9 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     private let gridStack = NSStackView()
     private var isGridMode = false
     private var visibleItems: [ContentItem] = []
+    private var renderedGeneration: Int?
+    private var renderedStateHash: String?
+    private var renderedSelection: String?
     private var emptyCard: NSView?
     private weak var rootViewRef: NSView?
 
@@ -58,8 +62,9 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         statusFilter.target = self
         statusFilter.action = #selector(filterChanged)
 
-        let newBtn = PanelUI.makeActionButton("+ 新建", target: self, action: #selector(newTapped), prominent: true)
-        let capBtn = PanelUI.makeActionButton("捕获", target: self, action: #selector(captureTapped))
+        let newBtn = PanelUI.makeActionButton("新建", target: self, action: #selector(newTapped))
+        newBtn.toolTip = "新建选题 ⌘N"
+        let capBtn = PanelUI.makeActionButton("快速记一笔", target: self, action: #selector(captureTapped))
         let topBtns = NSStackView(views: [statusFilter, NSView(), newBtn, capBtn])
         topBtns.orientation = .horizontal
         topBtns.alignment = .centerY
@@ -73,7 +78,8 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
 
         viewModeSeg.controlSize = .small
         viewModeSeg.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let syncCovBtn = PanelUI.makeActionButton("补封面", target: self, action: #selector(syncCoversTapped))
+        let syncCovBtn = PanelUI.makeActionButton("批量补封面", target: self, action: #selector(syncCoversTapped))
+        syncCovBtn.toolTip = "从已绑定的作品链接为缺少封面的选题补图"
         syncCovBtn.controlSize = .small
         let metaRow = NSStackView(views: [countLabel, NSView(), viewModeSeg, syncCovBtn])
         metaRow.orientation = .horizontal
@@ -161,6 +167,9 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     }
 
     func reload() {
+        renderedGeneration = store.itemsGeneration
+        renderedStateHash = store.snapshot.hash
+        renderedSelection = store.selectedID
         let savedTableOrigin = tableScroll.contentView.bounds.origin
         let savedGridOrigin = gridScroll.contentView.bounds.origin
         let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -182,7 +191,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             gridScroll.isHidden = true
             let empty: NSView
             if store.items.isEmpty {
-                empty = PanelUI.makeEmptyState(symbol: "tray", title: "还没有视频选题", subtitle: "点击上方「+ 新建」或「捕获 (⇧⌘N)」创建第一条内容。", actionTitle: "+ 新建选题", target: self, action: #selector(newTapped))
+                empty = PanelUI.makeEmptyState(symbol: "tray", title: "还没有视频选题", subtitle: "用上方「新建」或「文件 → 新建选题」（⌘N）创建第一条内容。")
             } else {
                 empty = PanelUI.makeEmptyState(symbol: "magnifyingglass", title: "没有匹配的内容", subtitle: "当前搜索或状态筛选条件下暂无条目。", actionTitle: "清空筛选条件", target: self, action: #selector(resetFiltersTapped))
             }
@@ -214,6 +223,12 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             }
             tableScroll.contentView.scroll(to: savedTableOrigin)
             tableScroll.reflectScrolledClipView(tableScroll.contentView)
+        }
+    }
+
+    func refreshForStoreChanges() {
+        if renderedGeneration != store.itemsGeneration || renderedStateHash != store.snapshot.hash || renderedSelection != store.selectedID {
+            reload()
         }
     }
 
@@ -395,9 +410,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
 
     @objc private func ctxDuplicateItem() {
         guard let id = contextMenuItemID else { return }
-        _ = store.duplicateItem(id: id)
-        onMutated?()
-        reload()
+        mutateSelection { _ = self.store.duplicateItem(id: id) }
     }
 
     @objc private func ctxDeleteItem() {
@@ -406,14 +419,17 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "删除「\(item.title)」？"
-        alert.informativeText = "将从工作台队列移除此条目（可通过侧边栏「恢复最近快照」撤销）。"
+        alert.informativeText = "将从工作台队列移除此条目。没有单条撤销；「文件 → 从最近备份恢复整库…」也会回退其他改动。"
         alert.addButton(withTitle: "确认删除")
         alert.addButton(withTitle: "取消")
         if alert.runModal() == .alertFirstButtonReturn {
-            _ = store.deleteItem(id: id)
-            onMutated?()
-            reload()
+            mutateSelection { _ = self.store.deleteItem(id: id) }
         }
+    }
+
+    private func mutateSelection(_ mutation: @escaping () -> Void) {
+        let apply = { [self] in mutation(); onMutated?(); reload() }
+        if let beforeSelectionMutation { beforeSelectionMutation(apply) } else { apply() }
     }
 }
 

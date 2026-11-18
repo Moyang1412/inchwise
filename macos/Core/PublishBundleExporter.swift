@@ -34,7 +34,15 @@ extension WorkspaceStore {
         let faststart = videoURL.map { VideoContainerChecks.inspectMP4Faststart(at: $0) }
         let hasCover = !covers.isEmpty
 
-        let rels = releaseRecords(for: itemID)
+        let releaseIDPrefix = "release:\(itemID):"
+        var rels: [[String: Any]] = []
+        var scheduledPlatforms = Set<String>()
+        for release in allReleases() {
+            if release["episodeId"] as? String == itemID { rels.append(release) }
+            if let id = release["id"] as? String, id.hasPrefix(releaseIDPrefix) {
+                scheduledPlatforms.insert(String(id.dropFirst(releaseIDPrefix.count)))
+            }
+        }
         let switches = PublishGateRules.resolveRuleSwitches(for: item, store: self)
 
         var findings: [PlatformGateFinding] = []
@@ -50,13 +58,12 @@ extension WorkspaceStore {
             }
 
             let variant = platformVariantData(for: itemID, platform: platform)
-            let sched = scheduledRelease(for: itemID, platform: platform)
             let hasExplicitVariant = (rawState["platformVariants"] as? [[String: Any]] ?? []).contains {
                 ($0["contentId"] as? String) == itemID && ($0["platform"] as? String) == platform
             }
             let hasContent = hasExplicitVariant && (!variant.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !variant.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if !hasContent && sched == nil && item.platform != platform {
+            if !hasContent && !scheduledPlatforms.contains(platform) && item.platform != platform {
                 skipped[platform] = "CutLoom 未配置该平台文案或排期"
                 continue
             }

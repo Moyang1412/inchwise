@@ -519,6 +519,7 @@ extension WorkspaceStore {
     func backupNow() {
         do {
             let url = try createBackup()
+            pruneBackups()
             statusMessage = "已创建备份：\(url.lastPathComponent)"
             errorMessage = nil
         } catch {
@@ -527,8 +528,7 @@ extension WorkspaceStore {
         notify()
     }
 
-    func restoreLatestBackup() -> String {
-        guard let backup = latestBackup() else { return "没有可用的备份" }
+    func restoreBackup(at backup: URL) -> String {
         do {
             let restored = try readObject(from: backup)
             let beforeRevision = snapshot.revision

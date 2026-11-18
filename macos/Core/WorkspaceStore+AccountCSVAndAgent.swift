@@ -152,74 +152,6 @@ extension WorkspaceStore {
         }
     }
 
-    static func parseAccountCSV(_ rawText: String) -> (headers: [String], rows: [(lineNumber: Int, fields: [String])]) {
-        var text = rawText
-        if text.hasPrefix("\u{FEFF}") {
-            text.removeFirst()
-        }
-        text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        let firstLine = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
-        let delimiter: Character = (!firstLine.contains(",") && firstLine.contains("\t")) ? "\t" : ","
-
-        var parsedRecords: [(lineNumber: Int, fields: [String])] = []
-        var currentFields: [String] = []
-        var currentCell = ""
-        var inQuotes = false
-        var lineNum = 1
-        var recordStartLine = 1
-
-        let chars = Array(text)
-        var i = 0
-        while i < chars.count {
-            let ch = chars[i]
-            if inQuotes {
-                if ch == "\"" {
-                    if i + 1 < chars.count && chars[i + 1] == "\"" {
-                        currentCell.append("\"")
-                        i += 1
-                    } else {
-                        inQuotes = false
-                    }
-                } else {
-                    if ch == "\n" { lineNum += 1 }
-                    currentCell.append(ch)
-                }
-            } else {
-                if ch == "\"" {
-                    inQuotes = true
-                } else if ch == delimiter {
-                    currentFields.append(currentCell.trimmingCharacters(in: .whitespacesAndNewlines))
-                    currentCell = ""
-                } else if ch == "\n" {
-                    currentFields.append(currentCell.trimmingCharacters(in: .whitespacesAndNewlines))
-                    let hasNonEmpty = currentFields.contains { !$0.isEmpty }
-                    if hasNonEmpty {
-                        parsedRecords.append((recordStartLine, currentFields))
-                    }
-                    currentFields = []
-                    currentCell = ""
-                    lineNum += 1
-                    recordStartLine = lineNum
-                } else {
-                    currentCell.append(ch)
-                }
-            }
-            i += 1
-        }
-        if !currentCell.isEmpty || !currentFields.isEmpty {
-            currentFields.append(currentCell.trimmingCharacters(in: .whitespacesAndNewlines))
-            if currentFields.contains(where: { !$0.isEmpty }) {
-                parsedRecords.append((recordStartLine, currentFields))
-            }
-        }
-
-        guard let headerRecord = parsedRecords.first else {
-            return ([], [])
-        }
-        let headers = headerRecord.fields.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return (headers, Array(parsedRecords.dropFirst()))
-    }
-
     func previewAccountCSVImport(
         csvText: String,
         accountId: String,
@@ -229,11 +161,17 @@ extension WorkspaceStore {
         guard let account = account(byID: accountId) else {
             return .failure(.message("找不到目标账号：\(accountId)"))
         }
-        let parsed = Self.parseAccountCSV(csvText)
+        let parsed: DelimitedTable.Table
+        do { parsed = try DelimitedTable.parse(csvText) } catch { return .failure(.message(error.localizedDescription)) }
         guard !parsed.headers.isEmpty else {
             return .failure(.message("CSV 文件为空或缺少表头行"))
         }
 
+        let selectedColumns = [mapping.dateColumn, mapping.followersColumn, mapping.viewsColumn, mapping.likesColumn, mapping.worksColumn].filter { !$0.isEmpty }
+        guard Set(selectedColumns).count == selectedColumns.count else { return .failure(.message("同一列不能用作两个指标，请调整列对应。")) }
+        for column in selectedColumns where parsed.headers.filter({ $0 == column }).count != 1 {
+            return .failure(.message("列「\(column)」不存在或重名，请检查表头和列对应。"))
+        }
         func columnIndex(_ name: String) -> Int? {
             let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else { return nil }

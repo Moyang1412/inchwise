@@ -2,14 +2,14 @@ import AppKit
 import UniformTypeIdentifiers
 
 @MainActor
-final class AccountCSVImportPanelController: NSObject {
+final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
     private let store: WorkspaceStore
     private var csvText: String = ""
     private var fileName: String = ""
     private var headers: [String] = []
     private var currentPreview: AccountCSVImportPreview?
 
-    private let panel: NSWindow
+    let panel: NSWindow
     private let accountPopup = SoftPopupButton()
     private let fileBtn: NSButton
     private let fileLabel = PanelUI.makeCaption("未选择 CSV 文件", size: 11.5)
@@ -29,6 +29,8 @@ final class AccountCSVImportPanelController: NSObject {
     private let previewScroll: NSScrollView
     private let previewTextView: NSTextView
     private var importedSuccess = false
+    private let options = NSStackView()
+    private let disclosure = NSButton(checkboxWithTitle: "调整列对应与模板", target: nil, action: nil)
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -45,12 +47,14 @@ final class AccountCSVImportPanelController: NSObject {
         self.cancelBtn = QuietButton(title: "取消", target: nil, action: nil)
         (self.previewScroll, self.previewTextView) = PanelUI.makeTextView(editable: false, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular))
         super.init()
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
         buildUI()
     }
 
     @MainActor
     func runModal(over parentWindow: NSWindow?) -> Bool {
-        panel.title = "导入账号数据 CSV（通用列映射与预览）"
+        panel.title = "导入账号数据"
         if let parentWindow {
             panel.center()
             let frame = parentWindow.frame
@@ -64,6 +68,8 @@ final class AccountCSVImportPanelController: NSObject {
         NSApp.runModal(for: panel)
         return importedSuccess
     }
+
+    func windowWillClose(_ notification: Notification) { NSApp.stopModal() }
 
     private func buildUI() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 560))
@@ -87,7 +93,13 @@ final class AccountCSVImportPanelController: NSObject {
 
         mappingNameField.placeholderString = "映射模板名（如 B站创作者后台）"
         commitBtn.isEnabled = false
-        previewTextView.string = "步骤：1) 选择账号与 CSV 文件  2) 将 CSV 表头映射到字段（可保存按平台复用）  3) 点击「生成导入预览」检查新增/覆盖/异常行  4) 点击「确认写入」"
+        previewTextView.string = "选择账号和文件即可预览；确认前不会写入数据。"
+        disclosure.target = self
+        disclosure.action = #selector(toggleOptions)
+        for popup in [datePopup, followersPopup, viewsPopup, likesPopup, worksPopup] {
+            popup.target = self
+            popup.action = #selector(columnChanged)
+        }
 
         for acc in store.accounts {
             accountPopup.addItem(withTitle: "\(acc.brand) · \(acc.platform)（\(acc.displayName)）")
@@ -100,7 +112,6 @@ final class AccountCSVImportPanelController: NSObject {
 
         let topRow = NSStackView(views: [
             PanelUI.makeFormField(label: "目标账号", control: accountPopup),
-            PanelUI.makeFormField(label: "已保存映射（按平台筛选）", control: savedMappingPopup),
         ])
         topRow.orientation = .horizontal
         topRow.distribution = .fillEqually
@@ -129,19 +140,26 @@ final class AccountCSVImportPanelController: NSObject {
         mapRow2.distribution = .fillEqually
         mapRow2.spacing = 10
 
-        let btnRow = NSStackView(views: [saveMappingBtn, previewBtn, NSView(), cancelBtn, commitBtn])
+        options.orientation = .vertical
+        options.alignment = .leading
+        for row in [PanelUI.makeFormField(label: "已保存的模板", control: savedMappingPopup), mapRow1, mapRow2, NSStackView(views: [saveMappingBtn, previewBtn])] {
+            options.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: options.widthAnchor).isActive = true
+        }
+        options.isHidden = true
+        let btnRow = NSStackView(views: [NSView(), cancelBtn, commitBtn])
         btnRow.orientation = .horizontal
         btnRow.alignment = .centerY
         btnRow.spacing = 8
 
-        let col = NSStackView(views: [topRow, fileRow, mapRow1, mapRow2, previewScroll, btnRow])
+        let col = NSStackView(views: [topRow, fileRow, disclosure, options, previewScroll, btnRow])
         col.orientation = .vertical
         col.alignment = .leading
         col.spacing = 10
-        [topRow, fileRow, mapRow1, mapRow2, previewScroll, btnRow].forEach {
+        [topRow, fileRow, options, previewScroll, btnRow].forEach {
             $0.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
         }
-        previewScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 210).isActive = true
+        previewScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
 
         PanelUI.pin(col, inside: root, insets: NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16))
         reloadSavedMappingsForSelectedAccount()
@@ -178,16 +196,18 @@ final class AccountCSVImportPanelController: NSObject {
             if headers.isEmpty {
                 popup.addItem(withTitle: "请先选择 CSV 文件")
             } else {
+                popup.addItem(withTitle: "请选择列")
                 headers.forEach { popup.addItem(withTitle: $0) }
-                if popup === followersPopup, headers.count > 1 {
-                    popup.selectItem(at: 1)
-                }
             }
         }
         for popup in [viewsPopup, likesPopup, worksPopup] {
             popup.removeAllItems()
             popup.addItem(withTitle: "（不导入）")
             headers.forEach { popup.addItem(withTitle: $0) }
+        }
+        for (popup, aliases) in [(datePopup, ["date", "日期", "统计日期", "快照日期"]), (followersPopup, ["followers", "粉丝数", "粉丝总数", "累计粉丝数"]), (viewsPopup, ["views", "累计播放", "累计播放量"]), (likesPopup, ["likes", "累计获赞", "累计获赞数"]), (worksPopup, ["works", "作品数", "作品数量"])] {
+            let matches = headers.filter { aliases.contains($0.lowercased()) }
+            if matches.count == 1 { popup.selectItem(withTitle: matches[0]) }
         }
         if let name = savedMappingPopup.selectedItem?.representedObject as? String,
            let acc = selectedAccount(),
@@ -218,7 +238,7 @@ final class AccountCSVImportPanelController: NSObject {
     }
 
     private func currentMapping() -> AccountCSVColumnMapping? {
-        guard let acc = selectedAccount(), !headers.isEmpty else { return nil }
+        guard let acc = selectedAccount(), datePopup.indexOfSelectedItem > 0, followersPopup.indexOfSelectedItem > 0 else { return nil }
         let viewsCol = viewsPopup.indexOfSelectedItem > 0 ? (viewsPopup.titleOfSelectedItem ?? "") : ""
         let likesCol = likesPopup.indexOfSelectedItem > 0 ? (likesPopup.titleOfSelectedItem ?? "") : ""
         let worksCol = worksPopup.indexOfSelectedItem > 0 ? (worksPopup.titleOfSelectedItem ?? "") : ""
@@ -238,9 +258,16 @@ final class AccountCSVImportPanelController: NSObject {
         currentPreview = nil
         commitBtn.isEnabled = false
         reloadSavedMappingsForSelectedAccount()
+        reloadColumnDropdowns(headers: headers)
+        if !csvText.isEmpty { previewTapped() }
     }
 
+    @objc private func toggleOptions() { options.isHidden = disclosure.state != .on }
+    @objc private func columnChanged() { previewTapped() }
+
     @objc private func savedMappingChanged() {
+        reloadColumnDropdowns(headers: headers)
+        if !csvText.isEmpty { previewTapped() }
         guard let acc = selectedAccount(),
               let name = savedMappingPopup.selectedItem?.representedObject as? String,
               let saved = store.accountCSVMapping(named: name, platform: acc.platform) else { return }
@@ -254,6 +281,15 @@ final class AccountCSVImportPanelController: NSObject {
         openPanel.canChooseDirectories = false
         openPanel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
         guard openPanel.runModal() == .OK, let url = openPanel.url else { return }
+        loadCSV(at: url)
+    }
+
+    func loadCSV(at url: URL) {
+        currentPreview = nil
+        commitBtn.isEnabled = false
+        csvText = ""
+        reloadColumnDropdowns(headers: [])
+        fileLabel.stringValue = url.lastPathComponent
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             previewTextView.string = "无法按 UTF-8 读取文件：\(url.lastPathComponent)"
             return
@@ -261,11 +297,13 @@ final class AccountCSVImportPanelController: NSObject {
         csvText = text
         fileName = url.lastPathComponent
         fileLabel.stringValue = "\(fileName)"
-        let parsed = WorkspaceStore.parseAccountCSV(text)
+        let parsed: DelimitedTable.Table
+        do { parsed = try DelimitedTable.parse(text) } catch { previewTextView.string = error.localizedDescription; return }
+        guard !parsed.headers.isEmpty else { previewTextView.string = "文件为空，请选择带表头的账号数据文件。"; return }
         reloadColumnDropdowns(headers: parsed.headers)
         currentPreview = nil
         commitBtn.isEnabled = false
-        previewTextView.string = "已读取 \(fileName)（共 \(parsed.rows.count) 行数据，\(parsed.headers.count) 列）。请确认列映射后点击「生成导入预览」。"
+        previewTapped()
     }
 
     @objc private func saveMappingTapped() {
@@ -279,15 +317,20 @@ final class AccountCSVImportPanelController: NSObject {
             if let idx = store.accountCSVMappings(forPlatform: saved.platform).firstIndex(where: { $0.name == saved.name }) {
                 savedMappingPopup.selectItem(at: idx + 1)
             }
-            previewTextView.string = "已保存 \(saved.platform) 映射模板「\(saved.name)」（日期=\(saved.dateColumn), 粉丝=\(saved.followersColumn)）。"
+            savedMappingChanged()
+            previewTextView.string = "已保存模板「\(saved.name)」。\n" + previewTextView.string
         case .failure(let err):
             previewTextView.string = "保存映射失败：\(err.localizedDescription)"
         }
     }
 
     @objc private func previewTapped() {
+        currentPreview = nil
+        commitBtn.isEnabled = false
         guard let acc = selectedAccount(), let mapping = currentMapping() else {
-            previewTextView.string = "请先选择目标账号与 CSV 文件。"
+            disclosure.state = .on
+            toggleOptions()
+            previewTextView.string = selectedAccount() == nil ? "请先在账号看板创建一个账号。" : "请选择文件，并指定日期列和粉丝数列。"
             return
         }
         switch store.previewAccountCSVImport(csvText: csvText, accountId: acc.id, mapping: mapping, fileName: fileName) {
@@ -298,7 +341,7 @@ final class AccountCSVImportPanelController: NSObject {
         case .success(let preview):
             currentPreview = preview
             commitBtn.isEnabled = !preview.validRowsOrdered.isEmpty
-            previewTextView.string = Self.formatPreviewReport(preview)
+            previewTextView.string = "写入账号：\(acc.displayName) · 日期：\(mapping.dateColumn) · 粉丝：\(mapping.followersColumn)\n" + Self.formatPreviewReport(preview)
         }
     }
 
@@ -308,7 +351,6 @@ final class AccountCSVImportPanelController: NSObject {
         case .success:
             importedSuccess = true
             panel.close()
-            NSApp.stopModal()
         case .failure(let err):
             previewTextView.string = "写入失败：\(err.localizedDescription)"
         }
@@ -317,7 +359,6 @@ final class AccountCSVImportPanelController: NSObject {
     @objc private func cancelTapped() {
         importedSuccess = false
         panel.close()
-        NSApp.stopModal()
     }
 
     static func formatPreviewReport(_ preview: AccountCSVImportPreview) -> String {

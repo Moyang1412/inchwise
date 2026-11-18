@@ -1,0 +1,102 @@
+import Foundation
+import Security
+
+enum IntegrationProvider: String, CaseIterable, Sendable {
+    case deepSeek = "DeepSeek"
+    case tikHub = "TikHub"
+
+    var environmentKey: String {
+        switch self {
+        case .deepSeek: return "DEEPSEEK_API_KEY"
+        case .tikHub: return "TIKHUB_API_KEY"
+        }
+    }
+
+    var baseURL: URL {
+        switch self {
+        case .deepSeek: return URL(string: "https://api.deepseek.com")!
+        case .tikHub: return URL(string: "https://api.tikhub.io")!
+        }
+    }
+}
+
+struct IntegrationCredentials {
+    let usesKeychain: Bool
+    let environment: [String: String]
+
+    init(usesKeychain: Bool, environment: [String: String] = ProcessInfo.processInfo.environment) {
+        self.usesKeychain = usesKeychain
+        self.environment = environment
+    }
+
+    func source(for provider: IntegrationProvider) -> String {
+        if environmentValue(for: provider) != nil { return "通过环境变量配置" }
+        guard usesKeychain else { return "未配置（当前为独立工作区）" }
+        switch SecItemCopyMatching(item(for: provider) as CFDictionary, nil) {
+        case errSecSuccess: return "已保存到钥匙串（未验证）"
+        case errSecItemNotFound: return "未配置"
+        default: return "钥匙串不可读"
+        }
+    }
+
+    func credential(for provider: IntegrationProvider) throws -> String {
+        if let value = environmentValue(for: provider) { return value }
+        guard usesKeychain else { throw IntegrationError.missingKey(provider) }
+        var query = item(for: provider)
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status != errSecItemNotFound else { throw IntegrationError.missingKey(provider) }
+        try check(status)
+        guard let data = result as? Data, let value = String(data: data, encoding: .utf8),
+              let key = Self.normalizedKey(value) else { throw IntegrationError.missingKey(provider) }
+        return key
+    }
+
+    func save(_ value: String, for provider: IntegrationProvider) throws {
+        guard usesKeychain else { throw IntegrationError.message("独立工作区不写入本机钥匙串。") }
+        guard let key = Self.normalizedKey(value) else {
+            throw IntegrationError.message("\(provider.rawValue) API 密钥格式不正确。请粘贴完整密钥，不带 Bearer 前缀。")
+        }
+        let query = item(for: provider)
+        let data = Data(key.utf8)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var attributes = query
+            attributes[kSecValueData as String] = data
+            attributes[kSecAttrLabel as String] = "CutLoom — \(provider.rawValue)"
+            try check(SecItemAdd(attributes as CFDictionary, nil))
+        } else {
+            try check(status)
+        }
+    }
+
+    func remove(for provider: IntegrationProvider) throws {
+        guard usesKeychain else { return }
+        let status = SecItemDelete(item(for: provider) as CFDictionary)
+        if status != errSecItemNotFound { try check(status) }
+    }
+
+    static func normalizedKey(_ value: String) -> String? {
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, key.utf8.count <= 1024,
+              key.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        return key
+    }
+
+    private func environmentValue(for provider: IntegrationProvider) -> String? {
+        environment[provider.environmentKey].flatMap(Self.normalizedKey)
+    }
+
+    private func item(for provider: IntegrationProvider) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "local.cutloom.native.integrations",
+         kSecAttrAccount as String: provider.rawValue]
+    }
+
+    private func check(_ status: OSStatus) throws {
+        guard status == errSecSuccess else {
+            throw IntegrationError.message("无法访问 macOS 钥匙串（\(status)）。请解锁登录钥匙串后重试。")
+        }
+    }
+}

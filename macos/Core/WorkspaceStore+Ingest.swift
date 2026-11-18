@@ -48,9 +48,11 @@ extension WorkspaceStore {
         intValues: [String: Int?],
         doubleValues: [String: Double?],
         variantID: String? = nil,
-        retentionNotes: String? = nil
+        retentionNotes: String? = nil,
+        observedAt: Date = Date()
     ) -> String {
         guard !platform.isEmpty else { return "平台不能为空" }
+        guard observedAt <= Date() else { return "采样时间不能晚于当前时间" }
         let now = ISO8601DateFormatter().string(from: Date())
         let id = "metric:\(UUID().uuidString.lowercased())"
         var encoded: [String: Any] = [:]
@@ -85,7 +87,7 @@ extension WorkspaceStore {
             "platform": platform,
             "values": encoded,
             "metricKind": "cumulative",
-            "observedAt": now,
+            "observedAt": ISO8601DateFormatter().string(from: observedAt),
             "capturedAt": now,
             "timezone": TimeZone.current.identifier,
             "sourceKind": "manual",
@@ -134,7 +136,7 @@ extension WorkspaceStore {
         }
     }
 
-    func bindPublishedRelease(itemID: String, platform: String, platformPostId: String?, url: String?, publishedAt: String? = nil) -> String {
+    func bindPublishedRelease(itemID: String, platform: String, platformPostId: String?, url: String?, publishedAt: String? = nil, accountID: String? = nil) -> String {
         var rows = rawState["items"] as? [[String: Any]] ?? []
         guard let idx = rows.firstIndex(where: { ($0["id"] as? String) == itemID }) else {
             return "找不到目标内容：\(itemID)"
@@ -147,8 +149,9 @@ extension WorkspaceStore {
             platformPostId: (trimmedID?.isEmpty == false) ? trimmedID : nil,
             url: (trimmedURL?.isEmpty == false) ? trimmedURL : nil,
             publishedAt: (publishedAt?.isEmpty == false) ? publishedAt : now,
-            accountId: nil
+            accountId: accountID
         )
+        guard !releaseBindingConflicts(episodeID: itemID, binding: binding) else { return "链接或平台作品 ID 已绑定到其他条目" }
         let changed = upsertReleaseBinding(episodeID: itemID, binding: binding, now: now)
         if let u = binding.url, !u.isEmpty, (rows[idx]["url"] as? String ?? "").isEmpty {
             rows[idx]["url"] = u
@@ -254,98 +257,14 @@ extension WorkspaceStore {
         return text
     }
 
-    func normalizeURLForMatch(_ raw: String?) -> String? {
-        guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
-        while s.hasSuffix("/") { s.removeLast() }
-        if let q = s.firstIndex(of: "?") { s = String(s[..<q]) }
-        return s.lowercased()
-    }
-
-    func extractIssueCode(from item: [String: Any]) -> String? {
-        if let code = item["issueCode"] as? String, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return code.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func releaseBindingConflicts(episodeID: String, binding: IngestReleaseBinding) -> Bool {
+        let url = normalizeURLForMatch(binding.url)
+        let platform = binding.platform?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (rawState["releases"] as? [[String: Any]] ?? []).contains { row in
+            guard row["episodeId"] as? String != episodeID else { return false }
+            if let url, normalizeURLForMatch(row["publishedUrl"] as? String) == url { return true }
+            return platform == row["platform"] as? String && binding.platformPostId.map { !$0.isEmpty && $0 == row["platformPostId"] as? String } == true
         }
-        if let ext = item["externalId"] as? String, !ext.isEmpty {
-            let parts = ext.split(separator: ":").map(String.init)
-            if parts.count >= 3, parts[0] == "notion", parts[1] == "release", !parts[2].isEmpty {
-                return parts[2]
-            }
-        }
-        if let body = item["body"] as? String {
-            for line in body.components(separatedBy: .newlines).prefix(8) {
-                let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                for prefix in ["期号：", "期号:", "issue:", "Issue:"] {
-                    if t.hasPrefix(prefix) {
-                        let val = String(t.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !val.isEmpty { return val }
-                    }
-                }
-            }
-        }
-        return nil
-    }
-
-    func resolveEpisodeIndex(match: VideoMatchHint, in rows: [[String: Any]], defaultItemID: String?) -> Int? {
-        if let eid = match.episodeId, let idx = rows.firstIndex(where: { ($0["id"] as? String) == eid }) {
-            return idx
-        }
-        if let ext = match.externalId, let idx = rows.firstIndex(where: { ($0["externalId"] as? String) == ext }) {
-            return idx
-        }
-        let releases = rawState["releases"] as? [[String: Any]] ?? []
-        let wantedPlat = match.platform?.lowercased()
-
-        if let pid = match.platformPostId, !pid.isEmpty {
-            let releaseMatches = releases.filter { ($0["platformPostId"] as? String) == pid }
-            if let preferred = releaseMatches.first(where: { wantedPlat == nil || (($0["platform"] as? String)?.lowercased() == wantedPlat) }),
-               let ep = preferred["episodeId"] as? String,
-               let idx = rows.firstIndex(where: { ($0["id"] as? String) == ep }) {
-                return idx
-            }
-            if let idx = rows.firstIndex(where: {
-                (($0["externalId"] as? String)?.contains(pid) ?? false) || (($0["url"] as? String)?.contains(pid) ?? false)
-            }) {
-                return idx
-            }
-        }
-
-        if let normURL = normalizeURLForMatch(match.url) {
-            if let rel = releases.first(where: {
-                normalizeURLForMatch($0["publishedUrl"] as? String) == normURL || normalizeURLForMatch($0["url"] as? String) == normURL
-            }),
-               let ep = rel["episodeId"] as? String,
-               let idx = rows.firstIndex(where: { ($0["id"] as? String) == ep }) {
-                return idx
-            }
-            if let idx = rows.firstIndex(where: { normalizeURLForMatch($0["url"] as? String) == normURL }) {
-                return idx
-            }
-        }
-
-        if let code = match.issueCode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !code.isEmpty {
-            let codeMatches = rows.indices.filter { extractIssueCode(from: rows[$0])?.lowercased() == code }
-            if let wantedPlat,
-               let platIdx = codeMatches.first(where: { ((rows[$0]["platform"] as? String)?.lowercased() == wantedPlat) || ((rows[$0]["externalId"] as? String)?.lowercased().contains(":\(wantedPlat):") ?? false) }) {
-                return platIdx
-            }
-            if let first = codeMatches.first { return first }
-        }
-
-        if let title = match.title?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !title.isEmpty {
-            let titleMatches = rows.indices.filter {
-                (($0 < rows.count ? rows[$0]["title"] as? String : nil)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == title)
-            }
-            if let wantedPlat,
-               let platIdx = titleMatches.first(where: { (rows[$0]["platform"] as? String)?.lowercased() == wantedPlat }) {
-                return platIdx
-            }
-            if let first = titleMatches.first { return first }
-        }
-
-        if let def = defaultItemID, let idx = rows.firstIndex(where: { ($0["id"] as? String) == def }) {
-            return idx
-        }
-        return nil
     }
 
     @discardableResult
@@ -356,8 +275,8 @@ extension WorkspaceStore {
         let normIncomingURL = normalizeURLForMatch(binding.url)
 
         if let idx = releases.firstIndex(where: { r in
-            if let pid = binding.platformPostId, !pid.isEmpty, (r["platformPostId"] as? String) == pid { return true }
-            if let normIncomingURL, normalizeURLForMatch(r["publishedUrl"] as? String) == normIncomingURL { return true }
+            guard (r["episodeId"] as? String) == episodeID else { return false }
+            if let normIncomingURL, (r["platform"] as? String) == platform, normalizeURLForMatch(r["publishedUrl"] as? String) == normIncomingURL { return true }
             return (r["episodeId"] as? String) == episodeID && (r["platform"] as? String) == platform
         }) {
             var changed = false
@@ -387,7 +306,7 @@ extension WorkspaceStore {
             "status": "published",
             "platformPostId": binding.platformPostId ?? NSNull(),
             "publishedUrl": binding.url ?? NSNull(),
-            "publishedAt": binding.publishedAt ?? now,
+            "publishedAt": binding.publishedAt ?? NSNull(),
             "accountId": binding.accountId ?? NSNull(),
             "createdAt": now,
         ])
@@ -399,7 +318,8 @@ extension WorkspaceStore {
         _ records: [IngestVideoRecord],
         sourceName: String,
         defaultItemID: String? = nil,
-        persistImmediately: Bool = true
+        persistImmediately: Bool = true,
+        previewTargets: [String?]? = nil
     ) -> VideoDataIngestReport {
         var report = VideoDataIngestReport()
         var rows = rawState["items"] as? [[String: Any]] ?? []
@@ -411,9 +331,15 @@ extension WorkspaceStore {
         for (recIdx, rec) in records.enumerated() {
             let hasExplicitMatchHint = [rec.match.episodeId, rec.match.externalId, rec.match.platformPostId, rec.match.url, rec.match.issueCode, rec.match.title]
                 .contains { ($0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }
-            let matchedIdx = resolveEpisodeIndex(match: rec.match, in: rows, defaultItemID: defaultItemID)
+            let matchedIdx: Int?
+            if let previewTargets {
+                let target = previewTargets.indices.contains(recIdx) ? previewTargets[recIdx] : nil
+                matchedIdx = target.flatMap { id in rows.firstIndex { $0["id"] as? String == id } }
+            } else {
+                matchedIdx = resolveEpisodeIndex(match: rec.match, in: rows, defaultItemID: defaultItemID)
+            }
 
-            if matchedIdx == nil && (hasExplicitMatchHint || rec.binding != nil || !rec.comments.isEmpty || !rec.hypothesisOutcomes.isEmpty) {
+            if matchedIdx == nil && (previewTargets != nil || hasExplicitMatchHint || rec.binding != nil || !rec.comments.isEmpty || !rec.hypothesisOutcomes.isEmpty) {
                 report.unmatchedCount += 1
                 let label = rec.match.issueCode ?? rec.match.platformPostId ?? rec.match.url ?? rec.match.title ?? rec.match.episodeId ?? "#\(recIdx + 1)"
                 report.details.append("未匹配视频：\(label)")
@@ -428,6 +354,12 @@ extension WorkspaceStore {
             if let epID = episodeID, let binding = rec.binding {
                 var fullBinding = binding
                 if fullBinding.platform == nil { fullBinding.platform = effectivePlatform }
+                if releaseBindingConflicts(episodeID: epID, binding: fullBinding) {
+                    report.matchedCount -= 1
+                    report.unmatchedCount += 1
+                    report.details.append("第 \(recIdx + 1) 条跳过：链接或平台作品 ID 已绑定到其他条目")
+                    continue
+                }
                 if upsertReleaseBinding(episodeID: epID, binding: fullBinding, now: now) {
                     report.releasesBound += 1
                     mutated = true

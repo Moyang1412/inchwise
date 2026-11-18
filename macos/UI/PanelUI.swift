@@ -142,6 +142,15 @@ enum PanelUI {
         return button
     }
 
+    static func setItemControls(_ controls: [NSControl], hasSelection: Bool) {
+        for control in controls {
+            control.isEnabled = hasSelection
+            if let button = control as? NSButton {
+                button.toolTip = hasSelection ? nil : "先在左侧选一条内容"
+            }
+        }
+    }
+
     static func makeFormField(label: String, control: NSView, spacing: CGFloat = 4) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -150,6 +159,8 @@ enum PanelUI {
         let title = NSTextField(labelWithString: label)
         title.font = .systemFont(ofSize: 11, weight: .medium)
         title.textColor = .secondaryLabelColor
+        if let editor = (control as? NSScrollView)?.documentView as? NSTextView { editor.setAccessibilityTitleUIElement(title) }
+        if control is NSControl { control.setAccessibilityTitleUIElement(title) }
         stack.addArrangedSubview(title)
         stack.addArrangedSubview(control)
         control.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -236,6 +247,11 @@ enum PanelUI {
             col.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor, constant: -28),
             container.heightAnchor.constraint(greaterThanOrEqualToConstant: 90),
         ])
+        // Without a preferred width the 249-priority labels collapse to one glyph per line.
+        let preferredWidth = col.widthAnchor.constraint(equalToConstant: 300)
+        preferredWidth.priority = NSLayoutConstraint.Priority(480) // below window-size priorities so it never widens the window
+        preferredWidth.isActive = true
+        subLbl.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
         return container
     }
 

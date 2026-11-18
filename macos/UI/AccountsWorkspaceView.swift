@@ -3,11 +3,13 @@ import AppKit
 final class AccountsWorkspaceView: NSView {
     let store: WorkspaceStore
     var onMutated: (() -> Void)?
+    var onAddPlatform: (() -> Void)?
 
     let headerCard = PanelUI.makeCard(radius: 12)
     let headerActionsStack = NSStackView()
     let leftListScroll: NSScrollView
     let leftListStack: NSStackView
+    private var accountSelectionButtons: [String: NSButton] = [:]
     let rightScroll: NSScrollView
     let rightStack: NSStackView
 
@@ -16,6 +18,7 @@ final class AccountsWorkspaceView: NSView {
     let detailHeaderCard = PanelUI.makeCard(radius: 12)
     let detailTitleLabel = PanelUI.makeSectionTitle("请选择账号", size: 15)
     let detailSubtitleLabel = PanelUI.makeCaption("支持 1.2万 / 12,345 / 1.2w 格式；解析失败不会写入 0", size: 11.5)
+    let accountManagement = NSStackView()
 
     let manualFormCard = PanelUI.makeCard(radius: 12)
     let accountPopup = SoftPopupButton()
@@ -34,6 +37,8 @@ final class AccountsWorkspaceView: NSView {
     let snapshotsHost = NSStackView()
     let sidecarHost = NSStackView()
     let sidecarStatusLabel = PanelUI.makeCaption("", size: 11)
+    var sidecarExpanded = false
+    weak var sidecarDetails: NSStackView?
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -80,24 +85,18 @@ final class AccountsWorkspaceView: NSView {
 
     private func configureHeaderCard() {
         let titleLabel = PanelUI.makeSectionTitle("分账号数据与台账", size: 15)
-        let subLabel = PanelUI.makeCaption("按品牌管理各平台账号，支持手动录入、官方 CSV 映射导入与 Agent 待审投递", size: 11.5)
+        let subLabel = PanelUI.makeCaption("管理已有档案与历史快照；新增账号只需名称或主页链接。", size: 11.5)
         let titleCol = NSStackView(views: [titleLabel, subLabel])
         titleCol.orientation = .vertical
         titleCol.alignment = .leading
         titleCol.spacing = 2
         titleCol.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
-        let scanBtn = PanelUI.makeActionButton("扫描投递", target: self, action: #selector(scanAgentInboxTapped))
-        let seedBtn = PanelUI.makeActionButton("补齐 7 端", target: self, action: #selector(seedExtendedAccountsTapped))
-        let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(addAccountTapped), prominent: true)
-        let csvImportBtn = PanelUI.makeActionButton("导入 CSV…", target: self, action: #selector(importAccountCSVTapped))
-        [scanBtn, seedBtn, addAccountBtn, csvImportBtn].forEach { $0.controlSize = .small }
+        let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(addAccountTapped))
+        addAccountBtn.controlSize = .small
         headerActionsStack.orientation = .horizontal
         headerActionsStack.alignment = .centerY
         headerActionsStack.spacing = 8
-        headerActionsStack.addArrangedSubview(scanBtn)
-        headerActionsStack.addArrangedSubview(seedBtn)
-        headerActionsStack.addArrangedSubview(csvImportBtn)
         headerActionsStack.addArrangedSubview(addAccountBtn)
         headerActionsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -186,7 +185,10 @@ final class AccountsWorkspaceView: NSView {
         detailTitleLabel.lineBreakMode = .byTruncatingTail
         detailTitleLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
-        let detailCol = NSStackView(views: [detailTitleLabel, detailSubtitleLabel])
+        accountManagement.orientation = .horizontal
+        accountManagement.alignment = .centerY
+        accountManagement.spacing = 6
+        let detailCol = NSStackView(views: [detailTitleLabel, detailSubtitleLabel, accountManagement])
         detailCol.orientation = .vertical
         detailCol.alignment = .leading
         detailCol.spacing = 3
@@ -194,10 +196,9 @@ final class AccountsWorkspaceView: NSView {
 
         PanelUI.addFullWidthRow(brandSummaryHost, to: rightStack)
         PanelUI.addFullWidthRow(pendingReviewHost, to: rightStack)
-        PanelUI.addFullWidthRow(sidecarHost, to: rightStack)
         PanelUI.addFullWidthRow(detailHeaderCard, to: rightStack)
-        PanelUI.addFullWidthRow(manualFormCard, to: rightStack)
         PanelUI.addFullWidthRow(chartHost, to: rightStack)
+        PanelUI.addFullWidthRow(sidecarHost, to: rightStack)
         PanelUI.addFullWidthRow(snapshotsHost, to: rightStack)
     }
 
@@ -232,6 +233,8 @@ final class AccountsWorkspaceView: NSView {
     }
 
     private func reloadAccountList() {
+        let focusedID = accountSelectionButtons.first(where: { $0.value === window?.firstResponder })?.key
+        accountSelectionButtons.removeAll()
         leftListStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard !store.accounts.isEmpty else {
             let empty = PanelUI.makeEmptyState(
@@ -257,6 +260,9 @@ final class AccountsWorkspaceView: NSView {
             for acc in groupAccounts {
                 PanelUI.addFullWidthRow(makeAccountCard(acc), to: leftListStack)
             }
+        }
+        if let focusedID, let button = accountSelectionButtons[focusedID] {
+            window?.makeFirstResponder(button)
         }
     }
 
@@ -287,33 +293,39 @@ final class AccountsWorkspaceView: NSView {
         let subLbl = PanelUI.makeCaption(subParts.joined(separator: " · "), size: 11)
         subLbl.maximumNumberOfLines = 2
 
-        let selectBtn = PanelUI.makeActionButton(isSelected ? "当前选中" : "查看", target: self, action: #selector(selectAccountTapped(_:)), prominent: isSelected)
+        let selectBtn = PanelUI.makeActionButton(isSelected ? "正在查看" : "查看数据", target: self, action: #selector(selectAccountTapped(_:)))
         selectBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
+        accountSelectionButtons[acc.id] = selectBtn
+        selectBtn.setAccessibilityLabel("\(selectBtn.title)：\(acc.displayName)")
+        selectBtn.controlSize = .small
+        let btnRow = NSStackView(views: [selectBtn, NSView()])
+        btnRow.orientation = .horizontal
+        btnRow.alignment = .centerY
+        let col = NSStackView(views: [topRow, subLbl, btnRow])
+        col.orientation = .vertical
+        col.alignment = .leading
+        col.spacing = 6
+        [topRow, subLbl, btnRow].forEach { $0.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true }
+        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 9, left: 11, bottom: 9, right: 11))
+        return card
+    }
+
+    private func reloadAccountManagement(_ acc: AccountRecord) {
         let toggleBtn = PanelUI.makeActionButton(acc.enabled ? "停用" : "启用", target: self, action: #selector(toggleAccountEnabledTapped(_:)))
         toggleBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
         let editBtn = PanelUI.makeActionButton("编辑", target: self, action: #selector(editAccountTapped(_:)))
         editBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
         let delBtn = PanelUI.makeActionButton("删除", target: self, action: #selector(deleteAccountTapped(_:)))
         delBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
-        [selectBtn, toggleBtn, editBtn, delBtn].forEach { $0.controlSize = .small }
-
-        let btnRow = NSStackView(views: [selectBtn, toggleBtn, editBtn, delBtn, NSView()])
-        btnRow.orientation = .horizontal
-        btnRow.alignment = .centerY
-        btnRow.spacing = 4
-
-        let col = NSStackView(views: [topRow, subLbl, btnRow])
-        col.orientation = .vertical
-        col.alignment = .leading
-        col.spacing = 6
-        topRow.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
-        subLbl.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
-        btnRow.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
-        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 9, left: 11, bottom: 9, right: 11))
-        return card
+        accountManagement.addArrangedSubview(PanelUI.makeCaption("账号管理", size: 11))
+        for button in [toggleBtn, editBtn, delBtn] {
+            button.controlSize = .small
+            accountManagement.addArrangedSubview(button)
+        }
     }
 
     private func reloadDetailHeader() {
+        accountManagement.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let selectedID = store.selectedAccountID,
               let acc = store.account(byID: selectedID) else {
             detailTitleLabel.stringValue = "请先选择一个账号"
@@ -325,6 +337,7 @@ final class AccountsWorkspaceView: NSView {
         if !acc.notes.isEmpty { meta.append("备注：\(acc.notes)") }
         if !acc.url.isEmpty { meta.append(acc.url) }
         detailSubtitleLabel.stringValue = meta.joined(separator: " · ")
+        reloadAccountManagement(acc)
     }
 
     @discardableResult
@@ -437,7 +450,6 @@ final class AccountsWorkspaceView: NSView {
     @objc private func selectAccountTapped(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
         store.selectedAccountID = id
-        formErrorLabel.isHidden = true
         reload()
     }
 
@@ -448,14 +460,14 @@ final class AccountsWorkspaceView: NSView {
         onMutated?()
     }
 
-    @objc private func seedExtendedAccountsTapped() {
+    @objc func seedExtendedAccountsTapped() {
         _ = store.seedExtendedPresetAccounts()
         reload()
         onMutated?()
     }
 
     @objc private func addAccountTapped() {
-        presentAccountModal(existing: nil)
+        onAddPlatform?()
     }
 
     @objc private func editAccountTapped(_ sender: NSButton) {

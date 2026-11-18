@@ -86,6 +86,7 @@ fi
 codesign --force --deep --sign - "$STAGE_APP" >/dev/null
 codesign --verify --deep --strict "$STAGE_APP"
 "$STAGE_APP/Contents/MacOS/CutLoom" --self-test
+"$STAGE_APP/Contents/MacOS/CutLoom" --self-test-integrations
 
 BACKUP_APP=""
 if [ -e "$APP" ]; then

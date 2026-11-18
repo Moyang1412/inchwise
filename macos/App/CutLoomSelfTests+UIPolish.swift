@@ -11,6 +11,166 @@ extension AppDelegate {
         if let err = verifyUI6InsightsAndAccountsPolish(store: store) { return err }
         if let err = verifyUI7TeleprompterTimerCleanup() { return err }
         if let err = verifyUI8ConsistencyPolish(store: store) { return err }
+        if let err = verifyProgressiveDisclosure(root: tmp.appendingPathComponent("progressive-disclosure")) { return err }
+        if let err = verifyFocusCleanup(root: tmp.appendingPathComponent("focus-cleanup")) { return err }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyFocusCleanup(root: URL) -> String? {
+        func visibleViews(in view: NSView) -> [NSView] {
+            guard !view.isHidden else { return [] }
+            return [view] + view.subviews.flatMap { visibleViews(in: $0) }
+        }
+        func buttons(in view: NSView) -> [NSButton] { visibleViews(in: view).compactMap { $0 as? NSButton } }
+
+        let store = WorkspaceStore(rootOverride: root)
+        let studio = StudioWorkspaceView(store: store)
+        studio.reload()
+        var didRequestNewIdea = false
+        studio.onNewIdea = { didRequestNewIdea = true }
+        let emptyButtons = buttons(in: studio)
+        guard emptyButtons.map(\.title) == ["新建选题"], emptyButtons.first is AccentButton else {
+            return "Focus: empty studio must show only the new idea button, not Save"
+        }
+        emptyButtons.first?.performClick(nil)
+        guard didRequestNewIdea else { return "Focus: empty studio action must request a new idea" }
+
+        let sidebar = SidebarPaneController(store: store)
+        sidebar.reload(activeMode: .inbox)
+        let sidebarLabels = visibleViews(in: sidebar.view).compactMap { ($0 as? NSTextField)?.stringValue }
+        guard !sidebarLabels.contains(where: { $0.hasPrefix("r") || $0.hasSuffix("条内容") }) else {
+            return "Focus: sidebar exposes revision or the duplicate content count"
+        }
+
+        let schedule = SchedulePublishWorkspaceView(store: store)
+        schedule.reload()
+        for title in ["排期此平台", "取消排期"] {
+            guard let button = buttons(in: schedule).first(where: { $0.title == title }),
+                  !button.isEnabled, button.toolTip == "先在左侧选一条内容" else {
+                return "Focus: missing disabled reason for \(title)"
+            }
+        }
+        func legendLabels() -> [String] {
+            visibleViews(in: schedule).filter { $0 is PillBadgeView }.flatMap { badge in
+                visibleViews(in: badge).compactMap { ($0 as? NSTextField)?.stringValue }
+            }
+        }
+        let accounts = store.accounts
+        store.accounts = []
+        schedule.reload()
+        guard FollowerAPI.platforms.allSatisfy({ legendLabels().contains($0) }) else {
+            return "Focus: schedule shows four fallback platforms without accounts"
+        }
+        store.accounts = Array(accounts.filter { $0.platform == "B站" }.prefix(1))
+        schedule.reload()
+        guard legendLabels().contains("B站"), !legendLabels().contains("小红书") else {
+            return "Focus: schedule legend must reflect enabled account platforms"
+        }
+        store.accounts = accounts
+
+        let today = InboxDashboardView(store: store)
+        today.reload()
+        let overview = today.accountOverviewSection
+        let overviewLabels = visibleViews(in: overview).compactMap { ($0 as? NSTextField)?.stringValue }
+        let entryButtons = buttons(in: overview).filter { $0.title == "录入数据…" }
+        guard overview.renderedCardAccountIDs.isEmpty, entryButtons.count == 2,
+              overviewLabels.filter({ $0 == "墨点实验室 · 4 个账号还没有数据" }).count == 1,
+              overviewLabels.filter({ $0 == "莫扬 · 4 个账号还没有数据" }).count == 1 else {
+            return "Focus: empty brands must render one row each and no account cards"
+        }
+        var openedAccountID: String?
+        overview.onSelectAccount = { openedAccountID = $0 }
+        entryButtons.first?.performClick(nil)
+        guard openedAccountID == "" else { return "Focus: empty brand entry must open account management" }
+        for title in ["上传封面…", "同步链接封面"] {
+            guard let button = buttons(in: today).first(where: { $0.title == title }),
+                  !button.isEnabled, button.toolTip?.isEmpty == false else {
+                return "Focus: missing disabled reason for \(title)"
+            }
+        }
+
+        let followers = FollowerDashboard(store: store)
+        followers.reload()
+        guard buttons(in: followers).first(where: { $0.title == "刷新全部" })?.toolTip?.contains("$1") == true,
+              !visibleViews(in: followers).compactMap({ ($0 as? NSTextField)?.stringValue }).contains(where: { $0.contains("每月共用") }) else {
+            return "Focus: the monthly budget explanation must live in the refresh tooltip"
+        }
+
+        store.createItem(title: "创作台测试", body: "正文")
+        studio.reload()
+        let cleanSave = buttons(in: studio).filter { $0.title == "保存" }
+        guard cleanSave.count == 1, cleanSave.first is QuietButton else { return "Focus: clean Save must be secondary" }
+        studio.scriptDirty = true
+        let dirtySave = buttons(in: studio).filter { $0.title == "保存" }
+        guard dirtySave.count == 1, dirtySave.first is AccentButton else { return "Focus: dirty Save must be primary" }
+        return nil
+    }
+
+    @MainActor
+    private static func verifyProgressiveDisclosure(root: URL) -> String? {
+        func visibleButtons(in view: NSView) -> [NSButton] {
+            guard !view.isHidden else { return [] }
+            let button = (view as? NSButton).map { [$0] } ?? []
+            return button + view.subviews.flatMap { visibleButtons(in: $0) }
+        }
+        func button(_ title: String, in view: NSView) -> NSButton? {
+            visibleButtons(in: view).first { $0.title == title }
+        }
+
+        let store = WorkspaceStore(rootOverride: root)
+        store.load()
+        store.createItem(title: "渐进披露样本", body: "测试草稿")
+        guard let itemID = store.selectedID else { return "disclosure: missing test item" }
+        let mainMenu = NSApp.mainMenu?.items.compactMap(\.submenu) ?? []
+        guard mainMenu.first(where: { $0.title == "文件" })?.items.contains(where: { $0.title == "从最近备份恢复整库…" }) == true,
+              mainMenu.first(where: { $0.title == "工作区" })?.items.contains(where: { $0.title == "命令面板" && $0.keyEquivalent == "k" }) == true else {
+            return "disclosure: missing file/view menu actions"
+        }
+        let split = MainSplitViewController(store: store, persistLayout: false)
+        let toolbar = split.makeToolbar()
+        guard !split.toolbarDefaultItemIdentifiers(toolbar).contains(.init("capture")),
+              split.toolbarAllowedItemIdentifiers(toolbar).contains(.init("capture")) else { return "disclosure: toolbar defaults removed customization" }
+
+        let insights = InsightsRulesWorkspaceView(store: store)
+        insights.reload()
+        insights.focusManualMetricEntry()
+        guard let metrics = button("展开详细指标…", in: insights), insights.detailedMetricFields.isHidden else { return "disclosure: metrics must start collapsed" }
+        metrics.performClick(nil)
+        insights.dropSecField.stringValue = "16"
+        metrics.performClick(nil)
+        metrics.performClick(nil)
+        guard !insights.detailedMetricFields.isHidden, insights.dropSecField.stringValue == "16" else { return "disclosure: expanding metrics lost draft" }
+
+        let schedule = SchedulePublishWorkspaceView(store: store)
+        schedule.reload()
+        guard button("导出发布包", in: schedule) == nil,
+              let publish = button("展开发布包与填表…", in: schedule) else { return "disclosure: publishing tools must start collapsed" }
+        publish.performClick(nil)
+        guard button("导出发布包", in: schedule) != nil else { return "disclosure: publishing tools not reachable" }
+
+        let review = MediaReviewWorkspaceView(store: store)
+        review.reload()
+        guard button("关联本地视频…", in: review) != nil, button("音频体检", in: review) == nil else { return "disclosure: no-media review actions" }
+        store.selectedID = nil
+        schedule.reload()
+        let inspector = InspectorPanelView(store: store)
+        inspector.reload()
+        guard button("生成发布包", in: schedule) == nil,
+              button("选择或新建条目", in: schedule) != nil,
+              visibleButtons(in: inspector).isEmpty else { return "disclosure: no-selection forms still visible" }
+        store.selectedID = itemID
+
+        guard case .success(let account) = store.createAccount(brand: "披露测试品牌", platform: "B站", displayName: "测试账号") else { return "disclosure: account fixture failed" }
+        store.selectedAccountID = account.id
+        let accounts = AccountsWorkspaceView(store: store)
+        guard button("正在查看", in: accounts.leftListStack) != nil,
+              button("编辑", in: accounts.leftListStack) == nil,
+              button("编辑", in: accounts.accountManagement) != nil,
+              button("扫描投递", in: accounts) == nil,
+              let collection = button("展开采集与诊断…", in: accounts) else { return "disclosure: account actions not scoped" }
+        collection.performClick(nil)
+        guard button("扫描投递", in: accounts) != nil, button("补齐 7 端", in: accounts) != nil else { return "disclosure: account diagnostics not reachable" }
         return nil
     }
 
@@ -252,10 +412,14 @@ extension AppDelegate {
             }
         }
         collectTexts(in: insights)
-        guard labelTexts.contains("封面点击率%"), !labelTexts.contains("CTR%"), buttonTitles.contains("导入发布数据 CSV…") else {
+        guard labelTexts.contains("封面点击率%"), !labelTexts.contains("CTR%"), buttonTitles.contains("数据选项…") else {
             return "UI-6 expected localized Chinese labels without 'CTR%'"
         }
 
+        let dashboard = FollowerDashboard(store:store)
+        dashboard.reload(); buttonTitles = []; labelTexts = []; collectTexts(in:dashboard)
+        guard buttonTitles.contains("添加账号…"), buttonTitles.contains("刷新全部"), buttonTitles.contains("保存"), !buttonTitles.contains("导入 CSV…") else { return "Follower dashboard entry points" }
+        dashboard.note.stringValue = "下次试一个更短的开场"; guard dashboard.note.sendAction(dashboard.note.action,to:dashboard.note.target), (store.rawState["followerReviewNotes"] as? [[String:String]])?.last?["text"] == "下次试一个更短的开场" else { return "One-line review not saved" }
         let funnel = FunnelChartView(frame: NSRect(x: 0, y: 0, width: 640, height: 150))
         funnel.bars = [
             FunnelChartView.BarPoint(label: "封面点击率", value: 6.5, displayText: "6.5%", color: .controlAccentColor),
