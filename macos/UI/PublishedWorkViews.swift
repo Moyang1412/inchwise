@@ -1,0 +1,218 @@
+import AppKit
+
+/// A published video's cover, aspect-filled into a rounded rect. Without a cached cover: a soft platform-tinted tile
+/// with a play glyph, so a row never shows a grey hole.
+final class WorkCoverView: NSView {
+    private let platform: String
+    var imageURL: URL? { didSet { if imageURL != oldValue { image = imageURL.flatMap(BrandAvatarView.cachedImage); needsDisplay = true } } }
+    private var image: NSImage?
+    private let radius: CGFloat
+
+    /// `size` fixes both sides; with `flexibleWidth` the cover takes the width it's given and keeps size's proportions.
+    init(platform: String, imageURL: URL?, size: NSSize, radius: CGFloat = 6, flexibleWidth: Bool = false) {
+        self.platform = platform
+        self.imageURL = imageURL
+        self.image = imageURL.flatMap(BrandAvatarView.cachedImage)
+        self.radius = radius
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        if flexibleWidth {
+            heightAnchor.constraint(equalTo: widthAnchor, multiplier: size.height / max(size.width, 1)).isActive = true
+        } else {
+            widthAnchor.constraint(equalToConstant: size.width).isActive = true
+            heightAnchor.constraint(equalToConstant: size.height).isActive = true
+        }
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        if let image {
+            let size = image.size
+            let scale = max(bounds.width / max(size.width, 1), bounds.height / max(size.height, 1))
+            let drawn = NSSize(width: size.width * scale, height: size.height * scale)
+            image.draw(in: NSRect(x: bounds.midX - drawn.width / 2, y: bounds.midY - drawn.height / 2, width: drawn.width, height: drawn.height))
+        } else {
+            let tint = PanelUI.platformColor(platform)
+            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            tint.withAlphaComponent(dark ? 0.22 : 0.12).setFill()
+            path.fill()
+            if let glyph = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: min(bounds.height * 0.36, 16), weight: .semibold)) {
+                let tinted = NSImage(size: glyph.size, flipped: false) { rect in
+                    glyph.draw(in: rect)
+                    tint.withAlphaComponent(0.75).set()
+                    rect.fill(using: .sourceAtop)
+                    return true
+                }
+                tinted.draw(at: NSPoint(x: bounds.midX - glyph.size.width / 2, y: bounds.midY - glyph.size.height / 2),
+                            from: .zero, operation: .sourceOver, fraction: 1)
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+enum PublishedWorkFormat {
+    static func day(_ date: Date?) -> String {
+        guard let date else { return "日期未知" }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "zh_CN")
+        format.dateFormat = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) ? "M月d日" : "yyyy年M月d日"
+        return format.string(from: date)
+    }
+
+    static func number(_ value: Int?) -> String { value.map { PanelUI.formatMetricNumber($0, compact: true) } ?? "—" }
+
+    static func signed(_ value: Int?) -> String? {
+        guard let value, value != 0 else { return nil }
+        return (value > 0 ? "+" : "") + PanelUI.formatMetricNumber(value, compact: true)
+    }
+
+    /// 「播放 1.2万 · 赞 860 · 评论 42」, skipping what the platform didn't return.
+    static func metricsLine(_ work: PublishedWork) -> String {
+        let parts = [("播放", work.views), ("赞", work.likes), ("评论", work.comments)].compactMap { label, value in
+            value.map { "\(label) \(PanelUI.formatMetricNumber($0, compact: true))" }
+        }
+        return parts.isEmpty ? "还没有数据" : parts.joined(separator: " · ")
+    }
+}
+
+/// One published video as a row: cover · title / date · 播放 (+Δ) · 赞 · 评论. Click opens it in 复盘.
+final class PublishedWorkRow: ThemedLayerView {
+    let work: PublishedWork
+    var onActivate: (() -> Void)?
+    private var hovering = false { didSet { updateFill() } }
+    var isSelectedRow = false { didSet { updateFill() } }
+
+    static let metricWidths: [CGFloat] = [72, 56, 52]
+
+    init(work: PublishedWork, showsAccount: Bool = false, store: WorkspaceStore? = nil, compact: Bool = false) {
+        self.work = work
+        super.init(frame: .zero)
+        identifier = NSUserInterfaceItemIdentifier("published-work.\(work.id)")
+        cornerRadiusValue = ThemeTokens.Radius.md
+        updateFill()
+
+        let cover = WorkCoverView(platform: work.platform, imageURL: work.coverFileURL,
+                                  size: compact ? NSSize(width: 54, height: 32) : NSSize(width: 72, height: 42))
+        let title = NSTextField(wrappingLabelWithString: work.title)
+        title.font = compact ? NSFont.systemFont(ofSize: 12, weight: .medium) : ThemeTokens.Typography.listTitle
+        title.maximumNumberOfLines = compact ? 1 : 2
+        title.lineBreakMode = .byTruncatingTail
+        title.cell?.truncatesLastVisibleLine = true
+        title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        title.toolTip = work.title
+
+        var metaParts = [PublishedWorkFormat.day(work.publishedAt)]
+        if showsAccount { metaParts.insert("\(PanelUI.displayPlatformName(work.platform)) · \(work.brand)", at: 0) }
+        if work.hasReview { metaParts.append("已复盘") }
+        let meta = PanelUI.makeInlineCaption(metaParts.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)
+
+        let text = NSStackView(views: [title, meta])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        title.widthAnchor.constraint(lessThanOrEqualTo: text.widthAnchor).isActive = true
+
+        var views: [NSView] = []
+        if showsAccount, let store, let account = store.account(byID: work.accountID) {
+            views.append(BrandAvatarView.forAccount(account, store: store, diameter: 20))
+        }
+        views += [cover, text]
+        if compact {
+            let play = PanelUI.makeInlineCaption(PublishedWorkFormat.number(work.views), size: 12)
+            play.font = ThemeTokens.Typography.secondaryDigits
+            play.alignment = .right
+            play.toolTip = "播放"
+            viewsLabel = play
+        } else {
+            let play = Self.metric(PublishedWorkFormat.number(work.views), delta: PublishedWorkFormat.signed(work.viewsDelta), strong: true)
+            let likes = Self.metric(PublishedWorkFormat.number(work.likes), delta: nil, strong: false)
+            let comments = Self.metric(PublishedWorkFormat.number(work.comments), delta: nil, strong: false)
+            for (view, width) in zip([play, likes, comments], Self.metricWidths) {
+                view.widthAnchor.constraint(equalToConstant: width).isActive = true
+            }
+            metricViews = [play, likes, comments]
+        }
+        let row = NSStackView(views: views + metricViews + [viewsLabel].compactMap { $0 })
+        row.alignment = .centerY
+        row.distribution = .fill
+        row.spacing = ThemeTokens.Spacing.md
+        [cover].forEach { $0.setContentHuggingPriority(.required, for: .horizontal) }
+        PanelUI.pin(row, inside: self, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 10))
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("\(work.title)，\(PublishedWorkFormat.day(work.publishedAt))，\(PublishedWorkFormat.metricsLine(work))")
+        setAccessibilityHelp("打开复盘")
+    }
+
+    private var metricViews: [NSView] = []
+    private var viewsLabel: NSTextField?
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func metric(_ value: String, delta: String?, strong: Bool) -> NSView {
+        let label = NSTextField(labelWithString: value)
+        label.font = strong ? ThemeTokens.Typography.bodyDigits : ThemeTokens.Typography.secondaryDigits
+        label.textColor = strong ? .labelColor : .secondaryLabelColor
+        label.alignment = .right
+        guard let delta else { return label }
+        let change = NSTextField(labelWithString: delta)
+        change.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        change.textColor = .systemOrange
+        change.alignment = .right
+        let stack = NSStackView(views: [label, change])
+        stack.orientation = .vertical
+        stack.alignment = .trailing
+        stack.spacing = 0
+        return stack
+    }
+
+    /// The header above a list of rows, with the same column widths.
+    static func header(leading: CGFloat) -> NSStackView {
+        let spacer = NSView()
+        spacer.widthAnchor.constraint(equalToConstant: leading).isActive = true
+        let fill = NSView()
+        fill.setContentHuggingPriority(.init(1), for: .horizontal)
+        let columns = zip(["播放", "赞", "评论"], metricWidths).map { title, width -> NSView in
+            let label = PanelUI.makeCaption(title, size: 11)
+            label.alignment = .right
+            label.widthAnchor.constraint(equalToConstant: width).isActive = true
+            return label
+        }
+        let row = NSStackView(views: [spacer, fill] + columns)
+        row.distribution = .fill
+        row.spacing = ThemeTokens.Spacing.md
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
+        return row
+    }
+
+    private func updateFill() {
+        let selected = isSelectedRow, hover = hovering
+        dynamicBackgroundProvider = {
+            selected ? NSColor.controlAccentColor.withAlphaComponent(0.12) : hover ? ThemeTokens.cardSurface : .clear
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) { onActivate?() }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func accessibilityPerformPress() -> Bool { onActivate?(); return onActivate != nil }
+}

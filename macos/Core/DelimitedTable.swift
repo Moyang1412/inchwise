@@ -12,22 +12,23 @@ enum DelimitedTable {
         let delimiter: Character = separator ?? ((!firstLine.contains(",") && firstLine.contains("\t")) ? "\t" : ",")
 
         var parsedRecords: [Row] = []
-        var recordOffset = 0
+        var recordOffset = text.startIndex
         var currentFields: [String] = []
         var currentCell = ""
         var inQuotes = false
         var lineNum = 1
         var recordStartLine = 1
 
-        let chars = Array(text)
-        var i = 0
-        while i < chars.count {
-            let ch: Character = ["\n", "\r", "\r\n"].contains(chars[i]) ? "\n" : chars[i]
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            let ch: Character = character == "\r" || character == "\r\n" ? "\n" : character
+            var next = text.index(after: index)
             if inQuotes {
                 if ch == "\"" {
-                    if i + 1 < chars.count && chars[i + 1] == "\"" {
+                    if next < text.endIndex && text[next] == "\"" {
                         currentCell.append("\"")
-                        i += 1
+                        next = text.index(after: next)
                     } else {
                         inQuotes = false
                     }
@@ -45,24 +46,24 @@ enum DelimitedTable {
                     currentFields.append(currentCell.trimmingCharacters(in: .whitespacesAndNewlines))
                     let hasNonEmpty = currentFields.contains { !$0.isEmpty }
                     if hasNonEmpty {
-                        parsedRecords.append((recordStartLine, currentFields, String(chars[recordOffset..<i])))
+                        parsedRecords.append((recordStartLine, currentFields, String(text[recordOffset..<index])))
                     }
                     currentFields = []
                     currentCell = ""
                     lineNum += 1
                     recordStartLine = lineNum
-                    recordOffset = i + 1
+                    recordOffset = next
                 } else {
                     currentCell.append(ch)
                 }
             }
-            i += 1
+            index = next
         }
         if inQuotes { throw NSError(domain: "CutLoom.CSV", code: 1, userInfo: [NSLocalizedDescriptionKey: "第\(recordStartLine)行有未闭合的双引号，请修正后重新选文件。"] ) }
         if !currentCell.isEmpty || !currentFields.isEmpty {
             currentFields.append(currentCell.trimmingCharacters(in: .whitespacesAndNewlines))
             if currentFields.contains(where: { !$0.isEmpty }) {
-                parsedRecords.append((recordStartLine, currentFields, String(chars[recordOffset...])))
+                parsedRecords.append((recordStartLine, currentFields, String(text[recordOffset...])))
             }
         }
 

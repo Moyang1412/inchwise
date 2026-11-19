@@ -4,11 +4,24 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceStore {
-    var items: [ContentItem] = [] { didSet { itemsGeneration &+= 1 } }
+    var items: [ContentItem] = [] {
+        didSet {
+            itemsGeneration &+= 1
+            publishCalendarCache = nil
+        }
+    }
     private(set) var itemsGeneration = 0
-    var accounts: [AccountRecord] = []
-    var accountSnapshots: [AccountSnapshotRecord] = []
+    var pipelineCache: (revision: Int, hash: String, itemsGeneration: Int, value: ContentPipeline)?
+    var accounts: [AccountRecord] = [] {
+        didSet {
+            publishedWorksCache = nil
+            publishCalendarCache = nil
+        }
+    }
+    var accountSnapshots: [AccountSnapshotRecord] = [] { didSet { accountSnapshotIndexCache = nil } }
+    var accountSnapshotIndexCache: AccountSnapshotIndex?
     var snapshot = CoreSnapshot(stateID: "", revision: 0, hash: "")
+    var systemHealthTikHubCache: (revision: Int, source: IntegrationCredentials.Source)?
     var selectedID: String?
     var selectedAccountID: String?
     var statusMessage = ""
@@ -21,22 +34,36 @@ final class WorkspaceStore {
     let remoteGenerationProvider: OpenAICompatibleTextProvider?
     let integrationCredentials: IntegrationCredentials
     let appRoot: URL
+    let remoteImages: RemoteImageCache
     let stateURL: URL
     let lockURL: URL
     let pendingEventURL: URL
     let pendingCommitURL: URL
     let legacyStateURL: URL
-    var rawState: [String: Any] = [:] { didSet { canonicalPayload = nil } }
+    var rawState: [String: Any] = [:] {
+        didSet {
+            canonicalPayload = nil
+            releaseMetricRowsCache = nil
+            publishedWorksCache = nil
+            publishCalendarCache = nil
+        }
+    }
+    var publishedWorksCache: PublishedWorksIndex?
+    var publishCalendarCache: PublishCalendarIndex?
+    var refreshingWorkAccounts = Set<String>()
+    var releaseMetricRowsCache: (revision: Int, byItem: [String: [[String: Any]]])?
     var canonicalPayload: CanonicalJSON.StatePayload?
     var verifiedStateBytes: (data: Data, hash: String, payload: CanonicalJSON.StatePayload)?
     var pendingContentScan: ContentDirectoryScan?
     var inboxMonitorSource: DispatchSourceFileSystemObject?
+    var remoteGenerationTasks: [String: Task<Void, Never>] = [:]
 
     init(rootOverride: URL? = nil) {
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         remoteGenerationProvider = OpenAICompatibleTextProvider()
         integrationCredentials = IntegrationCredentials(usesKeychain: rootOverride == nil)
         appRoot = rootOverride ?? support.appendingPathComponent("MediaWorkbench", isDirectory: true)
+        remoteImages = RemoteImageCache(root: appRoot)
         stateURL = appRoot.appendingPathComponent("state.json")
         lockURL = appRoot.appendingPathComponent("state.lock")
         pendingEventURL = appRoot.appendingPathComponent("pending-event.json")
@@ -49,6 +76,7 @@ final class WorkspaceStore {
 
     deinit {
         inboxMonitorSource?.cancel()
+        for task in remoteGenerationTasks.values { task.cancel() }
     }
 
     func configuredRemoteGenerationProvider() throws -> OpenAICompatibleTextProvider {
@@ -83,11 +111,13 @@ final class WorkspaceStore {
 
     func load(scanAccountInbox: Bool = true, readOnlyDryRun: Bool = false) {
         var invalidState = false
+        var legacyHash = false
         var recoveryError: String?
         do {
             if !readOnlyDryRun {
                 try fileManager.createDirectory(at: appRoot, withIntermediateDirectories: true)
                 securePermissions(appRoot, directory: true)
+                try cleanStaleLock()
                 try fileManager.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
                 securePermissions(inboxDirectory, directory: true)
 
@@ -110,20 +140,24 @@ final class WorkspaceStore {
                     loadedHash = payload.hash()
                 }
                 if let storedHash = loadedMeta["stateHash"], storedHash as? String != loadedHash {
-                    throw NSError(domain: "MediaWorkbench", code: 1, userInfo: [NSLocalizedDescriptionKey: "状态哈希校验失败"])
+                    legacyHash = storedHash as? String == CanonicalJSON.stateHash(for: rawState, legacy: true)
+                    guard legacyHash else {
+                        throw NSError(domain: "MediaWorkbench", code: 1, userInfo: [NSLocalizedDescriptionKey: "状态哈希校验失败"])
+                    }
                 }
                 invalidState = false
-                verifiedStateBytes = (data, loadedHash, payload)
+                verifiedStateBytes = legacyHash ? nil : (data, loadedHash, payload)
                 snapshot = CoreSnapshot(
                     stateID: loadedMeta["stateId"] as? String ?? "",
                     revision: loadedMeta["revision"] as? Int ?? 0,
-                    hash: loadedHash
+                    hash: legacyHash ? (loadedMeta["stateHash"] as? String ?? loadedHash) : loadedHash
                 )
                 if !readOnlyDryRun, fileManager.fileExists(atPath: pendingCommitURL.path) || fileManager.fileExists(atPath: pendingEventURL.path) {
                     do {
                         try acquireLock()
                         defer { releaseLock() }
-                        try recoverPendingRecords(stateHash: stateHash(for: readObject(from: stateURL)))
+                        let current = try readObject(from: stateURL)
+                        if let currentHash = validatedStoredHash(current) { try recoverPendingRecords(stateHash: currentHash) }
                     } catch {
                         recoveryError = "操作记录无法写入（\(error.localizedDescription)）。内容已正常加载，修复后重启会自动补写。"
                     }
@@ -142,11 +176,11 @@ final class WorkspaceStore {
             let reconciled = reconcileEpisodeProjection()
             let indexed = readOnlyDryRun ? false : indexNativeAssets()
             let seededAccounts = ensurePresetAccountsIfNeeded()
-            let knownHash = (migrated || reconciled || indexed || seededAccounts) ? nil : snapshot.hash
+            let knownHash = (legacyHash || migrated || reconciled || indexed || seededAccounts) ? nil : snapshot.hash
             let metaUpdated = ensureCoreMeta(knownHash: knownHash)
             if !readOnlyDryRun && (migrated || reconciled || indexed || seededAccounts || metaUpdated) {
                 snapshot = preReconcileSnapshot
-                try persist(reason: migrated ? "migrate" : "reconcile")
+                try persist(reason: migrated ? "migrate" : (legacyHash ? "canonical_hash_migration" : "reconcile"))
             } else if knownHash != nil, !metaUpdated, let verifiedStateBytes, verifiedStateBytes.hash == snapshot.hash {
                 canonicalPayload = verifiedStateBytes.payload
             }
@@ -159,22 +193,12 @@ final class WorkspaceStore {
             if !readOnlyDryRun { pruneBackups() }
             errorMessage = recoveryError
         } catch {
-            if invalidState, !readOnlyDryRun, let backup = latestBackup(), let restored = try? readObject(from: backup) {
-                let broken = appRoot.appendingPathComponent("corrupt-\(timestampedName())")
+            if invalidState, !readOnlyDryRun {
                 do {
-                    try fileManager.moveItem(at: stateURL, to: broken)
-                    rawState = restored
-                    _ = migrateToEnvelope()
-                    _ = ensureCoreMeta()
-                    do {
-                        try persist(reason: "recover_backup")
-                    } catch {
-                        try? fileManager.moveItem(at: broken, to: stateURL)
-                        throw error
-                    }
+                    let recoveryMessage = try recoverCorruptState()
                     rebuildItems()
                     selectedID = items.first?.id
-                    statusMessage = "检测到状态损坏，已从最近备份恢复"
+                    statusMessage = recoveryMessage
                     errorMessage = nil
                 } catch {
                     errorMessage = "恢复备份失败：\(error.localizedDescription)"
@@ -239,26 +263,28 @@ final class WorkspaceStore {
 
     @discardableResult
     func update(item: ContentItem, notifyObservers: Bool = true) -> Bool {
+        updateItem(item, notifyObservers: notifyObservers, retryOnConflict: true)
+    }
+
+    private static func editableFields(_ item: ContentItem) -> [String: Any] {
+        ["title": item.title, "body": item.body, "status": item.status, "tags": item.tags,
+         "platform": item.platform ?? NSNull(), "scheduledAt": item.scheduledAt ?? NSNull(),
+         "audienceMyth": item.audienceMyth, "coreHook": item.coreHook, "wordsPerMinute": item.wordsPerMinute,
+         "packagingOptions": item.packagingOptions.map { $0.toDict() }, "storyboardShots": item.storyboardShots.map { $0.toDict() },
+         "reviewNotes": item.reviewNotes.map { $0.toDict() }, "hypotheses": item.hypotheses.map { $0.toDict() },
+         "url": item.sourceURL ?? ""]
+    }
+
+    private func updateItem(_ item: ContentItem, notifyObservers: Bool, retryOnConflict: Bool) -> Bool {
         var rows = rawState["items"] as? [[String: Any]] ?? []
         guard let index = rows.firstIndex(where: { ($0["id"] as? String) == item.id }) else { return false }
+        let baseRow = rows[index]
+        let desiredFields = Self.editableFields(item)
         var payload = canonicalPayload
         let now = ISO8601DateFormatter().string(from: Date())
         let nextObjectRev = ((rows[index]["objectRevision"] as? NSNumber)?.intValue ?? item.objectRevision) + 1
-        rows[index]["title"] = item.title
-        rows[index]["body"] = item.body
-        rows[index]["status"] = item.status
-        rows[index]["tags"] = item.tags
-        rows[index]["platform"] = item.platform ?? NSNull()
-        rows[index]["scheduledAt"] = item.scheduledAt ?? NSNull()
+        for (key, value) in desiredFields where key != "url" || (value as? String) != "" { rows[index][key] = value }
         rows[index]["objectRevision"] = nextObjectRev
-        rows[index]["audienceMyth"] = item.audienceMyth
-        rows[index]["coreHook"] = item.coreHook
-        rows[index]["wordsPerMinute"] = item.wordsPerMinute
-        rows[index]["packagingOptions"] = item.packagingOptions.map { $0.toDict() }
-        rows[index]["storyboardShots"] = item.storyboardShots.map { $0.toDict() }
-        rows[index]["reviewNotes"] = item.reviewNotes.map { $0.toDict() }
-        rows[index]["hypotheses"] = item.hypotheses.map { $0.toDict() }
-        if let sourceURL = item.sourceURL, !sourceURL.isEmpty { rows[index]["url"] = sourceURL }
         var drafts = rows[index]["drafts"] as? [String: Any] ?? [:]
         if var existing = drafts["script"] as? [String: Any] {
             existing["text"] = item.body
@@ -297,8 +323,40 @@ final class WorkspaceStore {
             statusMessage = "已保存更改"
             errorMessage = nil
         } catch {
-            reloadFromDiskAfterFailure()
+            let baseID = snapshot.stateID
+            let reloaded = reloadFromDiskAfterFailure()
             errorMessage = "保存失败：\(error.localizedDescription)"
+            let failure = error as NSError
+            if failure.domain == "MediaWorkbench", failure.userInfo["staleState"] as? Bool == true {
+                let baseFields = Self.editableFields(ContentItem(raw: baseRow))
+                func equal(_ left: Any?, _ right: Any?) -> Bool {
+                    CanonicalJSON.encode(left ?? NSNull()) == CanonicalJSON.encode(right ?? NSNull())
+                }
+                let edits = desiredFields.filter { key, value in
+                    (key != "url" || (value as? String) != "") && !equal(value, baseFields[key])
+                }
+                if reloaded, retryOnConflict, baseID == snapshot.stateID,
+                   let freshRow = (rawState["items"] as? [[String: Any]])?.first(where: { $0["id"] as? String == item.id }) {
+                    let freshFields = Self.editableFields(ContentItem(raw: freshRow))
+                    if edits.allSatisfy({ equal(baseFields[$0.key], freshFields[$0.key]) || equal($0.value, freshFields[$0.key]) }) {
+                        let merged = ContentItem(raw: freshRow.merging(edits) { _, new in new })
+                        if edits.allSatisfy({ equal($0.value, freshFields[$0.key]) }) {
+                            errorMessage = nil
+                            if notifyObservers { notify() }
+                            return true
+                        }
+                        return updateItem(merged, notifyObservers: notifyObservers, retryOnConflict: false)
+                    }
+                }
+                if !edits.isEmpty {
+                    do {
+                        try saveConflictingEdit(itemID: item.id, fields: edits)
+                        errorMessage = "保存失败：\(error.localizedDescription)。\(reloaded ? "另一个窗口改了同一条内容，你的修改已留作草稿" : "无法校验磁盘上的最新状态，你的修改已留作草稿")"
+                    } catch {
+                        errorMessage = "保存失败：状态已被另一个进程更新，且草稿未能写入（\(error.localizedDescription)）"
+                    }
+                }
+            }
         }
         if notifyObservers || errorMessage != nil {
             notify()

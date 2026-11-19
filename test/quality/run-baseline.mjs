@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -38,8 +38,8 @@ const rootFor = (name, source) => {
   return path;
 };
 
-async function writer(root, title) {
-  const child = spawn(binary, ['write', root, title], { stdio: ['pipe', 'pipe', 'inherit'] });
+async function writer(root, value, field = 'title') {
+  const child = spawn(binary, ['write', root, value, field], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = readline.createInterface({ input: child.stdout });
   const result = [];
   lines.on('line', (line) => result.push(line));
@@ -150,6 +150,20 @@ const racers = await Promise.all(['quality writer one', 'quality writer two'].ma
 const raceBefore = status(race);
 racers.forEach((entry) => entry.go());
 baseline.reliability.race = { before: raceBefore, writers: await Promise.all(racers.map((entry) => entry.done)), after: status(race) };
+const [winner, loser] = [baseline.reliability.race.writers.find((entry) => entry.value?.saved === true),
+  baseline.reliability.race.writers.find((entry) => entry.value?.saved === false)];
+const recoveredRace = run('recover-conflict', race).json;
+baseline.reliability.race.passed = Boolean(winner && loser?.value.error?.includes('已留作草稿') && loser.value.drafts.length === 1 &&
+  recoveredRace.recovered && recoveredRace.remaining === 0 && recoveredRace.title !== winner.value.title);
+baseline.reliability.race.recovered = recoveredRace;
+
+const disjoint = rootFor('race-disjoint', fixture);
+const writers = await Promise.all([writer(disjoint, 'independent title'), writer(disjoint, 'independent body', 'body')]);
+writers.forEach((entry) => entry.go());
+const outcomes = await Promise.all(writers.map((entry) => entry.done));
+const disjointState = parse(join(disjoint, 'state.json'));
+baseline.reliability.raceDisjoint = { outcomes, passed: outcomes.every((entry) => entry.value?.saved && entry.value.drafts.length === 0) &&
+  disjointState.items[0].title === 'independent title' && disjointState.items[0].body === 'independent body' && status(disjoint).validHash };
 
 const tamper = rootFor('disk-changed-with-same-metadata', fixture);
 const tamperWriter = await writer(tamper, 'quality should not overwrite an external change');
@@ -243,6 +257,67 @@ mkdirSync(corruptBackups);
 copyFileSync(join(fixture, 'state.json'), join(corruptBackups, 'fixture.json'));
 writeFileSync(join(corrupt, 'state.json'), '{invalid');
 baseline.reliability.corrupt = { result: run('reopen', corrupt).json, after: status(corrupt), preserved: readdirSync(corrupt).some((file) => file.startsWith('corrupt-')) };
+const checkpointRoot = rootFor('checkpoint-recovery', fixture);
+const checkpointWriter = await writer(checkpointRoot, 'newest checkpoint');
+checkpointWriter.go();
+const checkpointWrite = await checkpointWriter.done;
+const beforeCorruption = status(checkpointRoot);
+const corruptBytes = Buffer.from('{broken checkpoint test');
+writeFileSync(join(checkpointRoot, 'state.json'), corruptBytes);
+const checkpointRecovered = run('reopen', checkpointRoot).json;
+const quarantined = readdirSync(checkpointRoot).find((name) => name.startsWith('corrupt-'));
+baseline.reliability.checkpointRecovery = { before: beforeCorruption, result: checkpointRecovered,
+  passed: checkpointWrite.value?.saved && checkpointRecovered.revision === beforeCorruption.revision &&
+    checkpointRecovered.title === 'newest checkpoint' && status(checkpointRoot).validHash &&
+    Boolean(quarantined && readFileSync(join(checkpointRoot, quarantined)).equals(corruptBytes)) };
+
+const revisionRoot = rootFor('revision-recovery', fixture);
+const revisionWriter = await writer(revisionRoot, 'highest valid backup');
+revisionWriter.go();
+await revisionWriter.done;
+const revisionBackups = join(revisionRoot, 'backups');
+const high = join(revisionBackups, 'old-mtime-high-revision.json');
+copyFileSync(join(revisionRoot, 'state.json'), high);
+utimesSync(high, new Date(0), new Date(0));
+const lostWriter = await writer(revisionRoot, 'missing latest edit');
+lostWriter.go();
+await lostWriter.done;
+const corruptLatest = join(revisionBackups, 'invalid-newest.json');
+const brokenState = parse(join(revisionRoot, 'state.json'));
+brokenState.items[0].title = 'invalid content';
+writeFileSync(corruptLatest, JSON.stringify(brokenState));
+renameSync(join(revisionRoot, 'recovery-checkpoint.json'), join(revisionRoot, 'checkpoint-unavailable.json'));
+writeFileSync(join(revisionRoot, 'state.json'), corruptBytes);
+for (const file of readdirSync(revisionBackups)) {
+  if (file.endsWith('.json') && file !== 'old-mtime-high-revision.json' && file !== 'invalid-newest.json') {
+    writeFileSync(join(revisionBackups, file), readFileSync(join(fixture, 'state.json')));
+  }
+}
+const revisionRecovered = run('reopen', revisionRoot).json;
+baseline.reliability.revisionRecovery = { result: revisionRecovered, passed: revisionRecovered.title === 'highest valid backup' &&
+  revisionRecovered.status.includes('最近 1 次已记录的修改无法找回') && status(revisionRoot).validHash };
+
+console.error('Measuring large local files on the main run loop');
+const ioRoot = rootFor('large-file-io', fixture);
+const imagePath = join(scratch, 'large.png');
+const csvPath = join(scratch, 'large.csv');
+const videoPath = join(scratch, 'large.mp4');
+const ffmpeg = process.env.CUTLOOM_PROBE_FFMPEG || 'ffmpeg';
+execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=3000x2400', '-frames:v', '1', '-threads', '1', '-compression_level', '0', imagePath]);
+execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:d=1', '-c:v', 'libx264', '-movflags', '+faststart', videoPath]);
+const videoFD = openSync(videoPath, 'r+');
+const videoBytes = statSync(videoPath).size;
+const atom = Buffer.alloc(8);
+atom.writeUInt32BE(500_000_000 - videoBytes);
+atom.write('free', 4);
+writeSync(videoFD, atom, 0, atom.length, videoBytes);
+ftruncateSync(videoFD, 500_000_000);
+closeSync(videoFD);
+const csvLine = `2026-01-01,42,${'x'.repeat(985)}\n`;
+writeFileSync(csvPath, `日期,粉丝数,备注\n${csvLine.repeat(Math.ceil(50_000_000 / csvLine.length))}`);
+const localIO = run('large-local-io', ioRoot, [imagePath, csvPath, videoPath]).json;
+baseline.reliability.largeLocalIO = { ...localIO, bytes: { image: statSync(imagePath).size, csv: statSync(csvPath).size, video: statSync(videoPath).size },
+  passed: Object.values(localIO).every((entry) => entry.maxMainMs < 50) };
 
 console.error('Measuring offline with mock transport and loopback only');
 const server = createServer();
@@ -273,6 +348,8 @@ writeFileSync(temporaryOutput, JSON.stringify(baseline, null, 2) + '\n');
 renameSync(temporaryOutput, output);
 console.log(output);
 if (!editor.storePassed || !recoveredEvent.passed || !stuckEvent.passed || !baseline.reliability.sameMetadataExternalChange.passed ||
+  !baseline.reliability.race.passed || !baseline.reliability.raceDisjoint.passed || !baseline.reliability.checkpointRecovery.passed ||
+  !baseline.reliability.revisionRecovery.passed || !baseline.reliability.largeLocalIO.passed || killTrials.some((trial) => trial.after.lock) ||
   !baseline.reliability.backupRetention.passed || baseline.scopes.some((scope) =>
   scope.verify.code !== 0 || scope.verify.report?.issueCount !== 0 || !scope.finalNativeJsHashMatches ||
   scope.after100.backups > 200_000_000 || scope.after100.backupCount > 34)) process.exitCode = 1;

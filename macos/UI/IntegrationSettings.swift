@@ -13,7 +13,7 @@ enum IntegrationSettings {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = ThemeTokens.Spacing.sm
         stack.translatesAutoresizingMaskIntoConstraints = false
         accessory.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -24,11 +24,11 @@ enum IntegrationSettings {
 
         var entries: [(provider: IntegrationProvider, field: NSSecureTextField, remove: NSButton)] = []
         for provider in IntegrationProvider.allCases {
-            let heading = NSTextField(labelWithString: "\(provider.rawValue) · \(credentials.source(for: provider))")
-            heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+            let heading = PanelUI.makeSectionTitle("\(provider.rawValue) · \(credentials.source(for: provider))")
             stack.addArrangedSubview(heading)
             guard credentials.usesKeychain else { continue }
             let field = NSSecureTextField(string: "")
+            field.font = ThemeTokens.Typography.body
             field.placeholderString = "粘贴新密钥，留空则不修改"
             stack.addArrangedSubview(field)
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -39,11 +39,15 @@ enum IntegrationSettings {
         let localOnly = NSTextField(wrappingLabelWithString: credentials.usesKeychain
             ? "密钥仅保存在登录钥匙串。若同时设置了环境变量，优先使用环境变量。"
             : "独立工作区不访问本机钥匙串。可通过启动进程的环境变量配置服务。")
+        localOnly.font = ThemeTokens.Typography.secondary
         localOnly.textColor = .secondaryLabelColor
         stack.addArrangedSubview(localOnly)
         localOnly.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         alert.accessoryView = accessory
         alert.buttons.first?.isEnabled = credentials.usesKeychain
+        if !credentials.usesKeychain {
+            alert.buttons.first?.toolTip = "此工作区使用环境变量配置密钥。"
+        }
         alert.beginSheetModal(for: parent) { response in
             defer {
                 for entry in entries { entry.field.stringValue = "" }

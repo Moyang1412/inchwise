@@ -28,17 +28,17 @@ extension AppDelegate {
         do {
             try "备注,粉丝数,日期\r\n测试,42,2026-01-01".write(to: file, atomically: true, encoding: .utf8)
             controller.loadCSV(at: file)
-            guard commit.isEnabled, options.state == .off else { return "CSV: reordered headers did not auto-preview" }
+            guard waitUntil({ commit.isEnabled }), options.state == .off else { return "CSV: reordered headers did not auto-preview" }
             try "A,B\n2026-01-02,100".write(to: file, atomically: true, encoding: .utf8)
             controller.loadCSV(at: file)
-            guard !commit.isEnabled, options.state == .on else { return "CSV: unknown columns must require a selection" }
+            guard waitUntil({ options.state == .on }), !commit.isEnabled else { return "CSV: unknown columns must require a selection" }
             let columns = controls.compactMap { $0 as? NSPopUpButton }.filter { $0.item(at: 0)?.title == "请选择列" }
             guard columns.count == 2 else { return "CSV: no manual selection" }
             for (popup, name) in zip(columns, ["A", "B"]) {
                 popup.selectItem(withTitle: name)
                 _ = popup.sendAction(popup.action, to: popup.target)
             }
-            guard commit.isEnabled else { return "CSV: manual selection did not refresh preview" }
+            guard waitUntil({ commit.isEnabled }) else { return "CSV: manual selection did not refresh preview" }
             controller.loadCSV(at: tmp.appendingPathComponent("does-not-exist.csv"))
             guard !commit.isEnabled, store.snapshot.hash == before else { return "CSV: stale preview or unconfirmed write" }
         } catch { return error.localizedDescription }

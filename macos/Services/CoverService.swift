@@ -10,6 +10,14 @@ final class CoverService: @unchecked Sendable {
 
     private let imageCache = NSCache<NSString, NSImage>()
     private var inFlightRemote = Set<String>()
+    @MainActor private var thumbnails: [URL: NSCache<NSString, Thumbnail>] = [:]
+    @MainActor private var pendingThumbnails = Set<String>()
+    @MainActor private var pendingRefreshes = Set<URL>()
+
+    private final class Thumbnail {
+        let image: NSImage?
+        init(_ image: NSImage?) { self.image = image }
+    }
 
     private init() {
         imageCache.countLimit = 180
@@ -50,6 +58,41 @@ final class CoverService: @unchecked Sendable {
            let img = NSImage(contentsOf: url) {
             imageCache.setObject(img, forKey: item.id as NSString)
             return img
+        }
+        return nil
+    }
+
+    @MainActor
+    func thumbnail(for item: ContentItem, appRoot: URL, fallback: () -> [URL], refresh: @escaping @MainActor () -> Void) -> NSImage? {
+        let cache: NSCache<NSString, Thumbnail>
+        if let existing = thumbnails[appRoot] { cache = existing }
+        else {
+            cache = NSCache()
+            cache.countLimit = 500
+            cache.totalCostLimit = 64_000_000
+            if thumbnails.count >= 8 { thumbnails.removeAll() }
+            thumbnails[appRoot] = cache
+        }
+        let key = "\(item.id):\(item.objectRevision):\(item.linkedAssetCount):\(item.coverImagePath ?? "")"
+        if let known = cache.object(forKey: key as NSString) { return known.image }
+        let pendingKey = appRoot.path + "/" + key
+        guard pendingThumbnails.insert(pendingKey).inserted else { return nil }
+        let candidates = fallback()
+        LocalFileRead.queue.async { [self] in
+            let urls = (resolveLocalCoverURL(for: item, appRoot: appRoot).map { [$0] } ?? []) + candidates
+            let bitmap = urls.lazy.compactMap { LocalFileRead.image($0, maxPixels: 1_280) }.first
+            DispatchQueue.main.async {
+                self.pendingThumbnails.remove(pendingKey)
+                let image = bitmap.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+                let cost = bitmap.map { $0.bytesPerRow * $0.height } ?? 0
+                self.thumbnails[appRoot]?.setObject(Thumbnail(image), forKey: key as NSString, cost: cost)
+                guard image != nil, self.pendingRefreshes.insert(appRoot).inserted else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(75))
+                    self.pendingRefreshes.remove(appRoot)
+                    refresh()
+                }
+            }
         }
         return nil
     }

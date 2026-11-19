@@ -53,7 +53,7 @@ extension WorkspaceStore {
             let publishedRel = rels.first { ($0["platform"] as? String) == platform && (($0["status"] as? String) == "published" || !(($0["publishedUrl"] as? String ?? "").isEmpty)) }
             if let publishedRel {
                 let pubURL = (publishedRel["publishedUrl"] as? String) ?? "已绑定记录"
-                skipped[platform] = "CutLoom 已记录发布链接（\(pubURL)）"
+                skipped[platform] = "积微已记录发布链接（\(pubURL)）"
                 continue
             }
 
@@ -64,7 +64,7 @@ extension WorkspaceStore {
             let hasContent = hasExplicitVariant && (!variant.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !variant.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if !hasContent && !scheduledPlatforms.contains(platform) && item.platform != platform {
-                skipped[platform] = "CutLoom 未配置该平台文案或排期"
+                skipped[platform] = "积微未配置该平台文案或排期"
                 continue
             }
 
@@ -388,7 +388,7 @@ extension WorkspaceStore {
         return lines.joined(separator: "\n")
     }
 
-    private func resolveBrand(for item: ContentItem, row: [String: Any], override: String?) -> String {
+    func resolveBrand(for item: ContentItem, row: [String: Any], override: String?) -> String {
         if let override, !override.trimmingCharacters(in: .whitespaces).isEmpty {
             return override.trimmingCharacters(in: .whitespaces)
         }

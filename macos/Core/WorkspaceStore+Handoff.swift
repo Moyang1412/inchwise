@@ -5,12 +5,22 @@ extension WorkspaceStore {
     // MARK: - Multi-Agent Coordination (Inbox, Field-Level Concurrency, Proposal v1/v2, 3-Way Undo)
 
     func listInboxProposals() -> [PendingInboxProposal] {
-        guard let urls = try? fileManager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else { return [] }
-        let jsonFiles = urls.filter { $0.pathExtension.lowercased() == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        return jsonFiles.compactMap { url in
+        guard let urls = try? inboxProposalFiles() else { return [] }
+        return urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url in
             guard let raw = try? readObject(from: url) else { return nil }
             return inspectProposal(raw: raw, url: url)
         }
+    }
+
+    func pendingInboxProposalCount() throws -> Int {
+        try inboxProposalFiles().reduce(into: 0) { count, url in
+            if (try? readObject(from: url)) != nil { count += 1 }
+        }
+    }
+
+    private func inboxProposalFiles() throws -> [URL] {
+        try fileManager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            .filter { $0.pathExtension.lowercased() == "json" }
     }
 
     func inspectProposal(raw: [String: Any], url: URL) -> PendingInboxProposal {

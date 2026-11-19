@@ -1,6 +1,6 @@
-# CutLoom Sidecar（多品牌 Chrome 执行器 · 待审数据回流 · 只读小组件网关）
+# 积微侧车（多品牌 Chrome 执行器 · 待审数据回流 · 只读小组件网关）
 
-本目录为 CutLoom 的可选外挂 Sidecar（Node >= 22.5，零第三方 npm 依赖），完全独立于原生 `CutLoom.app` 编译与运行。
+积微侧车使用 Node >= 22.5，无第三方 npm 依赖，可独立启动，通过 `Inchwise.app` 的 CLI 读写工作区。
 
 ## 安全与人机边界
 
@@ -8,15 +8,17 @@
 2. **双品牌 Chrome Profile 物理隔离**：
    - `墨点实验室` → 端口 `9333` (`~/Library/Application Support/CutLoomSidecar/profiles/modian`)
    - `莫扬` → 端口 `9334` (`~/Library/Application Support/CutLoomSidecar/profiles/moyang`)
-3. **严格待审数据回流**：粉丝数一律通过 `CutLoom account snapshot add --source agent:maitian-chrome` 进入 `pending`；作品链接与 6h/每日流量一律打包写入 `handoff/inbox/*.json`（`handoff.v2` `ingest_video_data`）。未在 CutLoom 点击「采纳」前，不进入正式 `state.json`。
-4. **只读 Widget HTTP 网关**：仅暴露 GET `/api/widget`、`/api/widget/code`、`/api/widget/img`、`/widget`（必须携带 `widgetToken`），只消费 CutLoom `--export widget-summary` 返回的 `status == "active"` 生效数据，绝不曝光待审数据且无写接口。
+3. **严格待审数据回流**。粉丝数通过 `Inchwise account snapshot add --source agent:maitian-chrome` 进入 `pending`，作品链接与 6h / 每日流量打包写入 `handoff/inbox/*.json`（`handoff.v2` 的 `ingest_video_data`）。在积微点击「采纳」后生效。
+4. **只读小组件网关**。GET `/api/widget`、`/api/widget/code`、`/api/widget/img`、`/widget` 要求携带 `widgetToken`。数据来自 `Inchwise --export widget-summary` 导出的生效记录（`status == "active"`）。
 
 ## 快速使用
+
+将 `cutloomBin` 留空即可自动查找 `Inchwise.app/Contents/MacOS/Inchwise`，并兼容旧版 `CutLoom.app`。测试其他构建目录时，可通过 `CUTLOOM_BIN` 指定可执行文件路径。
 
 ```bash
 cd /Users/milo/Project/media-workbench/sidecar
 cp config.example.json config.json
-# 编辑 config.json：确认 pluginDir、cutloomBin、feishuWebhook 与随机 web.widgetToken
+# 编辑 config.json：确认 pluginDir、feishuWebhook 与随机 web.widgetToken
 
 # 1. 按品牌分别打开专用 Chrome 扫码登录
 node src/hub.mjs login --brand 墨点实验室
@@ -24,13 +26,13 @@ node src/hub.mjs login --brand 莫扬
 node src/hub.mjs doctor --brand 墨点实验室
 node src/hub.mjs doctor --brand 莫扬
 
-# 2. 在 CutLoom 导出 Sidecar 发布包后，执行半自动填表（自动停在 awaiting_user）
+# 2. 在积微导出侧车发布包后，执行半自动填表（自动停在 awaiting_user）
 node src/hub.mjs run /path/to/exports/publish/<itemId>
 
 # 3. 人工点击发布后：回读链接与定时校对（>60s 偏差发飞书提醒）
 node src/hub.mjs sync <episodeId>
 
-# 4. 采集粉丝与作品播放并投递进 CutLoom 待审队列
+# 4. 采集粉丝与作品播放并投递进积微待审队列
 node src/hub.mjs collect --brand 墨点实验室
 node src/hub.mjs collect --brand 莫扬
 

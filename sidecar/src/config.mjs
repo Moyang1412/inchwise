@@ -34,6 +34,25 @@ export function expandHome(p) {
   return p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
 }
 
+export function isExecutableFile(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveCutLoomBin(configuredBin, projectDir = path.resolve(SIDECAR_ROOT, '..')) {
+  const distDirs = ['dist-next', 'dist'].map((dir) => path.join(projectDir, dir));
+  const currentBins = distDirs.map((dir) => path.join(dir, 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise'));
+  const legacyBins = distDirs.map((dir) => path.join(dir, 'CutLoom.app', 'Contents', 'MacOS', 'CutLoom'));
+  const configured = expandHome(configuredBin);
+  // Existing config files may still contain the former bundled default.
+  if (configured && !legacyBins.includes(path.resolve(configured))) return configured;
+  return [...currentBins, ...legacyBins].find(isExecutableFile) || currentBins[0];
+}
+
 export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
   const candidates = [
     configPath,
@@ -50,11 +69,7 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
   }
 
   const pluginDir = expandHome(process.env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '/Users/milo/Project/mdldm-maitian-publisher');
-  const cutloomBin = expandHome(
-    process.env.CUTLOOM_BIN
-      || raw.cutloomBin
-      || path.resolve(SIDECAR_ROOT, '../dist-next/CutLoom.app/Contents/MacOS/CutLoom')
-  );
+  const cutloomBin = expandHome(process.env.CUTLOOM_BIN) || resolveCutLoomBin(raw.cutloomBin);
   const cutloomRoot = expandHome(process.env.CUTLOOM_ROOT || raw.cutloomRoot || '');
 
   const rawProfiles = raw.profiles || {};
@@ -105,11 +120,11 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
       host: '0.0.0.0',
       port: 8787,
       widgetToken: '',
-      name: 'CutLoom',
       owner: '墨点实验室 · 莫扬',
       avatar: '',
       tunnelEnabled: false,
       ...(raw.web || {}),
+      name: raw.web?.name && raw.web.name !== 'CutLoom' ? raw.web.name : '积微',
     },
   };
 }

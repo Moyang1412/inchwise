@@ -30,12 +30,12 @@ extension InsightsRulesWorkspaceView {
     }
 
     private func buildCohortReviewCard(_ review: EpisodeCohortReview) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+        let card = PanelUI.makeCard()
         card.setContentCompressionResistancePriority(.init(490), for: .horizontal)
 
-        let title = PanelUI.makeSectionTitle("历史对照 · D+1 / D+3 / D+7", size: 13.5)
+        let title = PanelUI.makeSectionTitle("历史对照 · D+1 / D+3 / D+7")
         let badgeText = review.brand.isEmpty ? "默认品牌" : review.brand
-        let brandPill = PillBadgeView(text: badgeText, tint: ThemeTokens.brandBlue)
+        let brandPill = PanelUI.makeInlineCaption(badgeText, size: 12)
         let topRow = NSStackView(views: [title, brandPill, NSView()])
         topRow.orientation = .horizontal
         topRow.alignment = .centerY
@@ -47,14 +47,14 @@ extension InsightsRulesWorkspaceView {
         colsStack.spacing = 8
 
         for bucket in review.buckets {
-            let box = PanelUI.makeCard(radius: ThemeTokens.Radius.sm, borderAlpha: 0.08)
+            let box = PanelUI.makeCard(filled: false)
             let bTitle = NSTextField(labelWithString: bucket.bucketLabel)
-            bTitle.font = .systemFont(ofSize: 12, weight: .semibold)
+            bTitle.font = ThemeTokens.Typography.secondary
             bTitle.textColor = .secondaryLabelColor
 
             let mainValue: String = bucket.currentViews.map { PanelUI.formatMetricNumber($0) + " 播放" } ?? "暂无样本"
             let valLabel = NSTextField(labelWithString: mainValue)
-            valLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .bold)
+            valLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
 
             let ratioText: String = {
                 if let ratio = bucket.viewsRatio, let peer = bucket.peerTitle {

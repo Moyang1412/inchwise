@@ -30,6 +30,28 @@ struct BrandAccountSummary: Equatable {
 }
 
 extension WorkspaceStore {
+    func commitFollowerRefresh(_ report: AccountRefreshReport<Int>, day: String) throws {
+        try Task.checkCancellation()
+        let attempted = Set(report.succeeded.keys).union(report.failed.keys)
+        guard !attempted.isEmpty else { return }
+        var days = rawState["followerAttemptDays"] as? [String: String] ?? [:]
+        var rows = rawState["accountSnapshots"] as? [[String: Any]] ?? []
+        let now = ISO8601DateFormatter().string(from: Date())
+        for id in attempted where account(byID: id) != nil {
+            days[id] = day
+            if let followers = report.succeeded[id] {
+                let snapshot = AccountSnapshotRecord(id: "acctsnap_" + UUID().uuidString.lowercased(), accountId: id,
+                    date: day, followers: followers, source: "api:TikHub", capturedAt: now, status: "active", decidedAt: now)
+                _ = upsertActiveSnapshot(snapshot, into: &rows)
+            }
+        }
+        rawState["followerAttemptDays"] = days
+        rawState["accountSnapshots"] = rows
+        do { try persist(reason: "refresh_followers") }
+        catch { reloadFromDiskAfterFailure(); throw error }
+        rebuildItems()
+        notify()
+    }
     // MARK: - Accounts & Account Snapshots (ACC-1..ACC-6)
 
     func ensurePresetAccountsIfNeeded() -> Bool {
@@ -80,7 +102,8 @@ extension WorkspaceStore {
         displayName: String,
         url: String = "",
         enabled: Bool = true,
-        notes: String = ""
+        notes: String = "",
+        followerBindingID: String? = nil
     ) -> Result<AccountRecord, AccountInputError> {
         let cleanBrand = brand.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanPlatform = platform.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,7 +123,13 @@ extension WorkspaceStore {
         )
         var rows = rawState["accounts"] as? [[String: Any]] ?? []
         rows.append(record.toDict())
+        let previousState = rawState
         rawState["accounts"] = rows
+        if let followerBindingID {
+            var bindings = rawState["platformBindings"] as? [String: [String: String]] ?? [:]
+            bindings[record.id] = ["id": followerBindingID, "platform": record.platform]
+            rawState["platformBindings"] = bindings
+        }
 
         do {
             try persist(reason: "create_account")
@@ -111,6 +140,7 @@ extension WorkspaceStore {
             notify()
             return .success(record)
         } catch {
+            rawState = previousState
             reloadFromDiskAfterFailure()
             let msg = "创建账号失败：\(error.localizedDescription)"
             errorMessage = msg
@@ -157,6 +187,39 @@ extension WorkspaceStore {
         }
     }
 
+    /// Rename every account in the source brand in one workspace commit.
+    @discardableResult
+    func renameBrand(from: String, to: String) -> Bool {
+        let source = from.trimmingCharacters(in: .whitespacesAndNewlines)
+        let destination = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty, !destination.isEmpty, source != destination,
+              var rows = rawState["accounts"] as? [[String: Any]] else { return false }
+
+        let brands = rows.map { AccountRecord(dict: $0).brand }
+        guard !brands.contains(destination) else { return false }
+        let sourceIndices = brands.indices.filter { brands[$0] == source }
+        guard !sourceIndices.isEmpty else { return false }
+
+        let previousState = rawState
+        for index in sourceIndices { rows[index]["brand"] = destination }
+        rawState["accounts"] = rows
+
+        do {
+            try persist(reason: "rename_brand")
+            rebuildAccountsAndSnapshots()
+            statusMessage = "已将「\(source)」重命名为「\(destination)」"
+            errorMessage = nil
+            notify()
+            return true
+        } catch {
+            rawState = previousState
+            reloadFromDiskAfterFailure()
+            errorMessage = "重命名账号失败：\(error.localizedDescription)"
+            notify()
+            return false
+        }
+    }
+
     @discardableResult
     func setAccountEnabled(id: String, enabled: Bool) -> Bool {
         guard var target = account(byID: id) else { return false }
@@ -169,30 +232,7 @@ extension WorkspaceStore {
 
     @discardableResult
     func deleteAccount(id: String) -> Bool {
-        var rows = rawState["accounts"] as? [[String: Any]] ?? []
-        guard let idx = rows.firstIndex(where: { ($0["id"] as? String) == id }) else { return false }
-        let removedName = AccountRecord(dict: rows[idx]).displayName
-        rows.remove(at: idx)
-        rawState["accounts"] = rows
-
-        var snaps = rawState["accountSnapshots"] as? [[String: Any]] ?? []
-        snaps.removeAll { ($0["accountId"] as? String) == id }
-        rawState["accountSnapshots"] = snaps
-
-        do {
-            try persist(reason: "delete_account")
-            if selectedAccountID == id { selectedAccountID = nil }
-            rebuildItems()
-            statusMessage = "已删除账号「\(removedName)」"
-            errorMessage = nil
-            notify()
-            return true
-        } catch {
-            reloadFromDiskAfterFailure()
-            errorMessage = "删除账号失败：\(error.localizedDescription)"
-            notify()
-            return false
-        }
+        deleteAccountForUndo(id: id) != nil
     }
 
     @discardableResult
@@ -377,11 +417,9 @@ extension WorkspaceStore {
 
     func accountOverviewMetrics(for account: AccountRecord, referenceDate: String? = nil) -> AccountOverviewCardMetrics {
         let refDay = referenceDate ?? Self.currentDayString()
-        let accountSnaps = accountSnapshots.filter { $0.accountId == account.id }
-        let pendingCount = accountSnaps.filter { $0.status == AccountSnapshotStatus.pending.rawValue }.count
-        let activeSnaps = accountSnaps
-            .filter { $0.status == AccountSnapshotStatus.active.rawValue }
-            .sorted { $0.date < $1.date }
+        let index = accountSnapshotIndex
+        let pendingCount = index.pendingCounts[account.id, default: 0]
+        let activeSnaps = index.activeByAccount[account.id] ?? []
 
         guard let latest = activeSnaps.last else {
             return AccountOverviewCardMetrics(
@@ -415,46 +453,48 @@ extension WorkspaceStore {
         )
     }
 
-    func brandGroupedOverviewMetrics(referenceDate: String? = nil) -> [(brand: String, cards: [AccountOverviewCardMetrics])] {
+    private var enabledAccountsByBrand: [(brand: String, accounts: [AccountRecord])] {
         let enabledAccounts = accounts.filter(\.enabled)
         var brandOrder: [String] = []
-        for acc in enabledAccounts where !brandOrder.contains(acc.brand) {
-            brandOrder.append(acc.brand)
+        var grouped: [String: [AccountRecord]] = [:]
+        for account in enabledAccounts {
+            if grouped[account.brand] == nil { brandOrder.append(account.brand) }
+            grouped[account.brand, default: []].append(account)
         }
-        return brandOrder.map { brand in
-            let cards = enabledAccounts
-                .filter { $0.brand == brand }
-                .map { accountOverviewMetrics(for: $0, referenceDate: referenceDate) }
-            return (brand: brand, cards: cards)
+        return brandOrder.map { (brand: $0, accounts: grouped[$0, default: []]) }
+    }
+
+    func brandGroupedOverviewMetrics(referenceDate: String? = nil) -> [(brand: String, cards: [AccountOverviewCardMetrics])] {
+        enabledAccountsByBrand.map { group in
+            (brand: group.brand, cards: group.accounts.map { accountOverviewMetrics(for: $0, referenceDate: referenceDate) })
         }
     }
 
     func brandSummaries() -> [BrandAccountSummary] {
-        let groups = brandGroupedOverviewMetrics()
-        return groups.map { group in
+        let snapshots = accountSnapshotIndex.activeByAccount
+        return enabledAccountsByBrand.map { group in
             var total = 0
             var withData = 0
             var breakdowns: [BrandAccountBreakdown] = []
             var distinctDates = Set<String>()
 
-            for card in group.cards {
-                if let latest = card.latestFollowers {
-                    total += latest
+            for account in group.accounts {
+                let latest = snapshots[account.id]?.last
+                if let latest {
+                    total += latest.followers
                     withData += 1
-                }
-                if let date = card.lastUpdatedDate {
-                    distinctDates.insert(date)
+                    distinctDates.insert(latest.date)
                 }
                 breakdowns.append(BrandAccountBreakdown(
-                    accountId: card.account.id,
-                    platform: card.account.platform,
-                    followers: card.latestFollowers,
-                    date: card.lastUpdatedDate
+                    accountId: account.id,
+                    platform: account.platform,
+                    followers: latest?.followers,
+                    date: latest?.date
                 ))
             }
 
             let detailText = breakdowns.map { "\($0.platform) \($0.date ?? "暂无")" }.joined(separator: "、")
-            let hasMissing = withData < group.cards.count
+            let hasMissing = withData < group.accounts.count
             let hasMismatch: Bool
             let notice: String
             if distinctDates.isEmpty {
@@ -474,7 +514,7 @@ extension WorkspaceStore {
             return BrandAccountSummary(
                 brand: group.brand,
                 totalFollowers: total,
-                enabledAccountCount: group.cards.count,
+                enabledAccountCount: group.accounts.count,
                 accountsWithDataCount: withData,
                 platformBreakdowns: breakdowns,
                 hasDateMismatch: hasMismatch,
@@ -495,13 +535,20 @@ extension WorkspaceStore {
     }
 
     static func currentDayString() -> String {
-        let formatter = Self.dayDateFormatter()
+        let formatter = Self.dayDateFormatter
         return formatter.string(from: Date())
     }
 
     static func shiftDateString(_ dateString: String, byDays days: Int) -> String? {
-        let formatter = dayDateFormatter()
-        guard let date = formatter.date(from: dateString),
+        let formatter = dayDateFormatter
+        let date: Date?
+        // Round-trip canonical dates through the faster parser. Keep the prior parser for legacy input.
+        if let canonical = try? utcDayStyle.parse(dateString), utcDayStyle.format(canonical) == dateString {
+            date = canonical
+        } else {
+            date = formatter.date(from: dateString)
+        }
+        guard let date,
               let shifted = formatter.calendar.date(byAdding: .day, value: days, to: date) else {
             return nil
         }
@@ -509,7 +556,7 @@ extension WorkspaceStore {
     }
 
     static func daysBetween(from startDateString: String, to endDateString: String) -> Int? {
-        let formatter = dayDateFormatter()
+        let formatter = dayDateFormatter
         guard let start = formatter.date(from: startDateString),
               let end = formatter.date(from: endDateString) else {
             return nil
@@ -517,7 +564,10 @@ extension WorkspaceStore {
         return formatter.calendar.dateComponents([.day], from: start, to: end).day
     }
 
-    private static func dayDateFormatter() -> DateFormatter {
+    private static let utcDayStyle = Date.ISO8601FormatStyle(dateSeparator: .dash, timeZone: .gmt)
+        .year().month().day()
+
+    private static let dayDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -525,5 +575,5 @@ extension WorkspaceStore {
         formatter.isLenient = false
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
-    }
+    }()
 }

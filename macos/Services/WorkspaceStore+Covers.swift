@@ -5,20 +5,32 @@ extension WorkspaceStore {
     // MARK: - Video Covers (Upload, Frame Extraction & Remote Sync)
 
     func coverImage(for item: ContentItem) -> NSImage? {
+        if onChange != nil {
+            return CoverService.shared.thumbnail(for: item, appRoot: appRoot, fallback: { linkedCoverURLs(for: item) }) { [weak self] in
+                self?.notify()
+            }
+        }
+        return synchronousCoverImage(for: item)
+    }
+
+    func synchronousCoverImage(for item: ContentItem) -> NSImage? {
         if let direct = CoverService.shared.loadCoverImage(for: item, appRoot: appRoot) {
             return direct
         }
+        return linkedCoverURLs(for: item).lazy.compactMap { NSImage(contentsOf: $0) }.first
+    }
+
+    private func linkedCoverURLs(for item: ContentItem) -> [URL] {
         let imgExts: Set<String> = ["png", "jpg", "jpeg", "webp", "heic"]
-        for asset in linkedAssets(for: item.id) {
+        return linkedAssets(for: item.id).compactMap { asset in
             let rel = (asset["relativePath"] as? String) ?? ""
             let ext = URL(fileURLWithPath: rel).pathExtension.lowercased()
             let role = (asset["role"] as? String) ?? ""
             if (imgExts.contains(ext) || role == "cover") {
-                let candidate = appRoot.appendingPathComponent("assets").appendingPathComponent(rel)
-                if let img = NSImage(contentsOf: candidate) { return img }
+                return appRoot.appendingPathComponent("assets").appendingPathComponent(rel)
             }
+            return nil
         }
-        return nil
     }
 
     func setCoverImage(itemID: String, from fileURL: URL) -> String {
@@ -72,50 +84,61 @@ extension WorkspaceStore {
         assetURL: URL,
         at seconds: Double = 1.0,
         requireSameSelection: Bool = false,
+        loading: @escaping () -> Void = {},
         completion: ((String) -> Void)? = nil
     ) {
+        prepareCoverAsync(itemID: itemID, requireSameSelection: requireSameSelection, reason: "extract_video_cover",
+                          success: String(format: "已从视频 %.1fs 截取封面", seconds), loading: loading, completion: completion) { id, root in
+            try CoverService.shared.extractFrame(itemID: id, videoURL: assetURL, seconds: seconds, appRoot: root)
+        }
+    }
+
+    func setCoverImageAsync(itemID: String, from url: URL, loading: @escaping () -> Void, completion: @escaping (String) -> Void) {
+        prepareCoverAsync(itemID: itemID, requireSameSelection: true, reason: "set_cover_image",
+                          success: "已更新封面：\(url.lastPathComponent)", loading: loading, completion: completion) { id, root in
+            try CoverService.shared.saveCoverImageFile(itemID: id, sourceURL: url, appRoot: root)
+        }
+    }
+
+    private func prepareCoverAsync(itemID: String, requireSameSelection: Bool, reason: String, success: String,
+                                   loading: @escaping () -> Void, completion: ((String) -> Void)?,
+                                   work: @escaping @Sendable (String, URL) throws -> String) {
         let root = appRoot
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result: Result<String, Error>
-            do {
-                let relPath = try CoverService.shared.extractFrame(itemID: itemID, videoURL: assetURL, seconds: seconds, appRoot: root)
-                result = .success(relPath)
-            } catch {
-                result = .failure(error)
+        let assetID = "async-cover-\(UUID().uuidString)"
+        _ = LocalFileRead.perform({ Result { try work(assetID, root) } }, loading: loading) { [weak self] result in
+            let generated = try? result.get()
+            var committed = false
+            defer {
+                if !committed, let generated {
+                    LocalFileRead.queue.async { try? FileManager.default.removeItem(at: root.appendingPathComponent(generated)) }
+                }
             }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard self.items.contains(where: { $0.id == itemID }) else {
-                    completion?("条目已删除，放弃写入异步封面")
-                    return
-                }
-                if requireSameSelection, self.selectedID != itemID {
-                    completion?("已切换条目，放弃覆盖异步封面")
-                    return
-                }
-                switch result {
-                case .success(let relPath):
-                    var rows = self.rawState["items"] as? [[String: Any]] ?? []
-                    if let idx = rows.firstIndex(where: { ($0["id"] as? String) == itemID }) {
-                        let now = ISO8601DateFormatter().string(from: Date())
-                        rows[idx]["coverImagePath"] = relPath
-                        rows[idx]["updatedAt"] = now
-                        rows[idx]["objectRevision"] = ((rows[idx]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
-                        self.rawState["items"] = rows
-                        try? self.persist(reason: "extract_video_cover")
-                        self.rebuildItems()
-                        self.statusMessage = String(format: "已从视频 %.1fs 截取封面", seconds)
-                        self.notify()
-                        completion?(self.statusMessage)
-                    } else {
-                        completion?("未找到对应条目")
-                    }
-                case .failure(let err):
-                    let msg = "视频抽帧失败：\(err.localizedDescription)"
-                    self.errorMessage = msg
-                    self.notify()
-                    completion?(msg)
-                }
+            guard let self else { return }
+            if requireSameSelection, self.selectedID != itemID {
+                completion?("已切换条目，放弃覆盖异步封面")
+                return
+            }
+            var rows = self.rawState["items"] as? [[String: Any]] ?? []
+            guard let index = rows.firstIndex(where: { $0["id"] as? String == itemID }) else {
+                completion?("条目已删除，放弃写入异步封面")
+                return
+            }
+            do {
+                let path = try result.get()
+                rows[index]["coverImagePath"] = path
+                rows[index]["updatedAt"] = ISO8601DateFormatter().string(from: Date())
+                rows[index]["objectRevision"] = ((rows[index]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
+                self.rawState["items"] = rows
+                try self.persist(reason: reason)
+                committed = true
+                CoverService.shared.invalidateCache(for: itemID)
+                self.rebuildItems()
+                self.statusMessage = success
+                self.notify()
+                completion?(self.lastPersistWarning ?? success)
+            } catch {
+                self.reloadFromDiskAfterFailure()
+                completion?("未保存封面：\(error.localizedDescription)")
             }
         }
     }
@@ -154,7 +177,8 @@ extension WorkspaceStore {
 
     func syncAllMissingCovers(completion: ((Int) -> Void)? = nil) {
         let candidates = items.filter { item in
-            if coverImage(for: item) != nil { return false }
+            if CoverService.shared.resolveLocalCoverURL(for: item, appRoot: appRoot) != nil ||
+                linkedCoverURLs(for: item).contains(where: { fileManager.fileExists(atPath: $0.path) }) { return false }
             let releaseURL = releaseRecords(for: item.id).compactMap { $0["publishedUrl"] as? String }.first(where: { !$0.isEmpty })
             let hasRemote = (item.coverImageURL?.isEmpty == false) || (item.sourceURL?.isEmpty == false) || (releaseURL != nil)
             return hasRemote

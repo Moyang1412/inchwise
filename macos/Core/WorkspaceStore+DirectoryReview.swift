@@ -12,8 +12,13 @@ extension WorkspaceStore {
     }
 
     func resolvedAssets(for episodeID: String?) -> [ResolvedAssetItem] {
+        resolvedAssets(from: linkedAssets(for: episodeID))
+    }
+
+    func resolvedAssets(from rows: [[String: Any]]) -> [ResolvedAssetItem] {
+        guard !rows.isEmpty else { return [] }
         let assetsDir = appRoot.appendingPathComponent("assets", isDirectory: true)
-        return linkedAssets(for: episodeID).enumerated().map { idx, asset in
+        return rows.enumerated().map { idx, asset in
             let id = (asset["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "asset-\(idx)"
             var candidates: [String] = []
             for key in ["path", "sourcePath"] {

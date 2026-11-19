@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 import Foundation
 
 @main
@@ -215,13 +216,22 @@ struct QualityProbe {
                       "textInEditor": studio.scriptTextView.string, "textPersisted": store.items[0].body == "quality editor denied text"]
         case "write":
             var item = store.items[0]
-            item.title = args[3]
+            if args.count > 4 && args[4] == "body" { item.body = args[3] }
+            else { item.title = args[3] }
             print("READY")
             fflush(stdout)
             guard readLine() == "go" else { throw failure("Missing start signal") }
             let saved = store.update(item: item, notifyObservers: false)
             result = ["error": store.errorMessage as Any? ?? NSNull(), "title": store.items.first?.title ?? "", "revision": store.snapshot.revision,
+                      "drafts": store.pendingDraftBuffers().map(\.text),
                       "saved": saved, "warning": store.lastPersistWarning as Any? ?? NSNull()]
+        case "recover-conflict":
+            let item = store.items[0]
+            let draft = store.pendingDraftBuffers().first { $0.key.hasPrefix("conflict:") }
+            let recovered = try draft.map { try store.recoverConflictingEdit($0, itemID: item.id) } ?? false
+            result = ["recovered": recovered, "title": store.items[0].title, "remaining": store.pendingDraftBuffers().count]
+        case "large-local-io":
+            result = try measureLargeLocalIO(store: store, paths: Array(args.dropFirst(3)))
         case "reopen", "denied", "backup":
             if args[1] == "denied" {
                 try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
@@ -257,6 +267,68 @@ struct QualityProbe {
         default: throw failure("Unknown mode")
         }
         print(String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self))
+    }
+
+    @MainActor
+    static func measureLargeLocalIO(store: WorkspaceStore, paths: [String]) throws -> [String: Any] {
+        let image = URL(fileURLWithPath: paths[0])
+        let csv = URL(fileURLWithPath: paths[1])
+        let video = URL(fileURLWithPath: paths[2])
+        let panel = AccountCSVImportPanelController(store: store)
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        guard let commit = descendants(panel.panel.contentView!).compactMap({ $0 as? NSButton })
+            .first(where: { $0.title == "确认写入" }), let item = store.selectedItem else { throw failure("probe UI unavailable") }
+
+        func probe(_ start: (@escaping () -> Void) -> Void) throws -> [String: Double] {
+            let clock = ProcessInfo.processInfo
+            let interval = 0.005
+            var last = clock.systemUptime
+            var maxGap = 0.0
+            var done = false
+            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, phase in
+                let now = clock.systemUptime
+                if phase == .afterWaiting || phase == .entry { last = now }
+                else if phase == .beforeWaiting || phase == .exit {
+                    maxGap = max(maxGap, (now - last) * 1_000)
+                    last = now
+                }
+            }!
+            let runLoop = CFRunLoopGetMain()
+            CFRunLoopAddObserver(runLoop, observer, .defaultMode)
+            defer { CFRunLoopRemoveObserver(runLoop, observer, .defaultMode) }
+            let began = clock.systemUptime
+            start { done = true }
+            maxGap = max(maxGap, (clock.systemUptime - began) * 1_000)
+            while !done && clock.systemUptime - began < 90 {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(interval))
+            }
+            guard done else { throw failure("local IO did not complete") }
+            return ["maxMainMs": maxGap, "wallMs": (clock.systemUptime - began) * 1_000]
+        }
+        var hasImage = false
+        let imageResult = try probe { done in
+            _ = LocalFileRead.perform({ LocalFileRead.image(image) }, loading: {}, completion: {
+                hasImage = $0 != nil
+                done()
+            })
+        }
+        let csvResult = try probe { done in
+            panel.loadCSV(at: csv)
+            Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { timer in
+                MainActor.assumeIsolated {
+                    if commit.isEnabled { timer.invalidate(); done() }
+                }
+            }
+        }
+        var frameStatus = ""
+        let frameResult = try probe { done in
+            store.extractVideoFrameAsCoverAsync(itemID: item.id, assetURL: video, at: 0.5, completion: {
+                frameStatus = $0
+                done()
+            })
+        }
+        guard hasImage, commit.isEnabled, frameStatus.hasPrefix("已从视频") else { throw failure("invalid large fixture: \(frameStatus)") }
+        return ["image": imageResult, "csv": csvResult, "video": frameResult]
     }
 
     static func sizes(_ root: URL) throws -> [String: Int] {

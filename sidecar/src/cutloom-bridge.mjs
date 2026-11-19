@@ -3,16 +3,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CN_TO_SLUG, SLUG_TO_CN } from './config.mjs';
+import { CN_TO_SLUG, SLUG_TO_CN, isExecutableFile, resolveCutLoomBin } from './config.mjs';
 
 export function resolveCutLoomRoot(config, rootOverride) {
   return rootOverride || config.cutloomRoot || path.join(os.homedir(), 'Library', 'Application Support', 'MediaWorkbench');
 }
 
 export function runCutLoomCLI(config, cliArgs, { rootOverride } = {}) {
-  const bin = config.cutloomBin;
-  if (!bin || !fs.existsSync(bin)) {
-    throw new Error(`找不到 CutLoom 可执行文件：${bin}`);
+  const bin = config.cutloomBin || resolveCutLoomBin();
+  if (!isExecutableFile(bin)) {
+    throw new Error(`找不到积微可执行文件：${bin}`);
   }
   const fullArgs = [...cliArgs];
   const effectiveRoot = rootOverride || config.cutloomRoot;
@@ -77,7 +77,7 @@ export function writeIngestVideoDataProposal(config, {
   const manifest = fetchEpisodeAgentManifest(config, episodeId, { rootOverride });
   const baseMeta = manifest.base || {};
   if (!baseMeta.stateId || !baseMeta.hash) {
-    throw new Error(`CutLoom --export agent 缺少 base 元数据（episode=${episodeId}）`);
+    throw new Error(`Inchwise --export agent 缺少 base 元数据（episode=${episodeId}）`);
   }
 
   const nowISO = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -154,7 +154,7 @@ export function writeIngestVideoDataProposal(config, {
 
   const validateMsg = runCutLoomCLI(config, ['--validate', filePath], { rootOverride });
   if (!validateMsg.includes('proposal 可预演')) {
-    throw new Error(`CutLoom --validate 未通过：${validateMsg}`);
+    throw new Error(`Inchwise --validate 未通过：${validateMsg}`);
   }
   return { filePath, proposal, validateMessage: validateMsg.trim() };
 }

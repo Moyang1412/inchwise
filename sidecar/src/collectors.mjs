@@ -116,7 +116,7 @@ export async function collectBrandTelemetry({
     const totalMetricRecords = metricProposals.reduce((n, x) => n + x.count, 0);
     if (totalQueuedFollowers > 0 || totalMetricRecords > 0) {
       await sendNote(
-        `📥 数据采集已入 CutLoom 待审队列\n粉丝快照待审：${totalQueuedFollowers} 条｜作品数据提案：${metricProposals.length} 份（${totalMetricRecords} 条平台记录）\n请打开 CutLoom「今天」与「账号」页面确认采纳后正式生效。`,
+        `📥 数据采集已入积微待审队列\n粉丝快照待审：${totalQueuedFollowers} 条｜作品数据提案：${metricProposals.length} 份（${totalMetricRecords} 条平台记录）\n请打开积微「今天」与「账号」页面确认采纳后正式生效。`,
         { brand: profile.brand }
       );
     }

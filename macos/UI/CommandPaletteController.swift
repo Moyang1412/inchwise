@@ -22,7 +22,7 @@ final class CommandPaletteController: NSWindowController, NSSearchFieldDelegate,
             backing: .buffered,
             defer: false
         )
-        panel.title = "命令面板 (⌘K)"
+        panel.title = "命令面板"
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.center()
@@ -120,12 +120,16 @@ final class CommandPaletteController: NSWindowController, NSSearchFieldDelegate,
         let action = filtered[row]
         let cell = NSTableCellView()
         let title = NSTextField(labelWithString: action.title)
-        title.font = .systemFont(ofSize: 12.5, weight: .medium)
+        title.font = ThemeTokens.Typography.listTitle
+        title.lineBreakMode = .byTruncatingTail
+        title.toolTip = action.title
         let sub = NSTextField(labelWithString: action.subtitle)
-        sub.font = .systemFont(ofSize: 10.5)
+        sub.font = ThemeTokens.Typography.caption
         sub.textColor = .secondaryLabelColor
+        sub.lineBreakMode = .byTruncatingTail
+        sub.toolTip = action.subtitle
         let sc = NSTextField(labelWithString: action.shortcut)
-        sc.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        sc.font = ThemeTokens.Typography.mono
         sc.textColor = .tertiaryLabelColor
         sc.alignment = .right
         sc.setContentHuggingPriority(.required, for: .horizontal)

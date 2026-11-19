@@ -74,7 +74,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         self.store = store
         (metricsScroll, metricsStack) = PanelUI.makeScrollStack(spacing: 6)
         (hypScroll, hypStack) = PanelUI.makeScrollStack(spacing: 6)
-        (commentInputScroll, commentInputView) = PanelUI.makeTextView(editable: true, font: .systemFont(ofSize: 13))
+        (commentInputScroll, commentInputView) = PanelUI.makeTextView()
         (commentScroll, commentStack) = PanelUI.makeScrollStack(spacing: 6)
         (rulesScroll, rulesStack) = PanelUI.makeScrollStack(spacing: 6)
         super.init(frame: .zero)
@@ -115,36 +115,38 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         let actions = NSStackView(views: [back, NSView(), record, conclusionButton])
         actions.spacing = 8
         actions.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(actions)
-        addSubview(kpiRow)
-        addSubview(chartView)
-        addSubview(seg)
-        addSubview(openAccountsBtn)
-        addSubview(tabContainer)
+        let content = NSView()
+        PanelUI.pin(content, inside: self, insets: PanelUI.overviewInsets, maximumWidth: PanelUI.overviewWidth)
+        content.addSubview(actions)
+        content.addSubview(kpiRow)
+        content.addSubview(chartView)
+        content.addSubview(seg)
+        content.addSubview(openAccountsBtn)
+        content.addSubview(tabContainer)
         NSLayoutConstraint.activate([
-            actions.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            actions.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            actions.topAnchor.constraint(equalTo: content.topAnchor, constant: 4),
+            actions.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
+            actions.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
             kpiRow.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 8),
-            kpiRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            kpiRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            kpiRow.heightAnchor.constraint(equalToConstant: 96),
+            kpiRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
+            kpiRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
+            kpiRow.heightAnchor.constraint(equalToConstant: 64),
 
             chartView.topAnchor.constraint(equalTo: kpiRow.bottomAnchor, constant: 10),
-            chartView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            chartView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            chartView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
+            chartView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
             chartView.heightAnchor.constraint(equalToConstant: 148),
 
             seg.topAnchor.constraint(equalTo: chartView.bottomAnchor, constant: 10),
-            seg.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            seg.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
 
             openAccountsBtn.centerYAnchor.constraint(equalTo: seg.centerYAnchor),
-            openAccountsBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            openAccountsBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
 
             tabContainer.topAnchor.constraint(equalTo: seg.bottomAnchor, constant: 8),
-            tabContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            tabContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            tabContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            tabContainer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
+            tabContainer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
+            tabContainer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -4),
         ])
         showTab()
     }
@@ -190,9 +192,9 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         row1a.translatesAutoresizingMaskIntoConstraints = false
 
         let row1b = NSStackView(views: [
-            PanelUI.makeFormField(label: "2s跳出%", control: exit2sField),
-            PanelUI.makeFormField(label: "5s完播%", control: comp5sField),
-            PanelUI.makeFormField(label: "30s留存%", control: ret30sField),
+            PanelUI.makeFormField(label: "2 秒跳出率 %", control: exit2sField),
+            PanelUI.makeFormField(label: "5 秒完播率 %", control: comp5sField),
+            PanelUI.makeFormField(label: "30 秒留存率 %", control: ret30sField),
             PanelUI.makeFormField(label: "均播(秒)", control: avgSecField),
             PanelUI.makeFormField(label: "掉线(秒)", control: dropSecField),
         ])
@@ -207,7 +209,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         noteFieldBox.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         retNoteField.setContentHuggingPriority(.init(1), for: .horizontal)
         noteFieldBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
-        let recordBtn = PanelUI.makeActionButton("记录指标", target: self, action: #selector(recordVideoMetricTapped), prominent: true)
+        let recordBtn = PanelUI.makeActionButton("记录指标", target: self, action: #selector(recordVideoMetricTapped))
         recordBtn.controlSize = .small
         itemControls.append(contentsOf: [metricPlatform, viewsField, ctrField, exit2sField, comp5sField, ret30sField, compFullField, avgSecField, dropSecField, retNoteField, recordBtn])
         let details = PanelUI.makeActionButton("展开详细指标…", target: self, action: #selector(toggleDetailedMetricFields(_:)))
@@ -274,7 +276,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             }
         }
         PanelUI.setItemControls(itemControls + [conclusionButton], hasSelection: true)
-        conclusionButton.title = store.postReviewConclusion(itemID: item.id).isEmpty ? "写复盘结论…" : "查看／编辑结论…"
+        conclusionButton.title = store.postReviewConclusion(itemID: item.id).isEmpty ? "写复盘结论…" : "查看或编辑结论…"
         commentInputView.isEditable = true
 
         let rows = store.metricsRows(for: item.id)
@@ -306,13 +308,13 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         }
         func latestText(_ key: String, _ value: Int) -> String { hasLatestValue(key) ? PanelUI.formatMetricNumber(value) : "—" }
         kpiViews.update(value: latestText("views", views), caption: rows.isEmpty ? "当前视频暂无快照" : "各平台最新累计样本")
-        kpiEngage.update(value: hasEngagement ? PanelUI.formatMetricNumber(engagements) : "—", caption: "赞 \(latestText("likes", likes)) • 藏 \(latestText("saves", saves)) • 评 \(latestText("comments", comments)) • 转 \(latestText("shares", shares))")
+        kpiEngage.update(value: hasEngagement ? PanelUI.formatMetricNumber(engagements) : "—", caption: "赞 \(latestText("likes", likes)) · 藏 \(latestText("saves", saves)) · 评 \(latestText("comments", comments)) · 转 \(latestText("shares", shares))")
         if rows.isEmpty {
             kpiRate.update(value: "—", caption: "暂无样本")
         } else if let comp = avgDbl("completionRate") {
-            kpiRate.update(value: String(format: "%.1f%%", comp), caption: completeEngagement && views > 0 ? String(format: "平均完播率 • 互动率 %.1f%%", engRate) : "平均完播率 • 互动样本不全")
+            kpiRate.update(value: String(format: "%.1f%%", comp), caption: completeEngagement && views > 0 ? String(format: "平均完播率 · 互动率 %.1f%%", engRate) : "平均完播率 · 互动样本不全")
         } else if completeEngagement && views > 0 {
-            kpiRate.update(value: String(format: "%.1f%%", engRate), caption: "综合互动率 (赞藏评转/播放)")
+            kpiRate.update(value: String(format: "%.1f%%", engRate), caption: "综合互动率（赞藏评转 ÷ 播放）")
         } else {
             kpiRate.update(value: "—", caption: "互动或完播样本不足")
         }
@@ -369,7 +371,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                     label: pName,
                     value: Double(entry.views),
                     displayText: PanelUI.formatMetricNumber(entry.views, compact: true),
-                    color: PanelUI.platformColor(entry.plat)
+                    color: .controlAccentColor
                 )
             }
         }
@@ -381,7 +383,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
             PanelUI.addFullWidthRow(PanelUI.makeCaption("暂无历史作品快照。"), to: metricsStack)
         } else {
             for r in rows.reversed().prefix(25) {
-                let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+                let card = PanelUI.makeCard(filled: false)
                 let vals = r["values"] as? [String: Any] ?? [:]
                 let plat = r["platform"] as? String ?? "未知"
                 func metricText(_ key: String) -> String {
@@ -389,20 +391,20 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                 }
                 let when = String((r["observedAt"] as? String ?? "").prefix(10))
                 let note = r["retentionNotes"] as? String ?? ""
-                var summary = "播放 \(metricText("views"))  •  赞 \(metricText("likes"))  •  藏 \(metricText("saves"))  •  评 \(metricText("comments"))  •  转 \(metricText("shares"))"
-                if let ctr = (vals["ctr"] as? NSNumber)?.doubleValue { summary += String(format: "  •  点击率 %.1f%%", ctr) }
-                if let r30 = (vals["retention30s"] as? NSNumber)?.doubleValue { summary += String(format: "  •  30s留存 %.1f%%", r30) }
-                if let comp = (vals["completionRate"] as? NSNumber)?.doubleValue { summary += String(format: "  •  完播 %.1f%%", comp) }
-                if let avg = (vals["avgWatchSec"] as? NSNumber)?.doubleValue { summary += String(format: "  •  均播 %.1fs", avg) }
-                if let drop = (vals["dropOffTimeSec"] as? NSNumber)?.intValue { summary += "  •  掉线 \(drop)s" }
+                var summary = "播放 \(metricText("views")) · 赞 \(metricText("likes")) · 藏 \(metricText("saves")) · 评 \(metricText("comments")) · 转 \(metricText("shares"))"
+                if let ctr = (vals["ctr"] as? NSNumber)?.doubleValue { summary += String(format: " · 点击率 %.1f%%", ctr) }
+                if let r30 = (vals["retention30s"] as? NSNumber)?.doubleValue { summary += String(format: " · 30 秒留存 %.1f%%", r30) }
+                if let comp = (vals["completionRate"] as? NSNumber)?.doubleValue { summary += String(format: " · 完播 %.1f%%", comp) }
+                if let avg = (vals["avgWatchSec"] as? NSNumber)?.doubleValue { summary += String(format: " · 均播 %.1fs", avg) }
+                if let drop = (vals["dropOffTimeSec"] as? NSNumber)?.intValue { summary += " · 掉线 \(drop)s" }
                 if !note.isEmpty { summary += "  (\(note))" }
 
                 let summaryLbl = PanelUI.makeCaption(summary, size: 12)
-                summaryLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                summaryLbl.font = ThemeTokens.Typography.secondaryDigits
                 summaryLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
                 let whenLbl = PanelUI.makeInlineCaption(when.isEmpty ? "快照" : when, size: 11)
                 let row = NSStackView(views: [
-                    PillBadgeView(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat)),
+                    StatusDotLabel(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat), dotSize: 6),
                     whenLbl,
                     summaryLbl,
                 ])
@@ -415,18 +417,19 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         // Hypotheses
         hypStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if item.hypotheses.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "暂无实验假设记录", subtitle: "在发布前写下你对钩子或封面的判断，发布后对照结果验证。", actionTitle: "记录第一条实验假设", target: self, action: #selector(focusHypInputTapped)), to: hypStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "flask", title: "暂无实验假设记录", subtitle: "在发布前写下你对钩子或封面的判断，发布后对照结果验证。", actionTitle: "记录第一条实验假设", target: self, action: #selector(focusHypInputTapped), actionProminent: false), to: hypStack)
         } else {
             for (idx, h) in item.hypotheses.enumerated() {
-                let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+                let card = PanelUI.makeCard(filled: false)
                 let tint: NSColor = h.verdict == "confirmed" ? .systemGreen : (h.verdict == "refuted" ? .systemRed : .systemOrange)
                 let verdictText = h.verdict == "confirmed" ? "已证实" : (h.verdict == "refuted" ? "未达预期" : "待验证")
                 let lbl = PanelUI.makeCaption("变量：\(h.variable) → 预期：\(h.prediction)\(h.outcome.isEmpty ? "" : " | 结论：\(h.outcome)")", size: 12)
-                let okBtn = PanelUI.makeActionButton("验证成立", target: self, action: #selector(confirmHypTapped(_:)))
+                let okBtn = PanelUI.makeInlineButton("验证成立", target: self, action: #selector(confirmHypTapped(_:)))
                 okBtn.tag = idx
-                let noBtn = PanelUI.makeActionButton("未达预期", target: self, action: #selector(refuteHypTapped(_:)))
+                let noBtn = PanelUI.makeInlineButton("未达预期", target: self, action: #selector(refuteHypTapped(_:)))
                 noBtn.tag = idx
-                let row = NSStackView(views: [PillBadgeView(text: verdictText, tint: tint), lbl, NSView(), okBtn, noBtn])
+                let row = NSStackView(views: [StatusDotLabel(text: verdictText, tint: tint), lbl, NSView(), okBtn, noBtn])
+                card.revealOnHover([okBtn, noBtn])
                 row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 6
                 PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
                 PanelUI.addFullWidthRow(card, to: hypStack)
@@ -437,13 +440,14 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         commentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let insights = store.commentInsights(for: item.id)
         if insights.isEmpty {
-            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "尚未提炼评论洞察", subtitle: "粘贴评论区观众质疑或提问后点击提炼，可直接转化成下一期视频选题。", actionTitle: "去粘贴观众评论", target: self, action: #selector(focusCommentInputTapped)), to: commentStack)
+            PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "bubble.left.and.bubble.right", title: "尚未提炼评论洞察", subtitle: "粘贴评论区观众质疑或提问后点击提炼，可直接转化成下一期视频选题。", actionTitle: "去粘贴观众评论", target: self, action: #selector(focusCommentInputTapped), actionProminent: false), to: commentStack)
         } else {
             for (idx, ins) in insights.enumerated() {
-                let card = PanelUI.makeCard(radius: 8)
-                let btn = PanelUI.makeActionButton(ins.convertedItemID == nil ? "转为新选题" : "已转选题 ✓", target: self, action: #selector(convertCommentTapped(_:)), prominent: ins.convertedItemID == nil)
+                let card = PanelUI.makeCard(filled: false)
+                let btn = PanelUI.makeInlineButton(ins.convertedItemID == nil ? "转为新选题" : "已转选题", target: self, action: #selector(convertCommentTapped(_:)))
                 btn.tag = idx
                 btn.isEnabled = (ins.convertedItemID == nil)
+                if btn.isEnabled { card.revealOnHover([btn]) }
                 let row = NSStackView(views: [PillBadgeView(text: ins.category, tint: .systemIndigo), PanelUI.makeCaption(ins.text, size: 12), NSView(), btn])
                 row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 8
                 PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
@@ -482,11 +486,11 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
         rulesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (idx, r) in store.writingRules().enumerated() {
             let enabled = r["enabled"] as? Bool ?? true
-            let card = PanelUI.makeCard(radius: 8)
+            let card = PanelUI.makeCard(filled: false)
             let btn = NSButton(checkboxWithTitle: "[\(r["name"] as? String ?? "规则")] \(r["rule"] as? String ?? "")", target: self, action: #selector(toggleRuleTapped(_:)))
             btn.state = enabled ? .on : .off
             btn.tag = idx
-            btn.font = .systemFont(ofSize: 12)
+            btn.font = ThemeTokens.Typography.secondary
             btn.lineBreakMode = .byTruncatingTail
             btn.setContentCompressionResistancePriority(.init(249), for: .horizontal)
             PanelUI.pin(btn, inside: card, insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))

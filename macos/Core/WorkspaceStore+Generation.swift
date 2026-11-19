@@ -145,9 +145,11 @@ extension WorkspaceStore {
             notify()
             return
         }
-        Task { [weak self] in
+        remoteGenerationTasks[runID] = Task { [weak self] in
+            defer { self?.remoteGenerationTasks[runID] = nil }
             do {
                 let result = try await provider.generate(request)
+                try Task.checkCancellation()
                 self?.finishRemoteGeneration(result: result, runID: runID, episodeID: selectedID)
             } catch {
                 self?.failRemoteGeneration(runID: runID, error: error)
@@ -192,21 +194,30 @@ extension WorkspaceStore {
     }
 
     func failRemoteGeneration(runID: String, error: Error) {
+        let cancelled = error is CancellationError
         var runs = rawState["generationRuns"] as? [[String: Any]] ?? []
         if let index = runs.firstIndex(where: { ($0["id"] as? String) == runID }) {
-            runs[index]["status"] = "failed"
+            runs[index]["status"] = cancelled ? "cancelled" : "failed"
             runs[index]["finishedAt"] = ISO8601DateFormatter().string(from: Date())
             runs[index]["errorCode"] = String(describing: error)
         }
         rawState["generationRuns"] = runs
         do {
             try persist(reason: "fail_generation")
-            errorMessage = "模型生成失败：\(error.localizedDescription)"
+            errorMessage = cancelled ? nil : "模型生成失败：\(error.localizedDescription)"
+            if cancelled { statusMessage = "已取消生成，未写入生成结果。" }
             notify()
         } catch {
             reloadFromDiskAfterFailure()
             errorMessage = "模型生成失败且无法记录：\(error.localizedDescription)"
             notify()
+        }
+    }
+
+    func cancelRemoteGeneration(episodeID: String) {
+        let runs = rawState["generationRuns"] as? [[String: Any]] ?? []
+        for run in runs where run["episodeId"] as? String == episodeID {
+            if let runID = run["id"] as? String { remoteGenerationTasks[runID]?.cancel() }
         }
     }
 
@@ -254,9 +265,11 @@ extension WorkspaceStore {
                 notify()
                 return
             }
-            Task { [weak self] in
+            remoteGenerationTasks[runID] = Task { [weak self] in
+                defer { self?.remoteGenerationTasks[runID] = nil }
                 do {
                     let result = try await provider.generate(request)
+                    try Task.checkCancellation()
                     self?.finishHookGeneration(result: result, runID: runID, episodeID: selectedID)
                 } catch {
                     self?.failRemoteGeneration(runID: runID, error: error)
@@ -385,10 +398,18 @@ extension WorkspaceStore {
                 "promptVersion": "openai-compatible-video-v3-cached", "startedAt": now,
                 "checkpoint": ["stage": pattern, "progress": 0.1],
             ]]
-            try? persist(reason: "start_\(pattern)")
-            Task { [weak self] in
+            do { try persist(reason: "start_\(pattern)") }
+            catch {
+                reloadFromDiskAfterFailure()
+                errorMessage = "启动创作 Pattern 失败：\(error.localizedDescription)"
+                notify()
+                return nil
+            }
+            remoteGenerationTasks[runID] = Task { [weak self] in
+                defer { self?.remoteGenerationTasks[runID] = nil }
                 do {
                     let result = try await provider.generate(request)
+                    try Task.checkCancellation()
                     self?.finishPatternGeneration(pattern: pattern, result: result, runID: runID, episodeID: selectedID)
                 } catch {
                     self?.failRemoteGeneration(runID: runID, error: error)

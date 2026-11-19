@@ -1,13 +1,14 @@
 # Published Video Data Ingestion Contract (`video-data-bundle.v1`)
 
-Media Workbench supports three equivalent paths to ingest post-publish metrics, retention curves, traffic breakdowns, comments, and platform release bindings for published videos:
+Inchwise supports three equivalent paths to ingest post-publish metrics, retention curves, traffic breakdowns, comments, and platform release bindings for published videos:
 
 1. **Direct CLI / Script Import**:
    ```bash
-   MediaWorkbench --import-video-data ./bili-export.json [--id <itemId>] [--platform B站] [--json]
-   MediaWorkbench --import-video-data ./xhs-analytics.csv [--platform 小红书] [--json]
-   MediaWorkbench --bind-release <itemId> <platform> <url_or_post_id> [publishedAtISO]
-   MediaWorkbench --export ingest-template [--id <itemId>]
+   APP=dist-next/Inchwise.app/Contents/MacOS/Inchwise
+   "$APP" --import-video-data ./bili-export.json [--id <itemId>] [--platform B站] [--json]
+   "$APP" --import-video-data ./xhs-analytics.csv [--platform 小红书] [--json]
+   "$APP" --bind-release <itemId> <platform> <url_or_post_id> [publishedAtISO]
+   "$APP" --export ingest-template [--id <itemId>]
    ```
 2. **Desktop UI Import**: `复盘 → 数据与趋势 → 导入发布数据 (JSON/CSV)…` or `导出数据模板`.
 3. **Multi-Agent Handoff (`handoff.v2` inbox proposal)**: Drop a proposal with `action: "ingest_video_data"` or `action: "propose_metrics"` into `handoff/inbox/`.

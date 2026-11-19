@@ -16,7 +16,10 @@ extension StudioWorkspaceView {
            item.audienceMyth == newMyth,
            item.coreHook == newHook,
            item.wordsPerMinute == newWpm {
-            if scriptDirty { clearScriptDrafts(itemID: targetID) }
+            if scriptDirty {
+                clearScriptDrafts(itemID: targetID)
+                syncSaveStatus("已保存", color: .tertiaryLabelColor)
+            }
             return true
         }
         bufferScriptEdits()
@@ -59,7 +62,7 @@ extension StudioWorkspaceView {
         cancelThrottledSave()
         if let itemID = lastLoadedItemID { clearScriptDrafts(itemID: itemID) }
         lastLoadedItemID = nil
-        statusHintLabel.stringValue = ""
+        syncSaveStatus("", color: .tertiaryLabelColor)
         reload()
     }
 }

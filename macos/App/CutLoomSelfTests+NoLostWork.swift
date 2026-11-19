@@ -26,8 +26,9 @@ extension AppDelegate {
         let bufferKey = "item:\(original.id):body"
         studio.scriptTextView.string = "Uncommitted script"
         studio.textDidChange(Notification(name: NSText.didChangeNotification, object: studio.scriptTextView))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.22))
-        try require(store.pendingDraftBuffers().first?.text == "Uncommitted script", "Studio did not buffer changed text")
+        try require(waitUntil {
+            store.pendingDraftBuffers().contains { $0.key == bufferKey && $0.text == "Uncommitted script" }
+        }, "Studio did not buffer changed text")
 
         do {
             try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
@@ -83,8 +84,10 @@ extension AppDelegate {
         } else {
             try require(false, "review composer missing")
         }
-        recoveredSplit.switchMode(.insights)
-        if let follower = firstView(FollowerDashboard.self, in: recoveredSplit.detailController.view), let action = follower.note.action {
+        // The follower dashboard (note + account claim) now opens as a sheet from 账号, so check it directly.
+        recoveredSplit.switchMode(.accounts)
+        let follower = recoveredSplit.detailController.followers
+        if let action = follower.note.action {
             try require(follower.note.stringValue == "Recovered follower note", "follower draft did not load into its composer")
             _ = NSApplication.shared.sendAction(action, to: follower, from: follower.note)
             try require(!reopened.pendingDraftBuffers().contains(where: { $0.key == "follower-note:" }), "saved follower draft was not cleared")

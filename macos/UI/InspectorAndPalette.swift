@@ -10,7 +10,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
     private let stackScroll: NSScrollView
     private let stack: NSStackView
     private lazy var emptySelectionCard = PanelUI.makeEmptyState(
-        symbol: "sidebar.right",
+        symbol: "sidebar.right", brand: .inbox,
         title: "尚未选中内容",
         subtitle: "用 ⌘L 显示内容列表并选中一条作品；也可用 ⌘N 新建选题。"
     )
@@ -21,13 +21,13 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
     let tagsField = SoftTextField()
     let enableScheduleCheck = NSButton(checkboxWithTitle: "启用排期", target: nil, action: nil)
     let schedulePicker = NSDatePicker()
-    private let schedStatusBadge = PillBadgeView(text: "未排期", tint: .secondaryLabelColor)
+    private let schedStatusBadge = StatusDotLabel(text: "未排期", tint: .systemGray)
     private let coverPreview = CoverThumbnailView()
     private let assetsSummaryLabel = PanelUI.makeCaption("")
-    private let speedSummaryLabel = PanelUI.makeCaption("", size: 11.5)
-    private lazy var provenanceToggleBtn = PanelUI.makeActionButton("技术溯源 ▸", target: self, action: #selector(toggleProvenanceTapped))
-    private let provenanceLabel = PanelUI.makeCaption("", size: 10.5)
-    private let receiptsLabel = PanelUI.makeCaption("", size: 10.5)
+    private let speedSummaryLabel = PanelUI.makeCaption("", size: 12)
+    private lazy var provenanceToggleBtn = PanelUI.makeInlineButton("技术溯源 ▸", target: self, action: #selector(toggleProvenanceTapped))
+    private let provenanceLabel = PanelUI.makeCaption("")
+    private let receiptsLabel = PanelUI.makeCaption("")
 
     private var showTechnicalDetails = false
     private var lastLoadedItemID: String?
@@ -35,12 +35,15 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
     private let saveFeedback = NSTextField(wrappingLabelWithString: "")
     private var scheduleDirty = false
     private var itemControls: [NSControl] = []
-    private var itemCards: [NSView] = []
+    private var itemSections: [NSView] = []
     private let statusOptions = ["idea", "draft", "review", "ready", "scheduled", "published"]
 
     init(store: WorkspaceStore) {
         self.store = store
-        (stackScroll, stack) = PanelUI.makeScrollStack(spacing: 12, insets: NSEdgeInsets(top: 12, left: 10, bottom: 16, right: 10))
+        (stackScroll, stack) = PanelUI.makeScrollStack(
+            spacing: ThemeTokens.Spacing.md,
+            insets: NSEdgeInsets(top: 12, left: 16, bottom: 16, right: 16)
+        )
         super.init(frame: .zero)
         buildUI()
     }
@@ -53,11 +56,15 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         PanelUI.addFullWidthRow(emptySelectionCard, to: stack)
         emptySelectionCard.isHidden = true
 
-        // Card 1: Core Attributes
-        let attrCard = PanelUI.makeCard(radius: 10)
         titleField.placeholderString = "条目标题"
-        for st in statusOptions {
-            statusPopup.addItem(withTitle: PanelUI.statusPresentation(st).label)
+        statusPopup.isBordered = false
+        for value in statusOptions {
+            let status = PanelUI.statusPresentation(value)
+            statusPopup.addItem(withTitle: status.label)
+            let dot = NSImage.SymbolConfiguration(pointSize: 7, weight: .regular)
+                .applying(.init(paletteColors: [status.color]))
+            statusPopup.lastItem?.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(dot)
         }
         platformPopup.addItems(withTitles: ["未指定"] + PlatformSpecRegistry.supportedPlatforms)
         tagsField.placeholderString = "标签（逗号分隔）"
@@ -74,8 +81,8 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         schedulePicker.target = self
         schedulePicker.action = #selector(schedulePickerChanged)
 
-        let saveMetaBtn = PanelUI.makeActionButton("应用属性改动", target: self, action: #selector(saveMetaTapped), prominent: true)
-        let clearSchedBtn = PanelUI.makeActionButton("清除排期", target: self, action: #selector(clearScheduleTapped))
+        let saveMetaBtn = PanelUI.makeActionButton("应用属性改动", target: self, action: #selector(saveMetaTapped))
+        let clearSchedBtn = PanelUI.makeInlineButton("清除排期", target: self, action: #selector(clearScheduleTapped))
         schedStatusBadge.setContentHuggingPriority(.required, for: .horizontal)
         let schedToggleRow = NSStackView(views: [enableScheduleCheck, NSView(), schedStatusBadge])
         schedToggleRow.orientation = .horizontal
@@ -111,15 +118,11 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
                 view.widthAnchor.constraint(equalTo: attrCol.widthAnchor).isActive = true
             }
         }
-        saveMetaBtn.widthAnchor.constraint(equalTo: attrCol.widthAnchor).isActive = true
         saveFeedback.widthAnchor.constraint(equalTo: attrCol.widthAnchor).isActive = true
         saveFeedback.isHidden = true
-        PanelUI.pin(attrCol, inside: attrCard, insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
-        PanelUI.addFullWidthRow(attrCard, to: stack)
+        PanelUI.addFullWidthRow(attrCol, to: stack)
 
-        // Card 2: Cover, Assets & Exports
-        let exportCard = PanelUI.makeCard(radius: 14)
-        coverPreview.cornerRadius = 10
+        coverPreview.cornerRadius = ThemeTokens.Radius.sm
         coverPreview.widthAnchor.constraint(equalToConstant: 74).isActive = true
         coverPreview.heightAnchor.constraint(equalToConstant: 98).isActive = true
         coverPreview.onClick = { [weak self] in self?.uploadCoverTapped() }
@@ -131,7 +134,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         }
 
         let upCoverBtn = PanelUI.makeActionButton("上传封面…", target: self, action: #selector(uploadCoverTapped))
-        let syncCoverBtn = PanelUI.makeActionButton("拉取封面", target: self, action: #selector(syncCoverTapped))
+        let syncCoverBtn = PanelUI.makeInlineButton("拉取封面", target: self, action: #selector(syncCoverTapped))
         let coverBtns = NSStackView(views: [upCoverBtn, syncCoverBtn])
         coverBtns.orientation = .vertical
         coverBtns.alignment = .leading
@@ -144,27 +147,24 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         coverRow.alignment = .centerY
         coverRow.spacing = 10
 
-        let expMdBtn = PanelUI.makeActionButton("导出脚本 MD", target: self, action: #selector(exportMdTapped))
-        let expJsonBtn = PanelUI.makeActionButton("导出数据包", target: self, action: #selector(exportJsonTapped))
-        [expMdBtn, expJsonBtn].forEach { $0.controlSize = .small }
-        let expRow = NSStackView(views: [expMdBtn, expJsonBtn])
-        expRow.orientation = .horizontal
-        expRow.distribution = .fillEqually
-        expRow.spacing = 6
-        let bindBtn = PanelUI.makeActionButton("绑定发布链接/ID…", target: self, action: #selector(bindReleaseTapped))
-        let dupBtn = PanelUI.makeActionButton("复制条目", target: self, action: #selector(duplicateItemTapped))
-        let delBtn = PanelUI.makeActionButton("删除条目…", target: self, action: #selector(deleteItemTapped))
-        [bindBtn, dupBtn, delBtn].forEach { $0.controlSize = .small }
-        let itemOpsRow = NSStackView(views: [dupBtn, delBtn])
+        let bindBtn = PanelUI.makeActionButton("绑定发布链接或 ID…", target: self, action: #selector(bindReleaseTapped))
+        let exportScriptItem = NSMenuItem(title: "导出脚本 MD", action: #selector(exportMdTapped), keyEquivalent: "")
+        let exportDataItem = NSMenuItem(title: "导出数据包", action: #selector(exportJsonTapped), keyEquivalent: "")
+        let duplicateItem = NSMenuItem(title: "复制条目", action: #selector(duplicateItemTapped), keyEquivalent: "")
+        let deleteItem = NSMenuItem(title: "删除条目…", action: #selector(deleteItemTapped), keyEquivalent: "")
+        for item in [exportScriptItem, exportDataItem, duplicateItem, deleteItem] { item.target = self }
+        let more = PanelUI.makeMoreMenuButton(
+            [exportScriptItem, exportDataItem, .separator(), duplicateItem, deleteItem],
+            toolTip: "更多条目操作"
+        )
+        let itemOpsRow = NSStackView(views: [bindBtn, NSView(), more])
         itemOpsRow.orientation = .horizontal
-        itemOpsRow.distribution = .fillEqually
-        itemOpsRow.spacing = 6
+        itemOpsRow.alignment = .centerY
+        itemOpsRow.spacing = ThemeTokens.Spacing.sm
         let expCol = NSStackView(views: [
-            PanelUI.makeSectionTitle("封面、素材与发布绑定", size: 13),
+            PanelUI.makeSectionTitle("封面与发布绑定"),
             coverRow,
             assetsSummaryLabel,
-            bindBtn,
-            expRow,
             itemOpsRow,
         ])
         expCol.orientation = .vertical
@@ -172,23 +172,21 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         expCol.spacing = 8
         coverRow.widthAnchor.constraint(equalTo: expCol.widthAnchor).isActive = true
         assetsSummaryLabel.widthAnchor.constraint(equalTo: expCol.widthAnchor).isActive = true
-        bindBtn.widthAnchor.constraint(equalTo: expCol.widthAnchor).isActive = true
-        expRow.widthAnchor.constraint(equalTo: expCol.widthAnchor).isActive = true
         itemOpsRow.widthAnchor.constraint(equalTo: expCol.widthAnchor).isActive = true
-        PanelUI.pin(expCol, inside: exportCard, insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
-        PanelUI.addFullWidthRow(exportCard, to: stack)
+        let attributesDivider = NSBox()
+        attributesDivider.boxType = .separator
+        PanelUI.addFullWidthRow(attributesDivider, to: stack)
+        PanelUI.addFullWidthRow(expCol, to: stack)
 
-        // Card 3: Low-emphasis Collapsible Technical Provenance
-        let provCard = PanelUI.makeCard(radius: 10, borderAlpha: 0.25)
         speedSummaryLabel.textColor = .secondaryLabelColor
-        provenanceLabel.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        provenanceLabel.font = ThemeTokens.Typography.mono
         provenanceLabel.textColor = .tertiaryLabelColor
         provenanceLabel.isHidden = true
-        receiptsLabel.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        receiptsLabel.font = ThemeTokens.Typography.mono
         receiptsLabel.textColor = .tertiaryLabelColor
         receiptsLabel.isHidden = true
         provenanceToggleBtn.controlSize = .small
-        let provHeader = NSStackView(views: [PanelUI.makeInlineCaption("版本与语速", size: 11.5), NSView(), provenanceToggleBtn])
+        let provHeader = NSStackView(views: [PanelUI.makeInlineCaption("版本与语速", size: 12), NSView(), provenanceToggleBtn])
         provHeader.orientation = .horizontal
         provHeader.alignment = .centerY
         provHeader.spacing = 6
@@ -205,10 +203,12 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         speedSummaryLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
         provenanceLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
         receiptsLabel.widthAnchor.constraint(equalTo: provCol.widthAnchor).isActive = true
-        PanelUI.pin(provCol, inside: provCard, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
-        PanelUI.addFullWidthRow(provCard, to: stack)
-        itemCards = [attrCard, exportCard, provCard]
-        itemControls = [titleField, statusPopup, platformPopup, tagsField, enableScheduleCheck, saveMetaBtn, clearSchedBtn, upCoverBtn, syncCoverBtn, expMdBtn, expJsonBtn, bindBtn, dupBtn, delBtn]
+        let provenanceDivider = NSBox()
+        provenanceDivider.boxType = .separator
+        PanelUI.addFullWidthRow(provenanceDivider, to: stack)
+        PanelUI.addFullWidthRow(provCol, to: stack)
+        itemSections = [attrCol, attributesDivider, expCol, provenanceDivider, provCol]
+        itemControls = [titleField, statusPopup, platformPopup, tagsField, enableScheduleCheck, saveMetaBtn, clearSchedBtn, upCoverBtn, syncCoverBtn, bindBtn, more]
     }
 
     var isItemActionEnabled: Bool { itemControls.allSatisfy(\.isEnabled) }
@@ -221,7 +221,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         }
         receiptsLabel.stringValue = receipts.isEmpty ? "暂无提交凭证" : "最近凭证：\n" + receipts.joined(separator: "\n")
 
-        itemCards.forEach { $0.isHidden = store.selectedItem == nil }
+        itemSections.forEach { $0.isHidden = store.selectedItem == nil }
         guard let item = store.selectedItem else {
             lastLoadedItemID = nil
             scheduleDirty = false
@@ -230,7 +230,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
             tagsField.stringValue = ""
             enableScheduleCheck.state = .off
             schedulePicker.isEnabled = false
-            schedStatusBadge.update(text: "未选中", tint: .secondaryLabelColor)
+            schedStatusBadge.update(text: "未选中", tint: .systemGray)
             coverPreview.configureEmpty()
             assetsSummaryLabel.stringValue = "未选中条目 · 请先在左侧选择或新建内容"
             speedSummaryLabel.stringValue = "工作区已就绪"
@@ -264,12 +264,12 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
                 enableScheduleCheck.state = .on
                 schedulePicker.dateValue = date
                 schedulePicker.isEnabled = true
-                schedStatusBadge.update(text: "已排期", tint: ThemeTokens.brandBlue)
+                schedStatusBadge.update(text: "已排期", tint: .systemBlue)
             } else {
                 enableScheduleCheck.state = .off
                 schedulePicker.dateValue = Date()
                 schedulePicker.isEnabled = false
-                schedStatusBadge.update(text: "未排期", tint: .secondaryLabelColor)
+                schedStatusBadge.update(text: "未排期", tint: .systemGray)
             }
         }
 
@@ -284,7 +284,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
             let u = (rel["publishedUrl"] as? String) ?? ""
             bindLine = u.isEmpty ? "已绑定 \(plat) ID: \(pid)" : "已绑定 \(plat): \(pid)\n\(u)"
         } else {
-            bindLine = "发布绑定: 尚未绑定外部链接/作品 ID"
+            bindLine = "发布绑定：尚未绑定外部链接或作品 ID"
         }
         let assetText = assets.isEmpty
             ? "关联素材 0 个 · 目录：\(item.sourceDirectory ?? "工作台内置")"
@@ -462,9 +462,10 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         alert.alertStyle = .warning
         alert.messageText = "删除「\(item.title)」？"
         alert.informativeText = "将从内容队列与本地索引中移除此条目。没有单条撤销；「文件 → 从最近备份恢复整库…」也会回退其他改动。"
-        alert.addButton(withTitle: "确认删除")
         alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
+        let confirm = alert.addButton(withTitle: "确认删除")
+        confirm.hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn {
             mutateSelection { _ = self.store.deleteItem(id: item.id) }
         }
     }
@@ -498,7 +499,7 @@ final class InspectorPanelView: ThemedPaneBackgroundView, NSTextFieldDelegate {
         publishedAt.datePickerStyle = .textFieldAndStepper
         publishedAt.dateValue = CohortReviewEngine.parseFlexibleDate(rel?["publishedAt"] as? String) ?? Date()
         let accounts = NSPopUpButton()
-        accounts.addItem(withTitle: "不新增／修改关联账号")
+        accounts.addItem(withTitle: "不新增或修改关联账号")
         for account in store.accounts.filter(\.enabled) {
             let entry = NSMenuItem(title: "\(account.platform) · \(account.brand) · \(account.displayName)", action: nil, keyEquivalent: "")
             entry.representedObject = account.id

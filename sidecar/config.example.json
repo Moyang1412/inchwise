@@ -1,7 +1,7 @@
 {
   "driver": "direct",
   "pluginDir": "/Users/milo/Project/mdldm-maitian-publisher",
-  "cutloomBin": "/Users/milo/Project/media-workbench/dist-next/CutLoom.app/Contents/MacOS/CutLoom",
+  "cutloomBin": "",
   "cutloomRoot": "",
   "chromeBin": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "profiles": {
@@ -32,7 +32,7 @@
     "host": "0.0.0.0",
     "port": 8787,
     "widgetToken": "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN",
-    "name": "CutLoom",
+    "name": "积微",
     "owner": "墨点实验室 · 莫扬",
     "avatar": "",
     "tunnelEnabled": false

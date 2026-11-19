@@ -29,8 +29,9 @@ extension AccountsWorkspaceView {
         col.alignment = .leading
         col.spacing = 6
 
-        let badge = PillBadgeView(text: "投递校验失败", tint: ThemeTokens.brandCoral)
+        let badge = PillBadgeView(text: "投递校验失败", tint: .systemRed)
         let titleLbl = PanelUI.makeSectionTitle("inbox/rejected/（\(rejectedFiles.count) 个文件）", size: 13)
+        titleLbl.font = ThemeTokens.Typography.body
         let clearBtn = PanelUI.makeActionButton("清理拒绝记录", target: self, action: #selector(clearRejectedInboxTapped))
         let hdrRow = NSStackView(views: [badge, titleLbl, NSView(), clearBtn])
         hdrRow.orientation = .horizontal
@@ -40,7 +41,7 @@ extension AccountsWorkspaceView {
         hdrRow.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
 
         for file in rejectedFiles {
-            let lbl = PanelUI.makeCaption("• \(file.fileName)：\(file.reason)", size: 11.5)
+            let lbl = PanelUI.makeCaption("• \(file.fileName)：\(file.reason)", size: 12)
             lbl.textColor = .systemRed
             lbl.maximumNumberOfLines = 3
             col.addArrangedSubview(lbl)
@@ -57,9 +58,10 @@ extension AccountsWorkspaceView {
         col.alignment = .leading
         col.spacing = 8
 
-        let badge = PillBadgeView(text: "待确认 \(pending.count) 条", tint: .systemOrange)
-        let titleLbl = PanelUI.makeSectionTitle("待确认的 Agent 账号数据", size: 13.5)
-        let approveAllBtn = AccentButton(title: "全部采纳", target: self, action: #selector(approveAllPendingTapped))
+        let badge = PillBadgeView(text: "待确认 \(pending.count) 条", tint: .systemOrange, attention: true)
+        let titleLbl = PanelUI.makeSectionTitle("待确认的 Agent 账号数据")
+        titleLbl.font = ThemeTokens.Typography.listTitle
+        let approveAllBtn = QuietButton(title: "全部采纳", target: self, action: #selector(approveAllPendingTapped))
         let rejectAllBtn = PanelUI.makeActionButton("全部拒绝", target: self, action: #selector(rejectAllPendingTapped))
 
         let hdrRow = NSStackView(views: [badge, titleLbl, NSView(), rejectAllBtn, approveAllBtn])
@@ -86,20 +88,21 @@ extension AccountsWorkspaceView {
     }
 
     private func makePendingRowCard(_ snap: AccountSnapshotRecord) -> NSView {
-        let rowCard = PanelUI.makeCard(radius: 10)
+        let rowCard = PanelUI.makeCard(filled: false)
         let acc = store.account(byID: snap.accountId)
         let accLabel = acc.map { "\($0.brand) · \(PanelUI.displayPlatformName($0.platform))（\($0.displayName)）" } ?? snap.accountId
         let agentName = snap.submittedBy.isEmpty ? PanelUI.displayDataSource(snap.source) : snap.submittedBy
         let submittedTime = formatSubmittedTimestamp(snap.submittedAt.isEmpty ? snap.capturedAt : snap.submittedAt)
 
         let platTint = PanelUI.platformColor(acc?.platform ?? "")
-        let accBadge = PillBadgeView(text: accLabel, tint: platTint)
-        let agentBadge = PillBadgeView(text: agentName, tint: ThemeTokens.brandViolet)
+        let accBadge = StatusDotLabel(text: accLabel, tint: platTint, dotSize: 6)
+        let agentBadge = PillBadgeView(text: agentName, tint: NSColor.systemPurple)
         let timeLbl = PanelUI.makeCaption("提交时间：\(submittedTime)", size: 11)
 
-        let approveBtn = PanelUI.makeActionButton("采纳", target: self, action: #selector(approveOnePendingTapped(_:)), prominent: true)
+        let approveBtn = PanelUI.makeInlineButton("采纳", target: self, action: #selector(approveOnePendingTapped(_:)))
         approveBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
-        let rejectBtn = PanelUI.makeActionButton("拒绝", target: self, action: #selector(rejectOnePendingTapped(_:)))
+        let rejectBtn = PanelUI.makeInlineButton("拒绝", target: self, action: #selector(rejectOnePendingTapped(_:)))
+        rowCard.revealOnHover([approveBtn, rejectBtn])
         rejectBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
 
         let topRow = NSStackView(views: [accBadge, agentBadge, timeLbl, NSView(), rejectBtn, approveBtn])
@@ -125,9 +128,9 @@ extension AccountsWorkspaceView {
 
         let actionBadge = PillBadgeView(
             text: isOverwrite ? "将覆盖" : "将新增",
-            tint: isOverwrite ? .systemOrange : ThemeTokens.brandBlue
+            tint: isOverwrite ? .systemOrange : NSColor.controlAccentColor
         )
-        let previewLbl = PanelUI.makeCaption(previewText, size: 11.5)
+        let previewLbl = PanelUI.makeCaption(previewText, size: 12)
         previewLbl.textColor = .labelColor
         previewLbl.maximumNumberOfLines = 2
         let previewRow = NSStackView(views: [actionBadge, previewLbl, NSView()])

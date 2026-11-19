@@ -7,27 +7,29 @@ private final class TeleprompterGuideOverlayView: NSView {
     private let bandView = ThemedLayerView()
     private let topLine = ThemedLayerView()
     private let bottomLine = ThemedLayerView()
-    private let leftMarker = NSTextField(labelWithString: "▸")
-    private let rightMarker = NSTextField(labelWithString: "◂")
+    private let leftMarker = PanelUI.makeSymbolImageView(
+        "arrowtriangle.right.fill", description: "当前阅读位置", tint: .controlAccentColor
+    )
+    private let rightMarker = PanelUI.makeSymbolImageView(
+        "arrowtriangle.left.fill", description: "当前阅读位置", tint: .controlAccentColor
+    )
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
 
-        bandView.dynamicBackgroundProvider = { ThemeTokens.brandCoral.withAlphaComponent(0.08) }
+        bandView.dynamicBackgroundProvider = { NSColor.controlAccentColor.withAlphaComponent(0.08) }
         bandView.cornerRadiusValue = ThemeTokens.Radius.sm
         bandView.translatesAutoresizingMaskIntoConstraints = false
 
-        topLine.dynamicBackgroundProvider = { ThemeTokens.brandCoral.withAlphaComponent(0.45) }
+        topLine.dynamicBackgroundProvider = { NSColor.controlAccentColor.withAlphaComponent(0.45) }
         topLine.translatesAutoresizingMaskIntoConstraints = false
 
-        bottomLine.dynamicBackgroundProvider = { ThemeTokens.brandCoral.withAlphaComponent(0.22) }
+        bottomLine.dynamicBackgroundProvider = { NSColor.controlAccentColor.withAlphaComponent(0.22) }
         bottomLine.translatesAutoresizingMaskIntoConstraints = false
 
         for marker in [leftMarker, rightMarker] {
-            marker.font = .systemFont(ofSize: 13, weight: .bold)
-            marker.textColor = ThemeTokens.brandCoral.withAlphaComponent(0.85)
-            marker.translatesAutoresizingMaskIntoConstraints = false
+            marker.setAccessibilityElement(false)
         }
 
         addSubview(bandView)
@@ -86,7 +88,7 @@ final class TeleprompterWindowController: NSWindowController, NSWindowDelegate {
     private var wordsPerMinute: Int = 240
     private var fontSize: CGFloat = 30
     private var isMirrored = false
-    private var currentTitle = "CutLoom 提词器"
+    private var currentTitle = "积微 · 提词器"
     private var currentScript = ""
 
     var isTimerRunning: Bool { timer != nil }
@@ -98,7 +100,7 @@ final class TeleprompterWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "CutLoom · 口播提词器"
+        panel.title = "积微 · 口播提词器"
         panel.minSize = NSSize(width: 560, height: 320)
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -154,9 +156,9 @@ final class TeleprompterWindowController: NSWindowController, NSWindowDelegate {
         }
         fullScreenBtn.toolTip = "切换全屏（F / ⌃⌘F）"
 
-        speedLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        speedLabel.font = ThemeTokens.Typography.secondaryDigits
         speedLabel.textColor = .labelColor
-        fontLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        fontLabel.font = ThemeTokens.Typography.secondaryDigits
         fontLabel.textColor = .secondaryLabelColor
 
         pinCheck.state = .on
@@ -201,8 +203,8 @@ final class TeleprompterWindowController: NSWindowController, NSWindowDelegate {
         stageContainer.addSubview(scrollView)
         stageContainer.addSubview(guideOverlay)
 
-        let shortcutHint = NSTextField(labelWithString: "空格 播放/暂停  ·  ↑↓ 语速  ·  +/- 字号  ·  M 镜像  ·  R 回到开头  ·  F 全屏  ·  Esc 退出")
-        shortcutHint.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let shortcutHint = NSTextField(labelWithString: "空格 播放 / 暂停 · ↑↓ 语速 · +/- 字号 · M 镜像 · R 回到开头 · F 全屏 · Esc 退出")
+        shortcutHint.font = ThemeTokens.Typography.caption
         shortcutHint.textColor = .secondaryLabelColor
         shortcutHint.alignment = .center
         shortcutHint.lineBreakMode = .byTruncatingMiddle
@@ -239,7 +241,7 @@ final class TeleprompterWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func present(title: String, script: String, coreHook: String, wpm: Int) {
-        currentTitle = title.isEmpty ? "CutLoom · 口播提词器" : "提词器 — \(title)"
+        currentTitle = title.isEmpty ? "积微 · 口播提词器" : "提词器 — \(title)"
         window?.title = currentTitle
         wordsPerMinute = max(120, min(380, wpm))
         speedLabel.stringValue = "\(wordsPerMinute) 字/分"
@@ -248,7 +250,7 @@ final class TeleprompterWindowController: NSWindowController, NSWindowDelegate {
         if !clean.isEmpty {
             currentScript = clean
         } else if !coreHook.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            currentScript = "[00:00-00:05 前5秒钩子]\n\(coreHook)\n\n（正文尚未撰写，可在创作台继续补充。）"
+            currentScript = "[00:00-00:05 前 5 秒钩子]\n\(coreHook)\n\n（正文尚未撰写，可在创作台继续补充。）"
         } else {
             currentScript = "当前条目暂无口播脚本正文，请在创作台填写或先生成脚本。"
         }
@@ -353,8 +355,8 @@ final class TeleprompterWindowController: NSWindowController, NSWindowDelegate {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("[") || trimmed.hasPrefix("---") {
                 attr.append(NSAttributedString(string: line + "\n", attributes: [
-                    .font: NSFont.monospacedSystemFont(ofSize: max(13, fontSize * 0.52), weight: .semibold),
-                    .foregroundColor: ThemeTokens.brandCoral,
+                    .font: NSFont.systemFont(ofSize: max(ThemeTokens.Typography.body.pointSize, fontSize * 0.52), weight: .semibold),
+                    .foregroundColor: NSColor.controlAccentColor,
                     .paragraphStyle: cuePara,
                 ]))
             } else {

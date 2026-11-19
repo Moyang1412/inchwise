@@ -5,6 +5,8 @@ enum IntegrationError: LocalizedError, Sendable {
     case http(IntegrationProvider, Int)
     case malformed(IntegrationProvider)
     case toolFailure(IntegrationProvider)
+    case offline(IntegrationProvider)
+    case followerBudgetExhausted
     case message(String)
 
     var errorDescription: String? {
@@ -29,7 +31,83 @@ enum IntegrationError: LocalizedError, Sendable {
             return "\(provider.rawValue)（\(status)）：\(detail)"
         case .malformed(let provider): return "\(provider.rawValue) 没有返回可读取的结果。"
         case .toolFailure(let provider): return "\(provider.rawValue) 未完成处理。请检查输入或稍后再试。"
+        case .offline(let provider): return "无法连接 \(provider.rawValue)。请检查网络连接。"
+        case .followerBudgetExhausted: return "本月 1 美元预算已用完，未发送请求。"
         case .message(let message): return message
+        }
+    }
+}
+
+enum IntegrationLimits {
+    static let followerBatch: TimeInterval = 60
+    static let followerRequest: TimeInterval = 15
+    static let quick: TimeInterval = 30
+    static let generation: TimeInterval = 90
+    static let research: TimeInterval = 300
+    static let compatible: TimeInterval = 60
+    static let transcription: TimeInterval = 1_800
+
+    @TaskLocal static var deadline: ContinuousClock.Instant?
+
+    static func withTimeout<Result: Sendable>(_ seconds: TimeInterval,
+                                              operation: @escaping @Sendable () async throws -> Result) async throws -> Result {
+        let end = min(deadline ?? .now + .seconds(seconds), .now + .seconds(seconds))
+        guard ContinuousClock.now < end else { throw URLError(.timedOut) }
+        return try await withThrowingTaskGroup(of: Result.self) { group in
+            group.addTask(operation: operation)
+            group.addTask {
+                try await ContinuousClock().sleep(until: end)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            let result = try await group.next()!
+            try Task.checkCancellation()
+            guard ContinuousClock.now < end else { throw URLError(.timedOut) }
+            return result
+        }
+    }
+}
+
+struct AccountRefreshReport<Value> {
+    var succeeded: [String: Value] = [:]
+    var failed: [String: String] = [:]
+    var skippedByDeadline: [String] = []
+    var skippedOffline: [String] = []
+    var stoppedMessage: String?
+
+    @MainActor
+    static func collect(_ ids: [String], budget: TimeInterval = IntegrationLimits.followerBatch,
+                        fetch: (String) async throws -> Value) async throws -> Self {
+        let localEnd = ContinuousClock.now + .seconds(budget)
+        let end = min(IntegrationLimits.deadline ?? localEnd, localEnd)
+        return try await IntegrationLimits.$deadline.withValue(end) {
+            var result = Self()
+            for (index, id) in ids.enumerated() {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[index...]); break }
+                do {
+                    let value = try await fetch(id)
+                    guard ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[index...]); break }
+                    result.succeeded[id] = value
+                }
+                catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    if ContinuousClock.now >= end { result.skippedByDeadline = Array(ids[index...]); break }
+                    if case IntegrationError.offline = error {
+                        result.failed[id] = error.localizedDescription
+                        result.skippedOffline = Array(ids.dropFirst(index + 1))
+                        break
+                    }
+                    if case IntegrationError.followerBudgetExhausted = error {
+                        result.stoppedMessage = error.localizedDescription
+                        break
+                    }
+                    result.failed[id] = error.localizedDescription
+                }
+            }
+            try Task.checkCancellation()
+            return result
         }
     }
 }
@@ -63,7 +141,8 @@ struct IntegrationHTTP: Sendable {
     }()
 
     func request(_ path: String, method: String, query: [URLQueryItem] = [], body: Data? = nil,
-                 contentType: String = "application/json", timeout: TimeInterval = 90) async throws -> (Data, HTTPURLResponse) {
+                 contentType: String = "application/json", timeout: TimeInterval = IntegrationLimits.generation,
+                 acceptHTTPErrorStatus: Bool = false) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         var components = URLComponents(url: provider.baseURL, resolvingAgainstBaseURL: false)!
         components.path = path
@@ -81,20 +160,25 @@ struct IntegrationHTTP: Sendable {
         }
         let data: Data
         let response: URLResponse
+        let outgoing = request
         do {
-            (data, response) = try await transport(request)
+            (data, response) = try await IntegrationLimits.withTimeout(timeout) { try await transport(outgoing) }
         } catch let error as URLError {
             if error.code == .cancelled || Task.isCancelled { throw CancellationError() }
             if error.code == .timedOut { throw IntegrationError.http(provider, 408) }
+            if [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed,
+                .networkConnectionLost, .internationalRoamingOff, .dataNotAllowed].contains(error.code) {
+                throw IntegrationError.offline(provider)
+            }
             throw IntegrationError.message("无法连接 \(provider.rawValue)。请检查网络连接。")
         }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw IntegrationError.malformed(provider) }
-        guard (200...299).contains(http.statusCode) else { throw IntegrationError.http(provider, http.statusCode) }
+        guard acceptHTTPErrorStatus || (200...299).contains(http.statusCode) else { throw IntegrationError.http(provider, http.statusCode) }
         return (data, http)
     }
 
-    func post(_ path: String, json: [String: Any], timeout: TimeInterval = 90) async throws -> (Data, HTTPURLResponse) {
+    func post(_ path: String, json: [String: Any], timeout: TimeInterval = IntegrationLimits.generation) async throws -> (Data, HTTPURLResponse) {
         try await request(path, method: "POST", body: JSONSerialization.data(withJSONObject: json), timeout: timeout)
     }
 

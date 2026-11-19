@@ -14,10 +14,12 @@ extension AppDelegate {
              FollowerWork(id: "note-test", title: "小红书作品", url: nil, publishedAt: published.addingTimeInterval(0.125), views: nil, likes: 12_000, comments: nil)),
             ("YouTube", ["channel": ["id": "channel", "title": "频道"], "videos": [["video_id": "youtube-test", "title": "YouTube 作品", "url": "https://www.youtube.com/watch?v=youtube-test",
                                                                                      "published_time": "18小时前", "view_count": "343,369次观看", "short_view_count": "34万次观看"]]],
-             FollowerWork(id: "youtube-test", title: "YouTube 作品", url: "https://www.youtube.com/watch?v=youtube-test", publishedAt: nil, views: 343_369, likes: nil, comments: nil)),
+             // "18小时前" is counted back from the fetch time (here `published`), so the calendar can place it.
+             FollowerWork(id: "youtube-test", title: "YouTube 作品", url: "https://www.youtube.com/watch?v=youtube-test",
+                          publishedAt: published.addingTimeInterval(-18 * 3_600), views: 343_369, likes: nil, comments: nil)),
         ]
         for (platform, fixture, expected) in fixtures {
-            guard FollowerAPI.workStats(fixture, platform: platform) == [expected] else { return "follower-works: \(platform) fixture parsing" }
+            guard FollowerAPI.workStats(fixture, platform: platform, now: published) == [expected] else { return "follower-works: \(platform) fixture parsing" }
         }
 
         let store = WorkspaceStore(rootOverride: root)

@@ -70,7 +70,7 @@ final class PackagingPreviewCanvas: NSView {
         let framePath = NSBezierPath(roundedRect: drawRect, xRadius: ThemeTokens.Radius.md, yRadius: ThemeTokens.Radius.md)
         NSColor(calibratedRed: 0.10, green: 0.12, blue: 0.16, alpha: 1).setFill()
         framePath.fill()
-        (isDropHighlighted ? ThemeTokens.brandCoral : ThemeTokens.hairlineBorder).setStroke()
+        (isDropHighlighted ? NSColor.controlAccentColor : ThemeTokens.hairlineBorder).setStroke()
         framePath.lineWidth = isDropHighlighted ? 2.0 : 1.0
         framePath.stroke()
 
@@ -156,7 +156,7 @@ final class PackagingPreviewCanvas: NSView {
         }
 
         let badgeAttr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
+            .font: ThemeTokens.Typography.mono,
             .foregroundColor: NSColor.white.withAlphaComponent(0.9),
         ]
         ("画面比例 \(ratio)" as NSString).draw(at: NSPoint(x: drawRect.minX + 10, y: drawRect.maxY - 16), withAttributes: badgeAttr)
@@ -164,10 +164,10 @@ final class PackagingPreviewCanvas: NSView {
 
         // Bottom legend
         let legendAttr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11),
+            .font: ThemeTokens.Typography.caption,
             .foregroundColor: NSColor.secondaryLabelColor,
         ]
-        let legend = "绿虚线框：安全文字区  ·  红区：平台状态栏 / 底部文案 / 右侧按钮遮挡区"
+        let legend = "绿虚线框：安全文字区 · 红区：平台状态栏、底部文案、右侧按钮遮挡区"
         (legend as NSString).draw(in: NSRect(x: outer.minX, y: outer.minY, width: outer.width, height: 18), withAttributes: legendAttr)
     }
 }

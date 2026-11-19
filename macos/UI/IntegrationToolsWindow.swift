@@ -29,6 +29,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
     private var result: IntegrationResult?
     private var task: Task<Void, Never>?
     private var activeRequest: UUID?
+    private var activityID: UUID?
     private var tool: IntegrationTool { IntegrationTool.allCases[max(0, toolPicker.indexOfSelectedItem)] }
     private var text: String { input.string.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -39,7 +40,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 625),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: panel)
-        panel.title = "CutLoom · AI 与数据工具"
+        panel.title = "AI 与数据工具"
         panel.minSize = NSSize(width: 630, height: 570)
         panel.isReleasedWhenClosed = false
         panel.delegate = self
@@ -75,23 +76,20 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 9
+        stack.spacing = ThemeTokens.Spacing.sm
         stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: ThemeTokens.Spacing.lg),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -ThemeTokens.Spacing.lg),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: ThemeTokens.Spacing.xl),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -ThemeTokens.Spacing.xl),
         ])
         func fullWidth(_ view: NSView) {
             stack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        let heading = NSTextField(labelWithString: "AI 与数据工具")
-        heading.font = .systemFont(ofSize: 23, weight: .semibold)
-        fullWidth(heading)
         let disclosure = NSTextField(wrappingLabelWithString: "点击运行才向所选服务发送输入，可能产生 API 费用。结果先预览，不会自动写入工作区。")
         styleSecondary(disclosure)
         fullWidth(disclosure)
@@ -103,7 +101,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         voicePicker.addItems(withTitles: DeepSeekClient.Voice.allCases.map(\.title))
         voicePicker.setAccessibilityLabel("配音音色")
         richLayout = NSButton(checkboxWithTitle: "读取图表与版面", target: nil, action: nil)
-        let settings = PanelUI.makeActionButton("服务设置…", target: self, action: #selector(showSettings))
+        let settings = PanelUI.makeInlineButton("服务设置…", target: self, action: #selector(showSettings))
         fullWidth(row([toolPicker, voicePicker, richLayout, NSView(), credentialLabel, settings]))
         styleSecondary(help)
         styleSecondary(credentialLabel)
@@ -139,8 +137,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         styleSecondary(status)
         fullWidth(row([runButton, cancelButton, scriptButton, spinner, status]))
 
-        let resultHeading = NSTextField(labelWithString: "结果预览")
-        resultHeading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let resultHeading = PanelUI.makeSectionTitle("结果预览")
         fullWidth(resultHeading)
         output.setAccessibilityLabel("结果预览")
         let outputScroll = scroll(for: output, editable: false)
@@ -148,7 +145,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         outputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 105).isActive = true
         fullWidth(outputScroll)
 
-        copyButton = PanelUI.makeActionButton("复制文本", target: self, action: #selector(copyResult))
+        copyButton = PanelUI.makeInlineButton("复制文本", target: self, action: #selector(copyResult))
         saveButton = PanelUI.makeActionButton("存为参考", target: self, action: #selector(saveResult))
         fullWidth(row([NSView(), copyButton, saveButton]))
     }
@@ -167,7 +164,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         PanelUI.configureScrollView(scroll)
         scroll.drawsBackground = true
         textView.frame = scroll.contentView.bounds
-        textView.font = .systemFont(ofSize: 13)
+        textView.font = ThemeTokens.Typography.body
         textView.textColor = .labelColor
         textView.drawsBackground = false
         textView.isRichText = false
@@ -188,7 +185,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
 
     private func styleSecondary(_ label: NSTextField) {
         label.textColor = .secondaryLabelColor
-        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.font = ThemeTokens.Typography.secondary
     }
 
     @objc private func switchTool() {
@@ -260,6 +257,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         let voice = DeepSeekClient.Voice.allCases[max(0, voicePicker.indexOfSelectedItem)]
         let id = UUID()
         activeRequest = id
+        activityID = PanelActivity.begin(selectedTool.provider.rawValue) { [weak self] in self?.cancelRequest() }
         setResult(nil, placeholder: selectedTool == .transcription ? "正在本机提取音轨…" : "正在等待 \(selectedTool.provider.rawValue) 返回结果…")
         updateStatus("运行中 · \(selectedTool.provider.rawValue)")
         task = Task { [weak self] in
@@ -282,19 +280,21 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
     private func showProgress(_ index: Int, of total: Int, request: UUID) {
         guard activeRequest == request else { return }
         updateStatus("正在转写第 \(index) / \(total) 段")
+        if let activityID { PanelActivity.update(activityID, progress: "\(index) / \(total) 段") }
     }
 
     @objc private func cancelRequest() {
         guard activeRequest != nil else { return }
         task?.cancel()
-        task = nil
-        activeRequest = nil
+        if let activeRequest { _ = finish(activeRequest) }
         setResult(nil, placeholder: "已取消等待。已提交的请求可能仍被服务处理或计费。")
         updateStatus("已取消")
     }
 
     private func finish(_ request: UUID) -> Bool {
         guard activeRequest == request else { return false }
+        if let activityID { PanelActivity.end(activityID) }
+        activityID = nil
         activeRequest = nil
         task = nil
         return true

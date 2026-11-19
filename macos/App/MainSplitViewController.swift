@@ -3,7 +3,7 @@ import Foundation
 
 // MARK: - Main 4-Pane NSSplitViewController
 
-final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
+final class MainSplitViewController: NSSplitViewController {
     enum UnsavedDecision { case retry, discard, cancel }
     var decideUnsavedEdits: ((String) -> UnsavedDecision)?
     var awaitingEditDecision = false
@@ -14,8 +14,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     let layoutDefaults: UserDefaults
     var activeMode: WorkspaceMode = .inbox
     var pickingManualReviewItem = false
+    var writingFocus: WritingFocusState?
     private var isRestoringLayout = false
-
     let sidebarController: SidebarPaneController
     let listController: ContentListPaneController
     let detailController: WorkspaceDetailController
@@ -26,6 +26,10 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     private(set) var inspectorItem: NSSplitViewItem!
     private let paletteController = CommandPaletteController()
     private var integrationWindow: IntegrationToolsWindow?
+    let deletionUndoManager = UndoManager()
+    private static let sidebarMinimumWidth: CGFloat = 180
+    private static let sidebarMaximumWidth: CGFloat = 220
+    private static let sidebarDefaultWidth: CGFloat = 200
 
     enum LayoutKey {
         static let sidebarCollapsed = "CutLoom.layout.sidebarCollapsed"
@@ -33,6 +37,10 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         static let sidebarWidth = "CutLoom.layout.sidebarWidth"
         static let listWidth = "CutLoom.layout.listWidth"
         static let inspectorWidth = "CutLoom.layout.inspectorWidth"
+        static let activeMode = "CutLoom.layout.activeMode"
+        static let lastStartupDay = "CutLoom.layout.lastStartupDay"
+        static let selection = "CutLoom.layout.selection"
+        static let coverGrid = "CutLoom.layout.coverGrid"
     }
 
     init(store: WorkspaceStore, persistLayout: Bool = true, layoutDefaults: UserDefaults = .standard) {
@@ -41,9 +49,10 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         self.layoutDefaults = layoutDefaults
         self.sidebarController = SidebarPaneController(store: store)
         self.listController = ContentListPaneController(store: store)
-        self.detailController = WorkspaceDetailController(store: store)
+        self.detailController = WorkspaceDetailController(store: store, defaults: layoutDefaults, tracksOnboardingCompletion: persistLayout)
         self.inspectorView = InspectorPanelView(store: store)
         super.init(nibName: nil, bundle: nil)
+        if persistLayout { listController.restoreDisplayMode(isGrid: layoutDefaults.bool(forKey: LayoutKey.coverGrid)) }
     }
 
     @available(*, unavailable)
@@ -56,10 +65,12 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         inspectorVC.view = inspectorView
 
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
-        sidebarItem.minimumThickness = 168
-        sidebarItem.maximumThickness = 220
+        sidebarItem.minimumThickness = Self.sidebarMinimumWidth
+        sidebarItem.maximumThickness = Self.sidebarMaximumWidth
         sidebarItem.canCollapse = true
         sidebarItem.collapseBehavior = .useConstraints
+        sidebarItem.allowsFullHeightLayout = true
+        sidebarItem.titlebarSeparatorStyle = .none
 
         listItem = NSSplitViewItem(contentListWithViewController: listController)
         listItem.minimumThickness = 264
@@ -72,7 +83,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         detailItem.minimumThickness = 440
         detailItem.holdingPriority = .defaultLow
 
-        inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorVC)
+        inspectorItem = NSSplitViewItem(viewController: inspectorVC)
         inspectorItem.minimumThickness = 240
         inspectorItem.maximumThickness = 310
         inspectorItem.canCollapse = true
@@ -101,31 +112,23 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             DispatchQueue.main.async { self?.reloadAll() }
         }
         store.startInboxWatcher()
-        reloadAll()
+        if persistLayout {
+            if let saved = layoutDefaults.string(forKey: LayoutKey.selection), store.items.contains(where: { $0.id == saved }) {
+                store.selectedID = saved
+            }
+            let recovering = store.statusMessage.hasPrefix("检测到状态损坏，已从最近备份恢复")
+            let mode = startupWorkspaceMode()
+            showMode(recovering ? .inbox : mode, restoringLayout: true)
+            if recovering { detailController.showStartupRecovery(store.statusMessage) }
+        } else {
+            reloadAll()
+        }
     }
 
     override func splitViewDidResizeSubviews(_ notification: Notification) {
         super.splitViewDidResizeSubviews(notification)
         guard persistLayout, !isRestoringLayout, view.window != nil else { return }
         saveLayoutState()
-    }
-
-    func saveLayoutState() {
-        guard isViewLoaded else { return }
-        layoutDefaults.set(sidebarItem.isCollapsed, forKey: LayoutKey.sidebarCollapsed)
-        layoutDefaults.set(inspectorItem.isCollapsed, forKey: LayoutKey.inspectorCollapsed)
-        let sW = sidebarController.view.frame.width
-        if sW >= sidebarItem.minimumThickness {
-            layoutDefaults.set(Double(sW), forKey: LayoutKey.sidebarWidth)
-        }
-        let lW = listController.view.frame.width
-        if !listItem.isCollapsed, lW >= listItem.minimumThickness {
-            layoutDefaults.set(Double(lW), forKey: LayoutKey.listWidth)
-        }
-        let iW = inspectorView.frame.width
-        if !inspectorItem.isCollapsed, iW >= inspectorItem.minimumThickness {
-            layoutDefaults.set(Double(iW), forKey: LayoutKey.inspectorWidth)
-        }
     }
 
     func restoreLayoutState() {
@@ -138,17 +141,22 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         if layoutDefaults.object(forKey: LayoutKey.inspectorCollapsed) != nil {
             inspectorItem.isCollapsed = layoutDefaults.bool(forKey: LayoutKey.inspectorCollapsed)
         }
-        let savedSidebarW = layoutDefaults.double(forKey: LayoutKey.sidebarWidth)
-        let targetSidebarW = savedSidebarW >= 168 ? min(220, savedSidebarW) : 192
+        let targetSidebarW = preferredSidebarWidth
         if !sidebarItem.isCollapsed {
-            splitView.setPosition(CGFloat(targetSidebarW), ofDividerAt: 0)
+            splitView.setPosition(targetSidebarW, ofDividerAt: 0)
         }
         let savedListW = layoutDefaults.double(forKey: LayoutKey.listWidth)
         let targetListW = savedListW >= 264 ? min(340, savedListW) : 272
         if !listItem.isCollapsed {
             let leftOffset = sidebarItem.isCollapsed ? 0 : targetSidebarW
-            splitView.setPosition(CGFloat(leftOffset + targetListW), ofDividerAt: 1)
+            splitView.setPosition(leftOffset + CGFloat(targetListW), ofDividerAt: 1)
         }
+    }
+
+    var preferredSidebarWidth: CGFloat {
+        let savedWidth = CGFloat(layoutDefaults.double(forKey: LayoutKey.sidebarWidth))
+        guard persistLayout, savedWidth > 0 else { return Self.sidebarDefaultWidth }
+        return max(Self.sidebarMinimumWidth, min(Self.sidebarMaximumWidth, savedWidth))
     }
 
     private func wireCallbacks() {
@@ -165,11 +173,17 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         }
         listController.onOpenMode = { [weak self] id, mode in
             guard let self else { return }
-            self.switchMode(mode, itemID: id, showPostReviewDetail: mode == .insights)
+            self.switchMode(mode, itemID: id, showPostReviewDetail: mode == .insights) {
+                if mode == .studio { self.detailController.focusScript() }
+            }
+        }
+        listController.onDelete = { [weak self] id in self?.deleteContent(id: id) }
+        listController.onDisplayModeChanged = { [weak self] isGrid in
+            guard let self, self.persistLayout else { return }
+            self.layoutDefaults.set(isGrid, forKey: LayoutKey.coverGrid)
         }
         listController.onMutated = { [weak self] in self?.reloadAll() }
-        listController.onNewIdea = { [weak self] in self?.createNewIdea() }
-        listController.onQuickCapture = { [weak self] in self?.presentQuickCaptureSheet() }
+        listController.onSearchChanged = { [weak self] in self?.listItem.isCollapsed = false }
 
         detailController.onJumpItemAndMode = { [weak self] id, mode in
             guard let self else { return }
@@ -178,6 +192,11 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         detailController.onSelectMode = { [weak self] mode in
             self?.switchMode(mode)
         }
+        detailController.onSelectFollowerPlatform = { [weak self] platform in
+            self?.switchMode(.accounts) { self?.detailController.focusFollowerPlatform(platform) }
+        }
+        wirePipelineCallbacks()
+        wireAccountDeletion()
         detailController.onBrowseReviewItems = { [weak self] in
             guard let self else { return }
             self.switchMode(.insights, showPostReviewDetail: true, browseReviewItems: true) { self.listController.focusSearch() }
@@ -251,7 +270,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             }
         }
         inspectorItem.isCollapsed = collapsed
-        if collapsed, activeMode != .inbox && activeMode != .accounts && activeMode != .insights && listItem.isCollapsed {
+        if collapsed, AppFeatures.showsLegacyCreation,
+           activeMode != .inbox && activeMode != .accounts && activeMode != .insights && listItem.isCollapsed {
             listItem.isCollapsed = false
         }
         if revealedInspector { inspectorView.reload() }
@@ -260,11 +280,42 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     func reloadAll() {
+        // Cheap for the observer (revision compare): keeps the menu-bar follower count in step with in-app changes.
+        defer { NotificationCenter.default.post(name: FollowerStatusItemController.storeDidChange, object: nil) }
+        if persistLayout {
+            layoutDefaults.set(activeMode.rawValue, forKey: LayoutKey.activeMode)
+            layoutDefaults.set(store.selectedID, forKey: LayoutKey.selection)
+        }
+        if store.errorMessage?.contains("另一个窗口改了同一条内容，你的修改已留作草稿") == true {
+            startupDrafts = store.pendingDraftBuffers()
+        }
         if !sidebarItem.isCollapsed { sidebarController.reload(activeMode: activeMode) }
         if !listItem.isCollapsed { listController.refreshForStoreChanges() }
         detailController.setDraftCount(startupDrafts.filter(isRecoverableDraft).count)
         detailController.reload(mode: activeMode)
         if !inspectorItem.isCollapsed { inspectorView.reload() }
+        if let window = view.window { updateWindowChrome(window) }
+    }
+
+    func deleteContent(id: String) {
+        afterSavingEdits { [self] in
+            guard let tombstone = store.deleteItemForUndo(id: id) else { return }
+            registerRestore(tombstone)
+            reloadAll()
+        }
+    }
+
+    private func registerRestore(_ tombstone: DeletedItemTombstone) {
+        deletionUndoManager.registerUndo(withTarget: self) { controller in
+            guard controller.store.restoreDeletedItem(tombstone) else { return }
+            controller.deletionUndoManager.registerUndo(withTarget: controller) { controller in
+                guard let updated = controller.store.deleteItemForUndo(id: tombstone.id) else { return }
+                controller.registerRestore(updated)
+                controller.reloadAll()
+            }
+            controller.reloadAll()
+        }
+        deletionUndoManager.setActionName("删除条目")
     }
 
     @objc func createNewIdea() {
@@ -275,6 +326,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func focusSearchField() {
+        exitWritingFocus()
+        guard AppFeatures.showsLegacyCreation else { return }
         if listItem.isCollapsed {
             listItem.isCollapsed = false
             listController.refreshForStoreChanges()
@@ -313,6 +366,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func toggleSidebarPane() {
+        if writingFocus != nil { exitWritingFocus(); return }
         let revealing = sidebarItem.isCollapsed
         sidebarItem.animator().isCollapsed = !revealing
         if revealing { sidebarController.reload(activeMode: activeMode) }
@@ -320,6 +374,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func toggleListPane() {
+        if writingFocus != nil { exitWritingFocus(); return }
+        guard AppFeatures.showsLegacyCreation else { return }
         let revealing = listItem.isCollapsed
         listItem.animator().isCollapsed = !revealing
         if revealing { listController.refreshForStoreChanges() }
@@ -327,6 +383,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func toggleInspectorPane() {
+        if writingFocus != nil { exitWritingFocus(); return }
         let revealing = inspectorItem.isCollapsed
         inspectorItem.animator().isCollapsed = !revealing
         if revealing { inspectorView.reload() }
@@ -334,8 +391,8 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
     }
 
     @objc func showCommandPalette() {
-        var actions: [PaletteAction] = WorkspaceMode.allCases.map { mode in
-            PaletteAction(title: "切换到「\(mode.title)」工作区", subtitle: mode.subtitle, shortcut: "⌘\(mode.rawValue + 1)") { [weak self] in
+        var actions: [PaletteAction] = AppFeatures.visibleModes.enumerated().map { offset, mode in
+            PaletteAction(title: "切换到「\(mode.title)」工作区", subtitle: mode.subtitle, shortcut: "⌘\(offset + 1)") { [weak self] in
                 self?.switchMode(mode)
             }
         }
@@ -417,7 +474,7 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         hookField.placeholderString = "前 5 秒反常识钩子（可选）"
         let statusHint = NSTextField(labelWithString: "")
         statusHint.frame = NSRect(x: 0, y: -4, width: 410, height: 16)
-        statusHint.font = .systemFont(ofSize: 11)
+        statusHint.font = ThemeTokens.Typography.caption
         statusHint.textColor = .secondaryLabelColor
 
         let helper = QuickCaptureParseHelper(urlField: urlField, titleField: titleField, hookField: hookField, statusHint: statusHint)
@@ -482,7 +539,10 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
             }
         }
         Task { @MainActor in
-            guard let scan = await store.scanContentDirectory(at: dirURL) else { return }
+            let activity = PanelActivity.begin("扫描目录")
+            let scanned = await store.scanContentDirectory(at: dirURL)
+            PanelActivity.end(activity)
+            guard let scan = scanned else { return }
             let reviewer = ContentImportReviewController(scan: scan)
             if let decisions = reviewer.run() {
                 _ = store.confirmContentImport(decisions: decisions)
@@ -491,61 +551,6 @@ final class MainSplitViewController: NSSplitViewController, NSToolbarDelegate {
         }
     }
 
-    // MARK: - NSToolbarDelegate
-
-    func makeToolbar() -> NSToolbar {
-        let tb = NSToolbar(identifier: "MediaWorkbenchToolbar")
-        tb.delegate = self
-        tb.displayMode = .iconAndLabel
-        return tb
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("sidebar"), .init("list"), .init("capture"), .init("palette"), .flexibleSpace, .init("inspector")]
-    }
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("sidebar"), .init("list"), .flexibleSpace, .init("inspector")]
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-        switch itemIdentifier.rawValue {
-        case "sidebar":
-            item.label = "导航栏"
-            item.toolTip = "显示或隐藏左侧工作区导航栏 (⌃⌘S)"
-            item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Navigation Sidebar")
-            item.target = self
-            item.action = #selector(toggleSidebarPane)
-        case "list":
-            item.label = "内容列表"
-            item.toolTip = "显示或隐藏中间内容队列栏 (⌘L)"
-            item.image = NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: "Content List")
-            item.target = self
-            item.action = #selector(toggleListPane)
-        case "capture":
-            item.label = "快速记一笔"
-            item.toolTip = "快速记一笔 (⇧⌘N)"
-            item.image = NSImage(systemSymbolName: "plus.bubble", accessibilityDescription: "Quick Capture")
-            item.target = self
-            item.action = #selector(presentQuickCaptureSheet)
-        case "palette":
-            item.label = "命令面板"
-            item.toolTip = "打开命令面板 (⌘K)"
-            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Command Palette")
-            item.target = self
-            item.action = #selector(showCommandPalette)
-        case "inspector":
-            item.label = "检查器"
-            item.toolTip = "显示或隐藏右侧检查器 (⌘I)"
-            item.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Inspector")
-            item.target = self
-            item.action = #selector(toggleInspectorPane)
-        default:
-            return nil
-        }
-        return item
-    }
 }
 
 private final class QuickCaptureParseHelper: NSObject {
@@ -588,7 +593,7 @@ private final class QuickCaptureParseHelper: NSObject {
             }
             let platText = meta.platform ?? "外部链接"
             let durText = meta.durationSeconds.map { "\($0)s" } ?? ""
-            self.statusHint?.stringValue = "✅ 已解析 [\(platText)] \(durText)（确认后将自动下载封面）"
+            self.statusHint?.stringValue = "已解析 [\(platText)] \(durText)（确认后将自动下载封面）"
         }
     }
 }

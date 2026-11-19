@@ -1,29 +1,51 @@
 import AppKit
 import Foundation
+import QuartzCore
 
-/// Adaptive Light + Dark design system derived from CutLoom's frosted dual-card icon aesthetic:
-/// cool frosted glass surfaces with fine specular borders and restrained sky-blue / coral-pink accents.
+enum Motion {
+    static let hoverOut = 0.12
+    static let reveal = 0.18
+    static let none: TimeInterval = 0
+
+    static func duration(_ value: TimeInterval, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) -> TimeInterval {
+        reduceMotion ? none : value
+    }
+}
+
 enum ThemeTokens {
     enum Spacing {
         static let xs: CGFloat = 4
         static let sm: CGFloat = 8
         static let md: CGFloat = 12
         static let lg: CGFloat = 16
-        static let xl: CGFloat = 20
+        static let xl: CGFloat = 24
+        static let xxl: CGFloat = 32
     }
 
     enum Radius {
-        static let sm: CGFloat = 6
-        static let md: CGFloat = 8
+        static let sm: CGFloat = 4
+        static let md: CGFloat = 6
         static let lg: CGFloat = 10
     }
 
     enum Typography {
-        static let pageTitle = NSFont.systemFont(ofSize: 16, weight: .semibold)
+        static let overviewTitle = NSFont.systemFont(ofSize: 26, weight: .bold)
+        static let pageTitle = NSFont.systemFont(ofSize: 17, weight: .semibold)
         static let sectionTitle = NSFont.systemFont(ofSize: 13, weight: .semibold)
         static let body = NSFont.systemFont(ofSize: 13, weight: .regular)
-        static let caption = NSFont.systemFont(ofSize: 11.5, weight: .regular)
-        static let mono = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        static let bodyDigits = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        static let listTitle = NSFont.systemFont(ofSize: 13, weight: .medium)
+        static let secondary = NSFont.systemFont(ofSize: 12, weight: .regular)
+        static let secondaryDigits = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        static let caption = NSFont.systemFont(ofSize: 11, weight: .regular)
+        static let attention = NSFont.systemFont(ofSize: 11, weight: .medium)
+        static let currentStage = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        static let mono = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        static let statistic = NSFont.monospacedDigitSystemFont(ofSize: 22, weight: .semibold)
+        static let followerTotal = NSFont.monospacedDigitSystemFont(ofSize: 28, weight: .semibold)
+        static let followerPlatformTotal = NSFont.monospacedDigitSystemFont(ofSize: 20, weight: .semibold)
+        static let editor = NSFont.systemFont(ofSize: 15, weight: .regular)
+        static let code = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     }
 
     static func isDark(_ appearance: NSAppearance? = nil) -> Bool {
@@ -43,80 +65,26 @@ enum ThemeTokens {
         dark: { NSColor(calibratedRed: 0.30, green: 0.72, blue: 1.00, alpha: 1.0) }
     )
 
-    static let brandIndigo = dynamic(
-        "brandIndigo",
-        light: { NSColor(calibratedRed: 0.30, green: 0.46, blue: 0.96, alpha: 1.0) },
-        dark: { NSColor(calibratedRed: 0.44, green: 0.60, blue: 1.00, alpha: 1.0) }
-    )
-
     static let brandCoral = dynamic(
         "brandCoral",
         light: { NSColor(calibratedRed: 0.95, green: 0.34, blue: 0.50, alpha: 1.0) },
         dark: { NSColor(calibratedRed: 1.00, green: 0.45, blue: 0.60, alpha: 1.0) }
     )
 
-    static let brandViolet = dynamic(
-        "brandViolet",
-        light: { NSColor(calibratedRed: 0.48, green: 0.41, blue: 0.94, alpha: 1.0) },
-        dark: { NSColor(calibratedRed: 0.61, green: 0.54, blue: 1.00, alpha: 1.0) }
-    )
+    static let brandViolet = NSColor.systemPurple
 
-    static let canvasBackground = dynamic(
-        "canvasBackground",
-        light: { NSColor(calibratedRed: 0.948, green: 0.960, blue: 0.980, alpha: 1.0) },
-        dark: { NSColor(calibratedRed: 0.082, green: 0.090, blue: 0.116, alpha: 1.0) }
-    )
-
-    static let cardSurface = dynamic(
-        "cardSurface",
-        light: { NSColor(calibratedRed: 1.00, green: 1.00, blue: 1.00, alpha: 0.86) },
-        dark: { NSColor(calibratedRed: 0.135, green: 0.149, blue: 0.192, alpha: 0.90) }
-    )
-
-    static let elevatedSurface = dynamic(
-        "elevatedSurface",
-        light: { NSColor(calibratedRed: 1.00, green: 1.00, blue: 1.00, alpha: 0.96) },
-        dark: { NSColor(calibratedRed: 0.172, green: 0.190, blue: 0.242, alpha: 0.96) }
-    )
-
-    static let subtleSurface = dynamic(
-        "subtleSurface",
-        light: { NSColor(calibratedRed: 0.12, green: 0.18, blue: 0.30, alpha: 0.042) },
-        dark: { NSColor(calibratedWhite: 1.0, alpha: 0.055) }
-    )
-
-    static let inputSurface = dynamic(
-        "inputSurface",
-        light: { NSColor(calibratedRed: 0.992, green: 0.996, blue: 1.00, alpha: 0.94) },
-        dark: { NSColor(calibratedRed: 0.068, green: 0.075, blue: 0.098, alpha: 0.92) }
-    )
-
-    static let hairlineBorder = dynamic(
-        "hairlineBorder",
-        light: { NSColor(calibratedRed: 0.11, green: 0.16, blue: 0.28, alpha: 0.09) },
-        dark: { NSColor(calibratedRed: 0.72, green: 0.82, blue: 1.00, alpha: 0.13) }
-    )
-
-    static let selectionFill = dynamic(
-        "selectionFill",
-        light: { NSColor(calibratedRed: 0.18, green: 0.56, blue: 0.98, alpha: 0.11) },
-        dark: { NSColor(calibratedRed: 0.30, green: 0.72, blue: 1.00, alpha: 0.18) }
-    )
-
-    static let selectionBorder = dynamic(
-        "selectionBorder",
-        light: { NSColor(calibratedRed: 0.22, green: 0.52, blue: 0.98, alpha: 0.72) },
-        dark: { NSColor(calibratedRed: 0.38, green: 0.75, blue: 1.00, alpha: 0.82) }
-    )
-
-    static func accentGradient(highlighted: Bool, enabled: Bool) -> NSGradient? {
-        let base = NSColor.controlAccentColor
-        let alpha: CGFloat = !enabled ? 0.38 : (highlighted ? 0.86 : 1.0)
-        return NSGradient(colors: [
-            base.withAlphaComponent(alpha),
-            base.withAlphaComponent(alpha),
-        ])
-    }
+    static let canvasBackground = NSColor.windowBackgroundColor
+    static let cardSurface: NSColor = {
+        if #available(macOS 14, *) { return .quaternarySystemFill }
+        return NSColor.labelColor.withAlphaComponent(0.05)
+    }()
+    static let elevatedSurface = NSColor.controlBackgroundColor
+    static let subtleSurface = cardSurface
+    static let inputSurface = NSColor.textBackgroundColor
+    static let hairlineBorder = NSColor.separatorColor
+    static let selectionFill = NSColor.controlAccentColor.withAlphaComponent(0.12)
+    static let selectionBorder = NSColor.controlAccentColor
+    static let dropFill = NSColor.controlAccentColor.withAlphaComponent(0.08)
 
     static func acceptMediaFileURL(from draggingInfo: NSDraggingInfo) -> URL? {
         guard let urls = draggingInfo.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [
@@ -129,39 +97,22 @@ enum ThemeTokens {
     }
 }
 
-/// Root pane container that re-resolves canvas background on Light/Dark appearance switches.
-class ThemedPaneBackgroundView: NSView {
+class ThemedPaneBackgroundView: ThemedLayerView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        wantsUpdateLayer = true
+        dynamicBackgroundProvider = { ThemeTokens.canvasBackground }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var wantsUpdateLayer: Bool { get { true } set {} }
-
-    override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = ThemeTokens.canvasBackground.cgColor
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
 }
 
-/// Frosted glass card that dynamically refreshes its background & border across Light/Dark changes.
-final class ThemedGlassCard: NSView {
-    var radius: CGFloat = ThemeTokens.Radius.md { didSet { layer?.cornerRadius = radius } }
-    var borderWidthValue: CGFloat = 0.75 { didSet { needsDisplay = true } }
+/// A borderless group, with optional activation and file drop affordances.
+final class ThemedGlassCard: ThemedLayerView {
     var customFillColor: NSColor? { didSet { needsDisplay = true } }
-    var customBorderColor: NSColor? { didSet { needsDisplay = true } }
-    var isSelectedCard: Bool = false { didSet { needsDisplay = true } }
-    var isDropHighlighted: Bool = false { didSet { needsDisplay = true } }
+    var isSelectedCard: Bool = false { didSet { needsDisplay = true; updateHoverActions(animated: false) } }
+    var isDropHighlighted: Bool = false { didSet { borderWidthValue = isDropHighlighted ? 2 : 0 } }
     var acceptedDropExtensions: [String] = [] {
         didSet {
             if acceptedDropExtensions.isEmpty { unregisterDraggedTypes() }
@@ -169,46 +120,116 @@ final class ThemedGlassCard: NSView {
         }
     }
     var onDropFileURL: ((URL) -> Void)?
+    var onActivate: (() -> Void)? { didSet { focusRingType = acceptsFirstResponder ? .default : .none } }
+    private var pointerArea: NSTrackingArea?
+    private var pointerOver = false { didSet { needsDisplay = true } }
+    private var rowHasFocus = false
+    private var hoverActions: [NSButton] = []
 
-    init(radius: CGFloat = ThemeTokens.Radius.md, borderWidth: CGFloat = 0.75) {
-        self.radius = radius
-        self.borderWidthValue = borderWidth
+    override var acceptsFirstResponder: Bool { onActivate != nil || hoverActions.contains(where: \.isEnabled) }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: cornerRadiusValue, yRadius: cornerRadiusValue).fill()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard onActivate != nil, let hit = super.hitTest(point) else { return super.hitTest(point) }
+        return hit is NSButton ? hit : self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let onActivate else { super.mouseDown(with: event); return }
+        window?.makeFirstResponder(self)
+        onActivate()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard [36, 49, 76].contains(event.keyCode) else { super.keyDown(with: event); return }
+        if let onActivate { onActivate() }
+        else if let action = hoverActions.first(where: \.isEnabled) { action.performClick(nil) }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        rowHasFocus = true
+        updateHoverActions(animated: false)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        rowHasFocus = false
+        updateHoverActions(animated: false)
+        return true
+    }
+
+    func revealOnHover(_ buttons: [NSButton]) {
+        hoverActions = buttons
+        focusRingType = .default
+        for button in buttons.compactMap({ $0 as? InlineActionButton }) {
+            button.onFocusChanged = { [weak self] in self?.updateHoverActions(animated: false) }
+        }
+        updateHoverActions(animated: false)
+    }
+
+    private func updateHoverActions(animated: Bool) {
+        guard !hoverActions.isEmpty else { return }
+        let childHasFocus = hoverActions.contains { ($0 as? InlineActionButton)?.hasKeyboardFocus == true }
+        let alpha: CGFloat = pointerOver || isSelectedCard || rowHasFocus || childHasFocus ? 1 : 0
+        let duration = animated ? Motion.duration(Motion.hoverOut) : 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            for button in hoverActions { button.animator().alphaValue = alpha }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        guard onActivate != nil || !hoverActions.isEmpty else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited], owner: self)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        layer?.removeAnimation(forKey: "hoverBackground")
+        pointerOver = true
+        updateHoverActions(animated: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        let previousColor = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+        pointerOver = false
+        updateHoverActions(animated: true)
+        let duration = Motion.duration(Motion.hoverOut)
+        guard duration > 0, let previousColor else { return }
+        updateLayer()
+        let transition = CABasicAnimation(keyPath: "backgroundColor")
+        transition.fromValue = previousColor
+        transition.duration = duration
+        transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer?.add(transition, forKey: "hoverBackground")
+    }
+
+    init(radius: CGFloat, filled: Bool) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        wantsUpdateLayer = true
-        layer?.cornerRadius = radius
-        layer?.masksToBounds = true
+        cornerRadiusValue = radius
+        dynamicBackgroundProvider = { [weak self] in
+            guard let self else { return .clear }
+            if isDropHighlighted { return ThemeTokens.dropFill }
+            if isSelectedCard { return ThemeTokens.selectionFill }
+            if pointerOver { return ThemeTokens.subtleSurface }
+            return customFillColor ?? (filled ? ThemeTokens.cardSurface : .clear)
+        }
+        dynamicBorderProvider = { [weak self] in
+            self?.isDropHighlighted == true ? ThemeTokens.selectionBorder : nil
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override var wantsUpdateLayer: Bool { get { true } set {} }
-
-    override func updateLayer() {
-        layer?.cornerRadius = radius
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isDropHighlighted {
-                layer?.backgroundColor = ThemeTokens.selectionFill.cgColor
-                layer?.borderColor = ThemeTokens.brandCoral.withAlphaComponent(0.90).cgColor
-                layer?.borderWidth = 1.6
-            } else if isSelectedCard {
-                layer?.backgroundColor = (customFillColor ?? ThemeTokens.selectionFill).cgColor
-                layer?.borderColor = (customBorderColor ?? ThemeTokens.selectionBorder).cgColor
-                layer?.borderWidth = 1.35
-            } else {
-                layer?.backgroundColor = (customFillColor ?? ThemeTokens.cardSurface).cgColor
-                layer?.borderColor = (customBorderColor ?? ThemeTokens.hairlineBorder).cgColor
-                layer?.borderWidth = borderWidthValue
-            }
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
 
     private func droppedMatchingURL(_ info: NSDraggingInfo) -> URL? {
         guard !acceptedDropExtensions.isEmpty,
@@ -238,7 +259,7 @@ final class ThemedGlassCard: NSView {
     }
 }
 
-/// Dynamic pill container whose subtle tint refreshes cleanly across Light/Dark transitions.
+/// Layer-backed colors resolved against each view's effective AppKit appearance.
 class ThemedLayerView: NSView {
     var dynamicBackgroundProvider: (() -> NSColor)? { didSet { needsDisplay = true } }
     var dynamicBorderProvider: (() -> NSColor?)? { didSet { needsDisplay = true } }
@@ -263,9 +284,7 @@ class ThemedLayerView: NSView {
         layer?.cornerRadius = cornerRadiusValue
         layer?.borderWidth = borderWidthValue
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if let bg = dynamicBackgroundProvider?() {
-                layer?.backgroundColor = bg.cgColor
-            }
+            layer?.backgroundColor = dynamicBackgroundProvider?().cgColor
             layer?.borderColor = dynamicBorderProvider?()?.cgColor
         }
     }
@@ -276,57 +295,35 @@ class ThemedLayerView: NSView {
     }
 }
 
-/// NSScrollView wrapper whose surface background & hairline border dynamically re-resolve in Dark Mode.
+/// Text editors use the system text surface and native scrolling.
 final class ThemedScrollView: NSScrollView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        wantsUpdateLayer = true
-        layer?.cornerRadius = ThemeTokens.Radius.md
-        layer?.borderWidth = 0.75
+        backgroundColor = .textBackgroundColor
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        wantsLayer = true
-        wantsUpdateLayer = true
-    }
-
-    override var wantsUpdateLayer: Bool { get { true } set {} }
-
-    override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            backgroundColor = ThemeTokens.inputSurface
-            layer?.backgroundColor = ThemeTokens.inputSurface.cgColor
-            layer?.borderColor = ThemeTokens.hairlineBorder.cgColor
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
+        backgroundColor = .textBackgroundColor
     }
 }
 
 /// Non-blocking toast banner for status, save confirmations, and zero-interruption feedback.
-final class ToastBannerView: NSView {
+final class ToastBannerView: ThemedLayerView {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
-    private var currentTint: NSColor = ThemeTokens.brandBlue
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        wantsUpdateLayer = true
-        layer?.cornerRadius = ThemeTokens.Radius.lg
-        layer?.borderWidth = 0.9
+        cornerRadiusValue = ThemeTokens.Radius.lg
+        dynamicBackgroundProvider = { ThemeTokens.elevatedSurface }
         isHidden = true
         alphaValue = 0
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.setContentHuggingPriority(.required, for: .horizontal)
-        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.font = ThemeTokens.Typography.secondary
         label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -357,23 +354,8 @@ final class ToastBannerView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var wantsUpdateLayer: Bool { get { true } set {} }
-
-    override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = ThemeTokens.elevatedSurface.cgColor
-            layer?.borderColor = currentTint.withAlphaComponent(0.45).cgColor
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    func show(message: String, symbol: String = "checkmark.circle.fill", tint: NSColor = ThemeTokens.brandBlue) {
+    func show(message: String, symbol: String = "checkmark.circle.fill", tint: NSColor = .systemGreen) {
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        currentTint = tint
         if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
             iconView.image = sym.withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
             iconView.contentTintColor = tint
@@ -382,7 +364,7 @@ final class ToastBannerView: NSView {
         isHidden = false
         needsDisplay = true
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
+            ctx.duration = Motion.duration(Motion.reveal)
             animator().alphaValue = 1.0
         }
     }
@@ -390,7 +372,7 @@ final class ToastBannerView: NSView {
     func hide() {
         guard !isHidden else { return }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.18
+            ctx.duration = Motion.duration(Motion.reveal)
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {

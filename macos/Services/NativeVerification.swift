@@ -18,6 +18,7 @@ enum NativeVerification {
         let viewCount: Int
         let issueCount: Int
         let issues: [UIIssue]
+        let workspaceVisualMetrics: [WorkspaceVisualMetrics]
     }
 
     struct CreatorLintResult: Encodable {
@@ -56,7 +57,7 @@ enum NativeVerification {
                     "title": item.title,
                     "status": item.status,
                     "platform": item.platform ?? "",
-                    "hasCover": store.coverImage(for: item) != nil,
+                    "hasCover": store.synchronousCoverImage(for: item) != nil,
                     "openNotes": openNotes,
                     "unresolvedAssets": item.unresolvedCount,
                     "views": views,
@@ -75,10 +76,10 @@ enum NativeVerification {
             return 0
         }
 
-        print("# CutLoom rev=r\(store.snapshot.revision) total=\(filtered.count) shown=\(items.count)")
+        print("# Inchwise rev=r\(store.snapshot.revision) total=\(filtered.count) shown=\(items.count)")
         print("id\tstatus\tplatform\tcover\tblockers\tviews\ttitle")
         for item in items {
-            let hasCover = store.coverImage(for: item) != nil ? "yes" : "no"
+            let hasCover = store.synchronousCoverImage(for: item) != nil ? "yes" : "no"
             let blockers = item.reviewNotes.filter { !$0.resolved }.count + item.unresolvedCount
             let views = store.metricsRows(for: item.id).compactMap {
                 (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue
@@ -111,7 +112,6 @@ enum NativeVerification {
             }
         }
 
-        let clichéOpeners = ["大家好我是", "大家好，我是", "今天给大家分享", "废话不多说", "欢迎来到本期"]
         if let hit = clichéOpeners.first(where: { hookSource.contains($0) }) {
             errors.append("开头命中低留存套话黑名单：「\(hit)」，请直接抛冲突或反常结论")
         }
@@ -125,7 +125,7 @@ enum NativeVerification {
             warnings.append("尚未配置封面文案包装（packagingOptions）")
         }
 
-        if (item.status == "ready" || item.status == "scheduled" || item.status == "published") && store.coverImage(for: item) == nil {
+        if (item.status == "ready" || item.status == "scheduled" || item.status == "published") && store.synchronousCoverImage(for: item) == nil {
             warnings.append("条目已进入 \(item.status) 阶段但尚未关联封面图片")
         }
 
@@ -191,6 +191,62 @@ enum NativeVerification {
         return res.ok ? 0 : 1
     }
 
+    /// What verify-ui and the snapshot dump walk: the four simplified pages by default, the full set with 创作台 / 审片 on.
+    static var workspaceCaptures: [(name: String, filename: String, mode: WorkspaceMode, inspectorCollapsed: Bool)] {
+        guard AppFeatures.showsLegacyCreation else {
+            return legacyWorkspaceCaptures.filter { ["inbox", "schedule", "insights", "accounts"].contains($0.name) }
+        }
+        return legacyWorkspaceCaptures
+    }
+
+    static let legacyWorkspaceCaptures: [(name: String, filename: String, mode: WorkspaceMode, inspectorCollapsed: Bool)] = [
+        ("inbox", "01-inbox", .inbox, true),
+        ("studio", "02-studio", .studio, true),
+        ("review", "03-review", .review, true),
+        ("schedule", "04-schedule", .schedule, true),
+        ("insights", "05-insights", .insights, true),
+        ("studio-inspector", "06-studio-inspector", .studio, false),
+        ("accounts", "07-accounts", .accounts, true),
+        ("insights-detail", "08-insights-detail", .insights, true),
+    ]
+
+    static let workspaceAppearances: [(tag: String, appearance: NSAppearance.Name, size: NSSize)] = [
+        ("light", .aqua, NSSize(width: 1400, height: 880)),
+        ("dark", .darkAqua, NSSize(width: 1400, height: 880)),
+        ("compact-light", .aqua, NSSize(width: 1060, height: 700)),
+    ]
+
+    static func prepareWorkspace(_ mode: WorkspaceMode, showPostReviewDetail: Bool, inspectorCollapsed: Bool,
+                                         split: MainSplitViewController, window: NSWindow, size: NSSize, itemID: String? = nil) {
+        window.setContentSize(size)
+        split.switchMode(mode, itemID: itemID, showPostReviewDetail: showPostReviewDetail)
+        // AppKit can resize a window during a pane collapse. Restore the fixture width
+        // before deciding whether the inspector and list can fit alongside one another.
+        window.setContentSize(size)
+        split.setInspectorCollapsed(inspectorCollapsed)
+        window.setContentSize(size)
+        window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        window.setContentSize(size)
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    @MainActor
+    static func snapshotWindow(_ window: NSWindow, to target: URL) throws {
+        guard let frameView = window.contentView?.superview else { throw CocoaError(.fileWriteUnknown) }
+        frameView.layoutSubtreeIfNeeded()
+        frameView.displayIfNeeded()
+        let bounds = frameView.bounds
+        guard let bitmap = frameView.bitmapImageRepForCachingDisplay(in: bounds) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        frameView.cacheDisplay(in: bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try png.write(to: target, options: .atomic)
+    }
+
     /// Runs automated layout invariant checks across all workspace modes without burning vision tokens.
     @MainActor
     static func runVerifyUI(rootOverride: URL?, snapshotDir: URL? = nil) -> Int32 {
@@ -200,31 +256,13 @@ enum NativeVerification {
         let store = WorkspaceStore(rootOverride: rootOverride)
         store.load()
         let split = MainSplitViewController(store: store, persistLayout: false)
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1400, height: 880),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "CutLoom"
-        win.contentViewController = split
-        win.toolbar = split.makeToolbar()
+        let win = MainSplitViewController.makeMainWindow(for: split, size: workspaceAppearances[0].size)
         win.orderBack(nil)
-
-        let checks: [(String, WorkspaceMode, Bool)] = [
-            ("inbox", .inbox, true),
-            ("studio", .studio, true),
-            ("review", .review, true),
-            ("schedule", .schedule, true),
-            ("insights", .insights, true),
-            ("insights-detail", .insights, true),
-            ("accounts", .accounts, true),
-            ("studio-inspector", .studio, false),
-        ]
 
         var issues: [UIIssue] = []
         var totalViews = 0
         var modesChecked: [String] = []
+        var visualMetrics: [WorkspaceVisualMetrics] = []
         guard let contentView = win.contentView else {
             win.close()
             return 1
@@ -234,23 +272,15 @@ enum NativeVerification {
             try? FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
         }
 
-        let appearances: [(String, NSAppearance.Name, NSSize, String?)] = [
-            ("light", .aqua, NSSize(width: 1400, height: 880), nil),
-            ("dark", .darkAqua, NSSize(width: 1400, height: 880), nil),
-            ("compact-light", .aqua, NSSize(width: 1060, height: 700), "compact-light"),
-        ]
-        for (appTag, appName, winSize, _) in appearances {
+        for (appTag, appName, winSize) in workspaceAppearances {
             win.appearance = NSAppearance(named: appName)
-            for (name, mode, inspectorCollapsed) in checks {
-                win.setContentSize(winSize)
-                split.switchMode(mode, showPostReviewDetail: name == "insights-detail")
-                split.setInspectorCollapsed(inspectorCollapsed)
-                contentView.layoutSubtreeIfNeeded()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.06))
-                contentView.layoutSubtreeIfNeeded()
+            for (name, _, mode, inspectorCollapsed) in workspaceCaptures {
+                prepareWorkspace(mode, showPostReviewDetail: name == "insights-detail", inspectorCollapsed: inspectorCollapsed,
+                                 split: split, window: win, size: winSize)
 
                 let modeTag = "\(appTag):\(name)"
                 modesChecked.append(modeTag)
+                auditWindowToolbar(win, split: split, captureName: name, modeTag: modeTag, checkSearchWidth: appTag != "compact-light", issues: &issues)
                 if contentView.bounds.width > winSize.width + 2 {
                     let paneWidths = split.splitViewItems.map { item -> String in
                         let w = Int(item.viewController.view.frame.width)
@@ -259,15 +289,28 @@ enum NativeVerification {
                     }.joined(separator: ",")
                     issues.append(UIIssue(mode: modeTag, kind: "window-width-overflow", detail: "width=\(Int(contentView.bounds.width)) target=\(Int(winSize.width)) panes=[\(paneWidths)]"))
                 }
+                if !inspectorCollapsed, split.inspectorView.visibleRect.isEmpty {
+                    issues.append(UIIssue(mode: modeTag, kind: "inspector-not-visible",
+                                          detail: "inspector=\(split.inspectorView.frame) collapsed=\(split.inspectorItem.isCollapsed)"))
+                }
                 totalViews += auditHierarchy(view: contentView, mode: modeTag, windowRoot: contentView, issues: &issues)
+                if store.items.count == 3 {
+                    visualMetrics.append(auditVisualLanguage(contentView, split: split, mode: modeTag, issues: &issues))
+                    let sidebarLabels = visibleWorkspaceControls(split.sidebarController.view).compactMap { ($0 as? NSTextField)?.stringValue }
+                    if sidebarLabels.contains(where: { $0 == "织帧" || $0 == "积微" || $0.contains("视频创作台") || $0.hasPrefix("织帧 ·") }) {
+                        issues.append(UIIssue(mode: modeTag, kind: "sidebar-brand-block", detail: sidebarLabels.joined(separator: "、")))
+                    }
+                    let buttons = visibleWorkspaceControls(split.detailController.view).compactMap { $0 as? NSButton }
+                    if mode == .studio, buttons.contains(where: { $0.title == "保存" }) {
+                        issues.append(UIIssue(mode: modeTag, kind: "studio-header", detail: "Expected no Save button"))
+                    }
+                }
 
                 if let snapshotDir {
-                    let bounds = contentView.bounds
-                    if let rep = contentView.bitmapImageRepForCachingDisplay(in: bounds) {
-                        contentView.cacheDisplay(in: bounds, to: rep)
-                        if let png = rep.representation(using: .png, properties: [:]) {
-                            try? png.write(to: snapshotDir.appendingPathComponent("\(appTag)-\(name).png"))
-                        }
+                    do {
+                        try snapshotWindow(win, to: snapshotDir.appendingPathComponent("\(appTag)-\(name).png"))
+                    } catch {
+                        issues.append(UIIssue(mode: modeTag, kind: "snapshot-write", detail: error.localizedDescription))
                     }
                 }
             }
@@ -290,10 +333,11 @@ enum NativeVerification {
                         issues.append(UIIssue(mode: mode, kind: "window-size-overflow", detail: "\(toolsContent.bounds.size) vs \(size)"))
                     }
                     totalViews += auditHierarchy(view: toolsContent, mode: mode, windowRoot: toolsContent, issues: &issues)
-                    if let snapshotDir, let rep = toolsContent.bitmapImageRepForCachingDisplay(in: toolsContent.bounds) {
-                        toolsContent.cacheDisplay(in: toolsContent.bounds, to: rep)
-                        if let png = rep.representation(using: .png, properties: [:]) {
-                            try? png.write(to: snapshotDir.appendingPathComponent("\(name)-integration-\(index).png"))
+                    if let snapshotDir {
+                        do {
+                            try snapshotWindow(panel, to: snapshotDir.appendingPathComponent("\(name)-integration-\(index).png"))
+                        } catch {
+                            issues.append(UIIssue(mode: mode, kind: "snapshot-write", detail: error.localizedDescription))
                         }
                     }
                 }
@@ -309,7 +353,8 @@ enum NativeVerification {
             modesChecked: modesChecked,
             viewCount: totalViews,
             issueCount: issues.count,
-            issues: issues
+            issues: issues,
+            workspaceVisualMetrics: visualMetrics
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -320,9 +365,21 @@ enum NativeVerification {
     }
 
     @MainActor
+    static func visibleWorkspaceControls(_ view: NSView) -> [NSView] {
+        guard !view.isHidden, view.alphaValue > 0.01, !view.visibleRect.isEmpty else { return [] }
+        return [view] + view.subviews.flatMap(visibleWorkspaceControls)
+    }
+
+    @MainActor
     private static func auditHierarchy(view: NSView, mode: String, windowRoot: NSView, issues: inout [UIIssue]) -> Int {
         guard !view.isHidden, view.alphaValue > 0.01 else { return 0 }
         var count = 1
+        if let button = view as? NSButton, !button.visibleRect.isEmpty {
+            let isIcon = button.identifier?.rawValue == "cutloom.icon-button"
+            if (isIcon && (button.frame.width < 28 || button.frame.height < 28)) || ((button is AccentButton || button is QuietButton) && button.frame.height < 24) {
+                issues.append(UIIssue(mode: mode, kind: "button-hit-target", detail: "\(button.title) \(button.frame.size)"))
+            }
+        }
 
         if let cover = view as? CoverThumbnailView, cover.superview != nil {
             let rectInWin = cover.convert(cover.bounds, to: windowRoot)
@@ -342,7 +399,8 @@ enum NativeVerification {
            !tf.stringValue.isEmpty,
            !tf.stringValue.contains("\n"),
            tf.stringValue.count <= 14 {
-            let isHorizontalChrome = (tf.superview as? NSStackView)?.orientation == .horizontal || tf.superview is PillBadgeView
+            let isHorizontalChrome = (tf.superview as? NSStackView)?.orientation == .horizontal
+                || tf.superview is PillBadgeView || tf.superview is StatusDotLabel
             if isHorizontalChrome {
                 let font = tf.font ?? NSFont.systemFont(ofSize: 12)
                 let ideal = (tf.stringValue as NSString).size(withAttributes: [.font: font])
@@ -368,7 +426,14 @@ enum NativeVerification {
                 }
                 return btn.font ?? NSFont.systemFont(ofSize: 12)
             }()
-            let titleWidth = ceil((btn.title as NSString).size(withAttributes: [.font: drawFont]).width)
+            let attributedTitle = btn.attributedTitle
+            let titleWidth: CGFloat
+            if !isCustom, attributedTitle.length > 0,
+               attributedTitle.attribute(.font, at: 0, effectiveRange: nil) != nil {
+                titleWidth = ceil(attributedTitle.size().width)
+            } else {
+                titleWidth = ceil((btn.title as NSString).size(withAttributes: [.font: drawFont]).width)
+            }
             let requiredWidth = isCustom ? (titleWidth + 14) : (titleWidth - 2)
             if btn.frame.width < requiredWidth {
                 issues.append(UIIssue(mode: mode, kind: "clipped-button", detail: "\(btn.title) width=\(Int(btn.frame.width)) reqW=\(Int(requiredWidth))"))
@@ -406,7 +471,10 @@ enum NativeVerification {
         return count
     }
 
-    private static func extractFirstSpokenSentence(from body: String) -> String {
+    /// Low-retention openers; shared with 创作台 › 节奏's checklist.
+    nonisolated static let clichéOpeners = ["大家好我是", "大家好，我是", "今天给大家分享", "废话不多说", "欢迎来到本期"]
+
+    nonisolated static func extractFirstSpokenSentence(from body: String) -> String {
         for raw in body.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("期号：") || line.hasPrefix("来源：") || line.hasPrefix("平台 ID：") {
@@ -417,7 +485,7 @@ enum NativeVerification {
         return ""
     }
 
-    private static func spokenCharCount(_ text: String) -> Int {
+    nonisolated static func spokenCharCount(_ text: String) -> Int {
         text.filter { !$0.isWhitespace && !$0.isNewline && !$0.isPunctuation }.count
     }
 

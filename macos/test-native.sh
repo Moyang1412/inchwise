@@ -2,17 +2,18 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_BUNDLE="${CUTLOOM_APP_BUNDLE:-$PROJECT_DIR/dist-next/CutLoom.app}"
-if [ ! -d "$APP_BUNDLE" ] && [ -d "$PROJECT_DIR/dist/CutLoom.app" ]; then
-  APP_BUNDLE="$PROJECT_DIR/dist/CutLoom.app"
-fi
-APP="$APP_BUNDLE/Contents/MacOS/CutLoom"
+source "$PROJECT_DIR/macos/app-paths.sh"
+APP_BUNDLE="${CUTLOOM_APP_BUNDLE:-$(default_app_bundle "$PROJECT_DIR")}"
+APP="$(app_bundle_executable "$APP_BUNDLE")"
 NATIVE_ROOT="$(mktemp -d /tmp/cutloom-native-root.XXXXXX)"
 ROOT="$(mktemp -d /tmp/media-workbench-native-test.XXXXXX)"
 cleanup_roots() {
   rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}"
 }
 trap cleanup_roots EXIT
+
+check_app_bundle_identity "$APP_BUNDLE" >&2
+echo 'app-bundle-identity: PASS'
 
 if [ ! -f "$APP_BUNDLE/Contents/Resources/AppIcon.icns" ]; then
   echo 'app-icon: FAIL'
@@ -24,6 +25,16 @@ if otool -L "$APP" | grep -E 'DeepSeek|WebKit|127\\.0\\.0\\.1' >/dev/null; then
   exit 1
 fi
 echo 'independent-runtime: PASS'
+
+swiftc -parse-as-library "$PROJECT_DIR/macos/Core/CanonicalJSON.swift" "$PROJECT_DIR/test/quality/CanonicalFloatProbe.swift" -o "$ROOT/canonical-float-probe"
+FLOAT_LINES="$("$ROOT/canonical-float-probe")" node --input-type=module <<'JS'
+import { stableStringify } from './core/handoff.js'
+const expected = stableStringify([0.1, 0.2 + 0.1, 1e21, 1e-7, -0, 1.0, Number('9007199254740993'),
+  1e-6, 1e20, 1000000000000000100, Number.MIN_VALUE, Number.MAX_VALUE])
+const lines = process.env.FLOAT_LINES.split('\n')
+if (lines.length !== 2 || lines.some(line => line !== expected)) throw new Error(`native/JS float mismatch: ${lines.join('\n')} vs ${expected}`)
+console.log('native-js-canonical-floats: PASS')
+JS
 
 "$APP" --self-test
 "$APP" --self-test-integrations

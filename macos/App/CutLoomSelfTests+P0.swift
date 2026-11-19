@@ -159,9 +159,9 @@ extension AppDelegate {
         let dummyVideo = tmp.appendingPathComponent("p08-missing-video.mp4")
         FileManager.default.createFile(atPath: dummyVideo.path, contents: Data("not-a-valid-mp4".utf8))
         var frameMsg: String?
-        store.extractVideoFrameAsCoverAsync(itemID: itemA.id, assetURL: dummyVideo, at: 0.5, requireSameSelection: true) { msg in
+        store.extractVideoFrameAsCoverAsync(itemID: itemA.id, assetURL: dummyVideo, at: 0.5, requireSameSelection: true, completion: { msg in
             frameMsg = msg
-        }
+        })
         // Switch immediately before async completes
         store.selectedID = itemB.id
         let deadlineFrame = Date().addingTimeInterval(3.0)

@@ -4,6 +4,7 @@ import Foundation
 extension AppDelegate {
     @MainActor
     static func verifyUIPolishFeatures(store: WorkspaceStore, tmp: URL) -> String? {
+        if let err = verifyInteractionFoundation(root: tmp.appendingPathComponent("interaction-foundation")) { return err }
         if let err = verifyUI1FoundationLayoutAndMenus(store: store) { return err }
         if let err = verifyUI3StudioPolish(store: store) { return err }
         if let err = verifyUI4ReviewPlayerLifecycle(store: store, tmp: tmp) { return err }
@@ -11,6 +12,7 @@ extension AppDelegate {
         if let err = verifyUI6InsightsAndAccountsPolish(store: store) { return err }
         if let err = verifyUI7TeleprompterTimerCleanup() { return err }
         if let err = verifyUI8ConsistencyPolish(store: store) { return err }
+        if let err = verifyCraftRound(store: store) { return err }
         if let err = verifyProgressiveDisclosure(root: tmp.appendingPathComponent("progressive-disclosure")) { return err }
         if let err = verifyFocusCleanup(root: tmp.appendingPathComponent("focus-cleanup")) { return err }
         return nil
@@ -45,14 +47,13 @@ extension AppDelegate {
 
         let schedule = SchedulePublishWorkspaceView(store: store)
         schedule.reload()
-        for title in ["排期此平台", "取消排期"] {
-            guard let button = buttons(in: schedule).first(where: { $0.title == title }),
-                  !button.isEnabled, button.toolTip == "先在左侧选一条内容" else {
-                return "Focus: missing disabled reason for \(title)"
-            }
+        // No item: the inspector shows one empty state instead of disabled schedule buttons.
+        guard !buttons(in: schedule).contains(where: { ["排期此平台", "取消排期"].contains($0.title) }),
+              visibleViews(in: schedule).contains(where: { ($0 as? NSTextField)?.stringValue == "选一条内容来排期" }) else {
+            return "Focus: empty 排期 inspector should explain what to pick, not show disabled buttons"
         }
         func legendLabels() -> [String] {
-            visibleViews(in: schedule).filter { $0 is PillBadgeView }.flatMap { badge in
+            visibleViews(in: schedule).filter { $0 is StatusDotLabel }.flatMap { badge in
                 visibleViews(in: badge).compactMap { ($0 as? NSTextField)?.stringValue }
             }
         }
@@ -71,23 +72,19 @@ extension AppDelegate {
 
         let today = InboxDashboardView(store: store)
         today.reload()
-        let overview = today.accountOverviewSection
+        let overview = today.followerDashboard
         let overviewLabels = visibleViews(in: overview).compactMap { ($0 as? NSTextField)?.stringValue }
-        let entryButtons = buttons(in: overview).filter { $0.title == "录入数据…" }
-        guard overview.renderedCardAccountIDs.isEmpty, entryButtons.count == 2,
-              overviewLabels.filter({ $0 == "墨点实验室 · 4 个账号还没有数据" }).count == 1,
-              overviewLabels.filter({ $0 == "莫扬 · 4 个账号还没有数据" }).count == 1 else {
-            return "Focus: empty brands must render one row each and no account cards"
+        let entryButtons = buttons(in: overview).filter { $0.title == "管理账号" }
+        guard overview.visibleColumnCount == 0, entryButtons.count == 1,
+              overviewLabels.count == 1, overviewLabels.first?.hasPrefix("还没有粉丝数据 ·") == true else {
+            return "Focus: accounts without metrics must collapse into one summary row"
         }
-        var openedAccountID: String?
-        overview.onSelectAccount = { openedAccountID = $0 }
+        var openedAccounts = false
+        today.onManageAccounts = { openedAccounts = true }
         entryButtons.first?.performClick(nil)
-        guard openedAccountID == "" else { return "Focus: empty brand entry must open account management" }
-        for title in ["上传封面…", "同步链接封面"] {
-            guard let button = buttons(in: today).first(where: { $0.title == title }),
-                  !button.isEnabled, button.toolTip?.isEmpty == false else {
-                return "Focus: missing disabled reason for \(title)"
-            }
+        guard openedAccounts else { return "Focus: empty account summary must open account management" }
+        guard !buttons(in: today).contains(where: { ["上传封面…", "同步链接封面"].contains($0.title) }) else {
+            return "Focus: cover-wall actions belong outside Today"
         }
 
         let followers = FollowerDashboard(store: store)
@@ -99,11 +96,9 @@ extension AppDelegate {
 
         store.createItem(title: "创作台测试", body: "正文")
         studio.reload()
-        let cleanSave = buttons(in: studio).filter { $0.title == "保存" }
-        guard cleanSave.count == 1, cleanSave.first is QuietButton else { return "Focus: clean Save must be secondary" }
-        studio.scriptDirty = true
-        let dirtySave = buttons(in: studio).filter { $0.title == "保存" }
-        guard dirtySave.count == 1, dirtySave.first is AccentButton else { return "Focus: dirty Save must be primary" }
+        guard !buttons(in: studio).contains(where: { $0.title == "保存" }), studio.statusHintLabel.stringValue == "已保存" else {
+            return "Focus: studio must show autosave status instead of a Save button"
+        }
         return nil
     }
 
@@ -151,7 +146,8 @@ extension AppDelegate {
 
         let review = MediaReviewWorkspaceView(store: store)
         review.reload()
-        guard button("关联本地视频…", in: review) != nil, button("音频体检", in: review) == nil else { return "disclosure: no-media review actions" }
+        guard button("关联成片…", in: review) != nil, button("音频体检", in: review) == nil else { return "disclosure: no-media review actions" }
+        if let error = verifyReviewActionRow(review: review, store: store, root: root) { return error }
         store.selectedID = nil
         schedule.reload()
         let inspector = InspectorPanelView(store: store)
@@ -164,13 +160,21 @@ extension AppDelegate {
         guard case .success(let account) = store.createAccount(brand: "披露测试品牌", platform: "B站", displayName: "测试账号") else { return "disclosure: account fixture failed" }
         store.selectedAccountID = account.id
         let accounts = AccountsWorkspaceView(store: store)
-        guard button("正在查看", in: accounts.leftListStack) != nil,
+        // 账号 → 平台: one card per 账号 on the left; the platform's actions live with its detail header.
+        guard accounts.brandCards["披露测试品牌"] != nil,
               button("编辑", in: accounts.leftListStack) == nil,
               button("编辑", in: accounts.accountManagement) != nil,
               button("扫描投递", in: accounts) == nil,
-              let collection = button("展开采集与诊断…", in: accounts) else { return "disclosure: account actions not scoped" }
+              let collection = button("侧车：用已登录的浏览器取数据…", in: accounts) else { return "disclosure: account actions not scoped" }
         collection.performClick(nil)
-        guard button("扫描投递", in: accounts) != nil, button("补齐 7 端", in: accounts) != nil else { return "disclosure: account diagnostics not reachable" }
+        // Expanded, 侧车 lists 积微's own account names (not the sidecar's hardcoded brands).
+        func labels(in view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { labels(in: $0) }
+        }
+        let labels = labels(in: accounts.sidecarHost)
+        guard button("扫描投递", in: accounts) != nil, button("补齐视频号 / X / Instagram", in: accounts) != nil,
+              button("登录", in: accounts.sidecarHost) != nil, labels.contains("披露测试品牌"),
+              !labels.contains(where: { $0.contains("7 端") }) else { return "disclosure: account diagnostics not reachable" }
         return nil
     }
 
@@ -195,21 +199,26 @@ extension AppDelegate {
             }
         }
 
-        // 2. Verify 4-pane minimum thicknesses fit within minimum window width 1120 without clipping/overlap
+        // 2. Verify the default sidebar width and that all four pane minimums fit.
+        let fourPaneMinimum: CGFloat = 1130
         let suiteName = "cutloom.ui1.test.\(UUID().uuidString)"
         guard let testDefaults = UserDefaults(suiteName: suiteName) else { return "UI-1 failed to create test UserDefaults" }
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
         let split = MainSplitViewController(store: store, persistLayout: true, layoutDefaults: testDefaults)
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 700),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.minSize = NSSize(width: 1120, height: 700)
-        win.contentViewController = split
+        let win = MainSplitViewController.makeMainWindow(for: split, size: NSSize(width: 1360, height: 700))
+        win.minSize = NSSize(width: fourPaneMinimum, height: 700)
         win.layoutIfNeeded()
+        guard split.sidebarItem.minimumThickness == 180, abs(split.sidebarController.view.frame.width - 200) <= 1 else {
+            win.close()
+            return "UI-1 sidebar minimum or default width mismatch (width=\(split.sidebarController.view.frame.width))"
+        }
+        split.splitView.setPosition(205, ofDividerAt: 0)
+        win.layoutIfNeeded()
+        guard abs(split.sidebarController.view.frame.width - 205) <= 1 else {
+            win.close()
+            return "UI-1 sidebar width did not follow the divider"
+        }
 
         split.switchMode(.studio)
         split.setInspectorCollapsed(false)
@@ -221,9 +230,10 @@ extension AppDelegate {
             + split.listItem.minimumThickness
             + split.detailItem.minimumThickness
             + split.inspectorItem.minimumThickness
-        guard minSum <= 1120 else {
+            + 3 * split.splitView.dividerThickness
+        guard minSum <= fourPaneMinimum, split.splitViewItems.allSatisfy({ !$0.isCollapsed }) else {
             win.close()
-            return "UI-1 4-pane minThickness sum \(minSum) exceeds min window width 1120"
+            return "UI-1 four panes must fit at their combined minimum \(minSum) pt"
         }
         guard split.sidebarItem.canCollapse else {
             win.close()
@@ -238,7 +248,7 @@ extension AppDelegate {
 
         let splitReloaded = MainSplitViewController(store: store, persistLayout: true, layoutDefaults: testDefaults)
         let win2 = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 700),
+            contentRect: NSRect(x: 0, y: 0, width: fourPaneMinimum, height: 700),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
@@ -273,8 +283,8 @@ extension AppDelegate {
         studio.frame = NSRect(x: 0, y: 0, width: 760, height: 620)
         studio.reload()
 
-        guard studio.seg.label(forSegment: 3) == "版本对比" else {
-            return "UI-3 expected tab 3 title '版本对比', got '\(studio.seg.label(forSegment: 3) ?? "")'"
+        guard studio.seg.label(forSegment: 3) == "版本" else {
+            return "UI-3 expected tab 3 title '版本', got '\(studio.seg.label(forSegment: 3) ?? "")'"
         }
         guard !studio.scriptEmptyOverlay.isHidden else {
             return "UI-3 empty script body must show scriptEmptyOverlay"
@@ -343,7 +353,7 @@ extension AppDelegate {
         guard !review.hasActivePlayer, review.statusObservation == nil else {
             return "UI-4 stopAndClearPlayer must pause, clear player item, and release KVO observation"
         }
-        return nil
+        return verifyReviewReportPresentation(review: review, tmp: tmp)
     }
 
     @MainActor
@@ -418,7 +428,7 @@ extension AppDelegate {
 
         let dashboard = FollowerDashboard(store:store)
         dashboard.reload(); buttonTitles = []; labelTexts = []; collectTexts(in:dashboard)
-        guard buttonTitles.contains("添加账号…"), buttonTitles.contains("刷新全部"), buttonTitles.contains("保存"), !buttonTitles.contains("导入 CSV…") else { return "Follower dashboard entry points" }
+        guard buttonTitles.contains("添加账号…"), buttonTitles.contains("刷新全部"), !buttonTitles.contains("保存"), !buttonTitles.contains("导入 CSV…") else { return "Follower dashboard entry points" }
         dashboard.note.stringValue = "下次试一个更短的开场"; guard dashboard.note.sendAction(dashboard.note.action,to:dashboard.note.target), (store.rawState["followerReviewNotes"] as? [[String:String]])?.last?["text"] == "下次试一个更短的开场" else { return "One-line review not saved" }
         let funnel = FunnelChartView(frame: NSRect(x: 0, y: 0, width: 640, height: 150))
         funnel.bars = [

@@ -8,6 +8,8 @@ final class AccountTrendChartView: NSView {
 
     var chartTitle: String = "粉丝趋势折线" { didSet { needsDisplay = true } }
     var points: [Point] = [] { didSet { hoveredIndex = nil; needsDisplay = true } }
+    /// Platform colour of the account being shown.
+    var tint: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
     private(set) var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
     private var pointCoords: [NSPoint] = []
     private var chartTrackingArea: NSTrackingArea?
@@ -42,12 +44,9 @@ final class AccountTrendChartView: NSView {
         let bg = NSBezierPath(roundedRect: card, xRadius: ThemeTokens.Radius.lg, yRadius: ThemeTokens.Radius.lg)
         ThemeTokens.cardSurface.setFill()
         bg.fill()
-        ThemeTokens.hairlineBorder.setStroke()
-        bg.lineWidth = 0.75
-        bg.stroke()
 
         let titleAttr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+            .font: ThemeTokens.Typography.body,
             .foregroundColor: NSColor.labelColor,
         ]
         (chartTitle as NSString).draw(at: NSPoint(x: card.minX + 14, y: card.maxY - 24), withAttributes: titleAttr)
@@ -120,8 +119,9 @@ final class AccountTrendChartView: NSView {
         for p in coords { area.line(to: p) }
         area.line(to: NSPoint(x: coords.last!.x, y: plot.minY))
         area.close()
-        ThemeTokens.brandBlue.withAlphaComponent(0.11).setFill()
-        area.fill()
+        if let gradient = NSGradient(starting: tint.withAlphaComponent(0.02), ending: tint.withAlphaComponent(0.22)) { // unflipped: bottom → top
+            gradient.draw(in: area, angle: 90)
+        }
 
         // Main polyline
         let line = NSBezierPath()
@@ -130,8 +130,10 @@ final class AccountTrendChartView: NSView {
         line.lineCapStyle = .round
         line.move(to: coords[0])
         for p in coords.dropFirst() { line.line(to: p) }
-        ThemeTokens.brandBlue.setStroke()
+        tint.setStroke()
         line.stroke()
+        // Dense series read as a line; per-point markers only when there are few points (or under the pointer).
+        let showsMarkers = points.count <= 14
 
         // Data points & X-axis dates
         let labelIndices: Set<Int> = points.count <= 4
@@ -155,18 +157,21 @@ final class AccountTrendChartView: NSView {
                 let guide = NSBezierPath()
                 guide.move(to: NSPoint(x: coord.x, y: plot.minY))
                 guide.line(to: NSPoint(x: coord.x, y: plot.maxY))
-                ThemeTokens.brandBlue.withAlphaComponent(0.45).setStroke()
+                NSColor.tertiaryLabelColor.setStroke()
                 guide.lineWidth = 1.0
                 guide.stroke()
             }
-            let r: CGFloat = isHovered ? 5.0 : 3.5
-            let dotRect = NSRect(x: coord.x - r, y: coord.y - r, width: r * 2, height: r * 2)
-            let dot = NSBezierPath(ovalIn: dotRect)
-            ThemeTokens.elevatedSurface.setFill()
-            dot.fill()
-            ThemeTokens.brandBlue.setStroke()
-            dot.lineWidth = isHovered ? 2.5 : 2.0
-            dot.stroke()
+            let isEnd = idx == coords.count - 1
+            if showsMarkers || isHovered || isEnd {
+                let r: CGFloat = isHovered ? 5.0 : 3.5
+                let dotRect = NSRect(x: coord.x - r, y: coord.y - r, width: r * 2, height: r * 2)
+                let dot = NSBezierPath(ovalIn: dotRect)
+                (isEnd && !isHovered ? tint : ThemeTokens.elevatedSurface).setFill()
+                dot.fill()
+                tint.setStroke()
+                dot.lineWidth = isHovered ? 2.5 : 2.0
+                dot.stroke()
+            }
 
             if labelIndices.contains(idx) {
                 let dStr = String(points[idx].date.dropFirst(5)) as NSString
@@ -215,7 +220,7 @@ final class AccountTrendChartView: NSView {
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         let attr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12),
+            .font: ThemeTokens.Typography.secondary,
             .foregroundColor: NSColor.secondaryLabelColor,
             .paragraphStyle: para,
         ]
@@ -225,42 +230,46 @@ final class AccountTrendChartView: NSView {
 
 extension AccountsWorkspaceView {
     func reloadBrandSummaryCards() {
-        brandSummaryHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let summaries = store.brandSummaries()
+        guard renderedBrandSummaries != summaries else { return }
+        renderedBrandSummaries = summaries
+        brandSummaryHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard !summaries.isEmpty else { return }
 
-        let title = PanelUI.makeSectionTitle("品牌跨平台粉丝汇总（仅计入已启用账号的已生效快照）", size: 13)
-        brandSummaryHost.addArrangedSubview(title)
-
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.distribution = .fillEqually
-        row.alignment = .top
-        row.spacing = 10
-
-        for summary in summaries {
-            row.addArrangedSubview(makeBrandSummaryCard(summary))
-        }
-        PanelUI.addFullWidthRow(row, to: brandSummaryHost)
+        let card = PanelUI.makeCard()
+        let rows = NSStackView()
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = ThemeTokens.Spacing.sm
+        let title = PanelUI.makeSectionTitle("品牌粉丝汇总")
+        title.toolTip = "仅计入已启用账号的已生效快照"
+        rows.addArrangedSubview(title)
+        for summary in summaries { PanelUI.addFullWidthRow(makeBrandSummaryRow(summary), to: rows) }
+        PanelUI.pin(rows, inside: card)
+        PanelUI.addFullWidthRow(card, to: brandSummaryHost)
     }
 
-    private func makeBrandSummaryCard(_ summary: BrandAccountSummary) -> NSView {
-        let card = PanelUI.makeCard(radius: 11)
-
-        let brandLbl = PanelUI.makeSectionTitle(summary.brand, size: 13.5)
+    private func makeBrandSummaryRow(_ summary: BrandAccountSummary) -> NSView {
+        let card = PanelUI.makeCard(filled: false)
+        let brandLbl = PanelUI.makeInlineCaption(summary.brand, size: 12, horizontalCompression: .defaultLow)
+        brandLbl.font = ThemeTokens.Typography.listTitle
+        brandLbl.textColor = .labelColor
+        brandLbl.toolTip = summary.brand
         let hasData = summary.accountsWithDataCount > 0
         let isPartial = summary.accountsWithDataCount < summary.enabledAccountCount
         let badgeText = !hasData ? "暂无快照" : isPartial ? "部分账号未采集" : summary.hasDateMismatch ? "日期不一致" : summary.enabledAccountCount > 1 ? "日期同步" : "已采集"
         let badgeTint: NSColor = !hasData ? .secondaryLabelColor : summary.hasDateMismatch || isPartial ? .systemOrange : .systemGreen
-        let badge = PillBadgeView(text: badgeText, tint: badgeTint)
-        let hdr = NSStackView(views: [brandLbl, NSView(), badge])
+        let badge = StatusDotLabel(text: badgeText, tint: badgeTint)
+        let hdr = NSStackView(views: [brandLbl, badge, NSView()])
         hdr.orientation = .horizontal
         hdr.alignment = .centerY
         hdr.spacing = 6
 
         let totalLbl = NSTextField(labelWithString: hasData ? "\(isPartial ? "已采集 " : "")\(ChineseNumberParser.format(summary.totalFollowers)) 粉" : "—")
-        totalLbl.font = .monospacedDigitSystemFont(ofSize: 19, weight: .bold)
+        totalLbl.font = ThemeTokens.Typography.secondaryDigits
+        totalLbl.alignment = .right
         totalLbl.textColor = .labelColor
+        hdr.addArrangedSubview(totalLbl)
 
         let breakdownText = summary.platformBreakdowns.map { item in
             let f = item.followers.map { PanelUI.formatMetricNumber($0, compact: false) } ?? "暂无"
@@ -270,61 +279,78 @@ extension AccountsWorkspaceView {
         breakdownLbl.maximumNumberOfLines = 2
 
         let noticeLbl = NSTextField(labelWithString: summary.dateMismatchNotice)
-        noticeLbl.font = .systemFont(ofSize: 11, weight: summary.hasDateMismatch ? .medium : .regular)
+        noticeLbl.font = summary.hasDateMismatch ? ThemeTokens.Typography.attention : ThemeTokens.Typography.caption
         noticeLbl.textColor = summary.hasDateMismatch ? .systemOrange : .secondaryLabelColor
         noticeLbl.lineBreakMode = .byWordWrapping
         noticeLbl.maximumNumberOfLines = 2
         noticeLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
-        let col = NSStackView(views: [hdr, totalLbl, breakdownLbl, noticeLbl])
+        let col = NSStackView(views: [hdr, breakdownLbl, noticeLbl])
         col.orientation = .vertical
         col.alignment = .leading
         col.spacing = 5
         [hdr, breakdownLbl, noticeLbl].forEach { $0.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true }
-        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
+        PanelUI.pin(col, inside: card, insets: NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4))
         return card
     }
 
     func reloadChartAndSnapshotsTable() {
-        chartHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        snapshotsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
+        let previous = renderedAccountHistory
         guard let selectedID = store.selectedAccountID,
               let acc = store.account(byID: selectedID) else {
+            guard previous != nil else { return }
+            renderedAccountHistory = nil
+            chartHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            snapshotsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
             return
         }
 
-        let activeAsc = store.accountSnapshots
-            .filter { $0.accountId == selectedID && $0.status == AccountSnapshotStatus.active.rawValue }
-            .sorted { $0.date < $1.date }
+        let activeAsc = store.accountSnapshotIndex.activeByAccount[selectedID] ?? []
+        guard previous?.account != acc || previous?.snapshots != activeAsc else { return }
+        renderedAccountHistory = (acc, activeAsc)
 
-        trendChartView.chartTitle = "\(acc.brand) · \(PanelUI.displayPlatformName(acc.platform)) 粉丝趋势（\(activeAsc.count) 个生效节点）"
+        trendChartView.chartTitle = "\(acc.brand) · \(PanelUI.displayPlatformName(acc.platform)) 粉丝趋势"
         trendChartView.points = activeAsc.map { AccountTrendChartView.Point(date: $0.date, followers: $0.followers) }
-        trendChartView.translatesAutoresizingMaskIntoConstraints = false
-        if !trendChartView.constraints.contains(where: { $0.firstAttribute == .height && $0.secondItem == nil && $0.isActive }) {
-            trendChartView.heightAnchor.constraint(equalToConstant: 196).isActive = true
+        trendChartView.tint = PanelUI.platformColor(acc.platform)
+        if chartHost.arrangedSubviews.isEmpty {
+            trendChartView.translatesAutoresizingMaskIntoConstraints = false
+            if !trendChartView.constraints.contains(where: { $0.firstAttribute == .height && $0.secondItem == nil && $0.isActive }) {
+                trendChartView.heightAnchor.constraint(equalToConstant: 196).isActive = true
+            }
+            PanelUI.addFullWidthRow(trendChartView, to: chartHost)
         }
-        PanelUI.addFullWidthRow(trendChartView, to: chartHost)
 
-        let tableHdr = PanelUI.makeSectionTitle("历史快照（\(activeAsc.count) 条生效记录）", size: 13.5)
+        let tableTitle = "历史快照（\(activeAsc.count) 条生效记录）"
+        if let previous, previous.account.id == acc.id {
+            if previous.snapshots == activeAsc { return }
+            if !previous.snapshots.isEmpty && !activeAsc.isEmpty {
+                (snapshotsHost.arrangedSubviews.first as? NSTextField)?.stringValue = tableTitle
+                applySnapshotRowChanges(activeAsc.reversed().difference(from: previous.snapshots.reversed()))
+                return
+            }
+        }
+        snapshotsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let tableHdr = PanelUI.makeSectionTitle(tableTitle)
+        tableHdr.font = ThemeTokens.Typography.body
         snapshotsHost.addArrangedSubview(tableHdr)
 
         guard !activeAsc.isEmpty else {
-            let emptyCard = PanelUI.makeCard(radius: ThemeTokens.Radius.lg)
+            let emptyCard = PanelUI.makeCard(filled: false)
             let emptyView = PanelUI.makeEmptyState(
-                symbol: "chart.line.uptrend.xyaxis",
+                symbol: "chart.line.uptrend.xyaxis", brand: .insights,
                 title: "暂无已生效快照",
                 subtitle: "在复盘首页确认平台账号后，查询成功的粉丝数会显示在这里。",
                 actionTitle: "查找账号…",
                 target: self,
-                action: #selector(focusManualSnapshotFormTapped)
+                action: #selector(focusManualSnapshotFormTapped),
+                actionProminent: false
             )
             PanelUI.pin(emptyView, inside: emptyCard, insets: NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14))
             PanelUI.addFullWidthRow(emptyCard, to: snapshotsHost)
             return
         }
 
-        let colHeaderCard = PanelUI.makeCard(radius: ThemeTokens.Radius.md, borderAlpha: 0.05)
+        let colHeaderCard = PanelUI.makeCard(filled: false)
         let colSpecs: [(String, CGFloat?, NSTextAlignment)] = [
             ("日期", 76, .left),
             ("粉丝", 64, .right),
@@ -336,7 +362,7 @@ extension AccountsWorkspaceView {
         ]
         let colHdrLabels = colSpecs.map { spec -> NSTextField in
             let lbl = NSTextField(labelWithString: spec.0)
-            lbl.font = .systemFont(ofSize: 11, weight: .semibold)
+            lbl.font = ThemeTokens.Typography.caption
             lbl.textColor = .secondaryLabelColor
             lbl.alignment = spec.2
             if let w = spec.1 {
@@ -359,42 +385,57 @@ extension AccountsWorkspaceView {
         }
     }
 
+    private func applySnapshotRowChanges(_ changes: CollectionDifference<AccountSnapshotRecord>) {
+        // The section and column headings remain mounted above the newest-first data rows.
+        let headerCount = 2
+        let existing = snapshotsHost.arrangedSubviews
+        for case let .remove(offset, _, _) in changes.removals {
+            existing[headerCount + offset].removeFromSuperview()
+        }
+        for case let .insert(offset, snapshot, _) in changes.insertions {
+            let view = makeSnapshotTableRow(snapshot)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            snapshotsHost.insertArrangedSubview(view, at: headerCount + offset)
+            view.widthAnchor.constraint(equalTo: snapshotsHost.widthAnchor).isActive = true
+        }
+    }
+
     @objc func focusManualSnapshotFormTapped() {
         onAddPlatform?()
     }
 
     private func makeSnapshotTableRow(_ snap: AccountSnapshotRecord) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+        let card = PanelUI.makeCard(filled: false)
 
         let dateLbl = NSTextField(labelWithString: snap.date)
-        dateLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        dateLbl.font = ThemeTokens.Typography.secondaryDigits
         dateLbl.widthAnchor.constraint(equalToConstant: 76).isActive = true
 
         let followersLbl = NSTextField(labelWithString: PanelUI.formatMetricNumber(snap.followers))
-        followersLbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+        followersLbl.font = ThemeTokens.Typography.secondaryDigits
         followersLbl.alignment = .right
         followersLbl.widthAnchor.constraint(equalToConstant: 64).isActive = true
 
         let viewsLbl = NSTextField(labelWithString: snap.views.map { PanelUI.formatMetricNumber($0) } ?? "—")
-        viewsLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        viewsLbl.font = ThemeTokens.Typography.mono
         viewsLbl.textColor = .secondaryLabelColor
         viewsLbl.alignment = .right
         viewsLbl.widthAnchor.constraint(equalToConstant: 68).isActive = true
 
         let likesLbl = NSTextField(labelWithString: snap.likes.map { PanelUI.formatMetricNumber($0) } ?? "—")
-        likesLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        likesLbl.font = ThemeTokens.Typography.mono
         likesLbl.textColor = .secondaryLabelColor
         likesLbl.alignment = .right
         likesLbl.widthAnchor.constraint(equalToConstant: 52).isActive = true
 
         let worksLbl = NSTextField(labelWithString: snap.works.map { PanelUI.formatMetricNumber($0) } ?? "—")
-        worksLbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        worksLbl.font = ThemeTokens.Typography.mono
         worksLbl.textColor = .secondaryLabelColor
         worksLbl.alignment = .right
         worksLbl.widthAnchor.constraint(equalToConstant: 40).isActive = true
 
         let sourceLbl = NSTextField(labelWithString: PanelUI.displayDataSource(snap.source))
-        sourceLbl.font = .systemFont(ofSize: 11.5)
+        sourceLbl.font = ThemeTokens.Typography.caption
         sourceLbl.textColor = .secondaryLabelColor
         sourceLbl.lineBreakMode = .byTruncatingTail
         sourceLbl.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -403,8 +444,8 @@ extension AccountsWorkspaceView {
         let editBtn = PanelUI.makeActionButton("编辑", target: self, action: #selector(editSnapshotRowTapped(_:)))
         editBtn.controlSize = .small
         editBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
-        let delBtn = PanelUI.makeActionButton("删除", target: self, action: #selector(deleteSnapshotRowTapped(_:)))
-        delBtn.controlSize = .small
+        let delBtn = PanelUI.makeInlineButton("删除", target: self, action: #selector(deleteSnapshotRowTapped(_:)))
+        card.revealOnHover([delBtn])
         delBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
         let actRow = NSStackView(views: [delBtn])
         actRow.orientation = .horizontal
@@ -419,7 +460,7 @@ extension AccountsWorkspaceView {
 
         var stackViews: [NSView] = [colsRow]
         if !snap.previousValuesNote.isEmpty {
-            let noteLbl = PanelUI.makeCaption("历史覆盖留痕：\(snap.previousValuesNote)", size: 10.5)
+            let noteLbl = PanelUI.makeCaption("历史覆盖留痕：\(snap.previousValuesNote)", size: 11)
             noteLbl.maximumNumberOfLines = 2
             stackViews.append(noteLbl)
         }

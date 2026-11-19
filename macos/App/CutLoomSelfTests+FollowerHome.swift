@@ -1,0 +1,106 @@
+import AppKit
+
+extension AppDelegate {
+    @MainActor
+    static func checkFollowerHome(root: URL) -> String? {
+        func views(in view: NSView) -> [NSView] {
+            guard !view.isHidden else { return [] }
+            return [view] + view.subviews.flatMap { views(in: $0) }
+        }
+
+        let suite = "CutLoom.FollowerHomeTest.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { return "follower-home: defaults unavailable" }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(rootOverride: root)
+        let first = AccountRecord(id: "follower-home-first", brand: "墨点实验室", platform: "B站", displayName: "墨点实验室")
+        let empty = AccountRecord(id: "follower-home-empty", brand: "莫扬", platform: "抖音", displayName: "莫扬")
+        store.accounts = [first, empty, AccountRecord(id: "follower-home-disabled", brand: "莫扬",
+                                                       platform: "小红书", displayName: "莫扬", enabled: false)]
+        let now = Date()
+        let day = FollowerAPI.day(now)
+        let prior = Calendar.current.date(byAdding: .day, value: -1, to: now).map(FollowerAPI.day) ?? ""
+        store.accountSnapshots = [(prior, 10_000), (day, 10_100)].map { date, count in
+            AccountSnapshotRecord(id: "test-\(date)", accountId: first.id, date: date, followers: count,
+                                  source: "fixture", capturedAt: date)
+        }
+        store.rawState["platformBindings"] = [first.id: ["platform": first.platform, "id": "offline-fixture"]]
+
+        let split = MainSplitViewController(store: store, persistLayout: false, layoutDefaults: defaults)
+        let window = MainSplitViewController.makeMainWindow(for: split, size: NSSize(width: 1400, height: 850))
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard let today = views(in: split.detailController.view).first(where: { $0 is InboxDashboardView }) as? InboxDashboardView,
+              let body = today.followerDashboard.superview as? NSStackView,
+              body.arrangedSubviews.count >= 5,
+              body.arrangedSubviews[1] === today.followerDashboard,
+              body.arrangedSubviews[2] === today.insightsView,   // 数据解读 sits right under the charts it explains
+              body.arrangedSubviews[3] === today.latestEpisode,
+              body.arrangedSubviews[4] is InboxWeeklyRhythmView else { return "follower-home: section order" }
+
+        let dashboard = today.followerDashboard
+        let dashboardViews = views(in: dashboard)
+        let cards = dashboardViews.filter { $0.identifier?.rawValue.hasPrefix("cutloom.today.follower-platform.") == true }
+        guard Set(cards.compactMap { $0.identifier?.rawValue }) == ["cutloom.today.follower-platform.B站", "cutloom.today.follower-platform.抖音"],
+              dashboardViews.compactMap({ $0 as? NSButton }).contains(where: { $0.title == "录入或连接账号" }),
+              dashboardViews.compactMap({ $0 as? NSTextField }).contains(where: { $0.stringValue == "1.01 万" }),
+              dashboard.visibleColumnCount == 4 else { return "follower-home: cards, mixed empty state or wide grid" }
+        // One growth chart for every platform; each compact card says how much its platform moved in the range.
+        let platformCards = dashboardViews.compactMap { $0 as? FollowerPlatformCard }
+        let days = InboxFollowerDashboardView.periods[dashboard.selectedPeriodIndex]
+        guard platformCards.first(where: { $0.platform == "B站" })?.deltaText.hasPrefix("近 \(days) 天 ") == true,
+              dashboard.growthChart.series.map(\.platform) == ["B站", "抖音"], !dashboard.insightText.isEmpty,
+              dashboardViews.compactMap({ $0 as? FollowerTrendView }).isEmpty else {
+            return "follower-home: one growth chart and compact platform cards (\(platformCards.map(\.deltaText)))"
+        }
+
+        window.setContentSize(NSSize(width: 1060, height: 750))
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard dashboard.visibleColumnCount == 2,
+              let period = dashboardViews.compactMap({ $0 as? NSSegmentedControl }).first,
+              period.selectedSegment == 1 else { return "follower-home: compact grid or default 30-day period" }
+        period.selectedSegment = 0
+        _ = period.sendAction(period.action, to: period.target)
+        guard dashboard.growthChart.series.allSatisfy({ $0.points.count == 7 }) else {
+            return "follower-home: 7-day selection did not update charts"
+        }
+        let reopened = InboxDashboardView(store: store, defaults: defaults)
+        reopened.reload(now: now)
+        guard views(in: reopened.followerDashboard).compactMap({ $0 as? NSSegmentedControl }).first?.selectedSegment == 0 else {
+            return "follower-home: period setting did not persist"
+        }
+        guard FollowerTrendAppearance.deltaColor(1, defaults: defaults) == .systemRed,
+              FollowerTrendAppearance.deltaColor(-1, defaults: defaults) == .systemGreen else {
+            return "follower-home: default gain/loss colors"
+        }
+        FollowerTrendAppearance.setGainsAreGreen(true, in: defaults)
+        guard FollowerTrendAppearance.gainsAreGreen(in: defaults),
+              FollowerTrendAppearance.deltaColor(1, defaults: defaults) == .systemGreen else {
+            return "follower-home: inverse gain/loss colors"
+        }
+        defaults.set(WorkspaceMode.studio.rawValue, forKey: MainSplitViewController.LayoutKey.activeMode)
+        guard split.startupWorkspaceMode() == .inbox, split.startupWorkspaceMode() == .studio else {
+            return "follower-home: daily startup and same-day workspace restoration"
+        }
+
+        let firstCard = views(in: dashboard).first { $0.identifier?.rawValue == "cutloom.today.follower-platform.B站" }
+        // 今天's platform card opens a peek (photo, followers, latest works); its 「在账号页查看」 opens 账号 on that account.
+        guard firstCard?.accessibilityPerformPress() == true, dashboard.peek.platform == "B站",
+              let peek = dashboard.peek.contentForTest, peek.accountIDs == [first.id] else {
+            return "follower-home: card did not open the platform peek"
+        }
+        guard let open = views(in: peek).compactMap({ $0 as? NSButton }).first(where: { $0.title == "在账号页查看" }),
+              open.performClickReturning(), split.activeMode == .accounts, store.selectedAccountID == first.id,
+              !split.detailController.accountsView.isHidden else {
+            return "follower-home: peek did not navigate to 账号 with the platform's account selected"
+        }
+        print("follower-home: PASS (grid, empty platform, period, colors, startup, platform peek and 账号 navigation)")
+        return nil
+    }
+}
+
+private extension NSButton {
+    func performClickReturning() -> Bool {
+        guard let action, let target else { return false }
+        return NSApp.sendAction(action, to: target, from: self)
+    }
+}

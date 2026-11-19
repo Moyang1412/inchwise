@@ -8,7 +8,7 @@ extension InsightsRulesWorkspaceView {
         title.translatesAutoresizingMaskIntoConstraints = false
         hypVarField.placeholderString = "实验变量（如：前 3 秒去掉片头动画）"
         hypPredField.placeholderString = "预期结果（如：2s 跳出下降 8%）"
-        let addBtn = PanelUI.makeActionButton("记录假设", target: self, action: #selector(addHypTapped), prominent: true)
+        let addBtn = PanelUI.makeActionButton("记录假设", target: self, action: #selector(addHypTapped))
         addBtn.controlSize = .small
         itemControls.append(contentsOf: [hypVarField, hypPredField, addBtn])
         let composer = NSStackView(views: [
@@ -43,7 +43,7 @@ extension InsightsRulesWorkspaceView {
         title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
         commentInputScroll.translatesAutoresizingMaskIntoConstraints = false
-        let analyzeBtn = PanelUI.makeActionButton("提炼高频疑问与新选题", target: self, action: #selector(analyzeCommentsTapped), prominent: true)
+        let analyzeBtn = PanelUI.makeActionButton("提炼高频疑问与新选题", target: self, action: #selector(analyzeCommentsTapped))
         analyzeBtn.controlSize = .small
         itemControls.append(analyzeBtn)
         analyzeBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -77,7 +77,7 @@ extension InsightsRulesWorkspaceView {
         styleOpenField.placeholderString = "开头策略"
         styleAvoidField.placeholderString = "禁用词（逗号分隔）"
         [styleNameField, styleToneField, styleOpenField, styleAvoidField].forEach { $0.delegate = self }
-        let saveStyleBtn = PanelUI.makeActionButton("保存风格卡", target: self, action: #selector(saveStyleTapped), prominent: true)
+        let saveStyleBtn = PanelUI.makeActionButton("保存风格卡", target: self, action: #selector(saveStyleTapped))
         saveStyleBtn.controlSize = .small
         let lStack = NSStackView(views: [
             lTitle,
@@ -102,7 +102,7 @@ extension InsightsRulesWorkspaceView {
         ruleNameField.placeholderString = "规则名"
         ruleTextField.placeholderString = "硬规则（生成脚本注入）"
         ruleEvidenceField.placeholderString = "复盘依据"
-        let addRuleBtn = PanelUI.makeActionButton("添加规则", target: self, action: #selector(addRuleTapped), prominent: true)
+        let addRuleBtn = PanelUI.makeActionButton("添加规则", target: self, action: #selector(addRuleTapped))
         addRuleBtn.controlSize = .small
         let ruleComposer = NSStackView(views: [
             PanelUI.makeFormField(label: "名称", control: ruleNameField),
@@ -272,7 +272,7 @@ extension InsightsRulesWorkspaceView {
             let alert = NSAlert()
             alert.messageText = "预览作品数据导入"
             alert.informativeText = "\(url.lastPathComponent) · 匹配 \(matched) 条 / 跳过 \(records.count - matched) 条。只写入下方列出的目标；未匹配项不会写入当前作品。指标按现有规则去重。"
-            let (scroll, text) = PanelUI.makeTextView(editable: false, font: .systemFont(ofSize: 12))
+            let (scroll, text) = PanelUI.makeTextView(editable: false, font: ThemeTokens.Typography.secondary)
             scroll.frame = NSRect(x: 0, y: 0, width: 500, height: 200)
             text.string = lines.isEmpty ? "文件没有可导入记录。" : lines.joined(separator: "\n")
             alert.accessoryView = scroll

@@ -53,12 +53,9 @@ final class FunnelChartView: NSView {
         let bgPath = NSBezierPath(roundedRect: card, xRadius: ThemeTokens.Radius.lg, yRadius: ThemeTokens.Radius.lg)
         ThemeTokens.cardSurface.setFill()
         bgPath.fill()
-        ThemeTokens.hairlineBorder.setStroke()
-        bgPath.lineWidth = 0.75
-        bgPath.stroke()
 
         let titleAttr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+            .font: ThemeTokens.Typography.body,
             .foregroundColor: NSColor.labelColor,
         ]
         (chartTitle as NSString).draw(at: NSPoint(x: card.minX + 14, y: card.maxY - 24), withAttributes: titleAttr)
@@ -79,7 +76,7 @@ final class FunnelChartView: NSView {
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         let attr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .regular),
+            .font: ThemeTokens.Typography.secondary,
             .foregroundColor: NSColor.secondaryLabelColor,
             .paragraphStyle: para,
         ]
@@ -131,7 +128,7 @@ final class FunnelChartView: NSView {
             let para = NSMutableParagraphStyle()
             para.alignment = .center
             let valAttr: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.labelColor, .paragraphStyle: para]
-            let lblAttr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para]
+            let lblAttr: [NSAttributedString.Key: Any] = [.font: ThemeTokens.Typography.caption, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para]
             (b.displayText as NSString).draw(in: NSRect(x: barArea.minX + CGFloat(i) * slotW, y: barRect.maxY + 3, width: slotW, height: 15), withAttributes: valAttr)
             (b.label as NSString).draw(in: NSRect(x: barArea.minX + CGFloat(i) * slotW, y: barArea.minY, width: slotW, height: 15), withAttributes: lblAttr)
 

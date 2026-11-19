@@ -9,9 +9,11 @@ import Foundation
 }
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private var window: NSWindow?
-    private var mainSplit: MainSplitViewController?
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+    private(set) var window: NSWindow?
+    private(set) var mainSplit: MainSplitViewController?
+    private(set) var followerStatusItem: FollowerStatusItemController?
+    var settingsWindow: SettingsWindowController?
     private let rootOverride: URL?
     private var appearanceObservation: NSKeyValueObservation?
     private static let mainWindowAutosaveName = "CutLoomMainWindow"
@@ -31,25 +33,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let store = WorkspaceStore(rootOverride: rootOverride)
         store.load()
+        NotificationCenter.default.addObserver(self, selector: #selector(appFeaturesChanged), name: .appFeaturesDidChange, object: nil)
 
         let split = MainSplitViewController(store: store)
         self.mainSplit = split
 
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1360, height: 860),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "CutLoom"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.toolbarStyle = .unified
+        let win = MainSplitViewController.makeMainWindow(for: split, size: NSSize(width: 1360, height: 860))
         win.collectionBehavior.insert(.fullScreenPrimary)
         win.minSize = NSSize(width: 1020, height: 660)
-        win.contentViewController = split
         win.delegate = self
-        win.toolbar = split.makeToolbar()
         let hasSavedFrame = UserDefaults.standard.string(forKey: "NSWindow Frame \(Self.mainWindowAutosaveName)") != nil
         win.setFrameAutosaveName(Self.mainWindowAutosaveName)
         if !hasSavedFrame {
@@ -59,7 +51,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.window = win
 
         installMainMenu()
+        let statusItem = FollowerStatusItemController(store: store) { [weak self] in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.window?.makeKeyAndOrderFront(nil)
+            self.mainSplit?.switchMode(.inbox)
+        }
+        followerStatusItem = statusItem
+        if FollowerStatusItemController.isEnabled() { statusItem.install() }
         NSApp.activate(ignoringOtherApps: true)
+        // Accounts bound before photos were saved: fetch each one's profile once so 今天 / 账号 show real avatars.
+        if !FollowerRefreshCoordinator.shared.accountsNeedingAvatar(store: store).isEmpty {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                _ = await FollowerRefreshCoordinator.shared.backfillAvatars(store: store)
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -101,13 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func installMainMenu() {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "CutLoom")
-        appMenu.addItem(withTitle: "关于 CutLoom", action: #selector(menuAbout), keyEquivalent: "")
-        appMenu.addItem(withTitle: "服务设置…", action: #selector(menuIntegrationSettings), keyEquivalent: ",")
+        let appMenu = NSMenu(title: "积微")
+        appMenu.addItem(withTitle: "关于积微", action: #selector(menuAbout), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 CutLoom", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "设置…", action: #selector(menuSettings), keyEquivalent: ",")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 CutLoom", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "隐藏积微", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出积微", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
 
@@ -117,8 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let capItem = NSMenuItem(title: "快速记一笔", action: #selector(menuQuickCapture), keyEquivalent: "N")
         capItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(capItem)
-        fileMenu.addItem(withTitle: "保存脚本", action: #selector(menuSave), keyEquivalent: "s")
+        fileMenu.addItem(withTitle: "立即保存", action: #selector(menuSave), keyEquivalent: "s")
         fileMenu.addItem(withTitle: "搜索内容", action: #selector(menuSearch), keyEquivalent: "f")
+        fileMenu.addItem(withTitle: "删除选中条目", action: #selector(menuDeleteItem), keyEquivalent: String(UnicodeScalar(NSBackspaceCharacter)!))
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "创建整库备份", action: #selector(menuBackup), keyEquivalent: "")
         fileMenu.addItem(withTitle: "从最近备份恢复整库…", action: #selector(menuRestore), keyEquivalent: "")
@@ -129,8 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let editItem = NSMenuItem()
         let editMenu = NSMenu(title: "编辑")
-        editMenu.addItem(withTitle: "撤销", action: #selector(StandardEditActions.undo(_:)), keyEquivalent: "z")
-        let redoItem = NSMenuItem(title: "重做", action: #selector(StandardEditActions.redo(_:)), keyEquivalent: "Z")
+        editMenu.addItem(withTitle: "撤销", action: #selector(menuUndo), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "重做", action: #selector(menuRedo), keyEquivalent: "Z")
         redoItem.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(redoItem)
         editMenu.addItem(.separator())
@@ -144,11 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "工作区")
-        for mode in WorkspaceMode.allCases {
-            let m = NSMenuItem(title: mode.title, action: #selector(menuSwitchMode(_:)), keyEquivalent: "\(mode.rawValue + 1)")
-            m.tag = mode.rawValue
-            viewMenu.addItem(m)
-        }
+        Self.insertWorkspaceItems(into: viewMenu)
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "上一条内容", action: #selector(menuPrevItem), keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!))
         viewMenu.addItem(withTitle: "下一条内容", action: #selector(menuNextItem), keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!))
@@ -165,6 +170,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         viewMenu.addItem(withTitle: "显示 / 隐藏检查器", action: #selector(menuToggleInspector), keyEquivalent: "i")
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
+
+        let displayItem = NSMenuItem()
+        let displayMenu = NSMenu(title: "显示")
+        displayMenu.addItem(withTitle: "内容列表", action: #selector(menuShowContentList(_:)), keyEquivalent: "").tag = 0
+        displayMenu.addItem(withTitle: "封面墙", action: #selector(menuShowContentList(_:)), keyEquivalent: "").tag = 1
+        displayMenu.addItem(withTitle: "批量补封面", action: #selector(menuFillMissingCovers), keyEquivalent: "")
+        displayMenu.addItem(.separator())
+        displayMenu.addItem(withTitle: "放大正文字号", action: #selector(menuIncreaseScriptFont), keyEquivalent: "+")
+        displayMenu.addItem(withTitle: "缩小正文字号", action: #selector(menuDecreaseScriptFont), keyEquivalent: "-")
+        displayMenu.addItem(withTitle: "还原正文字号", action: #selector(menuResetScriptFont), keyEquivalent: "0")
+        displayMenu.addItem(.separator())
+        displayMenu.addItem(withTitle: "显示时间刻度", action: #selector(menuToggleTimeMarks), keyEquivalent: "")
+        let focusItem = displayMenu.addItem(withTitle: "专注写作", action: #selector(menuToggleWritingFocus), keyEquivalent: "f")
+        focusItem.keyEquivalentModifierMask = [.control, .command]
+        displayMenu.addItem(withTitle: "专注时打字机滚动", action: #selector(menuToggleTypewriter), keyEquivalent: "")
+        let alternateZoomIn = displayMenu.addItem(withTitle: "放大正文字号", action: #selector(menuIncreaseScriptFont), keyEquivalent: "=")
+        alternateZoomIn.isHidden = true
+        alternateZoomIn.allowsKeyEquivalentWhenHidden = true
+        displayItem.submenu = displayMenu
+        mainMenu.addItem(displayItem)
 
         let toolsItem = NSMenuItem()
         let toolsMenu = NSMenu(title: "创作工具")
@@ -186,18 +211,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         windowItem.submenu = windowMenu
         mainMenu.addItem(windowItem)
 
+        MenuSymbols.apply(to: mainMenu)
         NSApp.mainMenu = mainMenu
         NSApp.windowsMenu = windowMenu
     }
 
     @MainActor @objc private func menuAbout() {
         let revision = mainSplit.map { "\n工作区修订：r\($0.store.snapshot.revision)" } ?? ""
-        let credits = NSAttributedString(
-            string: "织帧 · 视频全流程创作台\n灵感编织 · 口播节奏 · 封面安全区 · 跨平台复盘\(revision)",
-            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        centered.lineSpacing = 3
+        let credits = NSMutableAttributedString(
+            string: "积微者速成\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: centered]
         )
+        credits.append(NSAttributedString(
+            string: "每天一点点，都算数。\n从选题、写稿、审片、排期到复盘，一个人的视频工作台。\(revision)",
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: centered]
+        ))
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "CutLoom",
+            .applicationName: "积微",
             .applicationVersion: "2.7.0",
             .credits: credits,
         ])
@@ -208,6 +241,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuIntegrationTools() { mainSplit?.presentIntegrationTools() }
     @objc private func menuTikHub() { mainSplit?.presentIntegrationTools(.postLookup) }
     @objc private func menuSave() { mainSplit?.commitCurrentEdits() }
+    @MainActor @objc private func menuDeleteItem() {
+        guard let mainSplit else { return }
+        // On 账号, ⌘⌫ deletes the selected account (with the same confirmation and ⌘Z undo).
+        if mainSplit.activeMode == .accounts {
+            mainSplit.detailController.accountsView.deleteSelectedAccount()
+            return
+        }
+        guard let id = mainSplit.store.selectedID else { return }
+        mainSplit.deleteContent(id: id)
+    }
+    @MainActor @objc private func menuUndo() { performUndo(redo: false) }
+    @MainActor @objc private func menuRedo() { performUndo(redo: true) }
+
+    @MainActor private func performUndo(redo: Bool) {
+        let textManager = (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager
+        if let textManager, redo ? textManager.canRedo : textManager.canUndo {
+            if redo { textManager.redo() } else { textManager.undo() }
+            return
+        }
+        guard let mainSplit, NSApp.keyWindow === window, mainSplit.flushAllPendingEdits() else { return }
+        if redo { mainSplit.deletionUndoManager.redo() } else { mainSplit.deletionUndoManager.undo() }
+    }
     @objc private func menuSearch() { mainSplit?.focusSearchField() }
     @objc private func menuBackup() { mainSplit?.backupWorkspace() }
     @objc private func menuRestore() { mainSplit?.confirmWorkspaceRestore() }
@@ -219,8 +274,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuNextItem() { mainSplit?.selectRelativeItem(delta: 1) }
     @objc private func menuTeleprompter() { mainSplit?.openTeleprompterForCurrentItem() }
     @objc private func menuOptimizeHook() { mainSplit?.optimizeHookForCurrentItem() }
-    @objc private func menuSwitchMode(_ sender: NSMenuItem) {
-        if let mode = WorkspaceMode(rawValue: sender.tag) { mainSplit?.switchMode(mode) }
+    @objc private func menuShowContentList(_ sender: NSMenuItem) {
+        guard let mainSplit else { return }
+        mainSplit.listController.setDisplayMode(isGrid: sender.tag == 1)
+        if mainSplit.listItem.isCollapsed { mainSplit.toggleListPane() }
+    }
+    @objc private func menuFillMissingCovers() { mainSplit?.listController.syncCoversTapped() }
+    @objc private func menuIncreaseScriptFont() { mainSplit?.detailController.studioView.increaseFontTapped() }
+    @objc private func menuDecreaseScriptFont() { mainSplit?.detailController.studioView.decreaseFontTapped() }
+    @objc private func menuResetScriptFont() { mainSplit?.detailController.studioView.resetFontTapped() }
+    @objc private func menuToggleTimeMarks() { mainSplit?.detailController.toggleTimeMarks() }
+    @objc private func menuToggleWritingFocus() { mainSplit?.toggleWritingFocus() }
+    @MainActor @objc private func menuToggleTypewriter() {
+        StudioScriptTextView.typewriterPreferred.toggle()
+        mainSplit?.detailController.studioView.applyWritingAids()
+    }
+    @MainActor @objc private func menuToggleFollowerStatusItem(_ sender: NSMenuItem) {
+        followerStatusItem?.setEnabled(!FollowerStatusItemController.isEnabled())
+    }
+
+    @objc private func menuFollowerTrendColors(_ sender: NSMenuItem) {
+        FollowerTrendAppearance.setGainsAreGreen(sender.tag == 1, in: .standard)
+        mainSplit?.detailController.refreshFollowerTrendColors()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(menuToggleFollowerStatusItem(_:)):
+            menuItem.state = FollowerStatusItemController.isEnabled() ? .on : .off
+            return true
+        case #selector(menuDeleteItem):
+            let onAccounts = mainSplit?.activeMode == .accounts
+            menuItem.title = onAccounts ? "删除选中平台…" : "删除选中条目"
+            return onAccounts ? mainSplit?.store.selectedAccountID != nil : mainSplit?.store.selectedID != nil
+        case #selector(menuToggleTypewriter):
+            menuItem.state = StudioScriptTextView.typewriterPreferred ? .on : .off
+            return true
+        case #selector(menuFollowerTrendColors(_:)):
+            menuItem.state = FollowerTrendAppearance.gainsAreGreen(in: .standard) == (menuItem.tag == 1) ? .on : .off
+            return true
+        case #selector(menuShowContentList(_:)):
+            guard let list = mainSplit?.listController else { return false }
+            menuItem.state = list.isShowingCoverWall == (menuItem.tag == 1) ? .on : .off
+            return true
+        case #selector(menuFillMissingCovers):
+            return mainSplit != nil
+        case #selector(menuToggleTimeMarks):
+            menuItem.state = mainSplit?.detailController.showsTimeMarks == true ? .on : .off
+            return mainSplit != nil
+        case #selector(menuToggleWritingFocus):
+            menuItem.state = mainSplit?.writingFocus != nil ? .on : .off
+            return mainSplit?.activeMode == .studio && mainSplit?.store.selectedItem != nil
+        case #selector(menuIncreaseScriptFont), #selector(menuDecreaseScriptFont), #selector(menuResetScriptFont):
+            return mainSplit?.activeMode == .studio && mainSplit?.store.selectedItem != nil
+        default:
+            return true
+        }
     }
 
     // MARK: - CLI & Entry Point
@@ -254,7 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if let snapIdx = args.firstIndex(of: "--dump-snapshots"), snapIdx + 1 < args.count {
             let outDir = URL(fileURLWithPath: args[snapIdx + 1])
-            let code = dumpSnapshots(to: outDir, rootOverride: rootOverride)
+            let code = NativeVerification.dumpSnapshots(to: outDir, rootOverride: rootOverride, capturePipeline: args.contains("--snapshot-pipeline"))
             Foundation.exit(code)
         }
 
@@ -271,58 +380,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let delegate = AppDelegate(rootOverride: rootOverride)
         app.delegate = delegate
         app.run()
-    }
-
-    @MainActor
-    private static func dumpSnapshots(to outDir: URL, rootOverride: URL?) -> Int32 {
-        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-
-        let store = WorkspaceStore(rootOverride: rootOverride)
-        store.load()
-        let split = MainSplitViewController(store: store)
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1400, height: 880),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "CutLoom"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.toolbarStyle = .unified
-        win.contentViewController = split
-        win.toolbar = split.makeToolbar()
-        win.orderBack(nil)
-
-        let captures: [(String, WorkspaceMode, Bool)] = [
-            ("01-inbox.png", .inbox, true),
-            ("02-studio.png", .studio, true),
-            ("03-review.png", .review, true),
-            ("04-schedule.png", .schedule, true),
-            ("05-insights.png", .insights, true),
-            ("06-studio-inspector.png", .studio, false),
-        ]
-
-        guard let contentView = win.contentView else { return 1 }
-        for (filename, mode, inspectorCollapsed) in captures {
-            split.switchMode(mode)
-            split.setInspectorCollapsed(inspectorCollapsed)
-            contentView.layoutSubtreeIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-            contentView.displayIfNeeded()
-            let bounds = contentView.bounds
-            guard let rep = contentView.bitmapImageRepForCachingDisplay(in: bounds) else { continue }
-            contentView.cacheDisplay(in: bounds, to: rep)
-            if let png = rep.representation(using: .png, properties: [:]) {
-                let target = outDir.appendingPathComponent(filename)
-                try? png.write(to: target)
-                print("SNAPSHOT \(target.path)")
-            }
-        }
-        win.close()
-        return 0
     }
 
     @MainActor

@@ -11,9 +11,32 @@ extension AppDelegate {
             fputs("SELF-TEST FAIL: \(msg)\n", stderr)
             return 1
         }
+        // The long-standing suites exercise 创作台 / 审片 and the item-based 排期 / 复盘; the simplified pages have
+        // their own checks (verifySimplifiedPages) which pin the default themselves. Never touches real defaults.
+        AppFeatures.legacyOverride = true
+        defer { AppFeatures.legacyOverride = nil }
 
+        if let failure = verifyContentPipeline(root: tmp.appendingPathComponent("content-pipeline")) { return fail(failure) }
+        if let failure = verifyPipelineBar(root: tmp.appendingPathComponent("pipeline-bar")) { return fail(failure) }
+        if let failure = verifyPipelineNavigation(root: tmp.appendingPathComponent("pipeline-navigation")) { return fail(failure) }
+        if let failure = verifyPipelineWriting(root: tmp.appendingPathComponent("pipeline-writing")) { return fail(failure) }
+        if let failure = verifyPipelineToday(root: tmp.appendingPathComponent("pipeline-today")) { return fail(failure) }
         if let failure = checkPostReviewWorkflow(root: tmp.appendingPathComponent("post-review")) { return fail(failure) }
         if let failure = checkFollowerWorks(root: tmp.appendingPathComponent("follower-works")) { return fail(failure) }
+        if let failure = checkFollowerTrends(root: tmp.appendingPathComponent("follower-trends")) { return fail(failure) }
+        do { try checkRound3(root: tmp.appendingPathComponent("round3")) }
+        catch { return fail("round3: \(error.localizedDescription)") }
+        do { try checkRound4(root: tmp.appendingPathComponent("round4")) }
+        catch { return fail("round4: \(error.localizedDescription)") }
+        do { try checkRound6(root: tmp.appendingPathComponent("round6")) } catch { return fail("round6: \(error.localizedDescription)") }
+        do { try checkRound7(root: tmp.appendingPathComponent("round7")) } catch { return fail("round7: \(error.localizedDescription)") }
+        do { try checkRound2QuickLook(root: tmp.appendingPathComponent("round2-quick-look")) }
+        catch { return fail("round2-quick-look: \(error.localizedDescription)") }
+        if let failure = checkRound2AccountsPerformance(root: tmp.appendingPathComponent("round2-accounts-perf")) { return fail(failure) }
+        do { try checkCanonicalHashMigration(root: tmp.appendingPathComponent("canonical-hash-migration")) }
+        catch { return fail("canonical-hash-migration: \(error.localizedDescription)") }
+        do { try checkLockOwnerIdentity(root: tmp.appendingPathComponent("lock-owner-identity")) }
+        catch { return fail("lock-pid-start-reuse: \(error.localizedDescription)") }
         do { try checkNoLostWork(root: tmp.appendingPathComponent("no-lost-work")) }
         catch { return fail("no-lost-work: \(error.localizedDescription)") }
         do { try checkNoLostWorkUI(root: tmp.appendingPathComponent("no-lost-work-ui")) }
@@ -270,6 +293,9 @@ extension AppDelegate {
             return fail(err)
         }
 
+        if let failure = checkFollowerHome(root: tmp.appendingPathComponent("follower-home")) { return fail(failure) }
+        // Last: it opens a window and a player whose background work would skew the timing checks above.
+        if let failure = verifySimplifiedPages(root: tmp.appendingPathComponent("simplified-pages")) { return fail(failure) }
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0
     }

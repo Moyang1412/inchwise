@@ -163,6 +163,12 @@ extension WorkspaceStore {
         }
         let parsed: DelimitedTable.Table
         do { parsed = try DelimitedTable.parse(csvText) } catch { return .failure(.message(error.localizedDescription)) }
+        return Self.makeAccountCSVPreview(parsed, account: account, snapshots: accountSnapshots, mapping: mapping, fileName: fileName)
+    }
+
+    nonisolated static func makeAccountCSVPreview(_ parsed: DelimitedTable.Table, account: AccountRecord,
+                                                  snapshots: [AccountSnapshotRecord], mapping: AccountCSVColumnMapping,
+                                                  fileName: String) -> Result<AccountCSVImportPreview, AccountInputError> {
         guard !parsed.headers.isEmpty else {
             return .failure(.message("CSV 文件为空或缺少表头行"))
         }
@@ -189,7 +195,7 @@ extension WorkspaceStore {
         let worksIdx = mapping.worksColumn.isEmpty ? nil : columnIndex(mapping.worksColumn)
 
         var activeByDate: [String: Int] = [:]
-        for snap in accountSnapshots where snap.accountId == account.id && snap.status == AccountSnapshotStatus.active.rawValue {
+        for snap in snapshots where snap.accountId == account.id && snap.status == AccountSnapshotStatus.active.rawValue {
             activeByDate[snap.date] = snap.followers
         }
 

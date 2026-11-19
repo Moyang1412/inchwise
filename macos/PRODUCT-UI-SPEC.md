@@ -1,5 +1,7 @@
 # MediaWorkbench product UI direction
 
+> 界面判断标准以 `docs/design/principles.md`（CutLoom 设计原则，Mac 版）为准；本文件与之冲突时按原则文件执行。
+
 ## Product role
 
 MediaWorkbench is a local-first editorial desk. The primary user journey is:

@@ -59,7 +59,7 @@ function renderWidgetInstallHTML(loaderCode, baseUrl) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CutLoom iPhone 小组件安装</title>
+<title>积微 iPhone 小组件安装</title>
 <style>
   body { font-family: -apple-system, "PingFang SC", sans-serif; margin: 0; padding: 24px 18px 40px; background: #f5f5f7; color: #1d1d1f; line-height: 1.6; }
   .card { max-width: 640px; margin: 0 auto; background: #fff; border-radius: 16px; padding: 22px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
@@ -73,13 +73,13 @@ function renderWidgetInstallHTML(loaderCode, baseUrl) {
 </head>
 <body>
 <div class="card">
-  <h1>CutLoom 双品牌只读小组件</h1>
-  <p class="tip">服务地址：<code>${baseUrl.replace(/</g, '&lt;')}</code>（仅展示 CutLoom 已采纳生效数据）</p>
+  <h1>积微双品牌只读小组件</h1>
+  <p class="tip">服务地址：<code>${baseUrl.replace(/</g, '&lt;')}</code>（仅展示积微已采纳生效的数据）</p>
   <ol>
     <li>App Store 下载安装 <b>Scriptable</b>（免费）。</li>
     <li>点击下方按钮复制自动加载器脚本（只粘贴这一次，后续随端自动更新）。</li>
-    <li>在 Scriptable 中新建脚本、全选粘贴并命名为「CutLoom 看板」。</li>
-    <li>在 iPhone 桌面或锁屏添加 Scriptable 小组件，Script 选「CutLoom 看板」。</li>
+    <li>在 Scriptable 中新建脚本、全选粘贴并命名为「积微看板」。</li>
+    <li>在 iPhone 桌面或锁屏添加 Scriptable 小组件，Script 选「积微看板」。</li>
   </ol>
   <button id="copyBtn">复制小组件加载器脚本</button>
   <p class="tip">该页与接口受只读 <code>widgetToken</code> 保护，不提供任何写入接口。如需失效，修改 <code>sidecar/config.json</code> 的 <code>widgetToken</code> 重启即可。</p>
@@ -111,7 +111,7 @@ export function fetchCutLoomWidgetSummary(config, opts = {}) {
     schemaVersion: raw.schemaVersion || 'cutloom-widget.v1',
     generatedAt: raw.generatedAt || new Date().toISOString(),
     activeOnly: true,
-    name: config.web?.name || 'CutLoom',
+    name: config.web?.name || '积微',
     owner: config.web?.owner || '墨点实验室 · 莫扬',
     totalFollowers: raw.totalFollowers || 0,
     brands: raw.brands || [],
@@ -219,5 +219,5 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   }
   const started = await startWidgetServer({ config: cfg });
   startTunnelIfConfigured(cfg);
-  console.log(`CutLoom 只读 Widget 网关已启动：${started.url}/widget?t=${encodeURIComponent(cfg.web.widgetToken)}`);
+  console.log(`积微只读小组件网关已启动：${started.url}/widget?t=${encodeURIComponent(cfg.web.widgetToken)}`);
 }

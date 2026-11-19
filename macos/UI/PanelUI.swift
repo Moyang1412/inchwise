@@ -20,12 +20,12 @@ enum PanelUI {
         case "idea": return ("灵感", .systemPurple)
         case "draft": return ("草稿", .systemBlue)
         case "review": return ("待审", .systemOrange)
-        case "ready": return ("就绪", .systemTeal)
-        case "scheduled": return ("已排期", .systemIndigo)
+        case "ready": return ("就绪", .systemGreen)
+        case "scheduled": return ("已排期", .systemBlue)
         case "published": return ("已发布", .systemGreen)
-        case "staged": return ("已预备", .systemTeal)
-        case "planned": return ("已计划", .systemIndigo)
-        default: return (status, .secondaryLabelColor)
+        case "staged": return ("已预备", .systemGreen)
+        case "planned": return ("已计划", .systemBlue)
+        default: return (status, .systemGray)
         }
     }
 
@@ -84,8 +84,14 @@ enum PanelUI {
         return nil
     }
 
-    static func makeCard(radius: CGFloat = ThemeTokens.Radius.md, borderAlpha _: CGFloat = 0.09) -> ThemedGlassCard {
-        ThemedGlassCard(radius: min(radius, ThemeTokens.Radius.lg), borderWidth: 0.75)
+    static func makeCard(radius: CGFloat = ThemeTokens.Radius.lg, borderAlpha _: CGFloat = 0.09, filled: Bool = true) -> ThemedGlassCard {
+        let cardRadius: CGFloat
+        switch radius {
+        case ...ThemeTokens.Radius.sm: cardRadius = ThemeTokens.Radius.sm
+        case ...ThemeTokens.Radius.md: cardRadius = ThemeTokens.Radius.md
+        default: cardRadius = ThemeTokens.Radius.lg
+        }
+        return ThemedGlassCard(radius: cardRadius, filled: filled)
     }
 
     static func configureScrollView(_ scroll: NSScrollView) {
@@ -98,7 +104,7 @@ enum PanelUI {
 
     static func makeSectionTitle(_ text: String, size: CGFloat = 13) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: size, weight: .semibold)
+        label.font = size == ThemeTokens.Typography.sectionTitle.pointSize ? ThemeTokens.Typography.sectionTitle : .systemFont(ofSize: size, weight: .semibold)
         label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         label.setContentHuggingPriority(.required, for: .vertical)
@@ -107,10 +113,10 @@ enum PanelUI {
         return label
     }
 
-    static func makeCaption(_ text: String, size: CGFloat = 11.5) -> NSTextField {
+    static func makeCaption(_ text: String, size: CGFloat = 11) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: size)
-        label.textColor = .secondaryLabelColor
+        label.font = captionFont(size: size)
+        label.textColor = size <= 11 ? .tertiaryLabelColor : .secondaryLabelColor
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 0
         label.setContentCompressionResistancePriority(.init(249), for: .horizontal)
@@ -119,12 +125,12 @@ enum PanelUI {
 
     static func makeInlineCaption(
         _ text: String,
-        size: CGFloat = 11.5,
+        size: CGFloat = 11,
         horizontalCompression: NSLayoutConstraint.Priority = .required
     ) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: size)
-        label.textColor = .secondaryLabelColor
+        label.font = captionFont(size: size)
+        label.textColor = size <= 11 ? .tertiaryLabelColor : .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         label.setContentHuggingPriority(.required, for: .vertical)
@@ -133,12 +139,67 @@ enum PanelUI {
         return label
     }
 
+    private static func captionFont(size: CGFloat) -> NSFont {
+        switch size {
+        case ThemeTokens.Typography.caption.pointSize: return ThemeTokens.Typography.caption
+        case ThemeTokens.Typography.secondary.pointSize: return ThemeTokens.Typography.secondary
+        case ThemeTokens.Typography.body.pointSize: return ThemeTokens.Typography.body
+        default: return .systemFont(ofSize: size)
+        }
+    }
+
+    static func makeSymbolImageView(_ name: String, description: String, tint: NSColor) -> NSImageView {
+        let view = NSImageView()
+        let configuration = NSImage.SymbolConfiguration(pointSize: ThemeTokens.Typography.body.pointSize, weight: .regular)
+        view.image = NSImage(systemSymbolName: name, accessibilityDescription: description)?
+            .withSymbolConfiguration(configuration)
+        view.contentTintColor = tint
+        view.imageScaling = .scaleProportionallyDown
+        view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            view.widthAnchor.constraint(equalToConstant: 16),
+            view.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        return view
+    }
+
     static func makeActionButton(_ title: String, target: AnyObject, action: Selector, prominent: Bool = false) -> NSButton {
         let button: NSButton = prominent
             ? AccentButton(title: title, target: target, action: action)
             : QuietButton(title: title, target: target, action: action)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
+    }
+
+    static func makeInlineButton(_ title: String, target: AnyObject, action: Selector) -> NSButton {
+        let button = InlineActionButton(title: title, target: target, action: action)
+        button.isBordered = false
+        button.font = ThemeTokens.Typography.secondary
+        button.contentTintColor = .controlAccentColor
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
+    }
+
+    static func makeMoreMenuButton(_ items: [NSMenuItem], toolTip: String = "更多操作") -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.bezelStyle = .rounded
+        button.imagePosition = .imageOnly
+        button.toolTip = toolTip
+        button.setAccessibilityLabel(toolTip)
+        (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        let face = NSMenuItem(title: toolTip, action: nil, keyEquivalent: "")
+        face.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: toolTip)
+        let menu = NSMenu(title: toolTip)
+        menu.addItem(face)
+        for item in items { menu.addItem(item) }
+        button.menu = menu
+        button.selectItem(at: 0)
+        button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
         return button
     }
 
@@ -157,8 +218,8 @@ enum PanelUI {
         stack.alignment = .leading
         stack.spacing = spacing
         let title = NSTextField(labelWithString: label)
-        title.font = .systemFont(ofSize: 11, weight: .medium)
-        title.textColor = .secondaryLabelColor
+        title.font = ThemeTokens.Typography.caption
+        title.textColor = .tertiaryLabelColor
         if let editor = (control as? NSScrollView)?.documentView as? NSTextView { editor.setAccessibilityTitleUIElement(title) }
         if control is NSControl { control.setAccessibilityTitleUIElement(title) }
         stack.addArrangedSubview(title)
@@ -168,7 +229,7 @@ enum PanelUI {
     }
 
     /// ScrollView backed by a FlippedView so stacked cards anchor cleanly from top without vertical stretching.
-    static func makeScrollStack(spacing: CGFloat = 8, insets: NSEdgeInsets = NSEdgeInsets(top: 4, left: 2, bottom: 4, right: 2)) -> (NSScrollView, NSStackView) {
+    static func makeScrollStack(spacing: CGFloat = 8, insets: NSEdgeInsets = NSEdgeInsets(top: 4, left: 2, bottom: 4, right: 2), maximumWidth: CGFloat? = nil) -> (NSScrollView, NSStackView) {
         let scroll = NSScrollView()
         configureScrollView(scroll)
         scroll.setContentCompressionResistancePriority(.init(249), for: .horizontal)
@@ -182,17 +243,26 @@ enum PanelUI {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = spacing
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: insets.top),
-            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: insets.left),
-            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -insets.right),
-            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -insets.bottom),
-        ])
+        pin(stack, inside: doc, insets: insets, maximumWidth: maximumWidth)
+        doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
         return (scroll, stack)
+    }
+
+    static let overviewWidth: CGFloat = 960
+    static let overviewInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+
+    static func overviewTitle(_ title: String) -> NSStackView {
+        let heading = NSTextField(labelWithString: title)
+        heading.font = ThemeTokens.Typography.overviewTitle
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 EEEE"
+        let date = makeInlineCaption(formatter.string(from: Date()), size: 12)
+        let column = NSStackView(views: [heading, date])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = ThemeTokens.Spacing.xs
+        return column
     }
 
     static func addFullWidthRow(_ view: NSView, to stack: NSStackView) {
@@ -201,31 +271,37 @@ enum PanelUI {
         view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
-    static func makeEmptyState(symbol: String, title: String, subtitle: String, actionTitle: String? = nil, target: AnyObject? = nil, action: Selector? = nil) -> NSView {
+    /// `brand`: workspace-level empty states (nothing selected, nothing yet) show that workspace's 40 pt tile from
+    /// `BrandGlyphs`; small inline ones (no shots, no notes) keep the quiet tertiary SF Symbol.
+    static func makeEmptyState(symbol: String, brand: WorkspaceMode? = nil, title: String, subtitle: String, actionTitle: String? = nil, target: AnyObject? = nil, action: Selector? = nil, actionProminent: Bool = true) -> NSView {
         let container = NSView()
         let col = NSStackView()
         col.orientation = .vertical
         col.alignment = .centerX
-        col.spacing = 6
+        col.spacing = ThemeTokens.Spacing.sm
 
         let img = NSImageView()
-        if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 22, weight: .light)
+        if let brand {
+            img.image = BrandGlyphs.tile(for: brand, size: 40)
+            img.identifier = NSUserInterfaceItemIdentifier("empty-state.brand.\(brand.rawValue)")
+            col.spacing = ThemeTokens.Spacing.md
+        } else if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .regular)
             img.image = sym.withSymbolConfiguration(cfg)
+            img.contentTintColor = .tertiaryLabelColor
         }
-        img.contentTintColor = .tertiaryLabelColor
         img.setContentCompressionResistancePriority(.required, for: .vertical)
 
         let titleLbl = NSTextField(labelWithString: title)
-        titleLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        titleLbl.textColor = .secondaryLabelColor
+        titleLbl.font = ThemeTokens.Typography.sectionTitle
+        titleLbl.textColor = .labelColor
         titleLbl.alignment = .center
         titleLbl.lineBreakMode = .byTruncatingTail
         titleLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
         let subLbl = NSTextField(labelWithString: subtitle)
-        subLbl.font = .systemFont(ofSize: 11.5)
-        subLbl.textColor = .tertiaryLabelColor
+        subLbl.font = ThemeTokens.Typography.secondary
+        subLbl.textColor = .secondaryLabelColor
         subLbl.alignment = .center
         subLbl.lineBreakMode = .byWordWrapping
         subLbl.maximumNumberOfLines = 3
@@ -235,7 +311,7 @@ enum PanelUI {
         col.addArrangedSubview(titleLbl)
         col.addArrangedSubview(subLbl)
         if let actionTitle, let target, let action {
-            col.addArrangedSubview(makeActionButton(actionTitle, target: target, action: action, prominent: true))
+            col.addArrangedSubview(makeActionButton(actionTitle, target: target, action: action, prominent: actionProminent))
         }
         col.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(col)
@@ -245,10 +321,11 @@ enum PanelUI {
             col.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor, constant: 8),
             col.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -8),
             col.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor, constant: -28),
+            col.widthAnchor.constraint(lessThanOrEqualToConstant: 280),
             container.heightAnchor.constraint(greaterThanOrEqualToConstant: 90),
         ])
         // Without a preferred width the 249-priority labels collapse to one glyph per line.
-        let preferredWidth = col.widthAnchor.constraint(equalToConstant: 300)
+        let preferredWidth = col.widthAnchor.constraint(equalToConstant: 280)
         preferredWidth.priority = NSLayoutConstraint.Priority(480) // below window-size priorities so it never widens the window
         preferredWidth.isActive = true
         subLbl.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
@@ -262,7 +339,7 @@ enum PanelUI {
         return para
     }
 
-    static func makeTextView(editable: Bool = true, font: NSFont = .systemFont(ofSize: 14), inset: NSSize = NSSize(width: 20, height: 16), lineSpacing: CGFloat = 6, paragraphSpacing: CGFloat = 8) -> (NSScrollView, NSTextView) {
+    static func makeTextView(editable: Bool = true, font: NSFont = ThemeTokens.Typography.body, inset: NSSize = NSSize(width: 20, height: 16), lineSpacing: CGFloat = 6, paragraphSpacing: CGFloat = 8) -> (NSScrollView, NSTextView) {
         let scroll = ThemedScrollView()
         configureScrollView(scroll)
         scroll.drawsBackground = true
@@ -273,7 +350,7 @@ enum PanelUI {
         tv.allowsUndo = true
         tv.font = font
         tv.textColor = .labelColor
-        tv.insertionPointColor = ThemeTokens.brandBlue
+        tv.insertionPointColor = .controlAccentColor
         tv.drawsBackground = false
         tv.textContainerInset = inset
         tv.isVerticallyResizable = true
@@ -292,7 +369,7 @@ enum PanelUI {
     static func makeDiffAttributedString(old: String, new: String) -> NSAttributedString {
         let lines = LineDiff.diff(old: old, new: new)
         let result = NSMutableAttributedString()
-        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let font = ThemeTokens.Typography.body
         let para = NSMutableParagraphStyle()
         para.lineSpacing = 4
         para.paragraphSpacing = 3
@@ -337,15 +414,28 @@ enum PanelUI {
         return ChineseNumberParser.format(value)
     }
 
-    static func pin(_ child: NSView, inside parent: NSView, insets: NSEdgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)) {
+    static func pin(_ child: NSView, inside parent: NSView, insets: NSEdgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16), maximumWidth: CGFloat? = nil) {
         child.translatesAutoresizingMaskIntoConstraints = false
         parent.addSubview(child)
         NSLayoutConstraint.activate([
             child.topAnchor.constraint(equalTo: parent.topAnchor, constant: insets.top),
-            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: insets.left),
-            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -insets.right),
             child.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -insets.bottom),
         ])
+        if let maximumWidth {
+            let availableWidth = child.widthAnchor.constraint(equalTo: parent.widthAnchor, constant: -(insets.left + insets.right))
+            availableWidth.priority = .init(480)
+            NSLayoutConstraint.activate([
+                availableWidth,
+                child.widthAnchor.constraint(lessThanOrEqualTo: parent.widthAnchor, constant: -(insets.left + insets.right)),
+                child.widthAnchor.constraint(lessThanOrEqualToConstant: maximumWidth),
+                child.centerXAnchor.constraint(equalTo: parent.centerXAnchor, constant: (insets.left - insets.right) / 2),
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                child.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: insets.left),
+                child.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -insets.right),
+            ])
+        }
     }
 
     static func pinFill(_ child: NSView, inside parent: NSView) {

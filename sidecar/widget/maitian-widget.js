@@ -1,5 +1,5 @@
-// CutLoom 多品牌只读小组件（Scriptable：支持小/中/大桌面与锁屏小组件）
-// 仅消费 CutLoom 审批生效（status == active）的统计摘要；未接入会员站时自动折叠不占位。
+// 积微多品牌只读小组件（Scriptable：支持小/中/大桌面与锁屏小组件）
+// 仅消费积微审批生效（status == active）的统计摘要；未接入会员站时自动折叠不占位。
 const MAITIAN = '__MAITIAN_URL__';
 const TOKEN = '__WIDGET_TOKEN__';
 
@@ -92,11 +92,11 @@ const hasAnyToday = brands.some((b) => b.todayDelta != null);
 
 if (!data) {
   w.setPadding(14, 14, 14, 14);
-  addText(w, 'CutLoom · 暂不可达', 14, C.ink, 'bold');
+  addText(w, '积微 · 暂不可达', 14, C.ink, 'bold');
   w.addSpacer(4);
   addText(w, '请检查局域网网关与只读口令', 11, C.dim);
 } else if (fam === 'accessoryInline') {
-  w.addText(`CutLoom ${fmt(data.totalFollowers)} · ${brands.map((b) => `${b.brand.slice(0, 2)}${short(b.totalFollowers)}`).join('/')}`);
+  w.addText(`积微 ${fmt(data.totalFollowers)} · ${brands.map((b) => `${b.brand.slice(0, 2)}${short(b.totalFollowers)}`).join('/')}`);
 } else if (fam === 'accessoryCircular') {
   w.addAccessoryWidgetBackground = true;
   const s = w.addStack();
@@ -122,7 +122,7 @@ if (!data) {
 } else if (fam === 'small') {
   w.setPadding(13, 14, 13, 14);
   const hdr = w.addStack();
-  addText(hdr, data.name || 'CutLoom', 12, C.accent, 'bold');
+  addText(hdr, data.name || '积微', 12, C.accent, 'bold');
   hdr.addSpacer();
   if (stale) addText(hdr, '旧数据', 10, C.down);
   w.addSpacer(6);
@@ -139,7 +139,7 @@ if (!data) {
 } else if (fam === 'medium') {
   w.setPadding(13, 15, 13, 15);
   const hdr = w.addStack();
-  addText(hdr, 'CutLoom · 双品牌总览', 12, C.accent, 'bold');
+  addText(hdr, '积微 · 双品牌总览', 12, C.accent, 'bold');
   hdr.addSpacer();
   const stamp = new Date(data.generatedAt);
   addText(hdr, `${stale ? '⚠ ' : ''}${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')}`, 10.5, stale ? C.down : C.dim);
@@ -181,7 +181,7 @@ if (!data) {
   // Large dual-brand dashboard + latest episode + optional siteConversion
   w.setPadding(15, 15, 15, 15);
   const hdr = w.addStack();
-  addText(hdr, 'CutLoom · 创作台账看板', 14, C.accent, 'bold');
+  addText(hdr, '积微 · 创作台账看板', 14, C.accent, 'bold');
   hdr.addSpacer();
   addText(hdr, `全品牌 ${fmt(data.totalFollowers)}`, 14, C.ink, 'heavy');
   w.addSpacer(10);

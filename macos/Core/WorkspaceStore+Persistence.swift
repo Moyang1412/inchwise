@@ -106,13 +106,17 @@ extension WorkspaceStore {
         DispatchQueue.main.async { [weak self] in self?.onChange?() }
     }
 
-    func reloadFromDiskAfterFailure() {
-        guard fileManager.fileExists(atPath: stateURL.path), let state = try? readObject(from: stateURL) else { return }
+    @discardableResult
+    func reloadFromDiskAfterFailure() -> Bool {
+        let disk = try? readObject(from: stateURL)
+        let validated = disk.flatMap(validatedStoredHash)
+        guard let state = validated != nil ? disk : verifiedStateBytes.flatMap({ try? decodeStateObject($0.data) }) else { return false }
         let previousSelection = selectedID
         rawState = state
-        _ = ensureCoreMeta()
+        _ = ensureCoreMeta(knownHash: validated ?? verifiedStateBytes?.hash)
         rebuildItems()
         selectedID = items.first(where: { $0.id == previousSelection })?.id ?? items.first?.id
+        return validated != nil
     }
 
     func securePermissions(_ url: URL, directory: Bool) {
@@ -271,53 +275,61 @@ extension WorkspaceStore {
         return changed
     }
 
-    private func lockOwnerPID() -> pid_t? {
-        guard let content = try? String(contentsOf: lockURL, encoding: .utf8) else { return nil }
-        for line in content.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("pid="), let raw = Int32(trimmed.dropFirst(4)), raw > 0 {
-                return raw
-            }
+    private func processStart(_ pid: pid_t) -> String? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return "\(info.pbi_start_tvsec):\(info.pbi_start_tvusec)"
+    }
+
+    private func withLockDirectory<T>(_ operation: () throws -> T) throws -> T? {
+        let fd = Darwin.open(appRoot.path, O_RDONLY | O_DIRECTORY)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        return try operation()
+    }
+
+    @discardableResult
+    private func removeStaleLock() throws -> pid_t? {
+        guard fileManager.fileExists(atPath: lockURL.path) else { return nil }
+        let lines = (try? String(contentsOf: lockURL, encoding: .utf8))?.split(whereSeparator: \.isNewline) ?? []
+        let owner = lines.first(where: { $0.hasPrefix("pid=") }).flatMap { Int32($0.dropFirst(4)) }
+        if let owner, owner > 0 {
+            let expected = lines.first(where: { $0.hasPrefix("start=") }).map { String($0.dropFirst(6)) }
+            let dead = Darwin.kill(owner, 0) != 0 && errno == ESRCH
+            let reused = expected.flatMap { start in processStart(owner).map { $0 != start } } ?? false
+            guard dead || reused else { return owner }
+        } else {
+            let modified = (try? fileManager.attributesOfItem(atPath: lockURL.path))?[.modificationDate] as? Date
+            guard let modified, Date().timeIntervalSince(modified) > 60 else { return nil }
+        }
+        try fileManager.removeItem(at: lockURL)
         return nil
+    }
+
+    func cleanStaleLock() throws {
+        if fileManager.fileExists(atPath: lockURL.path) { _ = try withLockDirectory { try removeStaleLock() } }
     }
 
     func acquireLock() throws {
         let myPID = ProcessInfo.processInfo.processIdentifier
-        let payload = Data("pid=\(myPID)\n".utf8)
-        let started = Date()
-        var staleRetries = 0
+        guard let start = processStart(myPID) else { throw POSIXError(.EIO) }
+        let payload = Data("pid=\(myPID)\nstart=\(start)\n".utf8)
+        let deadline = ContinuousClock.now + .milliseconds(1200)
+        var owner: pid_t?
         while true {
-            let fd = Darwin.open(lockURL.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
-            if fd >= 0 {
-                _ = payload.withUnsafeBytes { rawBuf in
-                    guard let base = rawBuf.baseAddress else { return 0 }
-                    return Darwin.write(fd, base, rawBuf.count)
-                }
-                Darwin.close(fd)
-                return
-            }
-            if errno != EEXIST {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "无法创建工作台写入锁"])
-            }
-            let owner = lockOwnerPID()
-            let isDeadPID: Bool = {
-                guard let owner else { return true }
-                if owner == myPID { return true }
-                errno = 0
-                return Darwin.kill(owner, 0) != 0 && errno == ESRCH
-            }()
-            let isExpired: Bool = {
-                guard let attributes = try? fileManager.attributesOfItem(atPath: lockURL.path),
-                      let modified = attributes[.modificationDate] as? Date else { return true }
-                return Date().timeIntervalSince(modified) > 60
-            }()
-            if (isDeadPID || isExpired), staleRetries < 4 {
-                staleRetries += 1
-                try? fileManager.removeItem(at: lockURL)
-                continue
-            }
-            if Date().timeIntervalSince(started) >= 1.2 {
+            if try withLockDirectory({
+                owner = try removeStaleLock()
+                guard !fileManager.fileExists(atPath: lockURL.path) else { return false }
+                try payload.write(to: lockURL, options: .atomic)
+                securePermissions(lockURL, directory: false)
+                return true
+            }) == true { return }
+            if ContinuousClock.now >= deadline {
                 let ownerDesc = owner.map { "PID \($0)" } ?? "未知进程"
                 throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "工作台正在被另一个进程写入（\(ownerDesc)）"])
             }
@@ -343,9 +355,10 @@ extension WorkspaceStore {
         securePermissions(eventURL, directory: false)
     }
 
-    func persist(reason: String, receipt: [String: Any]? = nil, incrementalPayload: CanonicalJSON.StatePayload? = nil) throws {
-        try acquireLock()
-        defer { releaseLock() }
+    func persist(reason: String, receipt: [String: Any]? = nil, incrementalPayload: CanonicalJSON.StatePayload? = nil,
+                 lockHeld: Bool = false, recoveryBaseHash: String? = nil) throws {
+        if !lockHeld { try acquireLock() }
+        defer { if !lockHeld { releaseLock() } }
         let beforeHash = snapshot.hash
         let beforeRevision = snapshot.revision
         if fileManager.fileExists(atPath: stateURL.path) && reason != "initialize" && reason != "migrate" && reason != "recover_backup" {
@@ -354,10 +367,11 @@ extension WorkspaceStore {
             if let verifiedStateBytes, diskBytes == verifiedStateBytes.data {
                 diskHash = verifiedStateBytes.hash
             } else {
-                diskHash = stateHash(for: try decodeStateObject(diskBytes))
+                let diskState = try decodeStateObject(diskBytes)
+                diskHash = validatedStoredHash(diskState) ?? ""
             }
             guard diskHash == beforeHash else {
-                throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试"])
+                throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试", "staleState": true])
             }
         }
         _ = ensureCoreMeta(calculateHash: false)
@@ -381,7 +395,7 @@ extension WorkspaceStore {
         let data = try JSONSerialization.data(withJSONObject: rawState, options: [.prettyPrinted, .sortedKeys])
         try fileManager.createDirectory(at: appRoot, withIntermediateDirectories: true)
         securePermissions(appRoot, directory: true)
-        if fileManager.fileExists(atPath: stateURL.path) { _ = try createBackup() }
+        if recoveryBaseHash == nil, fileManager.fileExists(atPath: stateURL.path) { _ = try createBackup() }
 
         let event: [String: Any] = [
             "id": "native-event:" + UUID().uuidString.lowercased(),
@@ -403,13 +417,7 @@ extension WorkspaceStore {
             receipt["afterHash"] = afterHash
             commitJournal["receipt"] = receipt
         }
-        let journalBaseHash: String
-        if reason == "recover_backup" {
-            journalBaseHash = (try? readObject(from: stateURL)).map { stateHash(for: $0) } ?? ""
-        } else {
-            journalBaseHash = beforeHash
-        }
-        let previousCommits = try pendingRecords(stateHash: journalBaseHash)
+        let previousCommits = try pendingRecords(stateHash: recoveryBaseHash ?? beforeHash)
         if !previousCommits.isEmpty { commitJournal["previousCommits"] = previousCommits }
         let journalData = try JSONSerialization.data(withJSONObject: commitJournal, options: [.prettyPrinted, .sortedKeys])
         try journalData.write(to: pendingCommitURL, options: .atomic)
@@ -421,12 +429,15 @@ extension WorkspaceStore {
         canonicalPayload = payload
 
         snapshot = CoreSnapshot(stateID: meta["stateId"] as? String ?? "", revision: meta["revision"] as? Int ?? 0, hash: afterHash)
+        var checkpointWarning: String?
+        do { try writeRecoveryCheckpoint(data: data) }
+        catch { checkpointWarning = "已保存，但无法更新恢复副本。" }
         do {
             try appendPendingRecords(previousCommits)
             try appendEvent(event)
             if let committedReceipt = commitJournal["receipt"] as? [String: Any] { try appendReceipt(committedReceipt) }
             try removePendingJournals()
-            lastPersistWarning = nil
+            lastPersistWarning = checkpointWarning
         } catch {
             lastPersistWarning = "已保存。操作记录暂时写不进去，下次启动会自动补写。"
         }
@@ -477,6 +488,12 @@ extension WorkspaceStore {
     func hashText(_ value: String) -> String { CanonicalJSON.hashText(value) }
     func stateHash() -> String { CanonicalJSON.stateHash(for: rawState) }
     func stateHash(for state: [String: Any]) -> String { CanonicalJSON.stateHash(for: state) }
+
+    func validatedStoredHash(_ state: [String: Any]) -> String? {
+        guard let metadata = state["coreMeta"] as? [String: Any], let storedHash = metadata["stateHash"] as? String,
+              storedHash == stateHash(for: state) || storedHash == CanonicalJSON.stateHash(for: state, legacy: true) else { return nil }
+        return storedHash
+    }
 
     nonisolated static func streamingFileDigest(at url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)

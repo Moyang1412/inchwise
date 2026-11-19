@@ -22,7 +22,7 @@ const linkify = (s) => esc(s).replace(/https?:\/\/[^\s；;，,）)]+/g, (u) => `
 
 export function toFeishuCard(text, { brand = '', webUrl = '' } = {}) {
   const lines = String(text || '').split('\n').map((l) => l.trim());
-  const rawHead = lines.shift() || 'CutLoom Sidecar';
+  const rawHead = lines.shift() || '积微侧车';
   const head = brand && !rawHead.includes(`[${brand}]`) ? `${rawHead} · [${brand}]` : rawHead;
   const template = (COLOR_RULES.find(([re]) => re.test(rawHead)) || [null, 'blue'])[1];
   const [title, ...restHead] = head.split(/\s*[|｜]\s*(?=[^|｜]*$)/);
@@ -72,12 +72,12 @@ export function toFeishuCard(text, { brand = '', webUrl = '' } = {}) {
   elements.push({ tag: 'hr' });
   elements.push({
     tag: 'note',
-    elements: [{ tag: 'plain_text', content: `CutLoom Sidecar${brand ? ` [${brand}]` : ''} · ${new Date().toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }).slice(5, 16)}` }],
+    elements: [{ tag: 'plain_text', content: `积微侧车${brand ? ` [${brand}]` : ''} · ${new Date().toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }).slice(5, 16)}` }],
   });
   if (webUrl) {
     elements.push({
       tag: 'action',
-      actions: [{ tag: 'button', text: { tag: 'plain_text', content: '打开 CutLoom 小组件看板' }, type: 'primary', url: webUrl }],
+      actions: [{ tag: 'button', text: { tag: 'plain_text', content: '打开积微小组件看板' }, type: 'primary', url: webUrl }],
     });
   }
 
@@ -107,10 +107,10 @@ export function formatCohortCardText(cohortPayload) {
 
 export function formatDailyTelemetryText({ brand, followersQueued = 0, proposalsCount = 0, recordCount = 0 } = {}) {
   return [
-    `📊 ${brand || 'CutLoom'} 数据回读汇总（已入待审队列）`,
+    `📊 ${brand || '积微'} 数据回读汇总（已入待审队列）`,
     `粉丝待审快照：${followersQueued} 条`,
     `作品流量提案：${proposalsCount} 份（${recordCount} 条平台记录）`,
-    '请打开 CutLoom「今天」与「账号」页面审核采纳，采纳后将自动刷新复盘与桌面小组件。',
+    '请打开积微「今天」与「账号」页面审核采纳，采纳后将自动刷新复盘与桌面小组件。',
   ].join('\n');
 }
 

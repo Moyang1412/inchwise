@@ -5,41 +5,62 @@ final class StudioWorkspaceView: NSView {
     var onMutated: (() -> Void)?
     var onNewIdea: (() -> Void)?
 
-    private let editorToolbar = NSStackView()
+    let editorToolbar = NSStackView()
+    private lazy var editorToolbarHeight = editorToolbar.heightAnchor.constraint(equalToConstant: Self.headerHeight)
+    private lazy var editorTop = tabContainer.topAnchor.constraint(equalTo: editorToolbar.bottomAnchor, constant: 8)
+    private(set) var isWritingFocused = false
     private lazy var emptySelectionView = PanelUI.makeEmptyState(
-        symbol: "text.alignleft", title: "选一条内容开始写", subtitle: "从左侧列表选择，或新建一条",
+        symbol: "text.alignleft", brand: .studio, title: "选一条内容开始写", subtitle: "从左侧列表选择，或新建一条",
         actionTitle: "新建选题", target: self, action: #selector(newIdeaTapped)
     )
-    private lazy var quietSaveButton = PanelUI.makeActionButton("保存", target: self, action: #selector(saveScriptTapped))
-    private lazy var primarySaveButton = PanelUI.makeActionButton("保存", target: self, action: #selector(saveScriptTapped), prominent: true)
 
-    let seg = NSSegmentedControl(labels: ["脚本与节奏", "包装与封面", "分镜表", "版本对比"], trackingMode: .selectOne, target: nil, action: nil)
+    let seg = NSSegmentedControl(labels: ["脚本", "包装", "分镜", "版本"], trackingMode: .selectOne, target: nil, action: nil)
+    let titleField = NSTextField()
+    let metaLabel = NSTextField(labelWithString: "")
+    let rhythmRail = StudioRhythmRail()
+    lazy var rhythmToggle = PanelUI.makeInlineButton("节奏", target: self, action: #selector(toggleRhythmRailTapped))
+    lazy var rhythmRailWidthConstraint = rhythmRail.widthAnchor.constraint(equalToConstant: Self.rhythmRailWidth)
+    let statusGuide = NSLayoutGuide()
+    lazy var statusGuideTrailing = statusGuide.trailingAnchor.constraint(equalTo: trailingAnchor)
     let tabContainer = NSView()
     let statusSpinner = NSProgressIndicator()
-    let statusHintLabel = PanelUI.makeCaption("", size: 11.5)
+    let statusHintLabel = PanelUI.makeCaption("已保存")
+    let generationStatus = NSStackView()
+    let pacingControls = NSStackView()
+    let statusBar = NSStackView()
+    lazy var statusDetailsButton = PanelUI.makeInlineButton("未保存", target: self, action: #selector(showSaveDetails(_:)))
+    let pacePopover = NSPopover()
+    let saveDetailsPopover = NSPopover()
 
     // Tab 0: Script & Pacing
     let scriptTab = NSView()
-    let mythField = SoftTextField()
-    let hookField = SoftTextField()
+    let mythField = NSTextField()
+    let hookField = NSTextField()
+    let summaryFields = NSStackView()
+    let scriptHeader = NSView()
+    lazy var summaryToggle = PanelUI.makeInlineButton("提要", target: self, action: #selector(toggleSummary))
+    static let summaryCollapsedKey = "CutLoomStudioSummaryCollapsed"
     let wpmSlider = NSSlider(value: 240, minValue: 150, maxValue: 360, target: nil, action: nil)
-    let pacingBadge = PillBadgeView(text: "00:00", tint: .systemTeal)
     let pacingLabel = NSTextField(labelWithString: "")
-    let fontSizeLabel = PanelUI.makeCaption("15pt", size: 11.5)
-    let qaBadge = PillBadgeView(text: "自检通过", tint: .systemGreen)
-    let qaBanner = PanelUI.makeCard(radius: 10)
-    let qaBannerLabel = PanelUI.makeCaption("", size: 11.5)
+    lazy var paceButton = PanelUI.makeInlineButton("240 字/分", target: self, action: #selector(showPacePopover(_:)))
+    let paceNote = PanelUI.makeCaption("", size: 11)
+    lazy var durationTargetButton = PanelUI.makeInlineButton("时长目标", target: self, action: #selector(showDurationTargetMenu(_:)))
+    let qaBadge = PillBadgeView(text: "", tint: .systemOrange)
+    let qaBanner = NSView()
+    let qaBannerLabel = PanelUI.makeCaption("", size: 12)
     let scriptEditorHost = NSView()
     lazy var scriptEmptyOverlay = PanelUI.makeEmptyState(
-        symbol: "text.alignleft",
+        symbol: "text.alignleft", brand: .studio,
         title: "还没有口播正文",
         subtitle: "直接点击此处输入台词（自动保存草稿），或一键生成结构化脚本框架。",
-        actionTitle: "生成脚本框架",
+        actionTitle: "用脚本框架开始",
         target: self,
         action: #selector(generateLocalTapped)
     )
     let scriptScroll: NSScrollView
-    let scriptTextView: NSTextView
+    let scriptTextView: StudioScriptTextView
+    var scriptTimingTimer: DispatchSourceTimer?
+    static let timeMarksDefaultsKey = "CutLoomStudioTimeMarks"
 
     // Tab 1: Packaging & Cover Safe Zone
     let packagingTab = NSView()
@@ -74,8 +95,10 @@ final class StudioWorkspaceView: NSView {
     var cachedVersions: [(id: String, label: String, text: String)] = []
 
     var lastLoadedItemID: String?
-    var packagingDirty = false { didSet { updateSaveButton() } }
-    var scriptDirty = false { didSet { updateSaveButton() } }
+    var generationActivities: [String: UUID] = [:]
+    lazy var cancelGenerationButton = PanelUI.makeActionButton("取消生成", target: self, action: #selector(cancelGenerationTapped))
+    var packagingDirty = false
+    var scriptDirty = false
     var discardingScriptEdits = false
     lazy var editDrafts = EditDrafts(store: store)
     static let bufferedFields: [(String, WritableKeyPath<ContentItem, String>)] = [
@@ -90,10 +113,10 @@ final class StudioWorkspaceView: NSView {
         let savedSize = UserDefaults.standard.double(forKey: Self.scriptFontDefaultsKey)
         let initialSize = CGFloat(savedSize > 0 ? min(20, max(13, savedSize)) : 15)
         self.scriptFontSize = initialSize
-        (scriptScroll, scriptTextView) = PanelUI.makeTextView(editable: true, font: .systemFont(ofSize: initialSize), inset: NSSize(width: 24, height: 18), lineSpacing: 6.5)
+        (scriptScroll, scriptTextView) = StudioScriptTextView.makeEditor()
         (pkgScroll, pkgListStack) = PanelUI.makeScrollStack(spacing: 8)
         (shotScroll, shotStack) = PanelUI.makeScrollStack(spacing: 8)
-        (diffScroll, diffTextView) = PanelUI.makeTextView(editable: false, font: .monospacedSystemFont(ofSize: 12.5, weight: .regular), inset: NSSize(width: 16, height: 14), lineSpacing: 4)
+        (diffScroll, diffTextView) = PanelUI.makeTextView(editable: false, inset: NSSize(width: 16, height: 14), lineSpacing: 4)
         super.init(frame: .zero)
         buildUI()
     }
@@ -105,144 +128,40 @@ final class StudioWorkspaceView: NSView {
         seg.selectedSegment = 0
         seg.target = self
         seg.action = #selector(tabChanged)
-
-        statusSpinner.style = .spinning
-        statusSpinner.controlSize = .small
-        statusSpinner.isDisplayedWhenStopped = false
-        statusHintLabel.textColor = .secondaryLabelColor
-        fontSizeLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        fontSizeLabel.stringValue = "\(Int(scriptFontSize))pt"
-        fontSizeLabel.lineBreakMode = .byClipping
-        fontSizeLabel.maximumNumberOfLines = 1
-        fontSizeLabel.alignment = .center
-        fontSizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        fontSizeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        fontSizeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
-
         seg.controlSize = .small
-        let genLocal = PanelUI.makeActionButton("脚本框架", target: self, action: #selector(generateLocalTapped))
-        let genRemote = PanelUI.makeActionButton("AI 生成", target: self, action: #selector(generateRemoteTapped))
-        genRemote.toolTip = "发送当前稿件及写作规则给已配置的模型，可能产生 API 费用。"
-        let teleprompterBtn = PanelUI.makeActionButton("提词器", target: self, action: #selector(openTeleprompterTapped))
-
-        statusSpinner.isDisplayedWhenStopped = false
-        statusHintLabel.lineBreakMode = .byTruncatingTail
-        statusHintLabel.maximumNumberOfLines = 1
-        statusHintLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        [teleprompterBtn, quietSaveButton, primarySaveButton, genLocal, genRemote].forEach { $0.controlSize = .small }
-        let topBar = editorToolbar
-        [seg, statusSpinner, statusHintLabel, NSView(), teleprompterBtn, quietSaveButton, primarySaveButton, genLocal, genRemote].forEach { topBar.addArrangedSubview($0) }
-        updateSaveButton()
-        topBar.orientation = .horizontal
-        topBar.alignment = .centerY
-        topBar.spacing = 6
-        topBar.translatesAutoresizingMaskIntoConstraints = false
+        seg.segmentStyle = .automatic
+        seg.translatesAutoresizingMaskIntoConstraints = false
+        editorToolbar.translatesAutoresizingMaskIntoConstraints = false
+        buildHeader()
+        wireRhythmRail()
 
         tabContainer.translatesAutoresizingMaskIntoConstraints = false
         buildScriptTab()
+        buildStatusBar()
         buildPackagingTab()
         buildStoryboardTab()
         buildDiffTab()
-        [scriptTab, packagingTab, storyboardTab, diffTab].forEach { PanelUI.pinFill($0, inside: tabContainer) }
 
-        addSubview(topBar)
+        addSubview(editorToolbar)
         addSubview(tabContainer)
         PanelUI.pinFill(emptySelectionView, inside: self)
         updateSelectionVisibility()
         NSLayoutConstraint.activate([
-            topBar.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            topBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            topBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            topBar.heightAnchor.constraint(equalToConstant: 36),
+            editorToolbar.topAnchor.constraint(equalTo: topAnchor),
+            editorToolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            editorToolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            editorToolbarHeight,
 
-            tabContainer.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 10),
+            editorTop,
             tabContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             tabContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            tabContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            tabContainer.bottomAnchor.constraint(equalTo: statusBar.topAnchor, constant: -8),
         ])
         showActiveTab()
     }
 
-    func buildScriptTab() {
-        let card = PanelUI.makeCard()
-        mythField.placeholderString = "受众典型误区（例：以为多发就会涨粉…）"
-        hookField.placeholderString = "前 5 秒反常识钩子（例：其实第 1 句话就筛选掉了 80% 观众…）"
-        scriptTextView.delegate = self
-        mythField.delegate = self
-        hookField.delegate = self
-
-        let mythLabeled = PanelUI.makeFormField(label: "受众常见误区", control: mythField)
-        let hookLabeled = PanelUI.makeFormField(label: "前 5 秒黄金钩子", control: hookField)
-        let hookRow = NSStackView(views: [mythLabeled, hookLabeled])
-        hookRow.orientation = .horizontal
-        hookRow.distribution = .fillEqually
-        hookRow.spacing = 12
-        hookRow.translatesAutoresizingMaskIntoConstraints = false
-
-        wpmSlider.target = self
-        wpmSlider.action = #selector(wpmChanged)
-        wpmSlider.widthAnchor.constraint(equalToConstant: 86).isActive = true
-        pacingLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        pacingLabel.textColor = .secondaryLabelColor
-        pacingLabel.lineBreakMode = .byTruncatingTail
-        pacingLabel.maximumNumberOfLines = 1
-        pacingLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        let fontDecBtn = PanelUI.makeActionButton("A-", target: self, action: #selector(decreaseFontTapped))
-        let fontIncBtn = PanelUI.makeActionButton("A+", target: self, action: #selector(increaseFontTapped))
-        let hookBtn = PanelUI.makeActionButton("改 5 秒钩子", target: self, action: #selector(hookOptimizeTapped))
-        let workshopBtn = PanelUI.makeActionButton("重写与导出 ▾", target: self, action: #selector(showWorkshopMenuTapped(_:)))
-        let qaBtn = PanelUI.makeActionButton("发布前自检", target: self, action: #selector(runCreatorLintTapped))
-        [fontDecBtn, fontIncBtn, hookBtn, workshopBtn, qaBtn].forEach { $0.controlSize = .small }
-        let speedCaption = PanelUI.makeInlineCaption("语速:")
-        let pacingRow1 = NSStackView(views: [speedCaption, wpmSlider, pacingBadge, pacingLabel, NSView(), fontDecBtn, fontSizeLabel, fontIncBtn])
-        pacingRow1.orientation = .horizontal
-        pacingRow1.alignment = .centerY
-        pacingRow1.spacing = 6
-        let pacingRow2 = NSStackView(views: [hookBtn, workshopBtn, NSView(), qaBtn, qaBadge])
-        pacingRow2.orientation = .horizontal
-        pacingRow2.alignment = .centerY
-        pacingRow2.spacing = 6
-        let pacingBar = NSStackView(views: [pacingRow1, pacingRow2])
-        pacingBar.orientation = .vertical
-        pacingBar.alignment = .leading
-        pacingBar.spacing = 6
-        pacingBar.translatesAutoresizingMaskIntoConstraints = false
-        pacingRow1.widthAnchor.constraint(equalTo: pacingBar.widthAnchor).isActive = true
-        pacingRow2.widthAnchor.constraint(equalTo: pacingBar.widthAnchor).isActive = true
-        pacingBar.heightAnchor.constraint(equalToConstant: 56).isActive = true
-
-        qaBanner.isHidden = true
-        qaBannerLabel.maximumNumberOfLines = 6
-        let dismissQABtn = PanelUI.makeActionButton("收起", target: self, action: #selector(dismissQABannerTapped))
-        let qaRow = NSStackView(views: [qaBannerLabel, NSView(), dismissQABtn])
-        qaRow.orientation = .horizontal
-        qaRow.alignment = .centerY
-        qaRow.spacing = 10
-        PanelUI.pin(qaRow, inside: qaBanner, insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 10))
-
-        scriptScroll.translatesAutoresizingMaskIntoConstraints = false
-        scriptEditorHost.translatesAutoresizingMaskIntoConstraints = false
-        scriptEmptyOverlay.translatesAutoresizingMaskIntoConstraints = false
-        PanelUI.pinFill(scriptScroll, inside: scriptEditorHost)
-        scriptEditorHost.addSubview(scriptEmptyOverlay)
-        NSLayoutConstraint.activate([
-            scriptEmptyOverlay.centerXAnchor.constraint(equalTo: scriptEditorHost.centerXAnchor),
-            scriptEmptyOverlay.centerYAnchor.constraint(equalTo: scriptEditorHost.centerYAnchor),
-            scriptEmptyOverlay.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
-        ])
-        let scriptCol = NSStackView(views: [hookRow, pacingBar, qaBanner, scriptEditorHost])
-        scriptCol.orientation = .vertical
-        scriptCol.alignment = .leading
-        scriptCol.spacing = 10
-        [hookRow, pacingBar, qaBanner, scriptEditorHost].forEach {
-            $0.widthAnchor.constraint(equalTo: scriptCol.widthAnchor).isActive = true
-        }
-        PanelUI.pin(scriptCol, inside: card, insets: NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
-        PanelUI.pinFill(card, inside: scriptTab)
-    }
-
     func buildPackagingTab() {
-        let left = PanelUI.makeCard()
+        let left = NSView()
         pkgLabelField.placeholderString = "方案 B：反常识对比"
         pkgRatioPopup.addItems(withTitles: ["3:4", "9:16", "16:9"])
         pkgRatioPopup.target = self
@@ -267,7 +186,7 @@ final class StudioWorkspaceView: NSView {
         let fTitle = PanelUI.makeFormField(label: "信息流标题", control: pkgTitleField)
         let fCover = PanelUI.makeFormField(label: "封面视觉大字", control: pkgCoverField)
         let fHook = PanelUI.makeFormField(label: "封面副标 / 开场钩子", control: pkgHookField)
-        let addBtn = PanelUI.makeActionButton("保存并预览", target: self, action: #selector(addPackagingTapped), prominent: true)
+        let addBtn = PanelUI.makeActionButton("保存并预览", target: self, action: #selector(addPackagingTapped))
         addBtn.controlSize = .small
         let sharedCoverNote = PanelUI.makeCaption("同一条目共用右侧封面底图，下方对比多组信息流标题与封面大字", size: 11)
         sharedCoverNote.setContentCompressionResistancePriority(.init(249), for: .horizontal)
@@ -295,7 +214,7 @@ final class StudioWorkspaceView: NSView {
             pkgScroll.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -14),
         ])
 
-        let right = PanelUI.makeCard()
+        let right = NSView()
         let rTitle = PanelUI.makeSectionTitle("手机端安全区预览")
         rTitle.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         let upCoverBtn = PanelUI.makeActionButton("上传封面…", target: self, action: #selector(uploadCoverForStudioTapped))
@@ -309,9 +228,7 @@ final class StudioWorkspaceView: NSView {
         previewCanvas.translatesAutoresizingMaskIntoConstraints = false
         previewCanvas.onDropFileURL = { [weak self] url in
             guard let self, let item = self.store.selectedItem else { return }
-            _ = self.store.setCoverImage(itemID: item.id, from: url)
-            self.onMutated?()
-            self.reload()
+            self.importStudioCover(id: item.id, url: url)
         }
         right.addSubview(rHdr)
         right.addSubview(previewCanvas)
@@ -343,8 +260,8 @@ final class StudioWorkspaceView: NSView {
     }
 
     func buildStoryboardTab() {
-        let card = PanelUI.makeCard()
-        let splitBoardBtn = PanelUI.makeActionButton("一键拆解分镜", target: self, action: #selector(autoStoryboardTapped), prominent: true)
+        let card = NSView()
+        let splitBoardBtn = PanelUI.makeActionButton("一键拆解分镜", target: self, action: #selector(autoStoryboardTapped))
         splitBoardBtn.controlSize = .small
         let boardTitle = PanelUI.makeSectionTitle("镜头与口播分镜表")
         boardTitle.setContentCompressionResistancePriority(.init(249), for: .horizontal)
@@ -356,12 +273,12 @@ final class StudioWorkspaceView: NSView {
 
         shotScroll.translatesAutoresizingMaskIntoConstraints = false
 
-        shotTypePopup.addItems(withTitles: ["特写钩子", "中景口播", "录屏演示", "B-Roll对比", "收口CTA"])
+        shotTypePopup.addItems(withTitles: ["特写钩子", "中景口播", "录屏演示", "B-Roll 对比", "收口 CTA"])
         shotVisualField.placeholderString = "画面 / B-Roll 描述"
         shotVoiceField.placeholderString = "对应口播台词"
         shotSecField.placeholderString = "5"
         shotAssetField.placeholderString = "所需素材提示"
-        let addBtn = PanelUI.makeActionButton("添加镜头", target: self, action: #selector(addShotTapped), prominent: true)
+        let addBtn = PanelUI.makeActionButton("添加镜头", target: self, action: #selector(addShotTapped))
         addBtn.controlSize = .small
 
         let row1 = NSStackView(views: [
@@ -382,7 +299,8 @@ final class StudioWorkspaceView: NSView {
         row2.alignment = .bottom
         row2.spacing = 8
 
-        let composerBox = PanelUI.makeCard(radius: 10, borderAlpha: 0.25)
+        let composerBox = NSView()
+        composerBox.translatesAutoresizingMaskIntoConstraints = false
         let composerStack = NSStackView(views: [row1, row2])
         composerStack.orientation = .vertical
         composerStack.spacing = 8
@@ -412,7 +330,7 @@ final class StudioWorkspaceView: NSView {
     }
 
     func buildDiffTab() {
-        let card = PanelUI.makeCard()
+        let card = NSView()
         oldVerPopup.target = self
         oldVerPopup.action = #selector(refreshDiffTapped)
         newVerPopup.target = self
@@ -461,9 +379,21 @@ final class StudioWorkspaceView: NSView {
 
     func showActiveTab() {
         let tabs = [scriptTab, packagingTab, storyboardTab, diffTab]
-        for (i, t) in tabs.enumerated() {
-            t.isHidden = (i != seg.selectedSegment)
+        let index = tabs.indices.contains(seg.selectedSegment) ? seg.selectedSegment : 0
+        let activeTab = tabs[index]
+        if activeTab.superview == nil {
+            // Keep hidden tabs out of the window's layout calculation while retaining their editor state.
+            tabContainer.subviews.forEach { $0.removeFromSuperview() }
+            PanelUI.pinFill(activeTab, inside: tabContainer)
         }
+        if index != 0 { pacePopover.close() }
+        pacingControls.isHidden = index != 0
+        updateRhythmRailVisibility()
+    }
+
+    override func layout() {
+        super.layout()
+        updateRhythmRailVisibility()
     }
 
     func reload() {
@@ -476,6 +406,7 @@ final class StudioWorkspaceView: NSView {
         let itemSwitched = (lastLoadedItemID != item.id)
         lastLoadedItemID = item.id
         if itemSwitched {
+            syncSaveStatus("已保存", color: .tertiaryLabelColor)
             scriptDirty = false
             packagingDirty = false
             pkgLabelField.stringValue = ""
@@ -499,10 +430,11 @@ final class StudioWorkspaceView: NSView {
             applyScriptTypography()
             scriptScroll.contentView.scroll(to: savedOrigin)
             scriptScroll.reflectScrolledClipView(scriptScroll.contentView)
+            scriptTextView.invalidateParagraphFocus()
         }
         updateActivityIndicator(for: item)
         updateScriptEmptyOverlay(hasItem: true)
-        updatePacingReadout(for: item.body, wpm: item.wordsPerMinute)
+        updatePacingReadout()
         updateQABadge(for: item)
 
         let selectedPkg = item.packagingOptions.first(where: { $0.isSelected }) ?? item.packagingOptions.first
@@ -516,21 +448,21 @@ final class StudioWorkspaceView: NSView {
 
         shotStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let totalSec = item.storyboardShots.reduce(0) { $0 + $1.seconds }
-        shotSummaryBadge.update(text: "\(item.storyboardShots.count) 镜头 • \(totalSec)s", tint: item.storyboardShots.isEmpty ? .secondaryLabelColor : .systemIndigo)
+        shotSummaryBadge.update(text: "\(item.storyboardShots.count) 个镜头 · \(totalSec) 秒", tint: item.storyboardShots.isEmpty ? .secondaryLabelColor : .systemIndigo)
         if item.storyboardShots.isEmpty {
             PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "film.stack", title: "暂无分镜镜头", subtitle: "点击下方按钮从当前脚本一键拆分，或使用底部表单逐镜录入。", actionTitle: "从脚本拆分分镜", target: self, action: #selector(autoStoryboardTapped)), to: shotStack)
         } else {
             for (idx, shot) in item.storyboardShots.enumerated() {
-                let rowCard = PanelUI.makeCard(radius: 9)
+                let rowCard = NSView()
                 let numLbl = PillBadgeView(text: String(format: "#%02d", idx + 1), tint: .labelColor)
                 let typeLbl = PillBadgeView(text: shot.shotType, tint: .systemPurple)
                 let secLbl = PillBadgeView(text: "\(shot.seconds)s", tint: .systemTeal)
                 let visualLbl = NSTextField(labelWithString: "画面：\(shot.visual)")
-                visualLbl.font = .systemFont(ofSize: 12, weight: .medium)
+                visualLbl.font = ThemeTokens.Typography.secondary
                 visualLbl.lineBreakMode = .byWordWrapping
                 visualLbl.maximumNumberOfLines = 2
                 visualLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-                let voiceLbl = PanelUI.makeCaption("口播：\(shot.voice)", size: 11.5)
+                let voiceLbl = PanelUI.makeCaption("口播：\(shot.voice)", size: 12)
                 let textCol = NSStackView(views: [visualLbl, voiceLbl])
                 textCol.orientation = .vertical
                 textCol.alignment = .leading
@@ -558,39 +490,48 @@ final class StudioWorkspaceView: NSView {
             newVerPopup.selectItem(at: 0)
         }
         refreshDiffTapped()
-    }
-
-    private func updateSaveButton() {
-        let hasChanges = scriptDirty || packagingDirty
-        quietSaveButton.isHidden = hasChanges
-        primarySaveButton.isHidden = !hasChanges
+        updateHeader(item: item, switched: itemSwitched)
     }
 
     private func updateSelectionVisibility() {
         let hasSelection = store.selectedItem != nil
-        editorToolbar.isHidden = !hasSelection
+        editorToolbar.isHidden = !hasSelection || isWritingFocused
         tabContainer.isHidden = !hasSelection
+        statusBar.isHidden = !hasSelection
         emptySelectionView.isHidden = hasSelection
+    }
+
+    func setWritingFocus(_ focused: Bool) {
+        guard isWritingFocused != focused else { return }
+        isWritingFocused = focused
+        editorToolbarHeight.constant = focused ? 0 : Self.headerHeight
+        editorTop.constant = focused ? 0 : 8
+        scriptHeader.isHidden = focused
+        applyWritingAids()
+        updateRhythmRailVisibility()
+        updateSelectionVisibility()
+        updateScriptEmptyOverlay(hasItem: store.selectedItem != nil)
+        if let item = store.selectedItem { updateQABadge(for: item) }
+        if focused {
+            seg.selectedSegment = 0
+            showActiveTab()
+            window?.makeFirstResponder(scriptTextView)
+        }
     }
 
     @objc private func newIdeaTapped() { onNewIdea?() }
 
-    func updatePacingReadout(for text: String, wpm: Int) {
-        let chars = text.replacingOccurrences(of: "\\s+", with: "", options: .regularExpression).count
-        let secs = chars == 0 ? 0 : max(1, Int(ceil(Double(chars) / (Double(wpm) / 60.0))))
-        let first5Words = Int(Double(wpm) / 60.0 * 5.0)
-        pacingBadge.update(text: String(format: "%02d:%02d", secs / 60, secs % 60), tint: secs > 0 ? .systemTeal : .secondaryLabelColor)
-        pacingLabel.stringValue = "\(wpm)字/分 · 共\(chars)字 (前5s≈\(first5Words)字)"
-    }
-
     func updateQABadge(for item: ContentItem) {
+        guard !isWritingFocused else {
+            qaBadge.isHidden = true
+            return
+        }
         let res = NativeVerification.evaluateCreatorItem(item: item, store: store)
+        qaBadge.isHidden = res.errors.isEmpty && res.warnings.isEmpty
         if !res.errors.isEmpty {
-            qaBadge.update(text: "\(res.errors.count) 阻塞", tint: .systemRed)
+            qaBadge.update(text: "\(res.errors.count + res.warnings.count) 项待处理", tint: .systemRed)
         } else if !res.warnings.isEmpty {
-            qaBadge.update(text: "\(res.warnings.count) 建议", tint: .systemOrange)
-        } else {
-            qaBadge.update(text: "自检通过", tint: .systemGreen)
+            qaBadge.update(text: "\(res.warnings.count) 项待处理", tint: .systemOrange)
         }
     }
 

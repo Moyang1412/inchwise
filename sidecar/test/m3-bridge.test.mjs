@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadConfig } from '../src/config.mjs';
+import { isExecutableFile, loadConfig, resolveCutLoomBin } from '../src/config.mjs';
 import { openSidecarDB } from '../src/db.mjs';
 import { collectBrandTelemetry } from '../src/collectors.mjs';
-import { fetchWidgetSummary } from '../src/cutloom-bridge.mjs';
+import { fetchWidgetSummary, runCutLoomCLI } from '../src/cutloom-bridge.mjs';
 import { resolveFollowerSeries } from '../src/followers.mjs';
 import { parseMetricNumber } from '../src/metrics.mjs';
 
@@ -34,10 +34,38 @@ test('parseMetricNumber and resolveFollowerSeries handle localized numbers and b
   ]);
 });
 
-test('collectBrandTelemetry strictly queues pending records in real CutLoom CLI and excludes them from widget-summary until approved', async () => {
+test('the native bridge prefers Inchwise and falls back to the executable legacy bundle', (t) => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-bin-test-'));
+  t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+  const current = path.join(projectDir, 'dist-next', 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise');
+  const legacy = path.join(projectDir, 'dist-next', 'CutLoom.app', 'Contents', 'MacOS', 'CutLoom');
+  const writeBin = (file, label, mode) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\ncat <<'OUTPUT'\n${label}\nOUTPUT\n`, { mode });
+  };
+
+  assert.equal(resolveCutLoomBin('', projectDir), current);
+  writeBin(legacy, 'legacy', 0o755);
+  const fallback = resolveCutLoomBin('', projectDir);
+  assert.equal(fallback, legacy);
+  assert.equal(runCutLoomCLI({ cutloomBin: fallback }, []).trim(), 'legacy');
+
+  writeBin(current, 'current', 0o644);
+  assert.equal(resolveCutLoomBin('', projectDir), legacy);
+  fs.chmodSync(current, 0o755);
+  assert.equal(resolveCutLoomBin('', projectDir), current);
+  assert.equal(resolveCutLoomBin(legacy, projectDir), current);
+  assert.equal(runCutLoomCLI({ cutloomBin: current }, []).trim(), 'current');
+  assert.equal(runCutLoomCLI({ cutloomBin: legacy }, []).trim(), 'legacy');
+  const customBin = path.join(projectDir, 'custom-entry');
+  assert.equal(resolveCutLoomBin(customBin, projectDir), customBin);
+  assert.throws(() => runCutLoomCLI({ cutloomBin: customBin }, []), /找不到积微可执行文件/);
+});
+
+test('collectBrandTelemetry strictly queues pending records in the native CLI and excludes them from widget-summary until approved', async (t) => {
   const cfg = loadConfig();
-  if (!fs.existsSync(cfg.cutloomBin)) {
-    // Fallback check when binary absent
+  if (!isExecutableFile(cfg.cutloomBin)) {
+    t.skip('Build Inchwise or set CUTLOOM_BIN to run the native bridge integration');
     return;
   }
 

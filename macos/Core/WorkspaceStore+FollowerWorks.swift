@@ -12,17 +12,12 @@ extension WorkspaceStore {
     func followerWorks(accountID: String) -> [FollowerWork] {
         let cache = rawState["followerWorks"] as? [String: Any] ?? [:]
         let rows = cache[accountID] as? [Any] ?? []
-        return rows.compactMap { entry in
-            if let row = entry as? [String: Any], let id = row["id"] as? String, let title = row["title"] as? String {
-                let isLegacy = row["fetchedAt"] == nil
-                return FollowerWork(id: id, title: isLegacy ? legacyFollowerTitle(title) : title, url: row["url"] as? String,
-                                    publishedAt: FollowerAPI.workDate(row["publishedAt"]), views: row["views"] as? Int,
-                                    likes: row["likes"] as? Int, comments: row["comments"] as? Int)
-            }
-            guard let pair = entry as? [String], pair.count == 2 else { return nil }
-            return FollowerWork(id: pair[0], title: legacyFollowerTitle(pair[1]), url: nil, publishedAt: nil,
-                                views: nil, likes: nil, comments: nil)
+        let page = rows.compactMap { entry -> (Int, Any)? in
+            guard let row = entry as? [String: Any], let index = row["pageIndex"] as? Int else { return nil }
+            return (index, entry)
         }
+        let ordered = page.isEmpty ? rows : page.sorted { $0.0 < $1.0 }.map { $0.1 }
+        return ordered.prefix(20).compactMap { CachedFollowerWork($0)?.work }
     }
 
     func linkedItemID(platform: String, workID: String) -> String? {
@@ -32,8 +27,7 @@ extension WorkspaceStore {
     @discardableResult
     func recordFollowerWorks(accountID: String, platform: String, works: [FollowerWork], observedAt: Date = Date()) throws -> FollowerWorksSyncReport {
         guard !works.isEmpty else { throw IntegrationError.message("没有返回可显示的作品，保留上次结果。") }
-        let formatter = ISO8601DateFormatter()
-        let timestamp = formatter.string(from: observedAt)
+        let timestamp = observedAt.ISO8601Format()
         let minute = floor(observedAt.timeIntervalSince1970 / 60)
         var snapshots = rawState["metricSnapshots"] as? [[String: Any]] ?? []
         let initialCount = snapshots.count
@@ -41,8 +35,11 @@ extension WorkspaceStore {
         var duplicates = 0
         var unmatchedWorkIDs = [String]()
 
+        let releases = allReleases()
+        let releaseMatches = FollowerReleaseMatches(releases: releases, workIDsByPlatform: [platform: Set(works.map(\.id))])
         for work in works {
-            guard let release = followerRelease(platform: platform, workID: work.id, accountID: accountID),
+            guard let index = releaseMatches.index(platform: platform, workID: work.id, accountID: accountID),
+                  case let release = releases[index],
                   let releaseID = release["id"] as? String, let episodeID = release["episodeId"] as? String else {
                 unmatchedWorkIDs.append(work.id)
                 continue
@@ -52,7 +49,7 @@ extension WorkspaceStore {
             guard !values.isEmpty else { continue }
             if snapshots.contains(where: { row in
                 guard row["releaseId"] as? String == releaseID, row["values"] as? [String: Int] == values,
-                      let date = FollowerAPI.workDate(row["observedAt"]) else { return false }
+                      let date = CachedFollowerWork.date(row["observedAt"]) else { return false }
                 return floor(date.timeIntervalSince1970 / 60) == minute
             }) {
                 duplicates += 1
@@ -72,19 +69,8 @@ extension WorkspaceStore {
 
         let previousState = rawState
         var cache = rawState["followerWorks"] as? [String: Any] ?? [:]
-        cache[accountID] = works.prefix(20).map { work -> [String: Any] in
-            var row: [String: Any] = followerMetricValues(work)
-            row["id"] = work.id
-            row["title"] = work.title
-            row["url"] = work.url
-            row["fetchedAt"] = timestamp
-            if let publishedAt = work.publishedAt {
-                formatter.formatOptions.insert(.withFractionalSeconds)
-                row["publishedAt"] = formatter.string(from: publishedAt)
-                formatter.formatOptions.remove(.withFractionalSeconds)
-            }
-            return row
-        }
+        let rows = mergeFollowerWorks(cache[accountID] as? [Any] ?? [], works: works, observedAt: observedAt)
+        cache[accountID] = rows
         rawState["followerWorks"] = cache
         rawState["metricSnapshots"] = snapshots
         do {
@@ -94,26 +80,123 @@ extension WorkspaceStore {
             reloadFromDiskAfterFailure()
             throw error
         }
+        let retainedIDs = Set(rows.compactMap { $0["id"] as? String })
+        for work in works where retainedIDs.contains(work.id) {
+            if let coverURL = work.coverURL { recordWorkCover(platform: platform, workID: work.id, remoteURL: coverURL) }
+        }
         return FollowerWorksSyncReport(fetched: works.count, matched: matched, snapshotsWritten: snapshots.count - initialCount,
                                        duplicates: duplicates, unmatchedWorkIDs: unmatchedWorkIDs)
     }
 
     private func followerRelease(platform: String, workID: String, accountID: String?) -> [String: Any]? {
-        guard !workID.isEmpty else { return nil }
-        let releases = rawState["releases"] as? [[String: Any]] ?? []
-        let matches = releases.lazy.filter { release in
-            guard release["platform"] as? String == platform else { return false }
-            if let accountID, let releaseAccountID = release["accountId"] as? String, releaseAccountID != accountID { return false }
-            return release["externalId"] as? String == workID || (release["url"] as? String)?.contains(workID) == true
-        }.prefix(2)
-        return matches.count == 1 ? matches.first : nil
+        let releases = allReleases()
+        let matches = FollowerReleaseMatches(releases: releases, workIDsByPlatform: [platform: [workID]])
+        return matches.index(platform: platform, workID: workID, accountID: accountID).map { releases[$0] }
     }
 
     private func followerMetricValues(_ work: FollowerWork) -> [String: Int] {
-        ["views": work.views, "likes": work.likes, "comments": work.comments].compactMapValues { $0 }
+        ["views": work.views, "likes": work.likes, "comments": work.comments,
+         "shares": work.shares, "saves": work.collects].compactMapValues { $0 }
     }
 
-    private func legacyFollowerTitle(_ title: String) -> String {
-        title.replacingOccurrences(of: #"(?: · (?:播放|赞|评论) [^·]+)+$"#, with: "", options: .regularExpression)
+    private func mergeFollowerWorks(_ existing: [Any], works: [FollowerWork], observedAt: Date) -> [[String: Any]] {
+        let previous = existing.compactMap(CachedFollowerWork.init)
+        let byID = Dictionary(previous.map { ($0.work.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var merged: [CachedFollowerWork] = []
+        for (index, work) in works.enumerated() where seen.insert(work.id).inserted {
+            let old = byID[work.id]
+            let entry: CachedFollowerWork
+            if let old, let oldFetch = old.fetchedAt, oldFetch > observedAt {
+                entry = old.onPage(index)
+            } else {
+                let previousSample = old.flatMap { old in
+                    old.fetchedAt == observedAt ? old.previousValues : followerMetricValues(old.work)
+                }
+                entry = CachedFollowerWork(work: FollowerWork(id: work.id, title: work.title, url: work.url ?? old?.work.url,
+                        publishedAt: work.publishedAt ?? old?.work.publishedAt, views: work.views, likes: work.likes,
+                        comments: work.comments, shares: work.shares, collects: work.collects),
+                    fetchedAt: observedAt, previousValues: previousSample, pageIndex: index)
+            }
+            merged.append(entry)
+        }
+        merged += previous.filter { seen.insert($0.work.id).inserted }.map { $0.onPage(nil) }
+        return merged.sorted(by: CachedFollowerWork.recentFirst).prefix(50).map(\.stateRow)
+    }
+}
+
+struct CachedFollowerWork {
+    let work: FollowerWork
+    let fetchedAt: Date?
+    let previousValues: [String: Int]?
+    let pageIndex: Int?
+
+    private static let fractionalISO = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let standardISO = Date.ISO8601FormatStyle()
+
+    init(work: FollowerWork, fetchedAt: Date?, previousValues: [String: Int]?, pageIndex: Int?) {
+        self.work = work
+        self.fetchedAt = fetchedAt
+        self.previousValues = previousValues
+        self.pageIndex = pageIndex
+    }
+
+    init?(_ entry: Any) {
+        if let row = entry as? [String: Any], let id = row["id"] as? String, !id.isEmpty, let title = row["title"] as? String {
+            let actualTitle = row["fetchedAt"] == nil && row["pageIndex"] == nil ? Self.legacyTitle(title) : title
+            work = FollowerWork(id: id, title: actualTitle, url: row["url"] as? String, publishedAt: Self.date(row["publishedAt"]),
+                                views: row["views"] as? Int, likes: row["likes"] as? Int, comments: row["comments"] as? Int,
+                                shares: row["shares"] as? Int, collects: (row["collects"] ?? row["saves"]) as? Int)
+            fetchedAt = Self.date(row["fetchedAt"])
+            previousValues = row["previousValues"] as? [String: Int]
+            pageIndex = row["pageIndex"] as? Int
+        } else if let pair = entry as? [String], pair.count == 2, !pair[0].isEmpty {
+            work = FollowerWork(id: pair[0], title: Self.legacyTitle(pair[1]), url: nil,
+                                publishedAt: nil, views: nil, likes: nil, comments: nil)
+            fetchedAt = nil
+            previousValues = nil
+            pageIndex = nil
+        } else {
+            return nil
+        }
+    }
+
+    static func date(_ value: Any?) -> Date? {
+        if let epoch = value as? Double, epoch.isFinite { return Date(timeIntervalSince1970: epoch) }
+        guard let text = value as? String else { return nil }
+        let style = text.contains(".") ? fractionalISO : standardISO
+        return try? style.parse(text)
+    }
+
+    private static func legacyTitle(_ title: String) -> String {
+        guard title.contains(" · ") else { return title }
+        return title.replacingOccurrences(of: #"(?: · (?:播放|赞|评论) [^·]+)+$"#, with: "", options: .regularExpression)
+    }
+
+    var stateRow: [String: Any] {
+        var row: [String: Any] = ["id": work.id, "title": work.title]
+        row["url"] = work.url
+        row["publishedAt"] = work.publishedAt?.timeIntervalSince1970
+        row["fetchedAt"] = fetchedAt?.timeIntervalSince1970
+        row["views"] = work.views
+        row["likes"] = work.likes
+        row["comments"] = work.comments
+        row["shares"] = work.shares
+        row["collects"] = work.collects
+        row["pageIndex"] = pageIndex
+        row["previousValues"] = previousValues
+        return row
+    }
+
+    func onPage(_ index: Int?) -> CachedFollowerWork {
+        CachedFollowerWork(work: work, fetchedAt: fetchedAt, previousValues: previousValues, pageIndex: index)
+    }
+
+    static func recentFirst(_ left: CachedFollowerWork, _ right: CachedFollowerWork) -> Bool {
+        let leftDate = left.work.publishedAt ?? Date.distantPast
+        let rightDate = right.work.publishedAt ?? Date.distantPast
+        if leftDate != rightDate { return leftDate > rightDate }
+        if left.pageIndex != right.pageIndex { return (left.pageIndex ?? .max) < (right.pageIndex ?? .max) }
+        return (left.fetchedAt ?? Date.distantPast) > (right.fetchedAt ?? Date.distantPast)
     }
 }

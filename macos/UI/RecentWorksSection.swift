@@ -1,0 +1,228 @@
+import AppKit
+
+/// 今天 › 最近发布: the newest videos across every account as a strip of covers, so the page answers "what went out
+/// lately and how is it doing" without opening 账号. A tile opens it in 复盘; the header link jumps to 排期.
+final class RecentWorksSection: NSStackView {
+    static let limit = 6
+
+    var onOpenWork: ((String) -> Void)?
+    var onOpenSchedule: (() -> Void)?
+
+    private let store: WorkspaceStore
+    private let summary = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
+    private let listStack = NSStackView()
+    private let empty = NSStackView()
+    private let emptyText = PanelUI.makeCaption("", size: 12)
+    private(set) lazy var fetchButton = PanelUI.makeActionButton("", target: self, action: #selector(fetchTapped), prominent: true)
+    private(set) var rows: [RecentWorkTile] = []
+    private(set) var columnCount = 0
+    private var fetching = false
+    private(set) lazy var refreshLink = PanelUI.makeInlineButton("", target: self, action: #selector(fetchTapped))
+    /// The last 取作品 outcome ("已刷新 3 个账号…；1 个账号失败，…"), kept until the next fetch.
+    private(set) lazy var resultLabel: NSTextField = {
+        let label = PanelUI.makeCaption("", size: 11)
+        label.isHidden = true
+        return label
+    }()
+
+    init(store: WorkspaceStore) {
+        self.store = store
+        super.init(frame: .zero)
+        identifier = NSUserInterfaceItemIdentifier("today.recent-works")
+        orientation = .vertical
+        alignment = .leading
+        spacing = ThemeTokens.Spacing.sm
+        detachesHiddenViews = true
+
+        let title = PanelUI.makeSectionTitle("最近发布")
+        let calendarLink = PanelUI.makeInlineButton("在排期里看 →", target: self, action: #selector(scheduleTapped))
+        let header = NSStackView(views: [title, summary, NSView(), refreshLink, calendarLink])
+        header.alignment = .firstBaseline
+        header.distribution = .fill
+        header.spacing = ThemeTokens.Spacing.sm
+        PanelUI.addFullWidthRow(header, to: self)
+        PanelUI.addFullWidthRow(resultLabel, to: self)
+
+        listStack.orientation = .vertical
+        listStack.alignment = .leading
+        listStack.spacing = ThemeTokens.Spacing.md
+        PanelUI.addFullWidthRow(listStack, to: self)
+        empty.orientation = .vertical
+        empty.alignment = .leading
+        empty.spacing = ThemeTokens.Spacing.sm
+        empty.addArrangedSubview(emptyText)
+        empty.addArrangedSubview(fetchButton)
+        PanelUI.addFullWidthRow(empty, to: self)
+    }
+
+    /// Bound, enabled accounts — the ones a works fetch can reach.
+    private var boundAccountIDs: [String] {
+        store.accounts.filter { $0.enabled && FollowerRefreshCoordinator.binding(for: $0, in: store) != nil }.map(\.id)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func reload(now: Date = Date()) {
+        let works = store.allPublishedWorks()
+        let weekAgo = now.addingTimeInterval(-7 * 86_400)
+        let thisWeek = works.filter { ($0.publishedAt ?? .distantPast) >= weekAgo }
+        let plays = thisWeek.compactMap(\.views).reduce(0, +)
+        summary.stringValue = works.isEmpty ? "" : thisWeek.isEmpty ? "近 7 天没有新视频"
+            : "近 7 天发了 \(thisWeek.count) 条" + (plays > 0 ? " · \(PanelUI.formatMetricNumber(plays, compact: true)) 播放" : "")
+
+        listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        rows.removeAll()
+        columnCount = 0
+        listStack.isHidden = works.isEmpty
+        empty.isHidden = !works.isEmpty
+        let boundCount = boundAccountIDs.count
+        refreshLink.isHidden = works.isEmpty || boundCount == 0
+        refreshLink.title = fetching ? "正在刷新…" : "刷新作品（\(boundCount) 次额度）"
+        refreshLink.isEnabled = !fetching
+        guard !works.isEmpty else {
+            let bound = boundCount
+            emptyText.stringValue = bound == 0 ? "先在账号页连接平台账号，发过的视频会列在这里。"
+                : "还没取过作品。取一次，每个账号最近发的视频和播放、赞、评论就会出现在这里、排期和复盘里。"
+            fetchButton.isHidden = bound == 0
+            fetchButton.title = fetching ? "正在取作品…" : "取一次作品（\(bound) 个账号，用 \(bound) 次额度）"
+            fetchButton.isEnabled = !fetching
+            return
+        }
+        rows = works.prefix(Self.limit).map { work in
+            let tile = RecentWorkTile(work: work, store: store)
+            tile.onActivate = { [weak self] in self?.onOpenWork?(work.id) }
+            return tile
+        }
+        layoutTiles()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowResized), name: NSWindow.didResizeNotification, object: window)
+        }
+        layoutTiles()
+    }
+
+    @objc private func windowResized() { layoutTiles() }
+
+    /// Six covers in a row on a wide window, three (two rows) on a narrow one; a short last row keeps tile widths.
+    private func layoutTiles() {
+        guard !rows.isEmpty else { return }
+        let columns = (window?.frame.width ?? 1400) >= 1280 ? 6 : 3
+        guard columns != columnCount else { return }
+        columnCount = columns
+        listStack.arrangedSubviews.forEach { row in
+            (row as? NSStackView)?.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            row.removeFromSuperview()
+        }
+        for start in stride(from: 0, to: rows.count, by: columns) {
+            let group = Array(rows[start..<min(start + columns, rows.count)])
+            let line = NSStackView(views: group + (group.count..<columns).map { _ in NSView() })
+            line.distribution = .fillEqually
+            line.alignment = .top
+            line.spacing = ThemeTokens.Spacing.md
+            PanelUI.addFullWidthRow(line, to: listStack)
+        }
+    }
+
+    @objc private func scheduleTapped() { onOpenSchedule?() }
+
+    @objc private func fetchTapped() {
+        let ids = boundAccountIDs
+        guard !fetching, !ids.isEmpty else { return }
+        fetching = true
+        reload()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let summary = await AccountWorksRefresher.refresh(store: self.store, accountIDs: ids)
+            self.fetching = false
+            self.reload()
+            self.resultLabel.stringValue = summary
+            self.resultLabel.isHidden = summary.isEmpty
+        }
+    }
+}
+
+/// One cover in 最近发布: the cover, a two-line title, the platform with plays, and who posted it when.
+final class RecentWorkTile: ThemedLayerView {
+    let work: PublishedWork
+    var onActivate: (() -> Void)?
+    private var hovering = false {
+        didSet { dynamicBackgroundProvider = hovering ? { NSColor.labelColor.withAlphaComponent(0.05) } : nil }
+    }
+
+    init(work: PublishedWork, store: WorkspaceStore) {
+        self.work = work
+        super.init(frame: .zero)
+        cornerRadiusValue = 10
+        let cover = WorkCoverView(platform: work.platform, imageURL: work.coverFileURL, size: NSSize(width: 16, height: 9),
+                                  radius: 8, flexibleWidth: true)
+        let title = NSTextField(wrappingLabelWithString: work.title.isEmpty ? "（无标题）" : work.title)
+        title.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        title.maximumNumberOfLines = 2
+        title.lineBreakMode = .byTruncatingTail
+        title.cell?.truncatesLastVisibleLine = true
+        title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        title.toolTip = work.title
+
+        let plays = work.views.map { " · \(PanelUI.formatMetricNumber($0, compact: true)) 播放" } ?? ""
+        let platform = StatusDotLabel(text: PanelUI.displayPlatformName(work.platform) + plays, tint: PanelUI.platformColor(work.platform), dotSize: 6)
+        platform.label.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        platform.label.textColor = .secondaryLabelColor
+        let account = store.account(byID: work.accountID)
+        let who = account.map { $0.displayName.isEmpty ? $0.brand : $0.displayName } ?? work.brand
+        let when = work.publishedAt.map { Self.dateFormatter.string(from: $0) }
+        let meta = PanelUI.makeInlineCaption([who, when].compactMap { $0 }.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)
+        meta.textColor = .tertiaryLabelColor
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        for view in [cover, title, platform, meta] as [NSView] { PanelUI.addFullWidthRow(view, to: stack) }
+        stack.setCustomSpacing(8, after: cover)
+        PanelUI.pin(stack, inside: self, insets: NSEdgeInsets(top: 6, left: 6, bottom: 8, right: 6))
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel([work.title, PanelUI.displayPlatformName(work.platform) + plays, who, when].compactMap { $0 }.joined(separator: "，"))
+        setAccessibilityHelp("在复盘里打开")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日"
+        return formatter
+    }()
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseDown(with event: NSEvent) { Motion.press(self, down: true) }
+
+    override func mouseUp(with event: NSEvent) {
+        Motion.press(self, down: false)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onActivate?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onActivate else { return false }
+        onActivate()
+        return true
+    }
+}

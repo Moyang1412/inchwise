@@ -10,6 +10,8 @@ enum IntegrationSelfTests {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             defer { try? FileManager.default.removeItem(at: directory) }
             try await credentialsAndErrors()
+            try await refreshReliability()
+            try await checkRound2FollowerRefresh(root: directory.appendingPathComponent("follower-refresh"))
             try await web(directory: directory)
             try await documents(directory: directory)
             try await audio(directory: directory)
@@ -28,6 +30,49 @@ enum IntegrationSelfTests {
             fputs("Integration self-test failed: \(error.localizedDescription)\n", stderr)
             return 1
         }
+    }
+
+    @MainActor
+    private static func refreshReliability() async throws {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var requests: [String] = []
+        let client = IntegrationHTTP(provider: .tikHub, key: fixtureKey) { request in
+            if request.url?.path == "/offline" { throw URLError(.notConnectedToInternet) }
+            return try response(request, .tikHub, "/success", method: "GET", text: "{}")
+        }
+        let offline = try await AccountRefreshReport<Int>.collect(["success", "offline", "skip", "skip-again"]) { id in
+            requests.append(id)
+            _ = try await client.request("/\(id)", method: "GET", timeout: IntegrationLimits.followerRequest)
+            return 1
+        }
+        let elapsed = start.duration(to: clock.now).components
+        let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+        try check(requests == ["success", "offline"] && offline.succeeded == ["success": 1] &&
+                  offline.failed.keys.sorted() == ["offline"] && offline.skippedOffline == ["skip", "skip-again"], "offline batch stops immediately")
+
+        let slow = IntegrationHTTP(provider: .tikHub, key: fixtureKey) { request in
+            try await Task.sleep(for: .seconds(5))
+            return try response(request, .tikHub, "/slow", method: "GET", text: "{}")
+        }
+        let deadline = try await AccountRefreshReport<Int>.collect(["success", "slow", "skip"], budget: 0.1) { id in
+            if id != "success" { _ = try await slow.request("/\(id)", method: "GET") }
+            return 1
+        }
+        try check(deadline.succeeded == ["success": 1] && deadline.failed.isEmpty && deadline.skippedByDeadline == ["slow", "skip"], "deadline retains finished accounts")
+        let task = Task { @MainActor in
+            try await AccountRefreshReport<Int>.collect(["success", "slow"]) { id in
+                if id == "slow" { _ = try await slow.request("/slow", method: "GET") }
+                return 1
+            }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        task.cancel()
+        do {
+            _ = try await task.value
+            throw FixtureFailure("Cancelled batch returned a writable partial result")
+        } catch is CancellationError {}
+        print(String(format: "refresh-deadline-offline-cancellation: PASS (%.3f ms offline batch)", milliseconds))
     }
 
     private static func credentialsAndErrors() async throws {

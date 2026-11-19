@@ -58,13 +58,13 @@ struct DeepSeekClient: Sendable {
     func search(_ query: String) async throws -> [SearchHit] {
         struct Response: Decodable { let results: [SearchHit] }
         let query = try bounded(query, max: 128, label: "关键词")
-        let (data, _) = try await http.post("/v1/tools/search", json: ["query": query, "count": 10])
+        let (data, _) = try await http.post("/v1/tools/search", json: ["query": query, "count": 10], timeout: IntegrationLimits.quick)
         return try http.decode(Response.self, from: data).results.filter { integrationWebURL($0.url) != nil }
     }
 
     func fetch(_ url: URL) async throws -> Page {
         guard integrationWebURL(url.absoluteString) != nil else { throw IntegrationError.message("请输入公开网页链接。") }
-        let (data, _) = try await http.post("/v1/tools/fetch", json: ["url": url.absoluteString])
+        let (data, _) = try await http.post("/v1/tools/fetch", json: ["url": url.absoluteString], timeout: IntegrationLimits.quick)
         let page = try http.decode(Page.self, from: data)
         guard !page.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw IntegrationError.toolFailure(.deepSeek)
@@ -171,7 +171,7 @@ struct DeepSeekClient: Sendable {
             "safety_check": ["level": "high"], "stream": false, "max_tokens": deep ? 8192 : 4096,
         ]
         if web { payload["tools"] = [["type": "deepseek_web_search"], ["type": "deepseek_read_url"]] }
-        let (data, _) = try await http.post("/chat/completions", json: payload, timeout: deep ? 300 : 120)
+        let (data, _) = try await http.post("/chat/completions", json: payload, timeout: deep ? IntegrationLimits.research : IntegrationLimits.generation)
         let response = try http.decode(ChatResponse.self, from: data)
         guard let choice = response.choices.first else { throw IntegrationError.malformed(.deepSeek) }
         if choice.finish_reason == "content_filter" { throw IntegrationError.message("DeepSeek 内容审核未通过，未返回结果。") }

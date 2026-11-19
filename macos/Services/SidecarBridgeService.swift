@@ -67,13 +67,11 @@ final class SidecarBridgeService {
             candidates.append(resURL.appendingPathComponent("sidecar", isDirectory: true))
         }
 
-        for dir in candidates {
-            let hub = dir.appendingPathComponent("src/hub.mjs")
-            if fm.fileExists(atPath: hub.path) {
-                return dir.standardizedFileURL
-            }
-        }
-        return nil
+        return candidates.first(where: Self.containsSidecarHub)?.standardizedFileURL
+    }
+
+    static func containsSidecarHub(_ directory: URL) -> Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent("src/hub.mjs").path)
     }
 
     func ensureConfigFile(in sidecarDir: URL, cutloomExecutablePath: String? = nil) -> URL? {
@@ -115,6 +113,28 @@ final class SidecarBridgeService {
             try? fm.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: configURL.path)
         }
         return configURL
+    }
+
+    /// The browser profiles the sidecar knows (config.json › profiles), read without writing anything.
+    func profileNames() -> [String] {
+        guard let dir = resolveSidecarDirectory() else { return [] }
+        let candidates = ["config.json", "config.example.json"].map { dir.appendingPathComponent($0) }
+        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+              let data = try? Data(contentsOf: url),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let profiles = object["profiles"] as? [String: Any] else { return [] }
+        return profiles.keys.sorted()
+    }
+
+    /// Which sidecar profile serves an account named `brand` in 积微: the same name, or one name containing the
+    /// other (积微 「莫扬Moyang」 ↔ sidecar 「莫扬」). nil when the sidecar has no browser for it yet.
+    static func profile(for brand: String, in profiles: [String]) -> String? {
+        if profiles.contains(brand) { return brand }
+        let folded = { (text: String) in text.lowercased().replacingOccurrences(of: " ", with: "") }
+        let target = folded(brand)
+        guard !target.isEmpty else { return nil }
+        return profiles.filter { !folded($0).isEmpty && (target.contains(folded($0)) || folded($0).contains(target)) }
+            .max { $0.count < $1.count }
     }
 
     func widgetInstallURLString() -> String? {

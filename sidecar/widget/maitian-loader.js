@@ -1,4 +1,4 @@
-// CutLoom 多品牌只读小组件加载器（Scriptable）—— 只需粘贴一次，后续自动更新
+// 积微多品牌只读小组件加载器（Scriptable）—— 只需粘贴一次，后续自动更新
 const MAITIAN = '__MAITIAN_URL__';
 const TOKEN = '__WIDGET_TOKEN__';
 
@@ -21,7 +21,7 @@ try {
 if (!code) {
   const w = new ListWidget();
   w.url = `${MAITIAN}/widget?t=${encodeURIComponent(TOKEN)}`;
-  const t = w.addText('CutLoom · 暂无连接');
+  const t = w.addText('积微 · 暂无连接');
   t.font = Font.boldSystemFont(14);
   if (config.runsInWidget) Script.setWidget(w);
   else await w.presentSmall();

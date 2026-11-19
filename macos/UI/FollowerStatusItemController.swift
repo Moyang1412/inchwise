@@ -1,0 +1,212 @@
+import AppKit
+
+/// Menu-bar glance at followers: 「↑412」 for today's gain across platforms; click for a per-platform popover.
+/// Reads `FollowerTrends` only (no network). Refreshes on workspace changes, when the app gains or loses focus,
+/// and when the popover opens — no polling.
+@MainActor
+final class FollowerStatusItemController: NSObject {
+    static let enabledKey = "FollowerStatusItemEnabled"
+    static let storeDidChange = Notification.Name("CutLoom.followerStatusItem.storeDidChange")
+    static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: enabledKey) == nil ? true : defaults.bool(forKey: enabledKey)
+    }
+
+    private let store: WorkspaceStore
+    private let defaults: UserDefaults
+    private let onOpenApp: () -> Void
+    private var statusItem: NSStatusItem?
+    private let popover = NSPopover()
+    private var renderedKey: String?
+    private var lastRefreshNote: String?
+    private var observers: [NSObjectProtocol] = []
+
+    init(store: WorkspaceStore, defaults: UserDefaults = .standard, onOpenApp: @escaping () -> Void) {
+        self.store = store
+        self.defaults = defaults
+        self.onOpenApp = onOpenApp
+        super.init()
+        popover.behavior = .transient
+        popover.animates = true
+    }
+
+    var isInstalled: Bool { statusItem != nil }
+    var statusTitleForTest: String { statusItem?.button?.title ?? "" }
+
+    func install() {
+        guard statusItem == nil else { refresh(); return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "app.cutloom.followers"
+        if let button = item.button {
+            let image = NSImage(systemSymbolName: "chart.line.uptrend.xyaxis", accessibilityDescription: "粉丝")
+            image?.isTemplate = true
+            button.image = image
+            button.imagePosition = .imageLeading
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+        }
+        statusItem = item
+        renderedKey = nil
+        refresh()
+        let center = NotificationCenter.default
+        for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification, Self.storeDidChange] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            })
+        }
+        // A refresh started anywhere (今天 / 复盘 / here) re-enables the popover button when it ends.
+        observers.append(center.addObserver(forName: FollowerRefreshCoordinator.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.popover.isShown else { return }
+                self.popover.contentViewController = self.makeContent()
+            }
+        })
+    }
+
+    func uninstall() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        popover.close()
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        statusItem = nil
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Self.enabledKey)
+        enabled ? install() : uninstall()
+    }
+
+    /// Cheap: only rebuilds the title when the revision or the day changes.
+    func refresh() {
+        guard let button = statusItem?.button else { return }
+        let day = FollowerAPI.day()
+        let key = "\(store.snapshot.revision)|\(day)"
+        guard key != renderedKey else { return }
+        renderedKey = key
+        let trend = store.followerTrend(days: 30, endingOn: day)
+        if let delta = trend.todayDelta, trend.hasData {
+            button.title = " " + (delta >= 0 ? "↑" : "↓") + abs(delta).formatted()
+            button.toolTip = "今天全平台粉丝 \(delta >= 0 ? "+" : "")\(delta.formatted())"
+        } else {
+            button.title = ""
+            button.toolTip = "全平台粉丝"
+        }
+    }
+
+    @objc private func togglePopover(_ sender: NSStatusBarButton) {
+        if popover.isShown { popover.performClose(sender); return }
+        refresh()
+        popover.contentViewController = makeContent()
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+    }
+
+    /// Snapshot hook (called by selector from the snapshot fixtures): the real popover content.
+    @objc func makeContentForSnapshot() -> NSViewController { makeContent() }
+
+    private func makeContent() -> NSViewController {
+        let day = FollowerAPI.day()
+        let all = store.followerTrend(days: 30, endingOn: day)
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = ThemeTokens.Spacing.md
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
+
+        let caption = PanelUI.makeCaption("全平台粉丝")
+        let total = NSTextField(labelWithString: all.latestFollowers.map { Self.compact($0) } ?? "—")
+        total.font = ThemeTokens.Typography.followerTotal
+        let today = NSTextField(labelWithString: all.todayDelta.map { "今天 \($0 >= 0 ? "+" : "")\($0.formatted())" } ?? "今天暂无数据")
+        today.font = ThemeTokens.Typography.secondaryDigits
+        today.textColor = all.todayDelta.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+        let totalRow = NSStackView(views: [total, today])
+        totalRow.alignment = .firstBaseline
+        totalRow.spacing = ThemeTokens.Spacing.sm
+        stack.addArrangedSubview(caption)
+        stack.setCustomSpacing(2, after: caption)
+        stack.addArrangedSubview(totalRow)
+
+        let platforms = Set(all.perAccount.map(\.account.platform))
+        let known = AccountRecord.supportedPlatforms.filter { platforms.contains($0) }
+        let ordered = known + platforms.subtracting(known).sorted()
+        if ordered.isEmpty {
+            stack.addArrangedSubview(PanelUI.makeCaption("还没有账号数据。在「账号」里添加账号后，这里每天显示涨粉。"))
+        }
+        for platform in ordered {
+            let trend = store.followerTrend(platform: platform, days: 30, endingOn: day)
+            let name = StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 7)
+            let count = NSTextField(labelWithString: trend.latestFollowers?.formatted() ?? "—")
+            count.font = ThemeTokens.Typography.bodyDigits
+            let delta = NSTextField(labelWithString: trend.todayDelta.map { "\($0 >= 0 ? "+" : "")\($0.formatted())" } ?? "")
+            delta.font = ThemeTokens.Typography.secondaryDigits
+            delta.textColor = trend.todayDelta.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+            delta.alignment = .right
+            let chart = FollowerTrendView(points: trend.points, dailyDeltas: trend.dailyDeltas, defaults: defaults,
+                                          compact: true, usesOwnFocus: false)
+            chart.tint = PanelUI.platformColor(platform)
+            chart.translatesAutoresizingMaskIntoConstraints = false
+            chart.widthAnchor.constraint(equalToConstant: 96).isActive = true
+            chart.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            let row = NSStackView(views: [name, spacer, chart, count, delta])
+            row.alignment = .centerY
+            row.spacing = ThemeTokens.Spacing.sm
+            count.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
+            count.alignment = .right
+            delta.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        }
+
+        let open = NSButton(title: "打开积微", target: self, action: #selector(openApp))
+        open.bezelStyle = .rounded
+        open.keyEquivalent = "\r"
+        let note = PanelUI.makeCaption(lastRefreshNote ?? all.latestDate.map { "数据日期 \($0)" } ?? "")
+        let coordinator = FollowerRefreshCoordinator.shared
+        let refresh = NSButton(title: coordinator.isRunning ? "正在刷新…" : "刷新", target: self, action: #selector(refreshFollowers(_:)))
+        refresh.bezelStyle = .rounded
+        refresh.isEnabled = !coordinator.isRunning
+        refresh.toolTip = "只刷新今天还没更新的账号，走现有的次数预算"
+        let footer = NSStackView(views: [note, NSView(), refresh, open])
+        footer.alignment = .centerY
+        stack.addArrangedSubview(footer)
+        footer.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+
+        let controller = NSViewController()
+        controller.view = stack
+        stack.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        return controller
+    }
+
+    /// Same flow and budget as the 今天 page's refresh (FollowerRefreshCoordinator); the popover rebuilds when done.
+    @objc private func refreshFollowers(_ sender: NSButton) {
+        sender.isEnabled = false
+        sender.title = "正在刷新…"
+        let store = self.store
+        Task { @MainActor [weak self] in
+            // manual: false — only accounts not yet refreshed today (复盘页「刷新全部」 is the forced path).
+            let outcome = await FollowerRefreshCoordinator.shared.refresh(store: store, manual: false)
+            guard let self else { return }
+            switch outcome {
+            case .updated(let accounts): self.lastRefreshNote = "已更新 \(accounts) 个账号"
+            case .nothingToRefresh: self.lastRefreshNote = "今天都已更新"
+            case .missingCredentials: self.lastRefreshNote = "缺少 TikHub 密钥，在设置里添加"
+            case .failed(let message): self.lastRefreshNote = message
+            case .alreadyRunning: self.lastRefreshNote = "已在刷新"
+            }
+            self.renderedKey = nil
+            self.refresh()
+            if self.popover.isShown { self.popover.contentViewController = self.makeContent() }
+        }
+    }
+
+    @objc private func openApp() {
+        popover.close()
+        onOpenApp()
+    }
+
+    static func compact(_ value: Int) -> String {
+        value >= 10_000 ? String(format: "%.2f 万", Double(value) / 10_000) : value.formatted()
+    }
+}

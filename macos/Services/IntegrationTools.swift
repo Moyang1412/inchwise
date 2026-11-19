@@ -57,7 +57,24 @@ struct IntegrationResult: Sendable {
 
 enum IntegrationToolRunner {
     static func run(_ tool: IntegrationTool, input: String, file: URL?, key: String, voice: DeepSeekClient.Voice,
-                    richLayout: Bool, progress: @Sendable (Int, Int) async -> Void) async throws -> IntegrationResult {
+                    richLayout: Bool, progress: @escaping @Sendable (Int, Int) async -> Void) async throws -> IntegrationResult {
+        let limit: TimeInterval
+        switch tool {
+        case .quickSearch, .readPage: limit = IntegrationLimits.quick
+        case .onlineAnswer, .imageResearch: limit = IntegrationLimits.generation
+        case .deepResearch, .ocr, .documentQuestion, .narration: limit = IntegrationLimits.research
+        case .postLookup: limit = IntegrationLimits.followerBatch
+        case .transcription: limit = IntegrationLimits.transcription
+        }
+        return try await IntegrationLimits.$deadline.withValue(.now + .seconds(limit)) {
+            try await IntegrationLimits.withTimeout(limit) {
+                try await perform(tool, input: input, file: file, key: key, voice: voice, richLayout: richLayout, progress: progress)
+            }
+        }
+    }
+
+    private static func perform(_ tool: IntegrationTool, input: String, file: URL?, key: String, voice: DeepSeekClient.Voice,
+                                richLayout: Bool, progress: @Sendable (Int, Int) async -> Void) async throws -> IntegrationResult {
         if tool.needsText && input.isEmpty { throw IntegrationError.message("请先填写所需文字或链接。") }
         if tool.needsFile && file == nil { throw IntegrationError.message("请先选择要处理的本地文件。") }
         if tool == .postLookup {
@@ -104,7 +121,7 @@ enum IntegrationToolRunner {
             return result
         case .narration:
             let audio = try await client.synthesize(input, voice: voice)
-            return IntegrationResult(title: "CutLoom-AI配音", text: "配音已生成 · \(voice.title) · WAV\n点击「导出 WAV…」保存。", audio: audio)
+            return IntegrationResult(title: "积微 · AI 配音", text: "配音已生成 · \(voice.title) · WAV\n点击「导出 WAV…」保存。", audio: audio)
         case .postLookup:
             throw IntegrationError.toolFailure(.tikHub)
         }

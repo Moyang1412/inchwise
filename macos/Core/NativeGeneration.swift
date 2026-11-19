@@ -395,12 +395,15 @@ final class OpenAICompatibleTextProvider {
                 ["role": "user", "content": user],
             ],
         ]
-        var urlRequest = URLRequest(url: endpoint)
+        var urlRequest = URLRequest(url: endpoint, timeoutInterval: IntegrationLimits.compatible)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, response) = try await URLSession.shared.data(for: urlRequest)
+        let outgoing = urlRequest
+        let (data, response) = try await IntegrationLimits.withTimeout(IntegrationLimits.compatible) {
+            try await URLSession.shared.data(for: outgoing)
+        }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw NSError(domain: "MediaWorkbench.Generation", code: 1, userInfo: [NSLocalizedDescriptionKey: "模型服务返回错误：\(body.prefix(300))"])

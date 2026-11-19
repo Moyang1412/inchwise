@@ -11,6 +11,11 @@ final class CoverThumbnailView: NSView {
     var accentColor: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
     var cornerRadius: CGFloat = 8 { didSet { needsDisplay = true } }
     var compactMode: Bool = false { didSet { needsDisplay = true } }
+    var neutralPlaceholder = false { didSet { needsDisplay = true } }
+    var showsMetadata = true { didSet { needsDisplay = true } }
+    /// Cover wall: the poster rises 2 % with a soft shadow while hovered (120 ms; no scale under Reduce Motion).
+    var liftsOnHover = false
+    private(set) var isLifted = false
     var onClick: (() -> Void)?
     var onDropFileURL: ((URL) -> Void)? {
         didSet {
@@ -84,15 +89,69 @@ final class CoverThumbnailView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        if onClick != nil { isHovered = true; needsDisplay = true }
+        if onClick != nil { isHovered = true; needsDisplay = true; setLifted(true) }
     }
 
     override func mouseExited(with event: NSEvent) {
         if isHovered { isHovered = false; needsDisplay = true }
+        setLifted(false)
+    }
+
+    func setLifted(_ lifted: Bool) {
+        guard liftsOnHover, lifted != isLifted else { return }
+        isLifted = lifted
+        wantsLayer = true
+        guard let layer else { return }
+        let duration = Motion.duration(Motion.hoverOut)
+        let cx = layer.bounds.midX, cy = layer.bounds.midY
+        var target = CATransform3DIdentity
+        if lifted, duration > 0 {
+            target = CATransform3DMakeTranslation(cx, cy, 0)
+            target = CATransform3DScale(target, 1.02, 1.02, 1)
+            target = CATransform3DTranslate(target, -cx, -cy, 0)
+        }
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOffset = CGSize(width: 0, height: -3)
+        layer.shadowRadius = 8
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(duration)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        CATransaction.setDisableActions(duration == 0)
+        let fromTransform = layer.presentation()?.transform ?? layer.transform
+        let fromOpacity = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
+        layer.transform = target
+        layer.shadowOpacity = lifted ? 0.22 : 0
+        if duration > 0 {
+            let scale = CABasicAnimation(keyPath: "transform")
+            scale.fromValue = NSValue(caTransform3D: fromTransform)
+            scale.toValue = NSValue(caTransform3D: target)
+            scale.duration = duration
+            layer.add(scale, forKey: "lift")
+            let shadow = CABasicAnimation(keyPath: "shadowOpacity")
+            shadow.fromValue = fromOpacity
+            shadow.toValue = layer.shadowOpacity
+            shadow.duration = duration
+            layer.add(shadow, forKey: "liftShadow")
+        }
+        CATransaction.commit()
     }
 
     override func mouseDown(with event: NSEvent) {
-        if let onClick { onClick() } else { super.mouseDown(with: event) }
+        if let onClick {
+            window?.makeFirstResponder(self)
+            onClick()
+        } else { super.mouseDown(with: event) }
+    }
+
+    override var acceptsFirstResponder: Bool { onClick != nil }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if [36, 49, 76].contains(event.keyCode), let onClick { onClick() }
+        else { super.keyDown(with: event) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -116,22 +175,24 @@ final class CoverThumbnailView: NSView {
             }
             img.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
 
-            // Bottom subtle readability vignette
-            let vignette = NSGradient(colors: [
-                NSColor.black.withAlphaComponent(0.68),
-                NSColor.black.withAlphaComponent(0.0),
-            ])
-            vignette?.draw(in: NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 0.42), angle: 90)
-        } else {
-            // Native understated poster fallback (adaptive Light/Dark, no glowing orbs)
-            let darkMode = ThemeTokens.isDark(effectiveAppearance)
-            let baseFill = darkMode
-                ? (accentColor.blended(withFraction: 0.86, of: NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.13, alpha: 1)) ?? NSColor(calibratedRed: 0.12, green: 0.13, blue: 0.16, alpha: 1))
-                : (accentColor.blended(withFraction: 0.90, of: NSColor(calibratedRed: 0.94, green: 0.95, blue: 0.97, alpha: 1)) ?? NSColor(calibratedRed: 0.92, green: 0.94, blue: 0.97, alpha: 1))
-            baseFill.setFill()
+            if showsMetadata, issueCode?.isEmpty == false {
+                let vignette = NSGradient(colors: [NSColor.black.withAlphaComponent(0.68), .clear])
+                vignette?.draw(in: NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 0.42), angle: 90)
+            }
+        } else if neutralPlaceholder || (compactMode && (issueCode ?? "").isEmpty && (platformName ?? "").isEmpty) {
+            // No cover and nothing meaningful to badge: a quiet photo glyph, never clipped title initials.
+            ThemeTokens.cardSurface.setFill()
             rect.fill()
-
-            let primaryFg = darkMode ? NSColor.white.withAlphaComponent(0.92) : NSColor(calibratedRed: 0.12, green: 0.15, blue: 0.21, alpha: 0.92)
+            let size = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+            let style = size.applying(.init(hierarchicalColor: .secondaryLabelColor))
+            let symbol = NSImage(systemSymbolName: "photo", accessibilityDescription: "无封面")?.withSymbolConfiguration(style)
+            if let symbol {
+                let box = NSRect(x: rect.midX - symbol.size.width / 2, y: rect.midY - symbol.size.height / 2, width: symbol.size.width, height: symbol.size.height)
+                symbol.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1)
+            }
+        } else {
+            ThemeTokens.cardSurface.setFill()
+            rect.fill()
 
             if compactMode {
                 let badge: String
@@ -148,8 +209,8 @@ final class CoverThumbnailView: NSView {
                     para.lineBreakMode = .byTruncatingTail
                     let fontSize = max(9.5, min(11.5, rect.height * 0.30))
                     let attr: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
-                        .foregroundColor: primaryFg,
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .regular),
+                        .foregroundColor: NSColor.secondaryLabelColor,
                         .paragraphStyle: para,
                     ]
                     let sz = (badge as NSString).size(withAttributes: attr)
@@ -157,24 +218,17 @@ final class CoverThumbnailView: NSView {
                     (badge as NSString).draw(in: box, withAttributes: attr)
                 }
             } else {
-                let frameInset = rect.insetBy(dx: 5, dy: 5)
-                ThemeTokens.hairlineBorder.withAlphaComponent(0.55).setStroke()
-                let framePath = NSBezierPath(roundedRect: frameInset, xRadius: max(3, cornerRadius - 3), yRadius: max(3, cornerRadius - 3))
-                framePath.lineWidth = 0.75
-                framePath.stroke()
-
                 if let plat = platformName, !plat.isEmpty {
                     let displayPlat = PanelUI.displayPlatformName(plat)
                     let pAttr: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: 8.5, weight: .semibold),
-                        .foregroundColor: primaryFg,
+                        .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                        .foregroundColor: NSColor.secondaryLabelColor,
                     ]
-                    let pSize = (displayPlat as NSString).size(withAttributes: pAttr)
-                    let pillW = min(rect.width * 0.52, pSize.width + 10)
-                    let pillRect = NSRect(x: rect.maxX - pillW - 7, y: rect.maxY - 19, width: pillW, height: 14)
-                    accentColor.withAlphaComponent(darkMode ? 0.30 : 0.16).setFill()
-                    NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
-                    (displayPlat as NSString).draw(in: pillRect.insetBy(dx: 5, dy: 1.5), withAttributes: pAttr)
+                    let width = max(0, min(rect.width - 24, ceil((displayPlat as NSString).size(withAttributes: pAttr).width)))
+                    let caption = NSRect(x: rect.maxX - width - 8, y: rect.maxY - 19, width: width, height: 14)
+                    accentColor.setFill()
+                    NSBezierPath(ovalIn: NSRect(x: caption.minX - 10, y: caption.midY - 3, width: 6, height: 6)).fill()
+                    (displayPlat as NSString).draw(in: caption, withAttributes: pAttr)
                 }
 
                 let headline = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -184,8 +238,8 @@ final class CoverThumbnailView: NSView {
                     para.lineBreakMode = .byTruncatingTail
                     let fontSize = max(10.5, min(12.5, rect.width * 0.085))
                     let attr: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-                        .foregroundColor: primaryFg,
+                        .font: NSFont.systemFont(ofSize: fontSize, weight: .regular),
+                        .foregroundColor: NSColor.labelColor,
                         .paragraphStyle: para,
                     ]
                     let bottomReserve: CGFloat = (issueCode?.isEmpty == false) ? 18 : 8
@@ -199,7 +253,7 @@ final class CoverThumbnailView: NSView {
         }
 
         // Bottom-left issue chip (shown on image thumbnails, or on non-compact poster fallbacks)
-        if (!compactMode || coverImage != nil), let issue = issueCode, !issue.isEmpty {
+        if showsMetadata, (!compactMode || coverImage != nil), let issue = issueCode, !issue.isEmpty {
             let fontSize: CGFloat = compactMode ? 8 : 9.5
             let attr: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
@@ -229,9 +283,10 @@ final class CoverThumbnailView: NSView {
 
         NSGraphicsContext.restoreGraphicsState()
 
-        let rimColor = isDropActive ? ThemeTokens.brandCoral : ThemeTokens.hairlineBorder.withAlphaComponent(isHovered ? 0.85 : 0.65)
-        rimColor.setStroke()
-        clip.lineWidth = isDropActive ? 1.8 : 0.8
-        clip.stroke()
+        if isDropActive {
+            ThemeTokens.selectionBorder.setStroke()
+            clip.lineWidth = 2
+            clip.stroke()
+        }
     }
 }

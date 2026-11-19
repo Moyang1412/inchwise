@@ -2,55 +2,69 @@ import AppKit
 import Foundation
 
 extension AccountsWorkspaceView {
+    /// 侧车: a separate, logged-in Chrome per account. It reads followers and plays from the pages you're signed in to
+    /// (no TikHub quota) and hands them to 待审; publishing it only fills in, never clicks the final button. Rows come
+    /// from 积微's own accounts, matched to the sidecar's browser profiles by name.
     func buildSidecarControlSection() {
         sidecarHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let card = PanelUI.makeCard(radius: 12)
 
-        let title = PanelUI.makeActionButton(sidecarExpanded ? "收起采集与诊断" : "展开采集与诊断…", target: self, action: #selector(toggleSidecarDetails(_:)))
+        let title = PanelUI.makeActionButton(sidecarExpanded ? "收起侧车" : "侧车：用已登录的浏览器取数据…", target: self,
+                                             action: #selector(toggleSidecarDetails(_:)))
         let running = SidecarBridgeService.shared.isWidgetServerRunning
-        let statusPill = PillBadgeView(
-            text: running ? "小组件网关运行中" : "Sidecar 就绪",
-            tint: running ? .systemGreen : ThemeTokens.brandBlue
-        )
+        let statusPill = StatusDotLabel(text: running ? "小组件网关运行中" : "不花 TikHub 额度",
+                                        tint: running ? .systemGreen : NSColor.systemGray)
         let hdr = NSStackView(views: [title, statusPill, NSView()])
         hdr.orientation = .horizontal
         hdr.alignment = .centerY
         hdr.spacing = 8
 
-        let loginModianBtn = PanelUI.makeActionButton("登录墨点 (9333)", target: self, action: #selector(loginModianChromeTapped))
-        let loginMoyangBtn = PanelUI.makeActionButton("登录莫扬 (9334)", target: self, action: #selector(loginMoyangChromeTapped))
-        let docModianBtn = PanelUI.makeActionButton("体检墨点", target: self, action: #selector(doctorModianTapped))
-        let docMoyangBtn = PanelUI.makeActionButton("体检莫扬", target: self, action: #selector(doctorMoyangTapped))
-        let row1 = NSStackView(views: [loginModianBtn, loginMoyangBtn, docModianBtn, docMoyangBtn, NSView()])
-        row1.orientation = .horizontal
-        row1.alignment = .centerY
-        row1.spacing = 6
+        let explain = PanelUI.makeCaption("侧车会为每个账号开一个单独的 Chrome。你在里面登录一次各平台，之后它从登录后的页面读粉丝和播放，"
+                                          + "结果先进「待审」，你采纳后才算数。和 TikHub 两种方式可以同时用。发布时它只帮你填好，不会替你点最终发布。", size: 11)
 
-        let collectBtn = PanelUI.makeActionButton("采集双品牌 → 待审", target: self, action: #selector(collectSidecarTapped), prominent: true)
-        let widgetBtn = PanelUI.makeActionButton(running ? "停止小组件" : "启动小组件 (:8787)", target: self, action: #selector(toggleWidgetServerTapped))
+        // Rows (and the config read) only while expanded: this section is rebuilt on every 账号 reload.
+        var brandRows: [NSView] = []
+        if sidecarExpanded {
+            let profiles = SidecarBridgeService.shared.profileNames()
+            var platformsByBrand: [String: [String]] = [:]
+            var order: [String] = []
+            for account in store.accounts where account.enabled {
+                if platformsByBrand[account.brand] == nil { order.append(account.brand) }
+                let name = PanelUI.displayPlatformName(account.platform)
+                if !(platformsByBrand[account.brand] ?? []).contains(name) { platformsByBrand[account.brand, default: []].append(name) }
+            }
+            brandRows = order.prefix(12).map {
+                sidecarBrandRow(brand: $0, platforms: platformsByBrand[$0] ?? [], profile: SidecarBridgeService.profile(for: $0, in: profiles))
+            }
+        }
+
+        let collectBtn = PanelUI.makeActionButton("全部账号采集 → 待审", target: self, action: #selector(collectSidecarTapped))
+        let widgetBtn = PanelUI.makeActionButton(running ? "停止小组件" : "启动 iPhone 小组件", target: self, action: #selector(toggleWidgetServerTapped))
         let copyWidgetBtn = PanelUI.makeActionButton("复制小组件地址", target: self, action: #selector(copyWidgetInstallURLTapped))
-        let row2 = NSStackView(views: [collectBtn, widgetBtn, copyWidgetBtn, NSView()])
-        row2.orientation = .horizontal
-        row2.alignment = .centerY
-        row2.spacing = 6
-
-        for btn in [loginModianBtn, loginMoyangBtn, docModianBtn, docMoyangBtn, collectBtn, widgetBtn, copyWidgetBtn] {
+        let scanBtn = PanelUI.makeActionButton("扫描投递", target: self, action: #selector(scanAgentInboxTapped))
+        let seedBtn = PanelUI.makeActionButton("补齐视频号 / X / Instagram", target: self, action: #selector(seedExtendedAccountsTapped))
+        let actions = NSStackView(views: [collectBtn, widgetBtn, copyWidgetBtn, scanBtn, seedBtn, NSView()])
+        actions.orientation = .horizontal
+        actions.alignment = .centerY
+        actions.spacing = 6
+        for btn in [collectBtn, widgetBtn, copyWidgetBtn, scanBtn, seedBtn] {
             btn.controlSize = .small
             btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
+        actions.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        [seedBtn, scanBtn, copyWidgetBtn].enumerated().forEach { index, view in
+            actions.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: Float(800 + index * 50)), for: view)
+        }
 
-        sidecarStatusLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        sidecarStatusLabel.font = ThemeTokens.Typography.caption
         sidecarStatusLabel.textColor = .secondaryLabelColor
         sidecarStatusLabel.lineBreakMode = .byWordWrapping
         sidecarStatusLabel.maximumNumberOfLines = 10
         sidecarStatusLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        let scanBtn = PanelUI.makeActionButton("扫描投递", target: self, action: #selector(scanAgentInboxTapped))
-        let seedBtn = PanelUI.makeActionButton("补齐 7 端", target: self, action: #selector(seedExtendedAccountsTapped))
-        let row3 = NSStackView(views: [scanBtn, seedBtn, NSView()])
-        let details = NSStackView(views: [row1, row2, row3])
+        let details = NSStackView(views: [explain] + brandRows + [actions])
         details.orientation = .vertical
         details.alignment = .width
-        details.spacing = 6
+        details.spacing = 8
         details.isHidden = !sidecarExpanded
         sidecarDetails = details
         let stack = NSStackView(views: [hdr, details, sidecarStatusLabel])
@@ -63,30 +77,65 @@ extension AccountsWorkspaceView {
         PanelUI.addFullWidthRow(card, to: sidecarHost)
     }
 
+    /// One account: its photo, its name as 积微 shows it, the platforms it has here, and 登录 / 体检 / 采集.
+    private func sidecarBrandRow(brand: String, platforms: [String], profile: String?) -> NSView {
+        let avatar = BrandAvatarView.forBrand(brand, store: store, diameter: 22)
+        let name = NSTextField(labelWithString: brand)
+        name.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let detail = PanelUI.makeInlineCaption(profile == nil ? "侧车里还没有这个账号的浏览器（在 sidecar/config.json 的 profiles 里加一个同名项）"
+                                                   : platforms.joined(separator: "、"),
+                                               size: 11, horizontalCompression: .defaultLow)
+        detail.toolTip = detail.stringValue
+        var views: [NSView] = [avatar, name, detail, NSView()]
+        for (title, action) in [("登录", #selector(sidecarLoginTapped(_:))), ("体检", #selector(sidecarDoctorTapped(_:))),
+                                ("采集", #selector(sidecarCollectTapped(_:)))] {
+            let button = PanelUI.makeActionButton(title, target: self, action: action)
+            button.controlSize = .small
+            button.identifier = NSUserInterfaceItemIdentifier(profile ?? "")
+            button.toolTip = brand
+            button.isEnabled = profile != nil
+            views.append(button)
+        }
+        let row = NSStackView(views: views)
+        row.orientation = .horizontal
+        row.distribution = .fill
+        row.alignment = .centerY
+        row.spacing = 6
+        return row
+    }
+
     @objc private func toggleSidecarDetails(_ sender: NSButton) {
         sidecarExpanded.toggle()
-        sidecarDetails?.isHidden = !sidecarExpanded
-        sender.title = sidecarExpanded ? "收起采集与诊断" : "展开采集与诊断…"
+        sidecarRenderKey = nil
+        reload()
     }
 
-    @objc func loginModianChromeTapped() {
-        runLogin(brand: "墨点实验室")
+    @objc private func sidecarLoginTapped(_ sender: NSButton) {
+        guard let profile = sender.identifier?.rawValue, !profile.isEmpty else { return }
+        runLogin(brand: profile, shownAs: sender.toolTip ?? profile)
     }
 
-    @objc func loginMoyangChromeTapped() {
-        runLogin(brand: "莫扬")
+    @objc private func sidecarDoctorTapped(_ sender: NSButton) {
+        guard let profile = sender.identifier?.rawValue, !profile.isEmpty else { return }
+        runDoctor(brand: profile, shownAs: sender.toolTip ?? profile)
     }
 
-    @objc func doctorModianTapped() {
-        runDoctor(brand: "墨点实验室")
-    }
-
-    @objc func doctorMoyangTapped() {
-        runDoctor(brand: "莫扬")
+    @objc private func sidecarCollectTapped(_ sender: NSButton) {
+        guard let profile = sender.identifier?.rawValue, !profile.isEmpty else { return }
+        let shown = sender.toolTip ?? profile
+        sidecarStatusLabel.stringValue = "正在从「\(shown)」的专用 Chrome 读取粉丝与播放，写入待审…"
+        SidecarBridgeService.shared.collectTelemetry(brand: profile, appRoot: store.appRoot) { [weak self] res in
+            guard let self else { return }
+            self.sidecarStatusLabel.stringValue = res.ok ? "「\(shown)」采集完成，已进待审，请在本页上方核对采纳。"
+                : "「\(shown)」采集异常：\(res.errorText.isEmpty ? res.output : res.errorText)"
+            self.store.load()
+            self.reload()
+            self.onMutated?()
+        }
     }
 
     @objc func collectSidecarTapped() {
-        sidecarStatusLabel.stringValue = "⏳ 正在从双品牌专用 Chrome 抓取粉丝与已发布播放，写入 CutLoom 待审队列…"
+        sidecarStatusLabel.stringValue = "正在从所有账号的专用 Chrome 读取粉丝与播放，写入待审…"
         let root = store.appRoot
         SidecarBridgeService.shared.collectTelemetry(brand: nil, appRoot: root) { [weak self] res in
             guard let self else { return }
@@ -94,9 +143,9 @@ extension AccountsWorkspaceView {
             self.reload()
             self.onMutated?()
             if res.ok {
-                self.sidecarStatusLabel.stringValue = "✅ 采集完成并已投递至待审队列（请在本页上方与「今天」页核对采纳）。\n" + res.output.prefix(280)
+                self.sidecarStatusLabel.stringValue = "采集完成并已投递至待审队列（请在本页上方与「今天」页核对采纳）。\n" + res.output.prefix(280)
             } else {
-                self.sidecarStatusLabel.stringValue = "❌ 采集异常：\(res.errorText.isEmpty ? res.output : res.errorText)"
+                self.sidecarStatusLabel.stringValue = "采集异常：\(res.errorText.isEmpty ? res.output : res.errorText)"
             }
         }
     }
@@ -104,12 +153,13 @@ extension AccountsWorkspaceView {
     @objc func toggleWidgetServerTapped() {
         let out = SidecarBridgeService.shared.toggleWidgetServer(appRoot: store.appRoot)
         sidecarStatusLabel.stringValue = out.message
-        buildSidecarControlSection()
+        sidecarRenderKey = nil
+        reload()
     }
 
     @objc func copyWidgetInstallURLTapped() {
         guard let urlStr = SidecarBridgeService.shared.widgetInstallURLString() else {
-            sidecarStatusLabel.stringValue = "⚠ 未定位到 sidecar/config.json 或缺少 widgetToken"
+            sidecarStatusLabel.stringValue = "未定位到 sidecar/config.json 或缺少 widgetToken"
             return
         }
         NSPasteboard.general.clearContents()
@@ -120,26 +170,28 @@ extension AccountsWorkspaceView {
         }
     }
 
-    private func runLogin(brand: String) {
-        sidecarStatusLabel.stringValue = "⏳ 正在唤醒「\(brand)」专用 Chrome 窗口并打开 7 端登录页…"
+    private func runLogin(brand: String, shownAs shown: String) {
+        sidecarStatusLabel.stringValue = "正在打开「\(shown)」的专用 Chrome 和各平台登录页…"
         SidecarBridgeService.shared.openBrandLogin(brand: brand, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
             if res.ok {
-                self.sidecarStatusLabel.stringValue = "✅ \(res.output)"
+                self.sidecarStatusLabel.stringValue = res.output
             } else {
-                self.sidecarStatusLabel.stringValue = "❌ 打开失败：\(res.errorText.isEmpty ? res.output : res.errorText)"
+                self.sidecarStatusLabel.stringValue = "打开失败：\(res.errorText.isEmpty ? res.output : res.errorText)"
             }
         }
     }
 
-    private func runDoctor(brand: String) {
-        sidecarStatusLabel.stringValue = "⏳ 正在对「\(brand)」专用 Chrome 执行 7 端登录态体检（约 15–60 秒）…"
+    private func runDoctor(brand: String, shownAs shown: String) {
+        sidecarStatusLabel.stringValue = "正在检查「\(shown)」的专用 Chrome 里各平台是否还登录着（约 15–60 秒）…"
         SidecarBridgeService.shared.runDoctor(brand: brand, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
             if !res.output.isEmpty {
                 self.sidecarStatusLabel.stringValue = res.output
+                    .replacingOccurrences(of: "：✅ ", with: "：")
+                    .replacingOccurrences(of: "：❌ ", with: "：登录检查失败 · ")
             } else {
-                self.sidecarStatusLabel.stringValue = res.ok ? "✅ 体检完成" : "❌ 体检失败：\(res.errorText)"
+                self.sidecarStatusLabel.stringValue = res.ok ? "体检完成" : "体检失败：\(res.errorText)"
             }
         }
     }

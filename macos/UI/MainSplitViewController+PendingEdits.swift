@@ -74,14 +74,22 @@ extension MainSplitViewController {
         }
     }
 
-    func showMode(_ mode: WorkspaceMode, showPostReviewDetail: Bool = false, browseReviewItems: Bool = false) {
+    func showMode(_ mode: WorkspaceMode, showPostReviewDetail: Bool = false, browseReviewItems: Bool = false, restoringLayout: Bool = false) {
         pickingManualReviewItem = false
+        if mode != .studio { exitWritingFocus() }
         activeMode = mode
+        listController.workspaceMode = mode
         detailController.setPostReviewDetail(mode == .insights && showPostReviewDetail)
-        let wantsList = mode != .inbox && mode != .accounts && (mode != .insights || browseReviewItems)
+        if writingFocus != nil {
+            reloadAll()
+            return
+        }
+        var wantsList = AppFeatures.showsLegacyCreation && mode != .inbox && mode != .accounts && (mode != .insights || browseReviewItems)
+        if !AppFeatures.showsLegacyCreation, !inspectorItem.isCollapsed { inspectorItem.isCollapsed = true }
         let windowW = view.window?.frame.width ?? view.bounds.width
         if wantsList, windowW > 0, windowW < 1280, !inspectorItem.isCollapsed {
-            inspectorItem.isCollapsed = true
+            if restoringLayout { wantsList = false }
+            else { inspectorItem.isCollapsed = true }
         }
         listItem.isCollapsed = !wantsList
         if wantsList && !listItem.isCollapsed && listController.view.frame.width < 264 {
@@ -103,6 +111,9 @@ extension MainSplitViewController {
 
     private func draftItemID(_ draft: DraftBuffer) -> String? {
         if draft.key.hasPrefix("review-note:") { return String(draft.key.dropFirst("review-note:".count)) }
+        if draft.key.hasPrefix("conflict:"), let separator = draft.key.lastIndex(of: ":") {
+            return String(draft.key.dropFirst("conflict:".count).prefix(upTo: separator))
+        }
         return scriptField(for: draft.key)?.0
     }
 
@@ -118,8 +129,16 @@ extension MainSplitViewController {
         let persisted = Dictionary(uniqueKeysWithValues: store.pendingDraftBuffers().map { ($0.key, $0) })
         startupDrafts.removeAll { persisted[$0.key] != $0 }
         let pending = startupDrafts.filter(isRecoverableDraft)
-        let itemDrafts = Dictionary(grouping: pending.filter { scriptField(for: $0.key) != nil }) { draftItemID($0) ?? "" }
         var restored = Set<String>()
+        for draft in pending.filter({ $0.key.hasPrefix("conflict:") }).sorted(by: { $0.savedAt < $1.savedAt }) {
+            guard let id = draftItemID(draft), (try? store.recoverConflictingEdit(draft, itemID: id)) == true else {
+                reloadAll()
+                detailController.showSaveFailure(store.errorMessage ?? "未能恢复冲突草稿，草稿仍保留")
+                return
+            }
+            restored.insert(draft.key)
+        }
+        let itemDrafts = Dictionary(grouping: pending.filter { scriptField(for: $0.key) != nil }) { draftItemID($0) ?? "" }
         for (itemID, drafts) in itemDrafts.sorted(by: { $0.key < $1.key }) {
             guard var item = store.items.first(where: { $0.id == itemID }) else { continue }
             for draft in drafts {
@@ -131,7 +150,7 @@ extension MainSplitViewController {
                 restored.insert(draft.key)
             }
         }
-        for draft in pending where scriptField(for: draft.key) == nil {
+        for draft in pending where scriptField(for: draft.key) == nil && !draft.key.hasPrefix("conflict:") {
             detailController.restoreNoteDraft(draft)
             restored.insert(draft.key)
         }

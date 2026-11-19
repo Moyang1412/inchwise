@@ -1,0 +1,464 @@
+import AppKit
+
+final class InboxFollowerDashboardView: NSView {
+    static let periods = [7, 30, 90]
+    private static let periodKey = "CutLoom.followerTrends.period"
+
+    var onSelectPlatform: ((String) -> Void)?
+    var onManageAccounts: (() -> Void)?
+    var onOpenWork: ((String) -> Void)?
+    /// Click a platform card for a small card with its accounts (photo, followers, latest videos).
+    lazy var peek: PlatformPeekController = {
+        let peek = PlatformPeekController(store: store, defaults: defaults)
+        peek.onOpenAccount = { [weak self] account in
+            self?.store.selectedAccountID = account.id
+            self?.onSelectPlatform?(account.platform)
+        }
+        peek.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
+        peek.onHidePlatform = { [weak self] platform in self?.setPlatform(platform, hidden: true) }
+        peek.onActiveChange = { [weak self] platform in
+            self?.cards.forEach { $0.isPeekActive = $0.platform == platform }
+        }
+        return peek
+    }()
+
+    private let store: WorkspaceStore
+    private let defaults: UserDefaults
+    private let stack = NSStackView()
+    private let grid = NSStackView()
+    private let periodControl = NSSegmentedControl(labels: InboxFollowerDashboardView.periods.map { "\($0) 天" }, trackingMode: .selectOne,
+                                                   target: nil, action: nil)
+    private var cards: [FollowerPlatformCard] = []
+    /// One chart for all platforms: followers gained since the range's first day, with a dot per published video.
+    private(set) lazy var growthChart: FollowerGrowthChart = {
+        let chart = FollowerGrowthChart(defaults: defaults)
+        chart.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
+        return chart
+    }()
+    /// The one sentence under the total: who grew most, which video played best.
+    private(set) var insightText = ""
+    private var endingOn = ""
+    private var rendered: (trend: FollowerTrend, revision: Int, date: String, days: Int, gainsAreGreen: Bool)?
+
+    init(store: WorkspaceStore, defaults: UserDefaults) {
+        self.store = store
+        self.defaults = defaults
+        super.init(frame: .zero)
+        identifier = .init("cutloom.today.followers")
+        for column in [stack, grid] {
+            column.orientation = .vertical
+            column.alignment = .leading
+            column.spacing = ThemeTokens.Spacing.md
+        }
+        PanelUI.pinFill(stack, inside: self)
+        periodControl.segmentStyle = .roundRect
+        periodControl.controlSize = .small
+        periodControl.selectedSegment = Self.periods.firstIndex(of: defaults.integer(forKey: Self.periodKey)) ?? 1
+        periodControl.target = self
+        periodControl.action = #selector(changePeriod)
+        periodControl.identifier = .init("cutloom.today.follower-period")
+        periodControl.setAccessibilityLabel("粉丝走势区间")
+        periodControl.setContentCompressionResistancePriority(.required, for: .horizontal)
+        NotificationCenter.default.addObserver(self, selector: #selector(avatarsChanged), name: .accountAvatarsDidChange, object: nil)
+    }
+
+    @objc private func avatarsChanged() {
+        guard !endingOn.isEmpty, window != nil else { return }
+        rendered = nil
+        reload(endingOn: endingOn)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowResized),
+                                                   name: NSWindow.didResizeNotification, object: window)
+        }
+        windowResized()
+    }
+
+    func reload(endingOn: String) {
+        self.endingOn = endingOn
+        let days = Self.periods[periodControl.selectedSegment]
+        let all = store.followerTrend(days: days, endingOn: endingOn)
+        let gainsAreGreen = FollowerTrendAppearance.gainsAreGreen(in: defaults)
+        if let rendered, rendered.revision == store.snapshot.revision, rendered.date == endingOn,
+           rendered.days == days, rendered.gainsAreGreen == gainsAreGreen, rendered.trend == all { return }
+        rendered = (all, store.snapshot.revision, endingOn, days, gainsAreGreen)
+
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        cards.removeAll()
+        visibleColumnCount = 0
+        guard all.hasData else {
+            let label = PanelUI.makeInlineCaption("还没有粉丝数据 · 连接账号后，每天打开就能看到各平台涨了多少",
+                                                 size: 12, horizontalCompression: .defaultLow)
+            label.toolTip = label.stringValue
+            PanelUI.addFullWidthRow(Self.row([label, NSView(), manageButton("管理账号")]), to: stack)
+            grid.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            return
+        }
+
+        let platforms = Set(all.perAccount.map(\.account.platform))
+        let known = AccountRecord.supportedPlatforms.filter { platforms.contains($0) }
+        let hidden = Set(hiddenPlatforms)
+        let ordered = (known + platforms.subtracting(known).sorted()).filter { !hidden.contains($0) }
+        let trends = ordered.map { ($0, store.followerTrend(platform: $0, days: days, endingOn: endingOn)) }
+        let firstDay = all.points.first?.date ?? endingOn
+        let works = store.allPublishedWorks().filter { work in
+            work.publishedAt.map { (firstDay...endingOn).contains(FollowerAPI.day($0)) } ?? false
+        }
+
+        PanelUI.addFullWidthRow(makeSummary(all, days: days, works: works), to: stack)
+        stack.setCustomSpacing(ThemeTokens.Spacing.lg, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 1])
+        growthChart.update(series: trends.map { .init(platform: $0.0, points: $0.1.points) },
+                           dots: works.compactMap { work in
+            work.publishedAt.map { .init(platform: work.platform, day: FollowerAPI.day($0), workID: work.id, title: work.title) }
+        })
+        PanelUI.addFullWidthRow(growthChart, to: stack)
+        PanelUI.addFullWidthRow(grid, to: stack)
+
+        cards = trends.map { platform, trend in
+            let card = FollowerPlatformCard(platform: platform, trend: trend, days: days, defaults: defaults, store: store,
+                                            manageButton: trend.hasData ? nil : manageButton("录入或连接账号"))
+            card.onActivate = { [weak self, weak card] in
+                guard let self, let card else { return }
+                self.peek.toggle(platform: platform, anchor: card)
+            }
+            card.isPeekActive = peek.isShown && peek.platform == platform
+            card.onHide = { [weak self] in self?.setPlatform(platform, hidden: true) }
+            return card
+        }
+        let hiddenHere = (known + platforms.subtracting(known).sorted()).filter(hidden.contains)
+        if !hiddenHere.isEmpty {
+            let names = hiddenHere.map(PanelUI.displayPlatformName).joined(separator: "、")
+            let note = PanelUI.makeInlineCaption("已在今天隐藏：\(names)", size: 11, horizontalCompression: .defaultLow)
+            let restore = PanelUI.makeInlineButton("全部显示", target: self, action: #selector(showAllPlatforms))
+            PanelUI.addFullWidthRow(Self.row([note, restore, NSView()]), to: stack)
+        }
+        windowResized()
+        // Data refreshed under an open peek (a new avatar, a refresh): keep it attached to the rebuilt card.
+        if peek.isShown, let platform = peek.platform, let card = cards.first(where: { $0.platform == platform }) {
+            layoutSubtreeIfNeeded()
+            peek.reanchor(card)
+        }
+    }
+
+    /// Platforms the user took off 今天 (right-click a card, or 隐藏 in its peek). Accounts and data are untouched.
+    static let hiddenPlatformsKey = "CutLoom.today.hiddenPlatforms"
+    var hiddenPlatforms: [String] { defaults.stringArray(forKey: Self.hiddenPlatformsKey) ?? [] }
+
+    func setPlatform(_ platform: String, hidden: Bool) {
+        var list = hiddenPlatforms.filter { $0 != platform }
+        if hidden { list.append(platform) }
+        defaults.set(list, forKey: Self.hiddenPlatformsKey)
+        if hidden, peek.platform == platform { peek.close() }
+        rendered = nil
+        if !endingOn.isEmpty { reload(endingOn: endingOn) }
+    }
+
+    var visiblePlatformsForTest: [String] { cards.map(\.platform) }
+
+    @objc private func showAllPlatforms() {
+        defaults.removeObject(forKey: Self.hiddenPlatformsKey)
+        rendered = nil
+        if !endingOn.isEmpty { reload(endingOn: endingOn) }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        if peek.isShown { peek.close() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, peek.isShown { peek.close() }
+    }
+
+    func refreshColors() {
+        if !endingOn.isEmpty { reload(endingOn: endingOn) }
+    }
+
+    private(set) var visibleColumnCount = 0
+    var selectedPeriodIndex: Int { periodControl.selectedSegment }
+
+    @objc private func windowResized() {
+        guard !cards.isEmpty else { return }
+        let columns = (window?.frame.width ?? 0) >= 1280 ? 4 : 2
+        guard columns != visibleColumnCount else { return }
+        visibleColumnCount = columns
+        for row in grid.arrangedSubviews {
+            if let row = row as? NSStackView { row.arrangedSubviews.forEach { $0.removeFromSuperview() } }
+            row.removeFromSuperview()
+        }
+        for start in stride(from: 0, to: cards.count, by: columns) {
+            let group = cards[start..<min(start + columns, cards.count)]
+            let placeholders = (group.count..<columns).map { _ in NSView() }
+            let row = Self.row(group.map { $0 as NSView } + placeholders, spacing: ThemeTokens.Spacing.md)
+            row.distribution = .fillEqually
+            row.alignment = .top
+            PanelUI.addFullWidthRow(row, to: grid)
+            for card in group.dropFirst() {
+                card.heightAnchor.constraint(equalTo: cards[start].heightAnchor).isActive = true
+            }
+        }
+    }
+
+    /// 「20.26 万  近 7 天 +1,240  今天 +80」 and one sentence on where the growth came from.
+    private func makeSummary(_ trend: FollowerTrend, days: Int, works: [PublishedWork]) -> NSStackView {
+        let title = PanelUI.makeInlineCaption(trend.latestFollowers == nil ? "全平台粉丝 · 已有数据" : "全平台粉丝", size: 12)
+        let available = trend.perAccount.compactMap(\.latestFollowers)
+        let count = trend.latestFollowers ?? available.reduce(Optional(0)) { total, value in
+            guard let total else { return nil }
+            let sum = total.addingReportingOverflow(value)
+            return sum.overflow ? nil : sum.partialValue
+        }
+        let formattedCount = count.map { value in
+            value >= 10_000 ? String(format: "%.2f 万", Double(value) / 10_000) : PanelUI.formatMetricNumber(value)
+        } ?? "—"
+        let total = Self.number(formattedCount, font: ThemeTokens.Typography.followerTotal)
+        if let count {
+            let scope = trend.latestDate.map { "数据日期 \($0)" }
+                ?? "\(available.count)/\(trend.perAccount.count) 个账号的最近一次记录，日期可能不同"
+            total.toolTip = "\(PanelUI.formatMetricNumber(count)) · \(scope)"
+            total.setAccessibilityLabel("\(title.stringValue) \(PanelUI.formatMetricNumber(count)) · \(scope)")
+        }
+        // Deltas only when there's something to compare: a row of 「—」 reads as broken.
+        var figures: [NSView] = [total]
+        if let period = trend.periodDelta {
+            let label = Self.delta(period, prefix: "近 \(days) 天 ", defaults: defaults)
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+            figures.append(label)
+        }
+        if let today = trend.todayDelta {
+            let label = Self.delta(today, prefix: "今天 ", defaults: defaults)
+            label.textColor = .secondaryLabelColor
+            figures.append(label)
+        }
+        let numbers = Self.row(figures + [NSView(), periodControl], spacing: ThemeTokens.Spacing.md)
+        numbers.alignment = .firstBaseline
+
+        insightText = Self.insight(trend, works: works)
+        let insight = PanelUI.makeInlineCaption(insightText, size: 13, horizontalCompression: .defaultLow)
+        insight.textColor = .secondaryLabelColor
+        insight.toolTip = insightText
+        let column = NSStackView()
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        for view in [title, numbers, insight] { PanelUI.addFullWidthRow(view, to: column) }
+        column.setCustomSpacing(6, after: numbers)
+        return column
+    }
+
+    /// 「涨得最多：小红书 · 墨点实验室 +640 · 播放最高：「一分钟讲清复利」2.7 万」, or what's missing to say it.
+    static func insight(_ trend: FollowerTrend, works: [PublishedWork]) -> String {
+        var parts: [String] = []
+        if let best = trend.perAccount.filter({ ($0.periodDelta ?? 0) > 0 }).max(by: { ($0.periodDelta ?? 0) < ($1.periodDelta ?? 0) }),
+           let gain = best.periodDelta {
+            let who = best.account.displayName.isEmpty ? best.account.brand : best.account.displayName
+            parts.append("涨得最多：\(PanelUI.displayPlatformName(best.account.platform)) · \(who) +\(PanelUI.formatMetricNumber(gain))")
+        }
+        if let top = works.filter({ ($0.views ?? 0) > 0 }).max(by: { ($0.views ?? 0) < ($1.views ?? 0) }), let views = top.views {
+            let title = top.title.count > 16 ? String(top.title.prefix(16)) + "…" : top.title
+            parts.append("播放最高：「\(title)」\(PanelUI.formatMetricNumber(views, compact: true))")
+        }
+        if parts.isEmpty {
+            return trend.periodDelta == nil ? "再记录一天，就能看到每个平台涨了多少" : "这段时间粉丝没有明显变化"
+        }
+        return parts.joined(separator: "　·　")
+    }
+
+    private func manageButton(_ title: String) -> NSButton {
+        PanelUI.makeInlineButton(title, target: self, action: #selector(manageAccounts))
+    }
+
+    @objc private func manageAccounts() { onManageAccounts?() }
+
+    @objc private func changePeriod() {
+        guard Self.periods.indices.contains(periodControl.selectedSegment) else { return }
+        defaults.set(Self.periods[periodControl.selectedSegment], forKey: Self.periodKey)
+        reload(endingOn: endingOn)
+    }
+
+    fileprivate static func row(_ views: [NSView], spacing: CGFloat = ThemeTokens.Spacing.sm) -> NSStackView {
+        let row = NSStackView(views: views)
+        row.alignment = .centerY
+        row.spacing = spacing
+        return row
+    }
+
+    fileprivate static func number(_ text: String, font: NSFont = ThemeTokens.Typography.secondaryDigits) -> NSTextField {
+        let label = PanelUI.makeInlineCaption(text, size: font.pointSize)
+        label.font = font
+        label.alignment = .right
+        label.textColor = .labelColor
+        return label
+    }
+
+    fileprivate static func delta(_ value: Int?, prefix: String = "", defaults: UserDefaults) -> NSTextField {
+        let amount = value.map { ($0 > 0 ? "+" : "") + PanelUI.formatMetricNumber($0) } ?? "—"
+        let label = number(prefix + amount)
+        label.textColor = value.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+        if value == nil { label.toolTip = "缺少对照日期的完整快照" }
+        return label
+    }
+}
+
+final class FollowerPlatformCard: ThemedLayerView {
+    var onActivate: (() -> Void)?
+    var onHide: (() -> Void)?
+    let platform: String
+    private var hovering = false { didSet { if hovering != oldValue { updateRing() } } }
+    /// Its peek card is open: a firmer accent ring ties the card to the popover pointing at it.
+    var isPeekActive = false { didSet { if isPeekActive != oldValue { updateRing() } } }
+
+    /// Reached with Tab: the window's automatic first focus on open is not a reason to ring a card.
+    private var keyboardFocused = false { didSet { if keyboardFocused != oldValue { updateRing() } } }
+
+    private func updateRing() {
+        let active = isPeekActive || keyboardFocused, hover = hovering
+        dynamicBorderProvider = {
+            active ? NSColor.controlAccentColor.withAlphaComponent(0.75)
+                : hover ? NSColor.controlAccentColor.withAlphaComponent(0.3) : nil
+        }
+        borderWidthValue = active ? 1.5 : hover ? 1 : 0
+    }
+    /// The range's gain, 「+640 · 近 7 天」, for tests and VoiceOver.
+    private(set) var deltaText = ""
+
+    /// A compact card: platform and its accounts' faces, the follower count, and how much it moved. The curve lives in
+    /// the one chart above; a click opens the peek with each account and its latest videos.
+    init(platform: String, trend: FollowerTrend, days: Int, defaults: UserDefaults, store: WorkspaceStore, manageButton: NSButton?) {
+        self.platform = platform
+        super.init(frame: .zero)
+        identifier = .init("cutloom.today.follower-platform.\(platform)")
+        cornerRadiusValue = ThemeTokens.Radius.lg
+        dynamicBackgroundProvider = { ThemeTokens.cardSurface }
+        focusRingType = .none
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = ThemeTokens.Spacing.xs
+        PanelUI.pin(stack, inside: self, insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
+
+        let name = PanelUI.displayPlatformName(platform)
+        let dot = StatusDotLabel(text: name, tint: PanelUI.platformColor(platform), dotSize: 7)
+        dot.label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        dot.label.textColor = .labelColor
+        let faces = NSStackView(views: trend.perAccount.prefix(3).map {
+            BrandAvatarView.forAccount($0.account, store: store, diameter: 18, badge: false)
+        })
+        faces.spacing = -5
+        faces.toolTip = trend.perAccount.map { $0.account.displayName }.joined(separator: "、")
+        PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([dot, NSView(), faces]), to: stack)
+
+        let amount = trend.latestFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—"
+        let total = InboxFollowerDashboardView.number(amount, font: ThemeTokens.Typography.followerPlatformTotal)
+        total.toolTip = trend.latestDate.map { "数据日期 \($0)" } ?? "缺少同一天的完整快照"
+        PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([total, NSView()]), to: stack)
+
+        if let manageButton {
+            let empty = PanelUI.makeInlineCaption("还没有数据 ·", horizontalCompression: .defaultLow)
+            PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([empty, manageButton, NSView()], spacing: 4), to: stack)
+        } else {
+            let period = InboxFollowerDashboardView.delta(trend.periodDelta, defaults: defaults)
+            period.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            if trend.periodDelta == nil { period.textColor = .tertiaryLabelColor }
+            let periodNote = PanelUI.makeInlineCaption("近 \(days) 天", size: 12)
+            var parts: [NSView] = [periodNote, period]
+            if let todayDelta = trend.todayDelta {
+                let today = PanelUI.makeInlineCaption("· 今天 " + FollowerGrowthChart.signed(todayDelta), size: 12)
+                today.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                parts.append(today)
+            }
+            deltaText = "近 \(days) 天 " + (trend.periodDelta.map(FollowerGrowthChart.signed) ?? "—")
+            PanelUI.addFullWidthRow(InboxFollowerDashboardView.row(parts + [NSView()], spacing: 4), to: stack)
+        }
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("\(name)，\(trend.perAccount.count) 个账号，粉丝 \(amount)，\(deltaText)")
+        setAccessibilityHelp("按回车查看这个平台的账号和最近作品")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    static func deltaPill(_ label: String, _ value: Int?, defaults: UserDefaults) -> PillLabel {
+        let amount = value.map { ($0 > 0 ? "+" : "") + PanelUI.formatMetricNumber($0) } ?? "—"
+        let tint = value.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+        let pill = PillLabel(text: "\(label) \(amount)", tint: tint, digits: true)
+        pill.toolTip = value == nil ? "缺少对照日期的完整快照" : nil
+        return pill
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: cornerRadiusValue, yRadius: cornerRadiusValue).fill()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        keyboardFocused = NSApp.currentEvent?.type == .keyDown
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        keyboardFocused = false
+        return true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit is NSButton ? hit : self
+    }
+
+    // Dip on press, spring back on release; it opens on mouse-up inside, like a button.
+    override func mouseDown(with event: NSEvent) { Motion.press(self, down: true) }
+
+    override func mouseUp(with event: NSEvent) {
+        Motion.press(self, down: false)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onActivate?() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let hide = NSMenuItem(title: "在今天隐藏「\(PanelUI.displayPlatformName(platform))」", action: #selector(hideTapped), keyEquivalent: "")
+        hide.target = self
+        menu.addItem(hide)
+        return menu
+    }
+
+    @objc private func hideTapped() { onHide?() }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 36, 49, 76: onActivate?()
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onActivate else { return false }
+        onActivate()
+        return true
+    }
+}

@@ -7,6 +7,7 @@ import { applyProposal, makeTargetProjection, validateProposal } from '../core/i
 import { Store } from '../src/store.js'
 
 function usage() {
+  console.error('Inchwise handoff')
   console.error('Usage: media-workbench <export|validate|preview> [file] [--id ITEM_ID] [--target agent|notion|obsidian] [--out FILE]')
   process.exitCode = 2
 }

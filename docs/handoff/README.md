@@ -23,9 +23,9 @@
 ## 统一验收命令
 
 ```bash
-bash macos/build-app.sh          # 编译 + --self-test + --self-test-integrations
-bash macos/test-native.sh        # 原生全套 + lint
-(cd sidecar && npm test)         # 侧车测试
+bash macos/build-app.sh          # 生成 dist-next/Inchwise.app 和发布 ZIP，运行两个内置自测
+CUTLOOM_APP_BUNDLE="$PWD/dist-next/Inchwise.app" bash macos/test-native.sh
+(cd sidecar && CUTLOOM_BIN="$PWD/../dist-next/Inchwise.app/Contents/MacOS/Inchwise" npm test)
 ```
 
 ## 派活命令（Claude 用）

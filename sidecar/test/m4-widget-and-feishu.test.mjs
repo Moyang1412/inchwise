@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadConfig } from '../src/config.mjs';
+import { isExecutableFile, loadConfig } from '../src/config.mjs';
 import { formatCohortCardText, formatDailyTelemetryText, toFeishuCard } from '../src/feishu.mjs';
 import { startWidgetServer, timingSafeTokenEqual } from '../src/widget-server.mjs';
 
@@ -23,6 +23,9 @@ test('Feishu cards cover awaiting_user, login-expired, schedule-mismatch, pendin
   const cPending = toFeishuCard(dailyTxt, { brand: '墨点实验室' });
   assert.equal(cPending.header.template, 'purple');
   assert.match(cPending.elements[0].content, /粉丝待审快照：7 条/);
+  const brandCard = toFeishuCard('', { webUrl: 'https://example.invalid/widget' });
+  assert.equal(brandCard.header.title.content, '积微侧车');
+  assert.equal(brandCard.elements.at(-1).actions[0].text.content, '打开积微小组件看板');
 
   const cohortTxt = formatCohortCardText({
     episode: {
@@ -43,9 +46,12 @@ test('timingSafeTokenEqual handles unequal lengths cleanly', () => {
   assert.equal(timingSafeTokenEqual('', ''), false);
 });
 
-test('Read-only Widget HTTP server enforces token auth, rejects writes, serves dual-brand active data & sips thumbnail', async () => {
+test('Read-only Widget HTTP server enforces token auth, rejects writes, serves dual-brand active data & sips thumbnail', async (t) => {
   const cfg = loadConfig();
-  if (!fs.existsSync(cfg.cutloomBin)) return;
+  if (!isExecutableFile(cfg.cutloomBin)) {
+    t.skip('Build Inchwise or set CUTLOOM_BIN to run the native widget integration');
+    return;
+  }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m4-widget-'));
   const isolatedRoot = path.join(tmp, 'root');
@@ -81,7 +87,7 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
 
     const testCfg = {
       ...cfg,
-      web: { ...cfg.web, host: '127.0.0.1', port: 0, widgetToken: token },
+      web: { ...cfg.web, name: undefined, host: '127.0.0.1', port: 0, widgetToken: token },
     };
     serverObj = await startWidgetServer({
       config: testCfg,
@@ -104,6 +110,7 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     assert.equal(okRes.status, 200);
     const data = await okRes.json();
     assert.equal(data.activeOnly, true);
+    assert.equal(data.name, '积微');
     assert.equal(data.totalFollowers, 16912);
     assert.equal(data.siteConversion, null);
     const modian = data.brands.find((b) => b.brand === '墨点实验室');
@@ -135,7 +142,9 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     const pageRes = await fetch(`${base}/widget?t=${token}`);
     assert.equal(pageRes.status, 200);
     const html = await pageRes.text();
-    assert.match(html, /CutLoom 双品牌只读小组件/);
+    assert.match(html, /<title>积微 iPhone 小组件安装<\/title>/);
+    assert.match(html, /积微双品牌只读小组件/);
+    assert.match(html, /「积微看板」/);
   } finally {
     if (serverObj?.server) await new Promise((r) => serverObj.server.close(r));
     fs.rmSync(tmp, { recursive: true, force: true });

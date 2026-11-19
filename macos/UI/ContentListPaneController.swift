@@ -3,45 +3,87 @@ import Foundation
 
 // MARK: - Content List Pane
 
-final class ContentListPaneController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
-    private let store: WorkspaceStore
+private final class ContentKeyboardTable: NSTableView {
+    var openSelection: (() -> Void)?
+    /// Space toggles the glance; Esc closes it. Returns false when there was nothing to handle.
+    var handlePreviewKey: ((UInt16) -> Bool)?
+    override func keyDown(with event: NSEvent) {
+        if [36, 76].contains(event.keyCode), selectedRow >= 0, let openSelection {
+            _ = handlePreviewKey?(53)
+            openSelection()
+        } else if [49, 53].contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                  handlePreviewKey?(event.keyCode) == true {
+            return
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
+final class ContentListPaneController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate, NSMenuItemValidation {
+    private enum Filter {
+        case all, stage(PipelineStage), stalled
+
+        var title: String {
+            switch self {
+            case .all: return "全部"
+            case .stage(let stage): return stage.title
+            case .stalled: return "卡住的"
+            }
+        }
+
+        func includes(_ item: ContentItem, pipeline: ContentPipeline, now: Date) -> Bool {
+            switch self {
+            case .all: return true
+            case .stage(let stage): return pipeline.stage(of: item) == stage
+            case .stalled: return (pipeline.stalledDays(item, now: now) ?? 0) > 7
+            }
+        }
+    }
+
+    let store: WorkspaceStore
     var onSelectionChanged: ((String?) -> Void)?
     var onOpenMode: ((String, WorkspaceMode) -> Void)?
+    /// Each workspace asks a different question of the same list (写到哪 / 批注 / 什么时候发), so rows show that.
+    var workspaceMode: WorkspaceMode = .inbox {
+        didSet { if workspaceMode != oldValue, isViewLoaded { tableViewReloadPreservingSelection() } }
+    }
     var onMutated: (() -> Void)?
     var beforeSelectionMutation: ((@escaping () -> Void) -> Void)?
-    var onNewIdea: (() -> Void)?
-    var onQuickCapture: (() -> Void)?
+    var onDelete: ((String) -> Void)?
+    /// Swipe right on a row: open the page for that item's next step.
+    var onAdvance: ((String) -> Void)?
+    var onDisplayModeChanged: ((Bool) -> Void)?
+    var onSearchChanged: (() -> Void)?
     private var contextMenuItemID: String?
 
     private let searchField = NSSearchField()
-    private let statusFilter = SoftPopupButton()
-    private let viewModeSeg = NSSegmentedControl(labels: ["列表", "封面墙"], trackingMode: .selectOne, target: nil, action: nil)
+    private weak var toolbarSearch: NSSearchToolbarItem?
+    private let stageFilter = SoftPopupButton()
     private let countLabel: NSTextField = {
         let lbl = PanelUI.makeInlineCaption("", size: 11)
+        lbl.font = ThemeTokens.Typography.mono
         lbl.lineBreakMode = .byClipping
         return lbl
     }()
-    private let tableView = NSTableView()
+    private let tableView = ContentKeyboardTable()
+    let quickLook = ContentQuickLook()
+    var tableViewForPreview: NSTableView? { tableView }
     private let tableScroll = NSScrollView()
     private let gridScroll = NSScrollView()
     private let gridStack = NSStackView()
     private var isGridMode = false
-    private var visibleItems: [ContentItem] = []
+    private var syncingCovers = false
+    private(set) var visibleItems: [ContentItem] = []
     private var renderedGeneration: Int?
     private var renderedStateHash: String?
     private var renderedSelection: String?
+    private var renderedSearch = ""
     private var emptyCard: NSView?
     private weak var rootViewRef: NSView?
 
-    private let filterOptions: [(title: String, value: String?)] = [
-        ("全部状态", nil),
-        ("灵感", "idea"),
-        ("草稿", "draft"),
-        ("待审", "review"),
-        ("就绪", "ready"),
-        ("已排期", "scheduled"),
-        ("已发布", "published"),
-    ]
+    private let filterOptions: [Filter] = [.all] + PipelineStage.allCases.map(Filter.stage) + [.stalled]
+    private let editableStatuses = ["idea", "draft", "review", "ready", "scheduled", "published"]
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -52,50 +94,62 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let root = ThemedPaneBackgroundView()
+        let root = ThemedLayerView()
+        root.dynamicBackgroundProvider = { .textBackgroundColor }
 
-        searchField.placeholderString = "搜索标题、期号、标签… (⌘F)"
+        // The glass toolbar can render translucent text as full-strength label color.
+        var placeholderColor = NSColor.placeholderTextColor
+        if #available(macOS 26, *) {
+            placeholderColor = NSColor(name: nil) { appearance in
+                var color = NSColor.placeholderTextColor
+                appearance.performAsCurrentDrawingAppearance {
+                    if let placeholder = color.usingColorSpace(.sRGB) {
+                        color = NSColor.windowBackgroundColor.blended(
+                            withFraction: placeholder.alphaComponent, of: placeholder.withAlphaComponent(1)
+                        ) ?? color
+                    }
+                }
+                return color
+            }
+        }
+        searchField.placeholderAttributedString = NSAttributedString(string: "搜索", attributes: [
+            .font: ThemeTokens.Typography.body,
+            .foregroundColor: placeholderColor,
+        ])
         searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
 
-        filterOptions.forEach { statusFilter.addItem(withTitle: $0.title) }
-        statusFilter.target = self
-        statusFilter.action = #selector(filterChanged)
+        stageFilter.addItems(withTitles: filterOptions.map(\.title))
+        stageFilter.target = self
+        stageFilter.action = #selector(filterChanged)
+        stageFilter.controlSize = .small
+        stageFilter.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+        stageFilter.setAccessibilityLabel("筛选内容阶段")
 
-        let newBtn = PanelUI.makeActionButton("新建", target: self, action: #selector(newTapped))
-        newBtn.toolTip = "新建选题 ⌘N"
-        let capBtn = PanelUI.makeActionButton("快速记一笔", target: self, action: #selector(captureTapped))
-        let topBtns = NSStackView(views: [statusFilter, NSView(), newBtn, capBtn])
-        topBtns.orientation = .horizontal
-        topBtns.alignment = .centerY
-        topBtns.spacing = 6
-        topBtns.translatesAutoresizingMaskIntoConstraints = false
-
-        viewModeSeg.selectedSegment = 0
-        viewModeSeg.segmentStyle = .texturedRounded
-        viewModeSeg.target = self
-        viewModeSeg.action = #selector(viewModeChanged)
-
-        viewModeSeg.controlSize = .small
-        viewModeSeg.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let syncCovBtn = PanelUI.makeActionButton("批量补封面", target: self, action: #selector(syncCoversTapped))
-        syncCovBtn.toolTip = "从已绑定的作品链接为缺少封面的选题补图"
-        syncCovBtn.controlSize = .small
-        let metaRow = NSStackView(views: [countLabel, NSView(), viewModeSeg, syncCovBtn])
+        let metaRow = NSStackView(views: [stageFilter, NSView(), countLabel])
         metaRow.orientation = .horizontal
         metaRow.alignment = .centerY
-        metaRow.spacing = 6
+        metaRow.spacing = ThemeTokens.Spacing.sm
         metaRow.translatesAutoresizingMaskIntoConstraints = false
 
         let tableCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
         tableCol.title = "内容队列"
         tableView.addTableColumn(tableCol)
         tableView.headerView = nil
-        tableView.rowHeight = 72
-        tableView.intercellSpacing = NSSize(width: 0, height: 6)
-        tableView.selectionHighlightStyle = .none
+        tableView.handlePreviewKey = { [weak self] key in self?.handlePreviewKey(key) ?? false }
+        tableView.openSelection = { [weak self] in
+            guard let self, let id = self.store.selectedID else { return }
+            self.onOpenMode?(id, .studio)
+        }
+        tableView.style = .fullWidth
+        tableView.rowHeight = 52
+        tableView.intercellSpacing = .zero
+        tableView.selectionHighlightStyle = .regular
         tableView.backgroundColor = .clear
         tableView.dataSource = self
+        tableView.setDraggingSourceOperationMask(.copy, forLocal: true)
+        tableView.registerForDraggedTypes([.fileURL])
         tableView.delegate = self
         let ctxMenu = NSMenu(title: "内容操作")
         ctxMenu.delegate = self
@@ -124,28 +178,18 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             gridStack.bottomAnchor.constraint(equalTo: gridDoc.bottomAnchor, constant: -8),
         ])
 
-        root.addSubview(searchField)
-        root.addSubview(topBtns)
         root.addSubview(metaRow)
         root.addSubview(tableScroll)
         root.addSubview(gridScroll)
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
-            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-
-            topBtns.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
-            topBtns.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            topBtns.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-
-            metaRow.topAnchor.constraint(equalTo: topBtns.bottomAnchor, constant: 8),
+            metaRow.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 12),
             metaRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-            metaRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            metaRow.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
 
-            tableScroll.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 6),
-            tableScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
-            tableScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
-            tableScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+            tableScroll.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 8),
+            tableScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            tableScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            tableScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
             gridScroll.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 6),
             gridScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
@@ -157,27 +201,48 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     }
 
     @objc private func resetFiltersTapped() {
-        searchField.stringValue = ""
-        statusFilter.selectItem(at: 0)
+        clearFilters()
         reload()
     }
 
+    func showAllStages() {
+        _ = view
+        clearFilters()
+        if isGridMode { setDisplayMode(isGrid: false) }
+        else { reload() }
+    }
+
+    private func clearFilters() {
+        searchField.stringValue = ""
+        stageFilter.selectItem(at: 0)
+    }
+
     func focusSearch() {
-        view.window?.makeFirstResponder(searchField)
+        toolbarSearch?.beginSearchInteraction()
+    }
+
+    func attachSearch(to item: NSSearchToolbarItem) {
+        _ = view
+        item.searchField = searchField
+        toolbarSearch = item
     }
 
     func reload() {
+        _ = view
         renderedGeneration = store.itemsGeneration
         renderedStateHash = store.snapshot.hash
         renderedSelection = store.selectedID
         let savedTableOrigin = tableScroll.contentView.bounds.origin
         let savedGridOrigin = gridScroll.contentView.bounds.origin
-        let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let idx = max(0, statusFilter.indexOfSelectedItem)
-        let filterValue = idx < filterOptions.count ? filterOptions[idx].value : nil
+        let q = searchQuery
+        renderedSearch = q
+        let idx = stageFilter.indexOfSelectedItem
+        let filter = filterOptions.indices.contains(idx) ? filterOptions[idx] : .all
+        let pipeline = store.contentPipeline
+        let now = Date()
 
         visibleItems = store.items.filter { item in
-            if let filterValue, item.status != filterValue { return false }
+            guard filter.includes(item, pipeline: pipeline, now: now) else { return false }
             if q.isEmpty { return true }
             let hay = [item.title, item.body, item.audienceMyth, item.coreHook, item.tags.joined(separator: " "), item.platform ?? ""].joined(separator: " ").lowercased()
             return hay.contains(q)
@@ -191,9 +256,9 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             gridScroll.isHidden = true
             let empty: NSView
             if store.items.isEmpty {
-                empty = PanelUI.makeEmptyState(symbol: "tray", title: "还没有视频选题", subtitle: "用上方「新建」或「文件 → 新建选题」（⌘N）创建第一条内容。")
+                empty = PanelUI.makeEmptyState(symbol: "tray", brand: .inbox, title: "还没有视频选题", subtitle: "按 ⌘N 或点工具栏的加号，新建第一条选题。")
             } else {
-                empty = PanelUI.makeEmptyState(symbol: "magnifyingglass", title: "没有匹配的内容", subtitle: "当前搜索或状态筛选条件下暂无条目。", actionTitle: "清空筛选条件", target: self, action: #selector(resetFiltersTapped))
+                empty = PanelUI.makeEmptyState(symbol: "magnifyingglass", title: "没有匹配的内容", subtitle: "当前搜索或阶段筛选条件下暂无条目。", actionTitle: "清空筛选条件", target: self, action: #selector(resetFiltersTapped))
             }
             empty.translatesAutoresizingMaskIntoConstraints = false
             rootViewRef?.addSubview(empty)
@@ -211,7 +276,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             gridScroll.isHidden = !isGridMode
         }
         if isGridMode {
-            rebuildCoverGrid()
+            rebuildCoverGrid(pipeline: pipeline)
             gridScroll.contentView.scroll(to: savedGridOrigin)
             gridScroll.reflectScrolledClipView(gridScroll.contentView)
         } else {
@@ -226,13 +291,42 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         }
     }
 
+    private func tableViewReloadPreservingSelection() {
+        guard !isGridMode, tableView.numberOfRows > 0 else { return }
+        tableView.reloadData(forRowIndexes: IndexSet(integersIn: 0..<tableView.numberOfRows), columnIndexes: IndexSet(integer: 0))
+    }
+
     func refreshForStoreChanges() {
         if renderedGeneration != store.itemsGeneration || renderedStateHash != store.snapshot.hash || renderedSelection != store.selectedID {
             reload()
+        } else if !tableScroll.isHidden {
+            // A decoded cover can arrive without a store revision or selection change.
+            forEachVisibleCell { row, cell in cell.updateCover(store.coverImage(for: visibleItems[row])) }
         }
     }
 
-    private func rebuildCoverGrid() {
+    private func forEachVisibleCell(_ visit: (Int, ContentListCellView) -> Void) {
+        let range = tableView.rows(in: tableView.visibleRect)
+        guard range.location != NSNotFound else { return }
+        for row in range.location..<NSMaxRange(range) where visibleItems.indices.contains(row) {
+            if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ContentListCellView {
+                visit(row, cell)
+            }
+        }
+    }
+
+    func inspectVisibleListRows() -> (count: Int, placeholderRows: [Int]) {
+        guard isViewLoaded, !tableScroll.isHidden else { return (0, []) }
+        var count = 0
+        var placeholders: [Int] = []
+        forEachVisibleCell { row, cell in
+            count += 1
+            if cell.showsPlaceholderCover { placeholders.append(row) }
+        }
+        return (count, placeholders)
+    }
+
+    private func rebuildCoverGrid(pipeline: ContentPipeline) {
         gridStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let pairs = stride(from: 0, to: visibleItems.count, by: 2).map { start -> [ContentItem] in
             Array(visibleItems[start..<min(start + 2, visibleItems.count)])
@@ -243,7 +337,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
             row.distribution = .fillEqually
             row.spacing = 8
             for item in pair {
-                row.addArrangedSubview(makeGridCard(item))
+                row.addArrangedSubview(makeGridCard(item, stage: pipeline.stage(of: item)))
             }
             if pair.count == 1 {
                 row.addArrangedSubview(NSView())
@@ -252,12 +346,13 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         }
     }
 
-    private func makeGridCard(_ item: ContentItem) -> NSView {
+    private func makeGridCard(_ item: ContentItem, stage: PipelineStage) -> NSView {
         let isSelected = (item.id == store.selectedID)
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: false)
         card.isSelectedCard = isSelected
         let thumb = CoverThumbnailView()
         thumb.cornerRadius = ThemeTokens.Radius.sm
+        thumb.liftsOnHover = true
         thumb.configure(item: item, image: store.coverImage(for: item), compact: false)
         thumb.heightAnchor.constraint(equalTo: thumb.widthAnchor, multiplier: 9.0 / 16.0).isActive = true
         thumb.onClick = { [weak self] in self?.onSelectionChanged?(item.id) }
@@ -267,13 +362,18 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         }
 
         let title = NSTextField(wrappingLabelWithString: item.title)
-        title.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        title.font = ThemeTokens.Typography.listTitle
         title.maximumNumberOfLines = 2
         title.lineBreakMode = .byTruncatingTail
+        title.toolTip = item.title
         title.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
 
-        let st = PanelUI.statusPresentation(item.status)
-        let meta = PillBadgeView(text: "\(st.label) · \(PanelUI.displayPlatformName(item.platform))", tint: PanelUI.platformColor(item.platform))
+        let meta = NSStackView(views: [StatusDotLabel(text: stage.title, tint: stage.dotColor)])
+        meta.orientation = .horizontal
+        meta.spacing = ThemeTokens.Spacing.xs
+        if let platform = item.platform, !platform.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            meta.addArrangedSubview(StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 6))
+        }
 
         let col = NSStackView(views: [thumb, title, meta])
         col.orientation = .vertical
@@ -287,76 +387,38 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
 
     func numberOfRows(in tableView: NSTableView) -> Int { visibleItems.count }
 
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard visibleItems.indices.contains(row) else { return nil }
+        let payload = NSPasteboardItem()
+        payload.setString(visibleItems[row].id, forType: CalendarMonthView.contentDragType)
+        return payload
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        ContentListRowView()
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = visibleItems[row]
-        let isSelected = (item.id == store.selectedID)
-        let cell = NSTableCellView()
+        return ContentListCellView(item: item, stage: store.contentPipeline.stage(of: item), image: store.coverImage(for: item),
+                                   context: ContentListCellView.context(for: item, in: workspaceMode))
+    }
 
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
-        card.isSelectedCard = isSelected
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo,
+                   proposedRow row: Int, proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard ThemeTokens.acceptMediaFileURL(from: info) != nil else { return [] }
+        let actualRow = tableView.row(at: tableView.convert(info.draggingLocation, from: nil))
+        guard visibleItems.indices.contains(actualRow) else { return [] }
+        tableView.setDropRow(actualRow, dropOperation: .on)
+        return .copy
+    }
 
-        let thumb = CoverThumbnailView()
-        thumb.cornerRadius = ThemeTokens.Radius.sm
-        thumb.configure(item: item, image: store.coverImage(for: item), compact: true)
-        thumb.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        thumb.onDropFileURL = { [weak self] url in
-            _ = self?.store.setCoverImage(itemID: item.id, from: url)
-            self?.reload()
-        }
-
-        let title = NSTextField(labelWithString: item.title)
-        title.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
-        title.textColor = .labelColor
-        title.maximumNumberOfLines = 2
-        title.lineBreakMode = .byTruncatingTail
-
-        let st = PanelUI.statusPresentation(item.status)
-        let stPill = PillBadgeView(text: st.label, tint: st.color)
-        stPill.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let platName = PanelUI.displayPlatformName(item.platform)
-        let platPill = PillBadgeView(text: platName, tint: PanelUI.platformColor(item.platform))
-        platPill.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        let badges = NSStackView(views: [stPill, platPill])
-        badges.orientation = .horizontal
-        badges.alignment = .centerY
-        badges.spacing = 4
-        badges.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let openNotes = item.reviewNotes.filter { !$0.resolved }.count
-        var extraParts: [String] = []
-        if let issue = PanelUI.extractIssueSummary(from: item.body) {
-            extraParts.append(issue.replacingOccurrences(of: "期号：", with: "#"))
-        }
-        if openNotes > 0 { extraParts.append("\(openNotes)批注") }
-        if !extraParts.isEmpty {
-            let meta = NSTextField(labelWithString: extraParts.joined(separator: " • "))
-            meta.font = NSFont.systemFont(ofSize: 10)
-            meta.textColor = openNotes > 0 ? .systemOrange : .secondaryLabelColor
-            meta.lineBreakMode = .byTruncatingTail
-            meta.maximumNumberOfLines = 1
-            meta.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            meta.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            badges.addArrangedSubview(meta)
-        }
-
-        let textCol = NSStackView(views: [title, badges])
-        textCol.orientation = .vertical
-        textCol.alignment = .leading
-        textCol.spacing = 5
-        textCol.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        title.widthAnchor.constraint(equalTo: textCol.widthAnchor).isActive = true
-        badges.widthAnchor.constraint(lessThanOrEqualTo: textCol.widthAnchor).isActive = true
-
-        let rowStack = NSStackView(views: [thumb, textCol])
-        rowStack.orientation = .horizontal
-        rowStack.alignment = .centerY
-        rowStack.spacing = 10
-
-        PanelUI.pin(rowStack, inside: card, insets: NSEdgeInsets(top: 7, left: 8, bottom: 7, right: 9))
-        PanelUI.pin(card, inside: cell, insets: NSEdgeInsets(top: 1, left: 2, bottom: 1, right: 2))
-        return cell
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard visibleItems.indices.contains(row), let url = ThemeTokens.acceptMediaFileURL(from: info) else { return false }
+        _ = store.setCoverImage(itemID: visibleItems[row].id, from: url)
+        reload()
+        return true
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -365,19 +427,71 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         if let id, id != store.selectedID {
             onSelectionChanged?(id)
         }
+        refreshQuickLookForSelection()
     }
 
-    func controlTextDidChange(_ obj: Notification) { reload() }
-    @objc private func filterChanged() { reload() }
-    @objc private func viewModeChanged() {
-        isGridMode = (viewModeSeg.selectedSegment == 1)
+    func controlTextDidChange(_ obj: Notification) { searchChanged() }
+    private var searchQuery: String { searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    @objc private func searchChanged() {
+        let query = searchQuery
+        guard query != renderedSearch else { return }
+        if !query.isEmpty { onSearchChanged?() }
         reload()
     }
-    @objc private func syncCoversTapped() {
-        store.syncAllMissingCovers { [weak self] _ in self?.reload() }
+    @objc private func filterChanged() { reload() }
+    @objc func changeDisplayMode(_ sender: NSMenuItem) {
+        setDisplayMode(isGrid: sender.tag == 1)
     }
-    @objc private func newTapped() { onNewIdea?() }
-    @objc private func captureTapped() { onQuickCapture?() }
+
+    var isShowingCoverWall: Bool { isGridMode }
+
+    func setDisplayMode(isGrid: Bool) {
+        guard isGrid != isGridMode else { return }
+        isGridMode = isGrid
+        onDisplayModeChanged?(isGridMode)
+        reload()
+    }
+
+    func restoreDisplayMode(isGrid: Bool) { isGridMode = isGrid }
+
+    func displayModeMenuItem() -> NSMenuItem {
+        let display = NSMenuItem(title: "内容列表显示方式", action: nil, keyEquivalent: "")
+        let options = NSMenu(title: display.title)
+        for (tag, title) in ["列表", "封面墙"].enumerated() {
+            let option = NSMenuItem(title: title, action: #selector(changeDisplayMode(_:)), keyEquivalent: "")
+            option.target = self
+            option.tag = tag
+            option.state = (tag == 1) == isGridMode ? .on : .off
+            options.addItem(option)
+        }
+        display.submenu = options
+        return display
+    }
+
+    func syncCoversMenuItem() -> NSMenuItem {
+        let action = NSMenuItem(title: syncingCovers ? "正在补封面…" : "批量补封面",
+                                action: #selector(syncCoversTapped), keyEquivalent: "")
+        action.target = self
+        action.toolTip = "从已绑定的作品链接为缺少封面的选题补图"
+        action.isEnabled = !syncingCovers
+        return action
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(syncCoversTapped) || !syncingCovers
+    }
+
+    @objc func syncCoversTapped() {
+        guard !syncingCovers else { return }
+        syncingCovers = true
+        let activity = PanelActivity.begin("正在补封面…")
+        store.syncAllMissingCovers { [weak self] _ in
+            PanelActivity.end(activity)
+            self?.syncingCovers = false
+            self?.reload()
+        }
+    }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -386,16 +500,28 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         guard let item = targetItem else { return }
         contextMenuItemID = item.id
 
-        let openStudio = NSMenuItem(title: "在「制作」中打开", action: #selector(ctxOpenStudio), keyEquivalent: "")
+        let openStudio = NSMenuItem(title: "在「创作台」中打开", action: #selector(ctxOpenStudio), keyEquivalent: "")
         openStudio.target = self
         let openReview = NSMenuItem(title: "在「审片」中打开", action: #selector(ctxOpenReview), keyEquivalent: "")
         openReview.target = self
-        let dupItem = NSMenuItem(title: "复制「\(item.title)」", action: #selector(ctxDuplicateItem), keyEquivalent: "")
+        let copyTitle = NSMenuItem(title: "复制标题", action: #selector(ctxCopyTitle), keyEquivalent: "")
+        copyTitle.target = self
+        let dupItem = NSMenuItem(title: "复制条目", action: #selector(ctxDuplicateItem), keyEquivalent: "")
         dupItem.target = self
-        let delItem = NSMenuItem(title: "删除此条目…", action: #selector(ctxDeleteItem), keyEquivalent: "")
+        let delItem = NSMenuItem(title: "删除此条目", action: #selector(ctxDeleteItem), keyEquivalent: "")
         delItem.target = self
 
-        [openStudio, openReview, NSMenuItem.separator(), dupItem, delItem].forEach { menu.addItem($0) }
+        let statusItem = NSMenuItem(title: "移到状态", action: nil, keyEquivalent: "")
+        statusItem.submenu = NSMenu(title: statusItem.title)
+        for value in editableStatuses {
+            let entry = NSMenuItem(title: PanelUI.statusPresentation(value).label, action: #selector(ctxSetStatus(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = value
+            entry.state = value == item.status ? .on : .off
+            statusItem.submenu?.addItem(entry)
+        }
+        [openStudio, openReview, NSMenuItem.separator(), copyTitle, dupItem, statusItem, NSMenuItem.separator(), delItem].forEach { menu.addItem($0) }
+        MenuSymbols.apply(to: menu)
     }
 
     @objc private func ctxOpenStudio() {
@@ -414,16 +540,21 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
     }
 
     @objc private func ctxDeleteItem() {
-        guard let id = contextMenuItemID,
-              let item = store.items.first(where: { $0.id == id }) else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "删除「\(item.title)」？"
-        alert.informativeText = "将从工作台队列移除此条目。没有单条撤销；「文件 → 从最近备份恢复整库…」也会回退其他改动。"
-        alert.addButton(withTitle: "确认删除")
-        alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
-            mutateSelection { _ = self.store.deleteItem(id: id) }
+        if let id = contextMenuItemID { onDelete?(id) }
+    }
+
+    @objc private func ctxCopyTitle() {
+        guard let title = store.items.first(where: { $0.id == contextMenuItemID })?.title else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(title, forType: .string)
+    }
+
+    @objc private func ctxSetStatus(_ sender: NSMenuItem) {
+        guard let id = contextMenuItemID, let status = sender.representedObject as? String else { return }
+        mutateSelection {
+            guard var item = self.store.items.first(where: { $0.id == id }) else { return }
+            item.status = status
+            _ = self.store.update(item: item)
         }
     }
 

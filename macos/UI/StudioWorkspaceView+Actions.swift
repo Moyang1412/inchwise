@@ -3,11 +3,12 @@ import AppKit
 extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     func textDidChange(_ notification: Notification) {
         updateScriptEmptyOverlay(hasItem: store.selectedItem != nil)
-        updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue)
+        scheduleScriptTimingRefresh()
         scheduleThrottledSave()
     }
 
     func textDidEndEditing(_ notification: Notification) {
+        rhythmRail.highlight(caret: nil)
         guard !discardingScriptEdits else { return }
         commitScriptEdits(force: false, quiet: false)
     }
@@ -24,6 +25,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
 
     func controlTextDidEndEditing(_ obj: Notification) {
         guard !discardingScriptEdits, let tf = obj.object as? NSTextField else { return }
+        if tf === titleField { commitTitleEdit(); return }
         if tf === mythField || tf === hookField {
             commitScriptEdits(force: false, quiet: false)
         }
@@ -33,8 +35,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         cancelThrottledSave()
         scriptDirty = true
         bufferScriptEdits()
-        statusHintLabel.stringValue = "编辑中…"
-        statusHintLabel.textColor = .secondaryLabelColor
+        syncSaveStatus("正在保存…", color: .tertiaryLabelColor)
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .milliseconds(600))
         timer.setEventHandler { [weak self] in
@@ -51,61 +52,48 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     func updateActivityIndicator(for item: ContentItem) {
-        if store.isGenerating(episodeID: item.id) {
+        let generating = store.isGenerating(episodeID: item.id)
+        generationStatus.isHidden = !generating
+        if generating {
             statusSpinner.startAnimation(nil)
-            statusHintLabel.stringValue = "AI 正在生成脚本…"
         } else {
             statusSpinner.stopAnimation(nil)
-            if statusHintLabel.stringValue == "AI 正在生成脚本…" {
-                statusHintLabel.stringValue = ""
-            }
         }
+    }
+
+    func trackGeneration() {
+        guard let id = store.selectedID, store.isGenerating(episodeID: id), generationActivities[id] == nil else { return }
+        generationActivities[id] = PanelActivity.begin("AI 生成") { [weak self] in self?.store.cancelRemoteGeneration(episodeID: id) }
+    }
+
+    func reconcileGenerationActivities() {
+        for id in Array(generationActivities.keys) where !store.isGenerating(episodeID: id) {
+            if let activity = generationActivities.removeValue(forKey: id) { PanelActivity.end(activity) }
+        }
+    }
+
+    @objc func cancelGenerationTapped() {
+        guard let id = store.selectedID else { return }
+        store.cancelRemoteGeneration(episodeID: id)
     }
 
     @discardableResult
     func reportSave(_ success: Bool) -> Bool {
         EditDrafts.showResult(success, store: store, on: statusHintLabel)
+        if success, store.lastPersistWarning == nil {
+            syncSaveStatus("已保存", color: .tertiaryLabelColor)
+        } else {
+            syncSaveStatus()
+        }
         return success
     }
 
     func updateScriptEmptyOverlay(hasItem: Bool) {
-        guard hasItem else {
+        guard hasItem, !isWritingFocused else {
             scriptEmptyOverlay.isHidden = true
             return
         }
         scriptEmptyOverlay.isHidden = !scriptTextView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    func applyScriptTypography() {
-        let font = NSFont.systemFont(ofSize: scriptFontSize)
-        let para = PanelUI.makeBodyParagraphStyle(lineSpacing: 6.5, paragraphSpacing: 8)
-        scriptTextView.font = font
-        scriptTextView.defaultParagraphStyle = para
-        scriptTextView.typingAttributes = [
-            .font: font,
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: para,
-        ]
-        if let storage = scriptTextView.textStorage, storage.length > 0 {
-            storage.addAttributes([
-                .font: font,
-                .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: para,
-            ], range: NSRange(location: 0, length: storage.length))
-        }
-        fontSizeLabel.stringValue = "\(Int(scriptFontSize))pt"
-    }
-
-    @objc func decreaseFontTapped() {
-        scriptFontSize = max(13, scriptFontSize - 1)
-        UserDefaults.standard.set(Double(scriptFontSize), forKey: Self.scriptFontDefaultsKey)
-        applyScriptTypography()
-    }
-
-    @objc func increaseFontTapped() {
-        scriptFontSize = min(20, scriptFontSize + 1)
-        UserDefaults.standard.set(Double(scriptFontSize), forKey: Self.scriptFontDefaultsKey)
-        applyScriptTypography()
     }
 
     @objc func focusPackagingComposerTapped() {
@@ -138,7 +126,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
                 PanelUI.addFullWidthRow(pair, to: pkgListStack)
                 idx += 2
             } else {
-                let hintCard = PanelUI.makeCard(radius: 8, borderAlpha: 0.25)
+                let hintCard = NSView()
                 let emptySlot = PanelUI.makeEmptyState(
                     symbol: "plus.rectangle.on.rectangle",
                     title: "对比第二组包装",
@@ -160,9 +148,8 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     private func makePackagingCompareCard(opt: PackagingOption, index: Int) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
-        card.isSelectedCard = opt.isSelected
-        let badge = PillBadgeView(text: opt.label, tint: opt.isSelected ? ThemeTokens.brandBlue : .secondaryLabelColor)
+        let card = NSView()
+        let badge = PillBadgeView(text: opt.label, tint: opt.isSelected ? .controlAccentColor : .secondaryLabelColor)
         let ratioBadge = PillBadgeView(text: opt.platformRatio, tint: .systemTeal)
         let chooseBtn = PanelUI.makeActionButton(opt.isSelected ? "当前" : "选用", target: self, action: #selector(selectPackagingTapped(_:)))
         chooseBtn.controlSize = .small
@@ -174,11 +161,11 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         hdr.spacing = 4
 
         let titleLbl = NSTextField(labelWithString: "标题：\(opt.title)")
-        titleLbl.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLbl.font = ThemeTokens.Typography.body
         titleLbl.lineBreakMode = .byWordWrapping
         titleLbl.maximumNumberOfLines = 2
         titleLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        let coverLbl = PanelUI.makeCaption("封面大字：\(opt.coverText.isEmpty ? "未填写" : opt.coverText)", size: 11.5)
+        let coverLbl = PanelUI.makeCaption("封面大字：\(opt.coverText.isEmpty ? "未填写" : opt.coverText)", size: 12)
         coverLbl.maximumNumberOfLines = 2
         let hookLbl = PanelUI.makeCaption("副标钩子：\(opt.hookText.isEmpty ? "未填写" : opt.hookText)", size: 11)
         hookLbl.maximumNumberOfLines = 1
@@ -260,7 +247,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     }
     @objc func saveScriptTapped() { if commitAllEdits() { onMutated?(); reload() } }
     @objc func wpmChanged() {
-        updatePacingReadout(for: scriptTextView.string, wpm: wpmSlider.integerValue)
+        scheduleScriptTimingRefresh()
         scheduleThrottledSave()
     }
 
@@ -277,9 +264,17 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         panel.title = "上传视频封面图或从视频取帧"
         panel.canChooseFiles = true
         if panel.runModal() == .OK, let url = panel.url {
-            _ = store.setCoverImage(itemID: item.id, from: url)
-            onMutated?()
-            reload()
+            importStudioCover(id: item.id, url: url)
+        }
+    }
+
+    func importStudioCover(id: String, url: URL) {
+        store.setCoverImageAsync(itemID: id, from: url, loading: { [weak self] in
+            self?.syncSaveStatus("正在读取封面…", color: .tertiaryLabelColor)
+        }) { [weak self] message in
+            self?.syncSaveStatus(message, color: .secondaryLabelColor)
+            self?.onMutated?()
+            self?.reload()
         }
     }
 
@@ -294,6 +289,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     @objc func generateRemoteTapped() {
         guard commitScriptEdits() else { return }
         store.generateRemoteDraft()
+        trackGeneration()
         onMutated?()
         reload()
     }
@@ -301,6 +297,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
     @objc func hookOptimizeTapped() {
         guard commitScriptEdits() else { return }
         store.generateHookVariant()
+        trackGeneration()
         onMutated?()
         reload()
     }
@@ -318,53 +315,39 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
             lines.append("• [建议] " + res.warnings.joined(separator: "；"))
         }
         if lines.isEmpty {
-            qaBannerLabel.stringValue = "✓ 机器质检通过：5s 钩子长度、套话过滤、封面大字安全区与审片批注全部达标。"
-            qaBanner.customBorderColor = ThemeTokens.brandBlue.withAlphaComponent(0.55)
+            qaBannerLabel.stringValue = "机器质检通过：5s 钩子长度、套话过滤、封面大字安全区与审片批注全部达标。"
+            qaBannerLabel.textColor = .secondaryLabelColor
         } else {
             qaBannerLabel.stringValue = lines.joined(separator: "\n")
-            qaBanner.customBorderColor = (!res.errors.isEmpty ? ThemeTokens.brandCoral : NSColor.systemOrange).withAlphaComponent(0.65)
+            qaBannerLabel.textColor = res.errors.isEmpty ? .systemOrange : .systemRed
         }
         qaBanner.isHidden = false
-        qaBanner.needsDisplay = true
     }
 
     @objc func dismissQABannerTapped() {
         qaBanner.isHidden = true
     }
 
-    @objc func openTeleprompterTapped() {
-        guard commitScriptEdits(force: false) else { return }
-        guard let item = store.selectedItem else { return }
-        TeleprompterWindowController.shared.present(
-            title: item.title,
-            script: scriptTextView.string,
-            coreHook: hookField.stringValue,
-            wpm: wpmSlider.integerValue
-        )
-    }
-
-    @objc func showWorkshopMenuTapped(_ sender: NSButton) {
-        let menu = NSMenu(title: "创作 Pattern 与导出")
+    func workshopMenuItems() -> [NSMenuItem] {
         let entries: [(String, Selector)] = [
+            ("脚本框架", #selector(generateLocalTapped)), ("AI 生成", #selector(generateRemoteTapped)), ("改 5 秒钩子", #selector(hookOptimizeTapped)), ("发布前自检", #selector(runCreatorLintTapped)),
             ("生成 3 组开场钩子与点击率标题矩阵", #selector(runHookMatrixPattern)),
             ("提炼参考素材要点卡", #selector(runExtractWisdomPattern)),
             ("按平台语境重写口播（B站 / YouTube）", #selector(runPlatformNativePattern)),
         ]
-        for (title, sel) in entries {
+        var items = entries.map { title, sel in
             let mi = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             mi.target = self
-            menu.addItem(mi)
+            return mi
         }
-        menu.addItem(.separator())
+        items.append(.separator())
         let chItem = NSMenuItem(title: "复制 B站 / YouTube 简介章节时间轴", action: #selector(copyChaptersTapped), keyEquivalent: "")
         chItem.target = self
         let srtItem = NSMenuItem(title: "导出 .srt 字幕草稿…", action: #selector(exportSRTTapped), keyEquivalent: "")
         srtItem.target = self
-        menu.addItem(chItem)
-        menu.addItem(srtItem)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        items.append(contentsOf: [chItem, srtItem])
+        return items
     }
-
     @objc func runHookMatrixPattern() {
         guard commitScriptEdits(force: false) else { return }
         _ = store.runCreatorPattern("hook_matrix_3x", preferRemote: true)
@@ -390,8 +373,8 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         let chapters = ScriptTimelineExporter.exportChapters(script: scriptTextView.string, wpm: wpmSlider.integerValue)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(chapters, forType: .string)
-        qaBannerLabel.stringValue = "✓ 已复制视频简介章节时间轴到剪贴板：\n\(chapters)"
-        qaBanner.customBorderColor = ThemeTokens.brandBlue.withAlphaComponent(0.55)
+        qaBannerLabel.stringValue = "已复制视频简介章节时间轴到剪贴板：\n\(chapters)"
+        qaBannerLabel.textColor = .secondaryLabelColor
         qaBanner.isHidden = false
         qaBanner.needsDisplay = true
     }
@@ -400,6 +383,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         let srt = ScriptTimelineExporter.exportSRT(script: scriptTextView.string, wpm: wpmSlider.integerValue)
         guard !srt.isEmpty else {
             qaBannerLabel.stringValue = "当前脚本正文为空，暂无可导出的口播字幕。"
+            qaBannerLabel.textColor = .secondaryLabelColor
             qaBanner.isHidden = false
             return
         }
@@ -409,8 +393,8 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         panel.nameFieldStringValue = "\(title.prefix(24)).srt"
         if panel.runModal() == .OK, let url = panel.url {
             try? srt.write(to: url, atomically: true, encoding: .utf8)
-            qaBannerLabel.stringValue = "✓ 已导出 .srt 字幕草稿：\(url.lastPathComponent)"
-            qaBanner.customBorderColor = ThemeTokens.brandBlue.withAlphaComponent(0.55)
+            qaBannerLabel.stringValue = "已导出 .srt 字幕草稿：\(url.lastPathComponent)"
+            qaBannerLabel.textColor = .secondaryLabelColor
             qaBanner.isHidden = false
             qaBanner.needsDisplay = true
         }
@@ -537,9 +521,10 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         mythField.stringValue = ""
         hookField.stringValue = ""
         wpmSlider.integerValue = 240
-        pacingBadge.update(text: "00:00", tint: .secondaryLabelColor)
-        pacingLabel.stringValue = "请先从左侧列表选择或新建一条内容"
-        qaBadge.update(text: "未选", tint: .secondaryLabelColor)
+        pacePopover.close()
+        saveDetailsPopover.close()
+        updatePacingReadout()
+        qaBadge.isHidden = true
         qaBanner.isHidden = true
 
         pkgLabelField.stringValue = ""
@@ -558,7 +543,7 @@ extension StudioWorkspaceView: NSTextViewDelegate, NSTextFieldDelegate {
         shotVoiceField.stringValue = ""
         shotAssetField.stringValue = ""
         shotSecField.stringValue = ""
-        shotSummaryBadge.update(text: "0 镜头 • 0s", tint: .secondaryLabelColor)
+        shotSummaryBadge.update(text: "0 个镜头 · 0 秒", tint: .secondaryLabelColor)
         shotStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         PanelUI.addFullWidthRow(PanelUI.makeEmptyState(symbol: "film.stack", title: "未选中内容条目", subtitle: "选中条目后可在这里拆分或手动增删分镜镜头。"), to: shotStack)
 

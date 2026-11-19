@@ -21,6 +21,10 @@ enum IntegrationProvider: String, CaseIterable, Sendable {
 }
 
 struct IntegrationCredentials {
+    enum Source {
+        case environment, keychain, unconfigured, keychainUnreadable, isolated
+    }
+
     let usesKeychain: Bool
     let environment: [String: String]
 
@@ -30,12 +34,22 @@ struct IntegrationCredentials {
     }
 
     func source(for provider: IntegrationProvider) -> String {
-        if environmentValue(for: provider) != nil { return "通过环境变量配置" }
-        guard usesKeychain else { return "未配置（当前为独立工作区）" }
+        switch configurationSource(for: provider) {
+        case .environment: return "通过环境变量配置"
+        case .keychain: return "已保存到钥匙串（未验证）"
+        case .unconfigured: return "未配置"
+        case .keychainUnreadable: return "钥匙串不可读"
+        case .isolated: return "未配置（当前为独立工作区）"
+        }
+    }
+
+    func configurationSource(for provider: IntegrationProvider) -> Source {
+        if environmentValue(for: provider) != nil { return .environment }
+        guard usesKeychain else { return .isolated }
         switch SecItemCopyMatching(item(for: provider) as CFDictionary, nil) {
-        case errSecSuccess: return "已保存到钥匙串（未验证）"
-        case errSecItemNotFound: return "未配置"
-        default: return "钥匙串不可读"
+        case errSecSuccess: return .keychain
+        case errSecItemNotFound: return .unconfigured
+        default: return .keychainUnreadable
         }
     }
 

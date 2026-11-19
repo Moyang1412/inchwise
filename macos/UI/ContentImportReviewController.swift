@@ -39,14 +39,7 @@ final class ContentImportReviewController: NSObject, NSTableViewDataSource, NSTa
         content.translatesAutoresizingMaskIntoConstraints = false
         panel.contentView = content
 
-        let heading = NSTextField(labelWithString: "确认原始文件关系")
-        heading.font = .systemFont(ofSize: 18, weight: .semibold)
-        heading.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(heading)
-
-        let summary = NSTextField(labelWithString: "逐项确认文件角色。隔离或跳过项会保留为缺口，并阻止后续 staging。\n\(scan.files.count) 个文件 · \(ByteCountFormatter.string(fromByteCount: scan.totalBytes, countStyle: .file))\(scan.errors.isEmpty ? "" : " · 扫描缺口 \(scan.errors.count) 个")")
-        summary.font = .systemFont(ofSize: 11)
-        summary.textColor = .secondaryLabelColor
+        let summary = PanelUI.makeCaption("逐项确认文件角色。隔离或跳过的文件会保留为缺口，并阻止生成发布包。\n\(scan.files.count) 个文件 · \(ByteCountFormatter.string(fromByteCount: scan.totalBytes, countStyle: .file))\(scan.errors.isEmpty ? "" : " · 扫描缺口 \(scan.errors.count) 个")", size: 12)
         summary.maximumNumberOfLines = 2
         summary.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(summary)
@@ -72,26 +65,23 @@ final class ContentImportReviewController: NSObject, NSTableViewDataSource, NSTa
 
         let scroll = NSScrollView()
         scroll.documentView = tableView
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
+        PanelUI.configureScrollView(scroll)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(scroll)
 
-        let cancel = NSButton(title: "取消", target: self, action: #selector(cancelAction))
-        cancel.bezelStyle = .rounded
+        let cancel = PanelUI.makeActionButton("取消", target: self, action: #selector(cancelAction))
+        cancel.keyEquivalent = "\u{1b}"
         cancel.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(cancel)
-        let confirm = AccentButton(title: "确认关系并建立索引", target: self, action: #selector(confirmAction))
-        confirm.contentTintColor = .white
+        let confirm = PanelUI.makeActionButton("确认关系并建立索引", target: self, action: #selector(confirmAction), prominent: true)
+        confirm.keyEquivalent = "\r"
         confirm.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(confirm)
 
         NSLayoutConstraint.activate([
-            heading.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            heading.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
-            summary.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
+            summary.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             summary.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            summary.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 5),
+            summary.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             scroll.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 16),
@@ -119,7 +109,7 @@ final class ContentImportReviewController: NSObject, NSTableViewDataSource, NSTa
         switch tableColumn.identifier.rawValue {
         case "path":
             let field = NSTextField(labelWithString: state.file.relativePath)
-            field.font = .systemFont(ofSize: 11)
+            field.font = ThemeTokens.Typography.secondary
             field.lineBreakMode = .byTruncatingMiddle
             field.toolTip = "\(state.file.sourcePath)\nsha256: \(state.file.sha256)\n\(state.file.bytes) bytes"
             return field

@@ -17,7 +17,7 @@ extension InsightsRulesWorkspaceView {
         layout.alignment = .width
         layout.spacing = 7
         let fields = [("证据（快照日期、指标或对照作品）", "evidence"), ("我的判断（含不确定处）", "judgment"), ("下条试什么", "nextStep")].map { label, key in
-            let (scroll, text) = PanelUI.makeTextView(font: .systemFont(ofSize: 13), inset: NSSize(width: 6, height: 4))
+            let (scroll, text) = PanelUI.makeTextView(inset: NSSize(width: 6, height: 4))
             scroll.heightAnchor.constraint(equalToConstant: 54).isActive = true
             text.string = existing[key] ?? ""
             text.setAccessibilityLabel(label)

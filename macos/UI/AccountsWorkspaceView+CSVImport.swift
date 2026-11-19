@@ -4,7 +4,9 @@ import UniformTypeIdentifiers
 @MainActor
 final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
     private let store: WorkspaceStore
-    private var csvText: String = ""
+    private var table: DelimitedTable.Table?
+    private var reading = UUID()
+    private var readingTimer: Timer?
     private var fileName: String = ""
     private var headers: [String] = []
     private var currentPreview: AccountCSVImportPreview?
@@ -12,7 +14,7 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
     let panel: NSWindow
     private let accountPopup = SoftPopupButton()
     private let fileBtn: NSButton
-    private let fileLabel = PanelUI.makeCaption("未选择 CSV 文件", size: 11.5)
+    private let fileLabel = PanelUI.makeCaption("未选择 CSV 文件", size: 12)
     private let savedMappingPopup = SoftPopupButton()
     private let mappingNameField = SoftTextField()
     private let saveMappingBtn: NSButton
@@ -45,7 +47,7 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
         self.previewBtn = QuietButton(title: "生成导入预览", target: nil, action: nil)
         self.commitBtn = AccentButton(title: "确认写入", target: nil, action: nil)
         self.cancelBtn = QuietButton(title: "取消", target: nil, action: nil)
-        (self.previewScroll, self.previewTextView) = PanelUI.makeTextView(editable: false, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular))
+        (self.previewScroll, self.previewTextView) = PanelUI.makeTextView(editable: false)
         super.init()
         panel.isReleasedWhenClosed = false
         panel.delegate = self
@@ -69,7 +71,11 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
         return importedSuccess
     }
 
-    func windowWillClose(_ notification: Notification) { NSApp.stopModal() }
+    func windowWillClose(_ notification: Notification) {
+        reading = UUID()
+        readingTimer?.invalidate()
+        NSApp.stopModal()
+    }
 
     private func buildUI() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 560))
@@ -259,7 +265,7 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
         commitBtn.isEnabled = false
         reloadSavedMappingsForSelectedAccount()
         reloadColumnDropdowns(headers: headers)
-        if !csvText.isEmpty { previewTapped() }
+        if table != nil { previewTapped() }
     }
 
     @objc private func toggleOptions() { options.isHidden = disclosure.state != .on }
@@ -267,7 +273,7 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
 
     @objc private func savedMappingChanged() {
         reloadColumnDropdowns(headers: headers)
-        if !csvText.isEmpty { previewTapped() }
+        if table != nil { previewTapped() }
         guard let acc = selectedAccount(),
               let name = savedMappingPopup.selectedItem?.representedObject as? String,
               let saved = store.accountCSVMapping(named: name, platform: acc.platform) else { return }
@@ -285,25 +291,31 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
     }
 
     func loadCSV(at url: URL) {
+        let token = UUID()
+        reading = token
+        readingTimer?.invalidate()
         currentPreview = nil
         commitBtn.isEnabled = false
-        csvText = ""
+        table = nil
         reloadColumnDropdowns(headers: [])
         fileLabel.stringValue = url.lastPathComponent
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            previewTextView.string = "无法按 UTF-8 读取文件：\(url.lastPathComponent)"
-            return
-        }
-        csvText = text
-        fileName = url.lastPathComponent
-        fileLabel.stringValue = "\(fileName)"
-        let parsed: DelimitedTable.Table
-        do { parsed = try DelimitedTable.parse(text) } catch { previewTextView.string = error.localizedDescription; return }
-        guard !parsed.headers.isEmpty else { previewTextView.string = "文件为空，请选择带表头的账号数据文件。"; return }
-        reloadColumnDropdowns(headers: parsed.headers)
-        currentPreview = nil
-        commitBtn.isEnabled = false
-        previewTapped()
+        previewTextView.string = ""
+        readingTimer = LocalFileRead.perform({ Result { try LocalFileRead.csv(url) } }, loading: { [weak self] in
+            guard self?.reading == token else { return }
+            self?.previewTextView.string = "正在读取…"
+        }, completion: { [weak self] result in
+            guard let self, self.reading == token else { return }
+            self.previewTextView.string = ""
+            switch result {
+            case .failure(let error): self.previewTextView.string = "读取失败：\(error.localizedDescription)"
+            case .success(let parsed):
+                guard !parsed.headers.isEmpty else { self.previewTextView.string = "文件为空，请选择带表头的账号数据文件。"; return }
+                self.table = parsed
+                self.fileName = url.lastPathComponent
+                self.reloadColumnDropdowns(headers: parsed.headers)
+                self.previewTapped()
+            }
+        })
     }
 
     @objc private func saveMappingTapped() {
@@ -327,22 +339,34 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
     @objc private func previewTapped() {
         currentPreview = nil
         commitBtn.isEnabled = false
+        guard let table else { return }
+        let token = UUID()
+        reading = token
+        readingTimer?.invalidate()
         guard let acc = selectedAccount(), let mapping = currentMapping() else {
             disclosure.state = .on
             toggleOptions()
             previewTextView.string = selectedAccount() == nil ? "请先在账号看板创建一个账号。" : "请选择文件，并指定日期列和粉丝数列。"
             return
         }
-        switch store.previewAccountCSVImport(csvText: csvText, accountId: acc.id, mapping: mapping, fileName: fileName) {
-        case .failure(let err):
-            currentPreview = nil
-            commitBtn.isEnabled = false
-            previewTextView.string = "预览失败：\(err.localizedDescription)"
-        case .success(let preview):
-            currentPreview = preview
-            commitBtn.isEnabled = !preview.validRowsOrdered.isEmpty
-            previewTextView.string = "写入账号：\(acc.displayName) · 日期：\(mapping.dateColumn) · 粉丝：\(mapping.followersColumn)\n" + Self.formatPreviewReport(preview)
-        }
+        let snapshots = store.accountSnapshots
+        let name = fileName
+        readingTimer = LocalFileRead.perform({
+            WorkspaceStore.makeAccountCSVPreview(table, account: acc, snapshots: snapshots, mapping: mapping, fileName: name)
+                .map { ($0, Self.formatPreviewReport($0)) }
+        }, loading: { [weak self] in
+            guard self?.reading == token else { return }
+            self?.previewTextView.string = "正在读取…"
+        }, completion: { [weak self] result in
+            guard let self, self.reading == token else { return }
+            switch result {
+            case .failure(let error): self.previewTextView.string = "预览失败：\(error.localizedDescription)"
+            case .success(let (preview, text)):
+                self.currentPreview = preview
+                self.commitBtn.isEnabled = !preview.willInsert.isEmpty || !preview.willOverwrite.isEmpty
+                self.previewTextView.string = "写入账号：\(acc.displayName) · 日期：\(mapping.dateColumn) · 粉丝：\(mapping.followersColumn)\n" + text
+            }
+        })
     }
 
     @objc private func commitTapped() {
@@ -361,31 +385,34 @@ final class AccountCSVImportPanelController: NSObject, NSWindowDelegate {
         panel.close()
     }
 
-    static func formatPreviewReport(_ preview: AccountCSVImportPreview) -> String {
+    nonisolated static func formatPreviewReport(_ preview: AccountCSVImportPreview) -> String {
         var lines: [String] = []
         lines.append("导入预览（文件：\(preview.fileName) · 平台：\(preview.platform)）")
-        lines.append("将新增：\(preview.willInsert.count) 天  |  将覆盖：\(preview.willOverwrite.count) 天  |  将跳过异常行：\(preview.invalidRows.count) 行")
+        lines.append("将新增：\(preview.willInsert.count) 天 · 将覆盖：\(preview.willOverwrite.count) 天 · 将跳过异常行：\(preview.invalidRows.count) 行")
         lines.append("")
         if !preview.willInsert.isEmpty {
             lines.append("【新增日期】")
-            for r in preview.willInsert {
-                lines.append("  + 第\(r.lineNumber)行 \(r.date)：粉丝 \(ChineseNumberParser.format(r.followers))")
+            for r in preview.willInsert.prefix(30) {
+                lines.append("  + 第 \(r.lineNumber) 行 \(r.date)：粉丝 \(ChineseNumberParser.format(r.followers))")
             }
             lines.append("")
         }
         if !preview.willOverwrite.isEmpty {
             lines.append("【覆盖已有日期（将保留原值备注）】")
-            for r in preview.willOverwrite {
+            for r in preview.willOverwrite.prefix(30) {
                 let oldText = r.existingFollowers.map(ChineseNumberParser.format) ?? "?"
-                lines.append("  ~ 第\(r.lineNumber)行 \(r.date)：粉丝 \(oldText) -> \(ChineseNumberParser.format(r.followers))")
+                lines.append("  ~ 第 \(r.lineNumber) 行 \(r.date)：粉丝 \(oldText) -> \(ChineseNumberParser.format(r.followers))")
             }
             lines.append("")
         }
         if !preview.invalidRows.isEmpty {
             lines.append("【跳过异常行】")
-            for bad in preview.invalidRows {
-                lines.append("  ! 第\(bad.lineNumber)行跳过：\(bad.reason)（内容：\(bad.rawSummary)）")
+            for bad in preview.invalidRows.prefix(30) {
+                lines.append("  ! 第 \(bad.lineNumber) 行跳过：\(bad.reason)（内容：\(bad.rawSummary.prefix(160))）")
             }
+        }
+        if max(preview.willInsert.count, preview.willOverwrite.count, preview.invalidRows.count) > 30 {
+            lines.append("每类最多预览 30 行；确认写入仍处理全部有效行。")
         }
         return lines.joined(separator: "\n")
     }

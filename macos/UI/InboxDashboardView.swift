@@ -1,145 +1,125 @@
 import AppKit
 
-// MARK: - 1. Inbox Dashboard View (今天)
-
 final class InboxDashboardView: NSView {
     let store: WorkspaceStore
     var onSelectItem: ((String, WorkspaceMode) -> Void)?
-    var onSelectAccount: ((String) -> Void)?
+    var onPipelineAction: ((String, PipelineAction) -> Void)?
+    var onSelectScheduleDay: ((Date) -> Void)?
+    var onBrowseAll: (() -> Void)?
+    var onSelectFollowerPlatform: ((String) -> Void)?
+    var onOpenWork: ((String) -> Void)?
+    var onManageAccounts: (() -> Void)?
     var onNewIdea: (() -> Void)?
     var onQuickCapture: (() -> Void)?
     var onScanDirectory: (() -> Void)?
     var onMutated: (() -> Void)?
 
-    let accountOverviewSection = InboxAccountOverviewSection()
+    let followerDashboard: InboxFollowerDashboardView
+    let insightsView = FollowerInsightsView()
+    let healthBar = SystemHealthBar()
+    let latestEpisode: LatestEpisodeCard
+    private(set) lazy var recentWorks = RecentWorksSection(store: store)
+    /// Creation-side pieces (新建选题, 本周节奏, 接着做…) shown only with 设置 › 高级 › 显示创作台与审片.
+    private(set) var legacyOnlyViews: [NSView] = []
+    /// "followers" | "tikhub" | "sidecar" | "pending" — where to go is the detail controller's call.
+    var onHealthSignal: ((String) -> Void)?
+    private let defaults: UserDefaults
+    private let tracksOnboardingCompletion: Bool
+    private var onboardingWorkspace: String?
+    private var completedOnboarding = false
 
-    private weak var agentRowView: NSView?
-    private weak var leftCardView: NSView?
-    private weak var mutCardView: NSView?
-    private var agentLayoutConstraints: [NSLayoutConstraint] = []
-    private var queueHeightConstraint: NSLayoutConstraint?
-    private var renderedContent: (generation: Int, hash: String)?
-    private weak var uploadCoverBtn: NSButton?
-    private weak var syncCoversBtn: NSButton?
-    private let summaryBadge = PillBadgeView(text: "在制 0 · 已排期 0", tint: ThemeTokens.brandBlue)
+    private let weeklyRhythm: InboxWeeklyRhythmView
+    private let queueStack = NSStackView()
+    private let headerDate = PanelUI.makeInlineCaption("", size: 12)
+    private var displayedActions: [String: PipelineAction] = [:]
+    private(set) var visibleQueueItemIDs: [String] = []
+    var visibleWeekDates: [Date] { weeklyRhythm.dates }
+    private(set) var onboardingChecks: [Bool] = []
 
     private let proposalsScroll: NSScrollView
     private let proposalsStack: NSStackView
     private let diffScroll: NSScrollView
     private let diffTextView: NSTextView
-    private let queueScroll: NSScrollView
-    private let queueStack: NSStackView
-    private let queueMetaLabel = PanelUI.makeCaption("", size: 11)
     private let mutationsScroll: NSScrollView
     private let mutationsStack: NSStackView
-    private let coverScroll: NSScrollView = {
-        let s = NSScrollView()
-        s.hasHorizontalScroller = true
-        s.hasVerticalScroller = false
-        s.autohidesScrollers = true
-        s.scrollerStyle = .overlay
-        s.drawsBackground = false
-        s.borderType = .noBorder
-        return s
-    }()
-    private let coverStripStack: NSStackView = {
-        let st = NSStackView()
-        st.orientation = .horizontal
-        st.alignment = .top
-        st.spacing = 10
-        st.translatesAutoresizingMaskIntoConstraints = false
-        return st
-    }()
-
+    private weak var agentRowView: NSView?
+    private weak var leftCardView: NSView?
+    private weak var mutCardView: NSView?
+    private var agentLayoutConstraints: [NSLayoutConstraint] = []
+    private var renderedContent: (generation: Int, hash: String, today: Date)?
     private var proposals: [PendingInboxProposal] = []
-    private var selectedProposalIndex: Int = 0
+    private var selectedProposalIndex = 0
 
-    init(store: WorkspaceStore) {
+    private static let onboardingWorkspaceKey = "CutLoom.creatorPipeline.onboardingWorkspace"
+    private static let onboardingDoneKey = "CutLoom.creatorPipeline.onboardingCompleted"
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "M月d日 EEEE"
+        return formatter
+    }()
+
+    init(store: WorkspaceStore, defaults: UserDefaults = .standard, tracksOnboardingCompletion: Bool = false) {
         self.store = store
+        self.defaults = defaults
+        followerDashboard = InboxFollowerDashboardView(store: store, defaults: defaults)
+        weeklyRhythm = InboxWeeklyRhythmView(defaults: defaults)
+        latestEpisode = LatestEpisodeCard(defaults: defaults)
+        self.tracksOnboardingCompletion = tracksOnboardingCompletion
+        if tracksOnboardingCompletion {
+            onboardingWorkspace = defaults.string(forKey: Self.onboardingWorkspaceKey)
+            completedOnboarding = defaults.bool(forKey: Self.onboardingDoneKey)
+        }
         (proposalsScroll, proposalsStack) = PanelUI.makeScrollStack(spacing: 8)
-        (diffScroll, diffTextView) = PanelUI.makeTextView(editable: false, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular))
-        (queueScroll, queueStack) = PanelUI.makeScrollStack(spacing: 6)
+        (diffScroll, diffTextView) = PanelUI.makeTextView(editable: false)
         (mutationsScroll, mutationsStack) = PanelUI.makeScrollStack(spacing: 6)
         super.init(frame: .zero)
         buildUI()
+        NotificationCenter.default.addObserver(self, selector: #selector(calendarDayChanged),
+                                               name: .NSCalendarDayChanged, object: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     private func buildUI() {
-        let newIdeaBtn = PanelUI.makeActionButton("新建选题", target: self, action: #selector(newIdeaTapped), prominent: true)
-        let captureBtn = PanelUI.makeActionButton("快速记一笔", target: self, action: #selector(quickCaptureTapped))
-        captureBtn.toolTip = "快速记一笔 (⇧⌘N)"
-        let scanBtn = PanelUI.makeActionButton("导入目录…", target: self, action: #selector(scanDirTapped))
-        let quickBar = NSStackView(views: [newIdeaBtn, captureBtn, scanBtn, NSView(), summaryBadge])
-        quickBar.orientation = .horizontal
+        let newIdea = PanelUI.makeActionButton("新建选题", target: self, action: #selector(newIdeaTapped), prominent: true)
+        newIdea.controlSize = .large
+        let moreItems = [
+            NSMenuItem(title: "快速记一笔", action: #selector(quickCaptureTapped), keyEquivalent: "N"),
+            NSMenuItem(title: "导入目录…", action: #selector(scanDirTapped), keyEquivalent: ""),
+        ]
+        moreItems[0].keyEquivalentModifierMask = [.command, .shift]
+        for item in moreItems { item.target = self }
+        let heading = NSTextField(labelWithString: "今天")
+        heading.font = ThemeTokens.Typography.overviewTitle
+        healthBar.onActivate = { [weak self] id in self?.onHealthSignal?(id) }
+        let dateLine = NSStackView(views: [headerDate, healthBar])
+        dateLine.alignment = .centerY
+        dateLine.spacing = ThemeTokens.Spacing.lg
+        let headingColumn = NSStackView(views: [heading, dateLine])
+        headingColumn.orientation = .vertical
+        headingColumn.alignment = .leading
+        headingColumn.spacing = ThemeTokens.Spacing.xs
+        let moreButton = PanelUI.makeMoreMenuButton(moreItems)
+        let quickBar = NSStackView(views: [headingColumn, NSView(), newIdea, moreButton])
         quickBar.alignment = .centerY
         quickBar.spacing = ThemeTokens.Spacing.sm
-        quickBar.translatesAutoresizingMaskIntoConstraints = false
 
-        // Tier 2: Today's Todo Queue (primary workspace focus, excludes published)
-        let queueCard = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
-        let queueTitle = PanelUI.makeSectionTitle("今日待办")
-        let queueHeader = NSStackView(views: [queueTitle, queueMetaLabel, NSView()])
-        queueHeader.orientation = .horizontal
-        queueHeader.alignment = .centerY
-        queueHeader.spacing = ThemeTokens.Spacing.sm
-        queueHeader.translatesAutoresizingMaskIntoConstraints = false
-        queueScroll.translatesAutoresizingMaskIntoConstraints = false
-        queueCard.addSubview(queueHeader)
-        queueCard.addSubview(queueScroll)
-        let qHeight = queueCard.heightAnchor.constraint(equalToConstant: 210)
-        self.queueHeightConstraint = qHeight
-        NSLayoutConstraint.activate([
-            qHeight,
-            queueHeader.topAnchor.constraint(equalTo: queueCard.topAnchor, constant: 12),
-            queueHeader.leadingAnchor.constraint(equalTo: queueCard.leadingAnchor, constant: 14),
-            queueHeader.trailingAnchor.constraint(equalTo: queueCard.trailingAnchor, constant: -14),
-            queueScroll.topAnchor.constraint(equalTo: queueHeader.bottomAnchor, constant: 8),
-            queueScroll.leadingAnchor.constraint(equalTo: queueCard.leadingAnchor, constant: 12),
-            queueScroll.trailingAnchor.constraint(equalTo: queueCard.trailingAnchor, constant: -12),
-            queueScroll.bottomAnchor.constraint(equalTo: queueCard.bottomAnchor, constant: -12),
-        ])
+        weeklyRhythm.onSelectDay = { [weak self] date in self?.onSelectScheduleDay?(date) }
 
-        // Tier 4: Unified 16:9 Cover Wall
-        let coverShelfCard = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
-        let shelfTitle = PanelUI.makeSectionTitle("封面墙")
-        let shelfSub = PanelUI.makeCaption("统一 16:9 比例，点击跳转创作或复盘，支持拖入图片更换封面", size: 11)
-        let upCoverBtn = PanelUI.makeActionButton("上传封面…", target: self, action: #selector(uploadSelectedCoverTapped))
-        let syncCoversBtn = PanelUI.makeActionButton("同步链接封面", target: self, action: #selector(syncBatchCoversTapped))
-        self.uploadCoverBtn = upCoverBtn
-        self.syncCoversBtn = syncCoversBtn
-        let shelfHdr = NSStackView(views: [shelfTitle, shelfSub, NSView(), upCoverBtn, syncCoversBtn])
-        shelfHdr.orientation = .horizontal
-        shelfHdr.alignment = .centerY
-        shelfHdr.spacing = 8
-        shelfHdr.translatesAutoresizingMaskIntoConstraints = false
-
-        let coverDoc = FlippedView()
-        coverDoc.translatesAutoresizingMaskIntoConstraints = false
-        coverDoc.addSubview(coverStripStack)
-        coverScroll.documentView = coverDoc
-        coverScroll.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            coverDoc.heightAnchor.constraint(equalTo: coverScroll.contentView.heightAnchor),
-            coverStripStack.topAnchor.constraint(equalTo: coverDoc.topAnchor, constant: 2),
-            coverStripStack.leadingAnchor.constraint(equalTo: coverDoc.leadingAnchor, constant: 2),
-            coverStripStack.trailingAnchor.constraint(equalTo: coverDoc.trailingAnchor, constant: -2),
-            coverStripStack.bottomAnchor.constraint(equalTo: coverDoc.bottomAnchor, constant: -2),
-        ])
-
-        coverShelfCard.addSubview(shelfHdr)
-        coverShelfCard.addSubview(coverScroll)
-        NSLayoutConstraint.activate([
-            shelfHdr.topAnchor.constraint(equalTo: coverShelfCard.topAnchor, constant: 10),
-            shelfHdr.leadingAnchor.constraint(equalTo: coverShelfCard.leadingAnchor, constant: 14),
-            shelfHdr.trailingAnchor.constraint(equalTo: coverShelfCard.trailingAnchor, constant: -14),
-            coverScroll.topAnchor.constraint(equalTo: shelfHdr.bottomAnchor, constant: 8),
-            coverScroll.leadingAnchor.constraint(equalTo: coverShelfCard.leadingAnchor, constant: 12),
-            coverScroll.trailingAnchor.constraint(equalTo: coverShelfCard.trailingAnchor, constant: -12),
-            coverScroll.bottomAnchor.constraint(equalTo: coverShelfCard.bottomAnchor, constant: -10),
-        ])
+        queueStack.orientation = .vertical
+        queueStack.alignment = .leading
+        queueStack.spacing = 0
+        let queueSection = NSStackView()
+        queueSection.orientation = .vertical
+        queueSection.alignment = .leading
+        queueSection.spacing = ThemeTokens.Spacing.sm
+        queueSection.addArrangedSubview(PanelUI.makeSectionTitle("接着做"))
+        let queueGroup = PanelUI.makeCard()
+        PanelUI.pin(queueStack, inside: queueGroup, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
+        PanelUI.addFullWidthRow(queueGroup, to: queueSection)
 
         // Collapsible Agent Proposals & Selective Rollback (hidden when no pending proposals)
         let leftCard = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
@@ -207,97 +187,220 @@ final class InboxDashboardView: NSView {
         self.mutCardView = mutCard
         self.agentLayoutConstraints = [leftH, mutH, ratioW, minH]
 
-        let (bodyScroll, bodyStack) = PanelUI.makeScrollStack(spacing: 12, insets: NSEdgeInsets(top: 2, left: 2, bottom: 10, right: 2))
-        bodyScroll.translatesAutoresizingMaskIntoConstraints = false
+        let (bodyScroll, bodyStack) = PanelUI.makeScrollStack(spacing: ThemeTokens.Spacing.xl, insets: PanelUI.overviewInsets,
+                                                             maximumWidth: PanelUI.overviewWidth)
         bodyStack.detachesHiddenViews = true
-
-        PanelUI.addFullWidthRow(queueCard, to: bodyStack)
-
-        accountOverviewSection.onSelectAccount = { [weak self] accountID in
-            self?.onSelectAccount?(accountID)
-        }
-        PanelUI.addFullWidthRow(accountOverviewSection, to: bodyStack)
-
-        PanelUI.addFullWidthRow(coverShelfCard, to: bodyStack)
-        coverShelfCard.heightAnchor.constraint(equalToConstant: 204).isActive = true
-
+        PanelUI.addFullWidthRow(quickBar, to: bodyStack)
+        followerDashboard.onSelectPlatform = { [weak self] platform in self?.onSelectFollowerPlatform?(platform) }
+        followerDashboard.onManageAccounts = { [weak self] in self?.onManageAccounts?() }
+        followerDashboard.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
+        PanelUI.addFullWidthRow(followerDashboard, to: bodyStack)
+        PanelUI.addFullWidthRow(insightsView, to: bodyStack)
+        recentWorks.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
+        recentWorks.onOpenSchedule = { [weak self] in self?.onSelectScheduleDay?(Date()) }
+        latestEpisode.onOpen = { [weak self] id in self?.onSelectItem?(id, .insights) }
+        PanelUI.addFullWidthRow(latestEpisode, to: bodyStack)
+        PanelUI.addFullWidthRow(weeklyRhythm, to: bodyStack)
+        PanelUI.addFullWidthRow(queueSection, to: bodyStack)
+        PanelUI.addFullWidthRow(recentWorks, to: bodyStack)
         PanelUI.addFullWidthRow(agentRow, to: bodyStack)
-
-        addSubview(quickBar)
-        addSubview(bodyScroll)
-        NSLayoutConstraint.activate([
-            quickBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            quickBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            quickBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            quickBar.heightAnchor.constraint(equalToConstant: 34),
-
-            bodyScroll.topAnchor.constraint(equalTo: quickBar.bottomAnchor, constant: 8),
-            bodyScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            bodyScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-            bodyScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-        ])
+        legacyOnlyViews = [newIdea, moreButton, latestEpisode, weeklyRhythm, queueSection]
+        PanelUI.pinFill(bodyScroll, inside: self)
     }
 
-    func reload() {
+    func reload(now: Date = Date()) {
         proposals = store.listInboxProposals()
         if selectedProposalIndex >= proposals.count { selectedProposalIndex = 0 }
-        accountOverviewSection.reload(store: store)
+        followerDashboard.reload(endingOn: FollowerAPI.day(now))
+        insightsView.update(store.followerInsights(days: 7, endingOn: FollowerAPI.day(now)))
+        latestEpisode.update(store.latestEpisodeSummary(endingOn: FollowerAPI.day(now)))
+        healthBar.showsOnlyAttention = !AppFeatures.showsLegacyCreation
+        healthBar.update(store.systemHealth(now: now))
         reloadAgentSections()
-        uploadCoverBtn?.isEnabled = store.selectedItem != nil
-        uploadCoverBtn?.toolTip = store.selectedItem == nil ? "先在左侧选一条内容" : nil
-        syncCoversBtn?.isEnabled = !store.items.isEmpty
-        syncCoversBtn?.toolTip = store.items.isEmpty ? "先新建选题并绑定作品链接" : "从已绑定的作品链接为缺少封面的选题补图"
-        if let renderedContent, renderedContent.generation == store.itemsGeneration, renderedContent.hash == store.snapshot.hash { return }
-        renderedContent = (store.itemsGeneration, store.snapshot.hash)
+        let legacy = AppFeatures.showsLegacyCreation
+        legacyOnlyViews.forEach { $0.isHidden = !legacy }
+        recentWorks.isHidden = legacy
+        if !legacy { recentWorks.reload(now: now) }
 
-        let unresolvedNotes = store.items.reduce(0) { $0 + $1.reviewNotes.filter { !$0.resolved }.count }
-        let blockedImports = store.items.reduce(0) { $0 + $1.unresolvedCount }
-        let publishedCount = store.items.filter { $0.status == "published" }.count
-        let activeCount = store.items.count - publishedCount
-        let scheduledCount = store.items.filter { !($0.scheduledAt ?? "").isEmpty }.count
-        let blockerTotal = unresolvedNotes + blockedImports
+        let calendar = Calendar.autoupdatingCurrent
+        let today = calendar.startOfDay(for: now)
+        if let renderedContent, renderedContent.generation == store.itemsGeneration,
+           renderedContent.hash == store.snapshot.hash, renderedContent.today == today { return }
+        renderedContent = (store.itemsGeneration, store.snapshot.hash, today)
+        headerDate.stringValue = Self.dateFormatter.string(from: now)
+        let pipeline = store.contentPipeline
+        let titles = Dictionary(store.items.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let scheduled = weeklyRhythm.reload(schedules: pipeline.schedules, titles: titles, today: today, calendar: calendar)
 
-        let sumText = blockerTotal > 0
-            ? "在制 \(activeCount) · 已排期 \(scheduledCount) · 阻塞 \(blockerTotal) · 已发 \(publishedCount)"
-            : "在制 \(activeCount) · 已排期 \(scheduledCount) · 已发 \(publishedCount)"
-        summaryBadge.update(text: sumText, tint: blockerTotal > 0 ? .systemOrange : ThemeTokens.brandBlue)
-
-        coverStripStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if store.items.isEmpty {
-            coverStripStack.addArrangedSubview(PanelUI.makeEmptyState(symbol: "photo.on.rectangle.angled", title: "暂无封面内容", subtitle: "添加作品封面后会显示在这里。"))
-        } else {
-            for item in store.items.prefix(20) {
-                coverStripStack.addArrangedSubview(makeCoverPosterCard(item))
-            }
-        }
-
+        visibleQueueItemIDs = []
+        displayedActions.removeAll(keepingCapacity: true)
+        onboardingChecks = []
         queueStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let activeItems = store.items.filter { $0.status != "published" }
-        let attentionItems = activeItems.filter { item in
-            let openNotes = item.reviewNotes.filter { !$0.resolved }.count
-            return openNotes > 0 || item.unresolvedCount > 0 || item.status != "ready"
-        }
-        let displayItems = attentionItems.isEmpty ? activeItems : attentionItems
-        queueMetaLabel.stringValue = displayItems.isEmpty
-            ? "已清空"
-            : (displayItems.count > 3 ? "共 \(displayItems.count) 条未发布待推进（可滚动查看全部）" : "共 \(displayItems.count) 条未发布待推进")
-        let visibleSlots = min(displayItems.count, 3)
-        queueHeightConstraint?.constant = displayItems.isEmpty ? 148 : CGFloat(visibleSlots * 57 + 44)
+        let active = store.items.filter { $0.status != "archived" }
+        if reloadOnboarding(items: active, pipeline: pipeline, hasScheduleThisWeek: scheduled.thisWeek > 0) { return }
+        reloadQueue(items: active, pipeline: pipeline, scheduledToday: scheduled.today, now: now)
+    }
 
-        if displayItems.isEmpty {
-            let title = store.items.isEmpty ? "工作台暂无内容" : "今日待办已全部完成"
-            let subtitle = store.items.isEmpty ? "点击上方「新建选题」「快速记一笔」（⇧⌘N）或导入本地目录开始创作。" : "当前条目均已发布；新建下一期选题即可继续排产。"
-            let empty = PanelUI.makeEmptyState(symbol: "sparkles", title: title, subtitle: subtitle)
-            PanelUI.addFullWidthRow(empty, to: queueStack)
-        } else {
-            for item in displayItems.prefix(15) {
-                PanelUI.addFullWidthRow(makeQueueRow(item), to: queueStack)
-            }
+    private func reloadQueue(items: [ContentItem], pipeline: ContentPipeline, scheduledToday: Set<String>, now: Date) {
+        let recentCutoff = now.addingTimeInterval(-7 * 86_400)
+        let queue = items.enumerated().compactMap { index, item -> QueueEntry? in
+            let stage = pipeline.stage(of: item)
+            guard stage < .published else { return nil }
+            let stalled = pipeline.stalledDays(item, now: now).flatMap { $0 > 7 ? $0 : nil }
+            let modified = pipeline.modifiedAt(for: item)
+            let priority: Int
+            if scheduledToday.contains(item.id) { priority = 0 }
+            else if stalled != nil { priority = 1 }
+            else if let modified, modified >= recentCutoff && modified <= now { priority = 2 }
+            else { priority = 3 }
+            return QueueEntry(item: item, stage: stage, stalled: stalled, modified: modified, priority: priority, index: index)
+        }.sorted(by: QueueEntry.ranksBefore)
+        let displayed = queue.prefix(8)
+        visibleQueueItemIDs = displayed.map(\.item.id)
+        for (index, entry) in displayed.enumerated() {
+            if index > 0 { addQueueSeparator() }
+            let action = pipeline.nextAction(for: entry.item, now: now)
+            displayedActions[entry.item.id] = action
+            PanelUI.addFullWidthRow(makeQueueRow(entry, action: action), to: queueStack)
         }
+        if queue.count > displayed.count {
+            addQueueSeparator()
+            let browse = PanelUI.makeInlineButton("查看全部 →", target: self, action: #selector(browseAll))
+            browse.toolTip = "打开内容列表的全部阶段"
+            queueStack.addArrangedSubview(browse)
+        }
+        if queue.isEmpty {
+            let empty = PanelUI.makeCaption("暂无待推进内容", size: 12)
+            let row = NSView()
+            PanelUI.pin(empty, inside: row, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
+            PanelUI.addFullWidthRow(row, to: queueStack)
+        }
+    }
+
+    private func addQueueSeparator() {
+        let row = NSView()
+        let line = NSBox()
+        line.boxType = .separator
+        PanelUI.pin(line, inside: row, insets: NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 8))
+        row.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        PanelUI.addFullWidthRow(row, to: queueStack)
+    }
+
+    private func makeQueueRow(_ entry: QueueEntry, action: PipelineAction) -> NSView {
+        let item = entry.item
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: false)
+        card.onActivate = { [weak self] in self?.onSelectItem?(item.id, action.workspaceMode) }
+        card.toolTip = "\(entry.stage.title) · \(item.title)"
+        let title = PanelUI.makeInlineCaption(item.title, size: 13, horizontalCompression: .defaultLow)
+        title.font = ThemeTokens.Typography.listTitle
+        title.textColor = .labelColor
+        title.toolTip = item.title
+        let titleBox = NSView()
+        PanelUI.pinFill(title, inside: titleBox)
+        let titleRow = NSStackView(views: [titleBox])
+        titleRow.alignment = .centerY
+        titleRow.spacing = ThemeTokens.Spacing.sm
+        if let stalled = entry.stalled {
+            titleRow.addArrangedSubview(PanelUI.makeInlineCaption("停在\(entry.stage.title) \(stalled) 天"))
+        }
+        // 「写稿 · 昨天改过」: when it was last touched, in relative words (full time in the tooltip).
+        let touched = entry.stalled == nil ? entry.modified : nil
+        let nextText = touched.map { date -> String in
+            let when = RelativeDateText.string(for: date)
+            return "\(action.title) · \(when)\(when.last?.isNumber == true ? " " : "")改过"
+        } ?? action.title
+        let next = PanelUI.makeInlineCaption(nextText, size: 12, horizontalCompression: .defaultLow)
+        next.font = ThemeTokens.Typography.secondaryDigits
+        next.toolTip = [action.detail ?? action.title, touched.map { "最后修改 " + RelativeDateText.tooltip(for: $0) }]
+            .compactMap { $0 }.joined(separator: "\n")
+        let content = NSStackView(views: [titleRow, next])
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = ThemeTokens.Spacing.xs
+        titleRow.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor).isActive = true
+        next.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor).isActive = true
+
+        let button = PanelUI.makeInlineButton(action.title, target: self, action: #selector(runPipelineAction(_:)))
+        button.identifier = NSUserInterfaceItemIdentifier(item.id)
+        button.tag = action.workspaceMode.rawValue
+        button.toolTip = action.detail ?? action.title
+        button.setAccessibilityLabel("\(item.title) · \(action.title)")
+        card.revealOnHover([button])
+        let dot = makePipelineDot(color: entry.stage.dotColor, size: 7)
+        dot.toolTip = entry.stage.title
+        let row = NSStackView(views: [dot, content, NSView(), button])
+        row.alignment = .centerY
+        row.spacing = ThemeTokens.Spacing.sm
+        PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 8, bottom: 7, right: 8))
+        card.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        return card
+    }
+
+    private func reloadOnboarding(items: [ContentItem], pipeline: ContentPipeline, hasScheduleThisWeek: Bool) -> Bool {
+        guard !completedOnboarding else { return false }
+        let workspaceID = store.snapshot.stateID
+        if items.isEmpty && onboardingWorkspace != workspaceID {
+            onboardingWorkspace = workspaceID
+            if tracksOnboardingCompletion { defaults.set(workspaceID, forKey: Self.onboardingWorkspaceKey) }
+        }
+        guard onboardingWorkspace == workspaceID else { return false }
+        let hookItem = items.first(where: pipeline.hasHook(for:))
+        let checks = [!items.isEmpty, hookItem != nil, hasScheduleThisWeek]
+        if checks.allSatisfy({ $0 }) {
+            completedOnboarding = true
+            if tracksOnboardingCompletion {
+                defaults.set(true, forKey: Self.onboardingDoneKey)
+                defaults.removeObject(forKey: Self.onboardingWorkspaceKey)
+            }
+            return false
+        }
+
+        onboardingChecks = checks
+        let steps = ["记下一个想法（⇧⌘N）", "写好前 5 秒钩子", "排进这周"]
+        let pending = checks.firstIndex(of: false)
+        for (index, step) in steps.enumerated() {
+            let complete = checks[index]
+            let mark = PanelUI.makeSymbolImageView(
+                complete ? "checkmark.circle" : "\(index + 1).circle",
+                description: complete ? "已完成" : "第 \(index + 1) 步",
+                tint: complete ? .systemGreen : .secondaryLabelColor
+            )
+            let text: NSView
+            if pending == index, index == 0 {
+                text = PanelUI.makeInlineButton(step, target: self, action: #selector(quickCaptureTapped))
+            } else if pending == index, let item = hookItem ?? items.first {
+                let button = PanelUI.makeInlineButton(step, target: self, action: #selector(jumpToItemTapped(_:)))
+                button.identifier = NSUserInterfaceItemIdentifier(item.id)
+                button.tag = (index == 1 ? WorkspaceMode.studio : .schedule).rawValue
+                text = button
+            } else {
+                text = PanelUI.makeInlineCaption(step, size: 12)
+            }
+            let row = NSStackView(views: [mark, text, NSView()])
+            row.alignment = .centerY
+            row.spacing = ThemeTokens.Spacing.xs
+            let container = NSView()
+            PanelUI.pin(row, inside: container, insets: NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8))
+            container.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+            PanelUI.addFullWidthRow(container, to: queueStack)
+        }
+        return true
+    }
+
+    @objc private func runPipelineAction(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let action = displayedActions[id] else { return }
+        if let onPipelineAction { onPipelineAction(id, action) }
+        else { onSelectItem?(id, action.workspaceMode) }
+    }
+
+    @objc private func browseAll() { onBrowseAll?() }
+
+    @objc private func calendarDayChanged() {
+        if window != nil && !isHidden { reload() }
     }
 
     private func reloadAgentSections() {
-        let showAgent = !proposals.isEmpty
+        let showAgent = !proposals.isEmpty && AppFeatures.showsLegacyCreation
         if !showAgent { NSLayoutConstraint.deactivate(agentLayoutConstraints) }
         leftCardView?.isHidden = !showAgent
         mutCardView?.isHidden = !showAgent
@@ -316,7 +419,7 @@ final class InboxDashboardView: NSView {
     }
 
     private func makeProposalRow(_ p: PendingInboxProposal, index: Int) -> NSView {
-        let card = PanelUI.makeCard(radius: 9)
+        let card = PanelUI.makeCard(filled: false)
         card.isSelectedCard = (index == selectedProposalIndex)
         let col = NSStackView()
         col.orientation = .vertical
@@ -324,9 +427,9 @@ final class InboxDashboardView: NSView {
         col.alignment = .leading
 
         let statusColor: NSColor = p.status == "ready" ? .systemGreen : (p.status == "conflict" ? .systemOrange : .systemRed)
-        let badge = PillBadgeView(text: p.status.uppercased(), tint: statusColor)
-        let title = NSTextField(labelWithString: "\(p.action) • \(p.actorID)")
-        title.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        let badge = StatusDotLabel(text: p.status.uppercased(), tint: statusColor)
+        let title = NSTextField(labelWithString: "\(p.action) · \(p.actorID)")
+        title.font = ThemeTokens.Typography.listTitle
         let hdr = NSStackView(views: [badge, title, NSView()])
         hdr.orientation = .horizontal
         hdr.spacing = 6
@@ -336,16 +439,17 @@ final class InboxDashboardView: NSView {
         let btns = NSStackView()
         btns.orientation = .horizontal
         btns.spacing = 6
-        let previewBtn = PanelUI.makeActionButton("查看差异", target: self, action: #selector(previewProposalTapped(_:)))
+        let previewBtn = PanelUI.makeInlineButton("查看差异", target: self, action: #selector(previewProposalTapped(_:)))
         previewBtn.tag = index
-        let approveBtn = PanelUI.makeActionButton("批准应用", target: self, action: #selector(approveProposalTapped(_:)), prominent: p.status == "ready")
+        let approveBtn = PanelUI.makeInlineButton("批准应用", target: self, action: #selector(approveProposalTapped(_:)))
         approveBtn.tag = index
         approveBtn.isEnabled = (p.status == "ready")
-        let rejectBtn = PanelUI.makeActionButton("退回修改", target: self, action: #selector(rejectProposalTapped(_:)))
+        let rejectBtn = PanelUI.makeInlineButton("退回修改", target: self, action: #selector(rejectProposalTapped(_:)))
         rejectBtn.tag = index
         btns.addArrangedSubview(previewBtn)
         btns.addArrangedSubview(approveBtn)
         btns.addArrangedSubview(rejectBtn)
+        card.revealOnHover([previewBtn, approveBtn, rejectBtn])
 
         col.addArrangedSubview(hdr)
         col.addArrangedSubview(msg)
@@ -355,7 +459,7 @@ final class InboxDashboardView: NSView {
     }
 
     private func makeMutationRow(_ m: [String: Any], index: Int) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+        let card = PanelUI.makeCard(filled: false)
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -363,81 +467,18 @@ final class InboxDashboardView: NSView {
         let actor = m["actorId"] as? String ?? "AI"
         let action = m["action"] as? String ?? "修改"
         let rev = (m["afterRevision"] as? NSNumber)?.intValue ?? 0
-        let badge = PillBadgeView(text: "r\(rev)", tint: .systemIndigo)
         let label = NSTextField(labelWithString: "\(action) · \(actor)")
-        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.font = ThemeTokens.Typography.secondary
         label.lineBreakMode = .byTruncatingMiddle
+        label.toolTip = "\(action) · \(actor) · 修订 \(rev)"
 
-        let undoBtn = PanelUI.makeActionButton("选择性撤销", target: self, action: #selector(undoMutationTapped(_:)))
+        let undoBtn = PanelUI.makeInlineButton("选择性撤销", target: self, action: #selector(undoMutationTapped(_:)))
         undoBtn.tag = index
-        row.addArrangedSubview(badge)
         row.addArrangedSubview(label)
         row.addArrangedSubview(NSView())
         row.addArrangedSubview(undoBtn)
+        card.revealOnHover([undoBtn])
         PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
-        return card
-    }
-
-    private func makeQueueRow(_ item: ContentItem) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.sm, borderAlpha: 0.06)
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 10
-
-        let thumb = CoverThumbnailView()
-        thumb.cornerRadius = ThemeTokens.Radius.sm
-        thumb.configure(item: item, image: store.coverImage(for: item), compact: true)
-        thumb.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 32).isActive = true
-
-        let st = PanelUI.statusPresentation(item.status)
-        let stBadge = PillBadgeView(text: st.label, tint: st.color)
-        let platName = PanelUI.displayPlatformName(item.platform)
-        let platBadge = PillBadgeView(text: platName, tint: PanelUI.platformColor(item.platform))
-
-        let title = NSTextField(labelWithString: item.title)
-        title.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        title.lineBreakMode = .byTruncatingTail
-        title.maximumNumberOfLines = 1
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let openNotes = item.reviewNotes.filter { !$0.resolved }.count
-        var notes: [String] = []
-        if let issue = PanelUI.extractIssueSummary(from: item.body) { notes.append(issue) }
-        if openNotes > 0 { notes.append("\(openNotes) 条时间码批注") }
-        if item.unresolvedCount > 0 { notes.append("\(item.unresolvedCount) 未确认素材") }
-        if item.packagingOptions.isEmpty && item.status != "published" { notes.append("待补封面包装") }
-
-        let metaRow = NSStackView(views: [stBadge, platBadge])
-        metaRow.orientation = .horizontal
-        metaRow.spacing = 5
-        if !notes.isEmpty {
-            let extra = NSTextField(labelWithString: notes.joined(separator: " · "))
-            extra.font = .systemFont(ofSize: 11)
-            extra.textColor = .secondaryLabelColor
-            extra.lineBreakMode = .byTruncatingTail
-            metaRow.addArrangedSubview(extra)
-        }
-
-        let textCol = NSStackView(views: [title, metaRow])
-        textCol.orientation = .vertical
-        textCol.alignment = .leading
-        textCol.spacing = 3
-        textCol.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        title.widthAnchor.constraint(lessThanOrEqualTo: textCol.widthAnchor).isActive = true
-
-        let targetMode: WorkspaceMode = item.status == "published" ? .insights : (openNotes > 0 || item.unresolvedCount > 0) ? .review : .studio
-        let goTitle = targetMode == .review ? "去审片" : (targetMode == .insights ? "去复盘" : "去写稿")
-        let goBtn = PanelUI.makeActionButton(goTitle, target: self, action: #selector(jumpToItemTapped(_:)))
-        goBtn.identifier = NSUserInterfaceItemIdentifier(item.id)
-        goBtn.tag = targetMode.rawValue
-
-        row.addArrangedSubview(thumb)
-        row.addArrangedSubview(textCol)
-        row.addArrangedSubview(NSView())
-        row.addArrangedSubview(goBtn)
-        PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
         return card
     }
 
@@ -500,37 +541,23 @@ final class InboxDashboardView: NSView {
         onSelectItem?(id, mode)
     }
 
-    @objc private func uploadSelectedCoverTapped() {
-        guard let targetID = store.selectedItem?.id else { return }
-        let panel = NSOpenPanel()
-        panel.title = "为当前选题上传封面图或视频帧"
-        panel.canChooseFiles = true
-        if panel.runModal() == .OK, let url = panel.url {
-            _ = store.setCoverImage(itemID: targetID, from: url)
-            onMutated?()
-            reload()
-        }
-    }
-
-    @objc private func syncBatchCoversTapped() {
-        store.syncAllMissingCovers { [weak self] _ in
-            self?.onMutated?()
-            self?.reload()
-        }
-    }
-
     var isAgentPanelsHidden: Bool {
         (leftCardView?.isHidden ?? false) && (mutCardView?.isHidden ?? false)
     }
-
-    var visibleQueueItemIDs: [String] {
-        let activeItems = store.items.filter { $0.status != "published" }
-        let attentionItems = activeItems.filter { item in
-            let openNotes = item.reviewNotes.filter { !$0.resolved }.count
-            return openNotes > 0 || item.unresolvedCount > 0 || item.status != "ready"
-        }
-        let displayItems = attentionItems.isEmpty ? activeItems : attentionItems
-        return Array(displayItems.prefix(15).map(\.id))
-    }
 }
 
+private struct QueueEntry {
+    let item: ContentItem
+    let stage: PipelineStage
+    let stalled: Int?
+    let modified: Date?
+    let priority: Int
+    let index: Int
+
+    static func ranksBefore(_ lhs: Self, _ rhs: Self) -> Bool {
+        if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
+        if lhs.stalled != rhs.stalled { return (lhs.stalled ?? 0) > (rhs.stalled ?? 0) }
+        if lhs.modified != rhs.modified { return (lhs.modified ?? .distantPast) > (rhs.modified ?? .distantPast) }
+        return lhs.index < rhs.index
+    }
+}
