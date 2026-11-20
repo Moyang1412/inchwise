@@ -372,12 +372,7 @@ final class FollowerPlatformCard: ThemedLayerView {
         let dot = StatusDotLabel(text: name, tint: PanelUI.platformColor(platform), dotSize: 7)
         dot.label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         dot.label.textColor = .labelColor
-        let faces = NSStackView(views: trend.perAccount.prefix(3).map {
-            BrandAvatarView.forAccount($0.account, store: store, diameter: 18, badge: false)
-        })
-        faces.spacing = -5
-        faces.toolTip = trend.perAccount.map { $0.account.displayName }.joined(separator: "、")
-        PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([dot, NSView(), faces]), to: stack)
+        PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([dot, NSView()]), to: stack)
 
         let amount = trend.latestFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—"
         let total = InboxFollowerDashboardView.number(amount, font: ThemeTokens.Typography.followerPlatformTotal)
@@ -402,6 +397,7 @@ final class FollowerPlatformCard: ThemedLayerView {
             deltaText = (range?.1 ?? "近 \(days) 天 ") + (range.map { FollowerGrowthChart.signed($0.0) } ?? "—")
             PanelUI.addFullWidthRow(InboxFollowerDashboardView.row(parts + [NSView()], spacing: 4), to: stack)
         }
+        addAccountRows(trend.perAccount, to: stack, store: store, defaults: defaults)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -411,6 +407,48 @@ final class FollowerPlatformCard: ThemedLayerView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Each account's own follower count under the platform total: 「(墨) 墨点实验室   9,582 +6」 — what each account
+    /// stands at, not only how the platform grew. Up to three; more read 「还有 N 个账号」.
+    private(set) var accountCountsForTest: [String] = []
+
+    private func addAccountRows(_ accounts: [FollowerAccountTrend], to stack: NSStackView, store: WorkspaceStore, defaults: UserDefaults) {
+        guard !accounts.isEmpty else { return }
+        let line = ThemedLayerView()
+        line.dynamicBackgroundProvider = { ThemeTokens.hairlineBorder }
+        line.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        PanelUI.addFullWidthRow(line, to: stack)
+        stack.setCustomSpacing(8, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 2])
+        stack.setCustomSpacing(7, after: line)
+        let sorted = accounts.sorted { ($0.latestFollowers ?? -1) > ($1.latestFollowers ?? -1) }
+        for item in sorted.prefix(3) {
+            let avatar = BrandAvatarView.forAccount(item.account, store: store, diameter: 16, badge: false)
+            let name = PanelUI.makeInlineCaption(item.account.displayName.isEmpty ? item.account.brand : item.account.displayName,
+                                                 size: 12, horizontalCompression: .defaultLow)
+            name.lineBreakMode = .byTruncatingTail
+            let count = NSTextField(labelWithString: item.latestFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—")
+            count.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            count.textColor = item.latestFollowers == nil ? .tertiaryLabelColor : .labelColor
+            count.setContentCompressionResistancePriority(.required, for: .horizontal)
+            var views: [NSView] = [avatar, name, NSView(), count]
+            if let today = item.todayDelta, today != 0 {
+                let delta = NSTextField(labelWithString: FollowerGrowthChart.signed(today))
+                delta.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+                delta.textColor = FollowerTrendAppearance.deltaColor(today, defaults: defaults)
+                delta.toolTip = "今天"
+                delta.setContentCompressionResistancePriority(.required, for: .horizontal)
+                views.append(delta)
+            }
+            let row = InboxFollowerDashboardView.row(views, spacing: 6)
+            row.setCustomSpacing(3, after: count)
+            PanelUI.addFullWidthRow(row, to: stack)
+            stack.setCustomSpacing(4, after: row)
+            accountCountsForTest.append("\(name.stringValue) \(count.stringValue)")
+        }
+        if accounts.count > 3 {
+            PanelUI.addFullWidthRow(PanelUI.makeInlineCaption("还有 \(accounts.count - 3) 个账号", size: 11), to: stack)
+        }
+    }
 
     static func deltaPill(_ label: String, _ value: Int?, defaults: UserDefaults) -> PillLabel {
         let amount = value.map { ($0 > 0 ? "+" : "") + PanelUI.formatMetricNumber($0) } ?? "—"

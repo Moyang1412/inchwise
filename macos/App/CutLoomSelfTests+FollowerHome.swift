@@ -52,6 +52,11 @@ extension AppDelegate {
               dashboardViews.compactMap({ $0 as? FollowerTrendView }).isEmpty else {
             return "follower-home: one growth chart and compact platform cards (\(platformCards.map(\.deltaText)))"
         }
+        // Besides growth, each card says what each account stands at now.
+        let bili = platformCards.first(where: { $0.platform == "B站" })
+        guard bili?.accountCountsForTest.count == 1, bili?.accountCountsForTest.first?.hasSuffix(" 10,100") == true else {
+            return "follower-home: platform card should list each account's current followers (\(bili?.accountCountsForTest ?? []))"
+        }
 
         window.setContentSize(NSSize(width: 1060, height: 750))
         window.contentView?.layoutSubtreeIfNeeded()

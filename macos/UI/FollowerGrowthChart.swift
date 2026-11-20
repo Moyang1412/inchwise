@@ -74,7 +74,7 @@ final class FollowerGrowthChart: NSView {
     private var labelColumn: CGFloat {
         let widths = zip(series, gains).compactMap { item, gain -> CGFloat? in
             guard let last = gain.last(where: { $0 != nil }) ?? nil else { return nil }
-            return endLabel(item.platform, last, faded: false).size().width
+            return endLabel(item.platform, last, total: Self.latest(item), faded: false).size().width
         }
         return (widths.max() ?? 0) + 14
     }
@@ -153,21 +153,28 @@ final class FollowerGrowthChart: NSView {
         }
     }
 
-    private func endLabel(_ platform: String, _ gain: Int, faded: Bool) -> NSAttributedString {
+    /// The platform's follower count on its last known day — the line shows growth, the label also says where it stands.
+    static func latest(_ series: Series) -> Int? { series.points.last(where: { $0.followers != nil })?.followers }
+
+    private func endLabel(_ platform: String, _ gain: Int, total: Int?, faded: Bool) -> NSAttributedString {
         let color = PanelUI.platformColor(platform).withAlphaComponent(faded ? 0.35 : 1)
         let text = NSMutableAttributedString(attributedString: Self.text("● ", size: 8, color: color))
         text.append(Self.text(PanelUI.displayPlatformName(platform) + " ", size: 11, color: faded ? .tertiaryLabelColor : .secondaryLabelColor))
+        if let total {
+            text.append(Self.text(PanelUI.formatMetricNumber(total, compact: true) + " ", size: 11,
+                                  color: faded ? .tertiaryLabelColor : .secondaryLabelColor))
+        }
         text.append(Self.text(Self.signed(gain), size: 11, color: faded ? .tertiaryLabelColor : .labelColor, weight: .semibold))
         return text
     }
 
-    /// 「● 小红书 +640」 at each line's end, nudged apart so close lines don't overprint.
+    /// 「● 小红书 5.1万 +640」 at each line's end, nudged apart so close lines don't overprint.
     private func drawEndLabels() {
         var labels: [(y: CGFloat, text: NSAttributedString)] = []
         for (index, item) in series.enumerated() {
             guard let last = gains[index].last(where: { $0 != nil }) ?? nil else { continue }
             let faded = highlightedPlatform != nil && item.platform != highlightedPlatform
-            labels.append((y(last) - 7, endLabel(item.platform, last, faded: faded)))
+            labels.append((y(last) - 7, endLabel(item.platform, last, total: Self.latest(item), faded: faded)))
         }
         labels.sort { $0.y < $1.y }
         for index in labels.indices.dropFirst() where labels[index].y - labels[index - 1].y < 15 {
