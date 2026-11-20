@@ -58,10 +58,17 @@ enum PanelUI {
         return trimmed
     }
 
-    private static let xiaohongshuRose = ThemeTokens.dynamic(
+    /// 小红书's own red, #FF2442 (a little lighter in dark mode).
+    private static let xiaohongshuRed = ThemeTokens.dynamic(
         "platform.xiaohongshu",
-        light: { NSColor(calibratedRed: 0.98, green: 0.20, blue: 0.47, alpha: 1) },
-        dark: { NSColor(calibratedRed: 1.00, green: 0.38, blue: 0.60, alpha: 1) }
+        light: { NSColor(srgbRed: 1.00, green: 0.141, blue: 0.259, alpha: 1) },
+        dark: { NSColor(srgbRed: 1.00, green: 0.31, blue: 0.40, alpha: 1) }
+    )
+    /// YouTube steps aside from 小红书: deeper in light mode, warmer (toward orange) in dark mode.
+    private static let youtubeRed = ThemeTokens.dynamic(
+        "platform.youtube",
+        light: { NSColor(srgbRed: 0.74, green: 0.05, blue: 0.05, alpha: 1) },
+        dark: { NSColor(srgbRed: 0.96, green: 0.36, blue: 0.20, alpha: 1) }
     )
     private static let douyinGraphite = ThemeTokens.dynamic(
         "platform.douyin",
@@ -71,13 +78,13 @@ enum PanelUI {
 
     static func platformColor(_ platform: String?) -> NSColor {
         switch displayPlatformName(platform) {
-        // Four main platforms, four distinct hues: B站 blue, 小红书 rose, 抖音 graphite (its black-and-white mark),
-        // YouTube red. Rose and red stay apart; two blues or two reds made lines and calendar chips ambiguous.
-        case "小红书": return xiaohongshuRose
+        // Four main platforms, each near its own mark: B站 blue, 小红书 its red, 抖音 graphite (its black-and-white
+        // logo), YouTube a deeper red. Two blues, or two identical reds, made lines and calendar chips ambiguous.
+        case "小红书": return xiaohongshuRed
         case "抖音": return douyinGraphite
         case "TikTok": return NSColor.systemTeal
         case "B站": return NSColor(calibratedRed: 0.16, green: 0.56, blue: 0.96, alpha: 1)
-        case "YouTube": return .systemRed
+        case "YouTube": return youtubeRed
         case "视频号": return .systemOrange
         case "公众号": return .systemGreen
         case "Instagram": return .systemPurple
