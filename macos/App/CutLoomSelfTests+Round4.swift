@@ -137,7 +137,7 @@ extension AppDelegate {
         guard let episode else { throw Round4Failure(message: "latest episode is missing") }
 
         try requireRound4(health.signals.map(\.id) == ["followers", "tikhub", "sidecar", "pending"]
-                          && health.signals.map(\.title) == ["粉丝数据", "TikHub", "侧车", "待审"]
+                          && health.signals.map(\.title) == ["粉丝数据", "TikHub", "浏览器助手", "待审"]
                           && health.signals.allSatisfy({ !$0.help.isEmpty }), "system health order, titles and help")
         try requireRound4Signal(health, "followers", .attention, "今天 2/3 个账号已更新")
         try requireRound4Signal(health, "tikhub", .off, "独立工作区")

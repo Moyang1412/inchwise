@@ -114,13 +114,13 @@ extension WorkspaceStore {
         let help: String
         switch state {
         case .notInstalled:
-            (level, detail, help) = (.off, "未安装", "当前工作区找不到侧车目录，请在侧车设置中检查安装位置。")
+            (level, detail, help) = (.off, "未安装", "找不到浏览器助手的程序目录（sidecar），请在「账号 › 浏览器助手」里检查。")
         case .ready:
-            (level, detail, help) = (.ok, "就绪", "已找到本地侧车目录，可在侧车设置中启动小组件网关。")
+            (level, detail, help) = (.ok, "就绪", "浏览器助手已就绪，可在「账号 › 浏览器助手」里登录各平台或启动小组件网关。")
         case .widgetRunning:
-            (level, detail, help) = (.ok, "小组件运行中", "本应用启动的小组件网关进程正在运行，可在侧车设置中管理。")
+            (level, detail, help) = (.ok, "小组件运行中", "浏览器助手的小组件网关正在运行，可在「账号 › 浏览器助手」里管理。")
         }
-        return SystemHealth.Signal(id: "sidecar", level: level, title: "侧车", detail: detail, help: help)
+        return SystemHealth.Signal(id: "sidecar", level: level, title: "浏览器助手", detail: detail, help: help)
     }
 
     private func pendingHealth(snapshotCounts: [String: Int]) -> SystemHealth.Signal {

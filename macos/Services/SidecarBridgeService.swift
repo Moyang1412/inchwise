@@ -23,28 +23,45 @@ final class SidecarBridgeService {
         widgetProcess?.isRunning == true
     }
 
+    /// The node the 浏览器助手 runs on, found once per launch (see NodeLocator) and again after the user picks one.
+    private var nodeOutcome: NodeLocator.Outcome?
+
     func resolveNodeBinary() -> URL? {
-        let fm = FileManager.default
-        var candidates = [
-            "/opt/homebrew/bin/node",
-            "/usr/local/bin/node",
-            "/usr/bin/node",
-        ]
-        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
-            for dir in pathEnv.split(separator: ":") {
-                candidates.append("\(dir)/node")
-            }
-        }
-        let nvmRoot = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".nvm/versions/node", isDirectory: true)
-        if let versions = try? fm.contentsOfDirectory(at: nvmRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            for v in versions.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }) {
-                candidates.append(v.appendingPathComponent("bin/node").path)
-            }
-        }
-        for path in candidates where fm.isExecutableFile(atPath: path) {
-            return URL(fileURLWithPath: path)
-        }
+        if case .found(let url, _) = nodeLookup() { return url }
         return nil
+    }
+
+    func nodeLookup() -> NodeLocator.Outcome {
+        if let nodeOutcome, case .found(let url, _) = nodeOutcome, FileManager.default.isExecutableFile(atPath: url.path) {
+            return nodeOutcome
+        }
+        let outcome = NodeLocator.locate()
+        nodeOutcome = outcome
+        lastNodeProblem = Self.problem(for: outcome)
+        return outcome
+    }
+
+    /// After 「选择 node…」: remember the file and look again.
+    func useNode(at url: URL) -> NodeLocator.Outcome {
+        UserDefaults.standard.set(url.path, forKey: NodeLocator.overrideKey)
+        nodeOutcome = nil
+        return nodeLookup()
+    }
+
+    /// The last lookup's problem ("" when node was found or nobody looked yet) — for the UI, without looking again.
+    private(set) var lastNodeProblem = ""
+
+    /// Why the 浏览器助手 can't start, in words that say what to do.
+    var nodeProblem: String { Self.problem(for: nodeLookup()) }
+
+    static func problem(for outcome: NodeLocator.Outcome) -> String {
+        switch outcome {
+        case .found: return ""
+        case .tooOld(let url, let version):
+            return "找到了 Node.js \(version)（\(url.path)），但浏览器助手需要 22.5 或更新的版本。升级后再试，或点「选择 node…」指定新版本。"
+        case .missing:
+            return "没找到 Node.js。浏览器助手要用 Node.js 22.5 或更新版本运行：装好后再试；已经装了的话，点「选择 node…」指定它的位置（在终端里运行 which node 可以看到）。"
+        }
     }
 
     func resolveSidecarDirectory(explicitHint: URL? = nil) -> URL? {
@@ -182,11 +199,11 @@ final class SidecarBridgeService {
             return (false, "已停止 iPhone 小组件只读网关")
         }
         guard let nodeURL = resolveNodeBinary() else {
-            return (false, "未找到 Node.js (≥22.5)，请先安装 Node")
+            return (false, nodeProblem)
         }
         guard let sidecarDir = resolveSidecarDirectory(),
               let cfgURL = ensureConfigFile(in: sidecarDir) else {
-            return (false, "未找到 sidecar 目录或 config.example.json")
+            return (false, "没找到浏览器助手的程序目录 sidecar 或 config.example.json")
         }
         let widgetScript = sidecarDir.appendingPathComponent("src/widget-server.mjs")
         guard FileManager.default.fileExists(atPath: widgetScript.path) else {
@@ -226,12 +243,12 @@ final class SidecarBridgeService {
         completion: @escaping @MainActor (SidecarCommandResult) -> Void
     ) {
         guard let nodeURL = resolveNodeBinary() else {
-            completion(SidecarCommandResult(ok: false, exitCode: 127, output: "", errorText: "未检测到 Node.js (≥22.5)，请确认本机已安装 node"))
+            completion(SidecarCommandResult(ok: false, exitCode: 127, output: "", errorText: nodeProblem))
             return
         }
         guard let sidecarDir = resolveSidecarDirectory(),
               let cfgURL = ensureConfigFile(in: sidecarDir) else {
-            completion(SidecarCommandResult(ok: false, exitCode: 2, output: "", errorText: "未定位到 sidecar 目录或配置文件（可设置 CUTLOOM_SIDECAR_DIR）"))
+            completion(SidecarCommandResult(ok: false, exitCode: 2, output: "", errorText: "没找到浏览器助手的程序目录 sidecar 或它的配置文件（可用环境变量 CUTLOOM_SIDECAR_DIR 指定）"))
             return
         }
         let hubScript = sidecarDir.appendingPathComponent("src/hub.mjs")
@@ -257,7 +274,7 @@ final class SidecarBridgeService {
                 try proc.run()
             } catch {
                 DispatchQueue.main.async {
-                    completion(SidecarCommandResult(ok: false, exitCode: 1, output: "", errorText: "启动 Sidecar 进程失败：\(error.localizedDescription)"))
+                    completion(SidecarCommandResult(ok: false, exitCode: 1, output: "", errorText: "启动浏览器助手失败：\(error.localizedDescription)"))
                 }
                 return
             }
@@ -292,7 +309,7 @@ final class SidecarBridgeService {
 
             let exitCode = timedOut ? Int32(124) : proc.terminationStatus
             let ok = (!timedOut && exitCode == 0)
-            let errFinal = timedOut ? "Sidecar 执行超时（已终止子进程）" : errLines
+            let errFinal = timedOut ? "浏览器助手运行超时，已停止" : errLines
             let res = SidecarCommandResult(ok: ok, exitCode: exitCode, output: outStr, errorText: errFinal)
 
             DispatchQueue.main.async {
@@ -305,7 +322,9 @@ final class SidecarBridgeService {
     private func buildEnvironment(sidecarDir: URL, cfgURL: URL, appRoot: URL) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let basePath = env["PATH"] ?? "/usr/bin:/bin"
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/Users/milo/homebrew/bin:\(basePath)"
+        // The chosen node's own folder first, so anything the sidecar spawns (npx, node) is that same Node.
+        let nodeDir = resolveNodeBinary()?.deletingLastPathComponent().path
+        env["PATH"] = ([nodeDir, "/opt/homebrew/bin", "/usr/local/bin"].compactMap { $0 } + [basePath]).joined(separator: ":")
         env["SIDECAR_CONFIG"] = cfgURL.path
         env["CUTLOOM_ROOT"] = appRoot.path
         if let exe = Bundle.main.executablePath, !exe.isEmpty {

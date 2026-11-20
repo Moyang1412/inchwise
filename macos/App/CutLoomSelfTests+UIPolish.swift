@@ -165,7 +165,7 @@ extension AppDelegate {
               button("编辑", in: accounts.leftListStack) == nil,
               button("编辑", in: accounts.accountManagement) != nil,
               button("扫描投递", in: accounts) == nil,
-              let collection = button("侧车：用已登录的浏览器取数据…", in: accounts) else { return "disclosure: account actions not scoped" }
+              let collection = button("浏览器助手：从已登录的网页取数据…", in: accounts) else { return "disclosure: account actions not scoped" }
         collection.performClick(nil)
         // Expanded, 侧车 lists 积微's own account names (not the sidecar's hardcoded brands).
         func labels(in view: NSView) -> [String] {
@@ -175,7 +175,7 @@ extension AppDelegate {
         guard button("扫描投递", in: accounts) != nil, button("补齐视频号 / X / Instagram", in: accounts) != nil,
               button("登录", in: accounts.sidecarHost) != nil, labels.contains("披露测试品牌"),
               !labels.contains(where: { $0.contains("7 端") }) else { return "disclosure: account diagnostics not reachable" }
-        return nil
+        return verifyNodeLocator()
     }
 
     @MainActor

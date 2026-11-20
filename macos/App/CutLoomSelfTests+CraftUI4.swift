@@ -10,7 +10,7 @@ extension AppDelegate {
         let health = SystemHealth(signals: [
             .init(id: "followers", level: .attention, title: "粉丝数据", detail: "今天 3/8 个账号已更新", help: "按启用账号今天是否有生效快照判断。"),
             .init(id: "tikhub", level: .ok, title: "TikHub", detail: "已配置", help: "只看本机是否保存了密钥，未联网验证。"),
-            .init(id: "sidecar", level: .off, title: "侧车", detail: "未安装", help: "没有找到侧车目录。"),
+            .init(id: "sidecar", level: .off, title: "浏览器助手", detail: "未安装", help: "没有找到浏览器助手的程序目录。"),
             .init(id: "pending", level: .ok, title: "待审", detail: "没有待审", help: "待审快照与提议。"),
         ])
         let bar = SystemHealthBar()

@@ -2,14 +2,14 @@ import AppKit
 import Foundation
 
 extension AccountsWorkspaceView {
-    /// 侧车: a separate, logged-in Chrome per account. It reads followers and plays from the pages you're signed in to
+    /// 浏览器助手 (the sidecar): a separate, logged-in Chrome per account. It reads followers and plays from the pages you're signed in to
     /// (no TikHub quota) and hands them to 待审; publishing it only fills in, never clicks the final button. Rows come
     /// from 积微's own accounts, matched to the sidecar's browser profiles by name.
     func buildSidecarControlSection() {
         sidecarHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let card = PanelUI.makeCard(radius: 12, raised: true)
 
-        let title = PanelUI.makeActionButton(sidecarExpanded ? "收起侧车" : "侧车：用已登录的浏览器取数据…", target: self,
+        let title = PanelUI.makeActionButton(sidecarExpanded ? "收起浏览器助手" : "浏览器助手：从已登录的网页取数据…", target: self,
                                              action: #selector(toggleSidecarDetails(_:)))
         let running = SidecarBridgeService.shared.isWidgetServerRunning
         let statusPill = StatusDotLabel(text: running ? "小组件网关运行中" : "不花 TikHub 额度",
@@ -19,7 +19,7 @@ extension AccountsWorkspaceView {
         hdr.alignment = .centerY
         hdr.spacing = 8
 
-        let explain = PanelUI.makeCaption("侧车会为每个账号开一个单独的 Chrome。你在里面登录一次各平台，之后它从登录后的页面读粉丝和播放，"
+        let explain = PanelUI.makeCaption("浏览器助手是积微旁边的一个小程序（用 Node.js 运行），会为每个账号开一个单独的 Chrome。你在里面登录一次各平台，之后它从登录后的页面读粉丝和播放，"
                                           + "结果先进「待审」，你采纳后才算数。和 TikHub 两种方式可以同时用。发布时它只帮你填好，不会替你点最终发布。", size: 11)
 
         // Rows (and the config read) only while expanded: this section is rebuilt on every 账号 reload.
@@ -61,7 +61,23 @@ extension AccountsWorkspaceView {
         sidecarStatusLabel.lineBreakMode = .byWordWrapping
         sidecarStatusLabel.maximumNumberOfLines = 10
         sidecarStatusLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        let details = NSStackView(views: [explain] + brandRows + [actions])
+        // No usable Node.js (found on the last try): say why, and let the user point at the node they have.
+        var nodeRow: [NSView] = []
+        let problem = SidecarBridgeService.shared.lastNodeProblem
+        if sidecarExpanded, !problem.isEmpty {
+            let note = PanelUI.makeCaption(problem, size: 11)
+            note.textColor = .systemOrange
+            let pick = PanelUI.makeActionButton("选择 node…", target: self, action: #selector(pickNodeTapped))
+            pick.controlSize = .small
+            pick.identifier = NSUserInterfaceItemIdentifier("accounts.sidecar.pick-node")
+            pick.setContentCompressionResistancePriority(.required, for: .horizontal)
+            note.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+            let row = NSStackView(views: [note, pick])
+            row.alignment = .centerY
+            row.spacing = 8
+            nodeRow = [row]
+        }
+        let details = NSStackView(views: [explain] + nodeRow + brandRows + [actions])
         details.orientation = .vertical
         details.alignment = .width
         details.spacing = 8
@@ -82,7 +98,7 @@ extension AccountsWorkspaceView {
         let avatar = BrandAvatarView.forBrand(brand, store: store, diameter: 22)
         let name = NSTextField(labelWithString: brand)
         name.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let detail = PanelUI.makeInlineCaption(profile == nil ? "侧车里还没有这个账号的浏览器（在 sidecar/config.json 的 profiles 里加一个同名项）"
+        let detail = PanelUI.makeInlineCaption(profile == nil ? "浏览器助手里还没有这个账号的浏览器（在 sidecar/config.json 的 profiles 里加一个同名项）"
                                                    : platforms.joined(separator: "、"),
                                                size: 11, horizontalCompression: .defaultLow)
         detail.toolTip = detail.stringValue
@@ -102,6 +118,28 @@ extension AccountsWorkspaceView {
         row.alignment = .centerY
         row.spacing = 6
         return row
+    }
+
+    /// 「选择 node…」: an open panel at the usual folders; the choice is checked (version ≥ 22.5) and remembered.
+    @objc func pickNodeTapped() {
+        let panel = NSOpenPanel()
+        panel.message = "选择 node 可执行文件（在终端里运行 which node 可以看到它在哪）"
+        panel.prompt = "使用这个 node"
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.treatsFilePackagesAsDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory())
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        switch SidecarBridgeService.shared.useNode(at: url) {
+        case .found(_, let version):
+            sidecarStatusLabel.stringValue = "已改用 Node.js \(version)（\(url.path)），可以重新点「登录」了。"
+        case .tooOld, .missing:
+            UserDefaults.standard.removeObject(forKey: NodeLocator.overrideKey)
+            sidecarStatusLabel.stringValue = SidecarBridgeService.shared.nodeProblem
+        }
+        sidecarRenderKey = nil
+        reload()
     }
 
     @objc private func toggleSidecarDetails(_ sender: NSButton) {
