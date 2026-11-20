@@ -1,7 +1,8 @@
 import AppKit
 
 /// 排期: which account published what, on which day. A month grid on the left (each entry: the account's photo and
-/// the video's title, solid for 已发布, dashed for 已排期); the selected day's videos with their numbers on the right.
+/// the video's title, solid for 已发布, dashed for 已排期); the selected day's videos with their numbers on the right —
+/// that day's plays and follower change, or, on an empty day, the nearest days that have something.
 final class PublishCalendarView: NSView {
     static let panelWidth: CGFloat = 300
     private static let brandKey = "CutLoom.publishCalendar.brand"
@@ -15,6 +16,7 @@ final class PublishCalendarView: NSView {
     private let monthLabel = NSTextField(labelWithString: "")
     private let summaryLabel = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
     private let brandPopup = NSPopUpButton()
+    private(set) var todayButton: NSButton!
     private let dayTitle = PanelUI.makeSectionTitle("", size: 15)
     private let dayMeta = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
     private let dayStack: NSStackView
@@ -52,6 +54,7 @@ final class PublishCalendarView: NSView {
         let prev = Self.iconButton("chevron.left", "上个月", self, #selector(prevMonth))
         let next = Self.iconButton("chevron.right", "下个月", self, #selector(nextMonth))
         let today = PanelUI.makeInlineButton("回到今天", target: self, action: #selector(goToday))
+        todayButton = today
         brandPopup.controlSize = .small
         brandPopup.target = self
         brandPopup.action = #selector(brandChanged)
@@ -74,6 +77,7 @@ final class PublishCalendarView: NSView {
 
         grid.onSelectDay = { [weak self] day in self?.selectDay(day) }
         grid.onOpenEntry = { [weak self] entry in self?.open(entry) }
+        grid.onMoveSelection = { [weak self] delta in self?.moveSelection(by: delta) }
 
         let dayHeader = NSStackView(views: [dayTitle, dayMeta])
         dayHeader.orientation = .vertical
@@ -155,44 +159,88 @@ final class PublishCalendarView: NSView {
         entries = all
         let monthPrefix = String(FollowerAPI.day(month).prefix(7))
         let inMonth = all.filter { $0.day.hasPrefix(monthPrefix) }
-        let published = inMonth.filter { $0.state == .published }.count
-        let scheduled = inMonth.count - published
-        let activeDays = Set(inMonth.map(\.day)).count
-        summaryLabel.stringValue = inMonth.isEmpty ? "这个月还没有发布记录" :
-            "这个月发了 \(published) 条" + (scheduled > 0 ? " · 已排 \(scheduled) 条" : "") + " · \(activeDays) 天有更新"
+        summaryLabel.stringValue = monthSummary(inMonth)
         grid.render(month: month, days: days, entries: all, selectedDay: selectedDay)
+        todayButton.isHidden = month == Self.firstOfMonth(Date()) && selectedDay == FollowerAPI.day(Date())
         renderDay()
+    }
+
+    /// 「这个月发了 12 条 · 共播放 8.6万 · 比上月多 3 条 · 9 天有更新」. Plays are what the platforms report today.
+    private func monthSummary(_ inMonth: [CalendarPublishEntry]) -> String {
+        let thisMonth = Self.firstOfMonth(Date())
+        if inMonth.isEmpty { return month > thisMonth ? "这个月还没有排期" : "这个月没有发布记录" }
+        let published = inMonth.filter { $0.state == .published }
+        let scheduled = inMonth.count - published.count
+        var parts = [published.isEmpty ? "这个月还没发" : "这个月发了 \(published.count) 条"]
+        if scheduled > 0 { parts.append("已排 \(scheduled) 条") }
+        let plays = published.compactMap { $0.workID.flatMap(store.publishedWork(id:))?.views }.reduce(0, +)
+        if plays > 0 { parts.append("共播放 \(PanelUI.formatMetricNumber(plays, compact: true))") }
+        if month <= thisMonth, let before = Calendar.current.date(byAdding: .month, value: -1, to: month) {
+            let first = FollowerAPI.day(before)
+            let last = FollowerAPI.day(Calendar.current.date(byAdding: .day, value: -1, to: month) ?? before)
+            let previous = filtered(store.calendarEntries(fromDay: first, toDay: last)).filter { $0.state == .published }.count
+            let change = published.count - previous
+            if previous > 0 { parts.append(change == 0 ? "和上月一样多" : "比上月\(change > 0 ? "多" : "少") \(abs(change)) 条") }
+        }
+        parts.append("\(Set(inMonth.map(\.day)).count) 天有更新")
+        return parts.joined(separator: " · ")
+    }
+
+    private func filtered(_ list: [CalendarPublishEntry]) -> [CalendarPublishEntry] {
+        guard let brand = brandFilter else { return list }
+        return list.filter { $0.brand == brand }
     }
 
     func selectDay(_ day: String) {
         selectedDay = day
         grid.selectedDay = day
+        todayButton.isHidden = month == Self.firstOfMonth(Date()) && day == FollowerAPI.day(Date())
         renderDay()
+    }
+
+    /// Selects `day`, turning the month when it lies outside the one shown.
+    func goTo(day: String) {
+        guard let date = Self.date(day) else { return }
+        let target = Self.firstOfMonth(date)
+        if target != month {
+            month = target
+            selectedDay = day
+            reload()
+        } else {
+            selectDay(day)
+        }
+    }
+
+    func moveSelection(by days: Int) {
+        guard let date = Self.date(selectedDay), let next = Calendar.current.date(byAdding: .day, value: days, to: date) else { return }
+        goTo(day: FollowerAPI.day(next))
+    }
+
+    static func date(_ day: String) -> Date? {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        return parser.date(from: day)
     }
 
     private func renderDay() {
         dayStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         dayRows.removeAll()
-        let parser = DateFormatter()
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.dateFormat = "yyyy-MM-dd"
-        let date = parser.date(from: selectedDay) ?? Date()
+        let date = Self.date(selectedDay) ?? Date()
         let format = DateFormatter()
         format.locale = Locale(identifier: "zh_CN")
-        format.dateFormat = "M月d日 EEEE"
-        dayTitle.stringValue = (selectedDay == FollowerAPI.day(Date()) ? "今天 · " : "") + format.string(from: date)
+        format.dateFormat = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) ? "M月d日 EEEE" : "yyyy年M月d日 EEEE"
+        dayTitle.stringValue = (Self.relativeName(selectedDay).map { "\($0) · " } ?? "") + format.string(from: date)
         let todays = entries.filter { $0.day == selectedDay }.sorted { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
-        dayMeta.stringValue = todays.isEmpty ? "这天没有发布" : "\(todays.count) 条"
+        dayMeta.stringValue = dayMetaText(todays)
         guard !todays.isEmpty else {
-            let hint = PanelUI.makeCaption("在日历上点有内容的一天，这里会列出各账号当天发的视频和数据。", size: 12)
-            PanelUI.addFullWidthRow(hint, to: dayStack)
-            hint.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            renderEmptyDay()
             return
         }
         for entry in todays {
             let row: NSView
             if entry.state == .published, let workID = entry.workID, let work = store.publishedWork(id: workID) {
-                let workRow = PublishedWorkRow(work: work, showsAccount: true, store: store, compact: true)
+                let workRow = PublishedWorkRow(work: work, showsAccount: true, store: store, compact: true, showsTime: true, titleLines: 2)
                 workRow.onActivate = { [weak self] in self?.onOpenWork?(workID) }
                 row = workRow
             } else {
@@ -203,6 +251,83 @@ final class PublishCalendarView: NSView {
             dayRows.append(row)
             PanelUI.addFullWidthRow(row, to: dayStack)
         }
+    }
+
+    static func relativeName(_ day: String) -> String? {
+        let calendar = Calendar.current
+        for (offset, name) in [(0, "今天"), (-1, "昨天"), (1, "明天")] {
+            if let date = calendar.date(byAdding: .day, value: offset, to: Date()), FollowerAPI.day(date) == day { return name }
+        }
+        return nil
+    }
+
+    /// 「3 条 · 播放 2.1万 · 粉丝 +120」: what went out that day and how the followers moved, for the days already past.
+    private func dayMetaText(_ todays: [CalendarPublishEntry]) -> String {
+        var parts: [String] = []
+        let published = todays.filter { $0.state == .published }
+        if todays.isEmpty {
+            parts.append(selectedDay > FollowerAPI.day(Date()) ? "还没有排期" : "这天没有发布")
+        } else {
+            parts.append("\(todays.count) 条" + (published.count < todays.count && !published.isEmpty ? "（已排 \(todays.count - published.count) 条）" : ""))
+        }
+        if let plays = grid.playsByDay[selectedDay], plays > 0 { parts.append("播放 \(PanelUI.formatMetricNumber(plays, compact: true))") }
+        if let delta = followerChange(on: selectedDay), delta != 0 {
+            parts.append("粉丝 \(delta > 0 ? "+" : "")\(PanelUI.formatMetricNumber(delta, compact: true))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Followers gained on `day` across the accounts shown (the brand filter applies); nil when there's no record.
+    func followerChange(on day: String) -> Int? {
+        guard day <= FollowerAPI.day(Date()) else { return nil }
+        // Summed per account: the all-accounts total goes blank when any one account missed that day's record.
+        let brand = brandFilter
+        let deltas = store.followerTrend(days: 2, endingOn: day).perAccount
+            .filter { brand == nil || $0.account.brand == brand }.compactMap(\.todayDelta)
+        return deltas.isEmpty ? nil : deltas.reduce(0, +)
+    }
+
+    /// An empty day says whether it's past or ahead, and offers the nearest days that do have videos.
+    private func renderEmptyDay() {
+        let future = selectedDay > FollowerAPI.day(Date())
+        let hint = PanelUI.makeCaption(future ? "这天还没有排期的视频。给作品定好发布时间后会出现在这里。"
+                                              : "这天没有发视频。日历上有标签的日子，点开能看各账号当天的作品和数据。", size: 12)
+        hint.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        PanelUI.addFullWidthRow(hint, to: dayStack)
+        let (previous, next) = nearestDays(around: selectedDay)
+        let short = DateFormatter()
+        short.locale = Locale(identifier: "zh_CN")
+        short.dateFormat = "M月d日"
+        var jumps: [NSView] = []
+        if let previous, let date = Self.date(previous) {
+            jumps.append(jumpButton("← 上一次 \(short.string(from: date))", day: previous))
+        }
+        if let next, let date = Self.date(next) {
+            jumps.append(jumpButton("下一次 \(short.string(from: date)) →", day: next))
+        }
+        guard !jumps.isEmpty else { return }
+        let row = NSStackView(views: jumps + [NSView()])
+        row.spacing = ThemeTokens.Spacing.md
+        row.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 0, right: 0)
+        PanelUI.addFullWidthRow(row, to: dayStack)
+    }
+
+    private func jumpButton(_ title: String, day: String) -> NSButton {
+        let button = PanelUI.makeInlineButton(title, target: self, action: #selector(jump(_:)))
+        button.identifier = NSUserInterfaceItemIdentifier(day)
+        return button
+    }
+
+    @objc private func jump(_ sender: NSButton) {
+        if let day = sender.identifier?.rawValue { goTo(day: day) }
+    }
+
+    /// The closest days within a year either side of `day` that have something on them.
+    func nearestDays(around day: String) -> (previous: String?, next: String?) {
+        guard let date = Self.date(day), let start = Calendar.current.date(byAdding: .day, value: -365, to: date),
+              let end = Calendar.current.date(byAdding: .day, value: 365, to: date) else { return (nil, nil) }
+        let days = Set(filtered(store.calendarEntries(fromDay: FollowerAPI.day(start), toDay: FollowerAPI.day(end))).map(\.day))
+        return (days.filter { $0 < day }.max(), days.filter { $0 > day }.min())
     }
 
     private func open(_ entry: CalendarPublishEntry) {
@@ -292,7 +417,8 @@ private final class CalendarLegendSwatch: NSView {
             NSColor.secondaryLabelColor.setStroke()
             path.stroke()
         } else {
-            NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
+            // Neutral: the chips take their platform's colour, so the key shows only solid vs dashed.
+            NSColor.secondaryLabelColor.withAlphaComponent(0.28).setFill()
             path.fill()
         }
     }

@@ -171,6 +171,13 @@ extension AppDelegate {
         guard let dayRow = calendarView.dayRows.compactMap({ $0 as? PublishedWorkRow }).first(where: { $0.work.workID == "BV1new" }) else {
             return "simplified: 排期 day panel should list that day's works"
         }
+        // Arrow keys walk the days and turn the month; an empty day finds the nearest days with videos.
+        let shownMonth = calendarView.month
+        calendarView.moveSelection(by: -45)
+        guard calendarView.month < shownMonth, calendarView.nearestDays(around: calendarView.selectedDay).next != nil else {
+            return "simplified: 排期 moving 45 days back should turn the month and still find the next publish day"
+        }
+        calendarView.goTo(day: FollowerAPI.day(earlier))
         guard dayRow.accessibilityPerformPress(), split.activeMode == .insights, review.selectedWorkID == workID else {
             return "simplified: 排期 entry did not open 复盘"
         }
