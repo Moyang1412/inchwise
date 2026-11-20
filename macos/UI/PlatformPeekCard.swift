@@ -203,6 +203,7 @@ final class PlatformPeekView: NSView {
         if accounts.isEmpty {
             add(PanelUI.makeCaption("这个平台还没有启用的账号。", size: 12))
         }
+        let platformFollowers = shown.count > 1 ? store.followerTrend(platform: platform, days: 7).latestFollowers : nil
         let rows = stride(from: 0, to: shown.count, by: columns).map { Array(shown[$0..<min($0 + columns, shown.count)]) }
         for (rowIndex, rowAccounts) in rows.enumerated() {
             if rowIndex > 0 { add(Self.hairline()) }
@@ -223,7 +224,8 @@ final class PlatformPeekView: NSView {
                 column.alignment = .leading
                 column.spacing = 12
                 column.widthAnchor.constraint(equalToConstant: columns <= 1 ? Self.width - 28 : Self.columnWidth).isActive = true
-                addAccount(account, into: column, compact: columns > 1, store: store, defaults: defaults)
+                addAccount(account, into: column, compact: columns > 1, platformFollowers: platformFollowers,
+                           store: store, defaults: defaults)
                 row.addArrangedSubview(column)
                 columnsForTest.append(column)
             }
@@ -271,7 +273,8 @@ final class PlatformPeekView: NSView {
     }
 
     /// `compact` (side-by-side columns): a lower line and the two latest works, so the card fits under the cards.
-    private func addAccount(_ account: AccountRecord, into column: NSStackView, compact: Bool, store: WorkspaceStore, defaults: UserDefaults) {
+    private func addAccount(_ account: AccountRecord, into column: NSStackView, compact: Bool, platformFollowers: Int?,
+                            store: WorkspaceStore, defaults: UserDefaults) {
         func add(_ view: NSView) { self.add(view, to: column) }
         let trend = store.followerTrend(accountID: account.id, days: 30)
         let avatar = BrandAvatarView.forAccount(account, store: store, diameter: 44)
@@ -280,8 +283,15 @@ final class PlatformPeekView: NSView {
         name.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         name.lineBreakMode = .byTruncatingTail
         name.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        let sub = PanelUI.makeInlineCaption("\(PanelUI.displayPlatformName(account.platform)) · \(account.brand)", size: 11,
-                                            horizontalCompression: .defaultLow)
+        // Under the name: what the header doesn't already say — the account's share of the platform's followers when
+        // there are several, and the brand when it differs from the name (never 「B站 · 名字」 again).
+        var subParts: [String] = []
+        if let platformFollowers, platformFollowers > 0, let own = trend.latestFollowers {
+            subParts.append("占这个平台 \(Int((Double(own) / Double(platformFollowers) * 100).rounded()))% 粉丝")
+        }
+        if !account.brand.isEmpty, account.brand != name.stringValue { subParts.append(account.brand) }
+        let sub = PanelUI.makeInlineCaption(subParts.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)
+        sub.isHidden = subParts.isEmpty
         let nameColumn = NSStackView(views: [name, sub])
         nameColumn.orientation = .vertical
         nameColumn.alignment = .leading
@@ -302,6 +312,11 @@ final class PlatformPeekView: NSView {
         header.distribution = .fill
         header.spacing = 10
         add(header)
+        // The photo and name open the account, like 「在账号页查看」.
+        header.toolTip = "在账号页查看"
+        header.identifier = NSUserInterfaceItemIdentifier(account.id)
+        header.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(headerClicked(_:))))
+        headers.append(header)
 
         let today = Self.pill("今天", trend.todayDelta, defaults: defaults)
         // 30 天 when there's a point that far back; otherwise the span the history actually covers.
@@ -328,7 +343,7 @@ final class PlatformPeekView: NSView {
         if trend.points.contains(where: { $0.followers != nil }) {
             let chart = FollowerTrendView(points: trend.points, dailyDeltas: trend.dailyDeltas, defaults: defaults, usesOwnFocus: false)
             chart.tint = PanelUI.platformColor(account.platform)
-            chart.heightAnchor.constraint(equalToConstant: compact ? 40 : 56).isActive = true
+            chart.heightAnchor.constraint(equalToConstant: compact ? 60 : 72).isActive = true
             add(chart)
             charts.append(chart)
         }
@@ -374,6 +389,19 @@ final class PlatformPeekView: NSView {
     }
 
     private var accountsByID: [String: AccountRecord] = [:]
+    private var headers: [NSView] = []
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for header in headers where !header.isHidden {
+            addCursorRect(convert(header.bounds, from: header), cursor: .pointingHand)
+        }
+    }
+
+    @objc private func headerClicked(_ recognizer: NSClickGestureRecognizer) {
+        guard let id = recognizer.view?.identifier?.rawValue, let account = accountsByID[id] else { return }
+        onOpenAccount?(account)
+    }
 
     private static func pill(_ label: String, _ value: Int?, defaults: UserDefaults) -> PillLabel {
         let amount = value.map { ($0 > 0 ? "+" : "") + PanelUI.formatMetricNumber($0) } ?? "—"

@@ -145,7 +145,9 @@ final class FollowerTrendView: NSView {
     private var plotLeft: CGFloat { bounds.minX + 3 }
     private var plotRight: CGFloat { max(plotLeft, bounds.maxX - 3) }
     private var plotTop: CGFloat { bounds.minY + 3 }
-    private var plotBottom: CGFloat { max(plotTop, bounds.minY + (compact ? 39 : 54) - 3) }
+    /// The line takes the top three quarters, the daily bars the rest — at any height the card gives it (72 → 54,
+    /// 52 → 39), so a squeezed chart still has room for its bars instead of flattening them to a dashed 1 pt strip.
+    private var plotBottom: CGFloat { max(plotTop, bounds.minY + (bounds.height * 0.75).rounded() - 3) }
     private var volumeBottom: CGFloat { bounds.maxY - 1 }
     private var daySpacing: CGFloat { (plotRight - plotLeft) / CGFloat(max(1, points.count - 1)) }
 
