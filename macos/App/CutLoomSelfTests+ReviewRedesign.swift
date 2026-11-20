@@ -8,6 +8,7 @@ extension AppDelegate {
     static func checkReviewRedesign() -> String? {
         if let failure = checkReviewPaceAndVerdict() { return failure }
         if let failure = checkFollowerMilestone() { return failure }
+        if let failure = checkWorkTitles() { return failure }
 
         // A starter becomes the note's next line, cursor after it; blank lines at the end don't pile up.
         let editor = WorkNoteEditor(title: "哪里不足", placeholder: "…", starters: ["开头慢", "节奏拖"])
@@ -42,12 +43,12 @@ extension AppDelegate {
 
     @MainActor
     private static func checkReviewPaceAndVerdict() -> String? {
-        guard ReviewPace.make(views: 1_500, median: 2_000) == ReviewPace(text: "↓25%", tone: -1),
-              ReviewPace.make(views: 3_000, median: 2_000) == ReviewPace(text: "↑50%", tone: 1),
-              ReviewPace.make(views: 5_000, median: 2_000)?.text == "↑2.5倍",
-              ReviewPace.make(views: 2_050, median: 2_000) == nil,
-              ReviewPace.make(views: nil, median: 2_000) == nil, ReviewPace.make(views: 10, median: 0) == nil else {
-            return "review-redesign: pace (\(String(describing: ReviewPace.make(views: 1_500, median: 2_000))))"
+        guard ReviewPace.make(value: 1_500, median: 2_000) == ReviewPace(text: "↓25%", tone: -1),
+              ReviewPace.make(value: 3_000, median: 2_000) == ReviewPace(text: "↑50%", tone: 1),
+              ReviewPace.make(value: 5_000, median: 2_000)?.text == "↑2.5倍",
+              ReviewPace.make(value: 2_050, median: 2_000) == nil,
+              ReviewPace.make(value: nil, median: 2_000) == nil, ReviewPace.make(value: 10, median: 0) == nil else {
+            return "review-redesign: pace (\(String(describing: ReviewPace.make(value: 1_500, median: 2_000))))"
         }
         // The list's 平常 is the detail's: the median of the account's *other* videos, at least 3 of them.
         let few = [reviewWork("x1", account: "x", views: 10), reviewWork("x2", account: "x", views: 20), reviewWork("x3", account: "x", views: 30)]
@@ -56,13 +57,13 @@ extension AppDelegate {
         let wanted = Dictionary(uniqueKeysWithValues: zip(enough.map(\.id), [3_000.0, 3_000, 2_000, 2_000]))
         guard medians == wanted else { return "review-redesign: list medians should leave the video itself out (\(medians))" }
         for work in enough {
-            let detail = WorkComparison.make(for: work, among: enough).medianViews
+            let detail = WorkComparison.make(for: work, among: enough).medianCount
             guard detail == medians[work.id] else { return "review-redesign: list and detail disagree on 平常 for \(work.id)" }
         }
         // Kept unrounded: 1.5 is not 2, so 2 plays is 「高 33%」, not level.
         let tiny = [1, 2, 1, 2].enumerated().map { reviewWork("s\($0.offset)", views: $0.element) } + [reviewWork("s-t", views: 2)]
-        guard WorkComparison.make(for: tiny[4], among: tiny).medianViews == 1.5,
-              ReviewPace.make(views: 2, median: ReviewPace.medians(tiny)[tiny[4].id])?.text == "↑33%" else {
+        guard WorkComparison.make(for: tiny[4], among: tiny).medianCount == 1.5,
+              ReviewPace.make(value: 2, median: ReviewPace.medians(tiny)[tiny[4].id])?.text == "↑33%" else {
             return "review-redesign: the median must not be rounded before comparing"
         }
         // A wild rate (a million likes on one play) is a huge ratio, not a crash.
@@ -95,13 +96,55 @@ extension AppDelegate {
         }
         // No play count is its own case, not 「too few videos」 when the account has plenty.
         let unknown = reviewWork("t", views: nil)
-        guard WorkVerdict.make(for: unknown, comparison: WorkComparison.make(for: unknown, among: [unknown] + peers)).badge == "还没有播放数" else {
+        guard WorkVerdict.make(for: unknown, comparison: WorkComparison.make(for: unknown, among: [unknown] + peers)).badge == "还没有数据" else {
             return "review-redesign: a video without plays should say so"
+        }
+        // 抖音 keeps plays private: compare by 赞, say why, and the list shows 「赞」 instead of a column of zeros.
+        func liked(_ id: String, _ likes: Int) -> PublishedWork {
+            PublishedWork(accountID: "dy", brand: "b", platform: "抖音", workID: id, title: id, url: nil, publishedAt: nil,
+                          coverFileURL: nil, views: nil, likes: likes, comments: nil, shares: nil, collects: nil, viewsDelta: nil,
+                          fetchedAt: nil, linkedItemID: nil, hasReview: false)
+        }
+        let douyin = [liked("d0", 10), liked("d1", 20), liked("d2", 40), liked("d3", 30)]
+        let byLikes = WorkComparison.make(for: douyin[0], among: douyin)
+        let likesVerdict = WorkVerdict.make(for: douyin[0], comparison: byLikes)
+        guard byLikes.basis == "赞", byLikes.medianCount == 30, likesVerdict.headline == "赞比平常低 67%，4 条里最低",
+              likesVerdict.advice.hasPrefix("抖音不公开播放数，这里按赞来比。平常 30 个赞。"),
+              ReviewPace.medians(douyin)[douyin[0].id] == 30,
+              ReviewListRow(work: douyin[0], median: 30, rowWidth: 300).accessibilityLabel()?.contains("赞 10") == true else {
+            return "review-redesign: 抖音 by 赞 (\(likesVerdict.headline) / \(likesVerdict.advice))"
         }
         // YouTube's 「20261120」 is a day in 2026, not 20 million seconds after 1970.
         guard let day = FollowerAPI.workDate("20261120", allowEpoch: true), Calendar.current.component(.year, from: day) == 2026,
               FollowerAPI.workDate("1763600000", allowEpoch: true).map({ Calendar.current.component(.year, from: $0) }) == 2025 else {
             return "review-redesign: an 8-digit upload date should parse as yyyyMMdd"
+        }
+        return nil
+    }
+
+    /// 抖音 sends the whole post as the title; the list and 复盘 show only the title part.
+    private static func checkWorkTitles() -> String? {
+        let cases: [(String, String, String?)] = [
+            ("排队为什么越排越长 前两个人一致后，后来的人只看队。\n你排过最长的队吗？\n#排队 #心理学", "排队为什么越排越长",
+             "前两个人一致后，后来的人只看队。\n你排过最长的队吗？\n#排队 #心理学"),
+            ("第一个进舞池的人，为什么救不了冷场？ 街头实验：1 人抬头", "第一个进舞池的人，为什么救不了冷场？", "街头实验：1 人抬头"),
+            ("恭喜 BLG 拿下 S16 世界冠军！ LPL 等了 5 年。", "恭喜 BLG 拿下 S16 世界冠军！", "LPL 等了 5 年。"),
+            ("29人里22个答错：越验证越觉得自己对 2、4、6 是什么规则？", "29人里22个答错：越验证越觉得自己对", "2、4、6 是什么规则？"),
+            ("想停却停不下来？没人给你一个停下的点 想停却停不下来？没人给你一个停下的点", "想停却停不下来？没人给你一个停下的点", nil),
+            ("打沙袋真的能消气吗？", "打沙袋真的能消气吗？", nil),
+            ("短标题 #话题", "短标题", "#话题"),
+        ]
+        for (raw, title, caption) in cases {
+            let got = WorkTitle.split(raw, platform: "抖音")
+            guard got.title == title, got.caption == caption else {
+                return "review-redesign: 抖音 title of 「\(raw.prefix(20))…」 → 「\(got.title)」 / \(got.caption ?? "nil")"
+            }
+        }
+        let long = String(repeating: "很长的一段话没有任何停顿", count: 6)
+        guard WorkTitle.split(long, platform: "抖音").title.count == WorkTitle.longest - 9,
+              WorkTitle.split(long, platform: "抖音").title.hasSuffix("…"),
+              WorkTitle.split("一桶水 一个草方块 如何生存？", platform: "B站") == ("一桶水 一个草方块 如何生存？", nil) else {
+            return "review-redesign: long 抖音 text is cut; other platforms keep their title"
         }
         return nil
     }

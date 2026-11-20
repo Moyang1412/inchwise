@@ -10,32 +10,38 @@ struct WorkVerdict: Equatable {
     let advice: String
 
     static func make(for work: PublishedWork, comparison: WorkComparison) -> WorkVerdict {
-        guard let views = work.views else {
-            return WorkVerdict(tone: nil, badge: "还没有播放数", headline: "这条视频还没取到播放数据",
+        let basis = comparison.basis
+        // Plays kept private (抖音, 小红书): say so once, so 「赞比平常低」 doesn't read as a mistake.
+        let byLikes = basis == "赞" ? "\(PanelUI.displayPlatformName(work.platform))不公开播放数，这里按赞来比。" : ""
+        guard let own = work.reviewBasis.value else {
+            return WorkVerdict(tone: nil, badge: "还没有数据", headline: "这条视频还没取到播放和赞",
                                advice: "到「账号」刷新一下作品数据就能和平常比。现在可以先写下看片时的感受。")
         }
-        guard let median = comparison.medianViews, let usualViews = comparison.usualViews, let rank = comparison.viewsRank else {
-            return WorkVerdict(tone: nil, badge: "样本还少", headline: "这个账号有播放的作品还不到 \(WorkComparison.minimumPeers + 1) 条",
-                               advice: "攒够了就能和平常比。现在直接写下看片时的感受就好。")
+        guard let median = comparison.medianCount, let usualCount = comparison.usualCount, let rank = comparison.rank else {
+            return WorkVerdict(tone: nil, badge: "样本还少",
+                               headline: "这个账号有\(basis)数的作品还不到 \(WorkComparison.minimumPeers + 1) 条",
+                               advice: byLikes + "攒够了就能和平常比。现在直接写下看片时的感受就好。")
         }
-        let versus = WorkComparison.versus(Double(views), median)
+        let versus = WorkComparison.versus(Double(own), median)
         let total = comparison.peerCount + 1
         let place = rank == 1 ? "\(total) 条里最高" : rank == total ? "\(total) 条里最低" : "\(total) 条里第 \(rank)"
-        let usual = "平常 \(PanelUI.formatMetricNumber(usualViews, compact: true))"
+        let usual = byLikes + "平常 \(PanelUI.formatMetricNumber(usualCount, compact: true))\(basis == "赞" ? " 个赞" : "")"
         let amount = String(versus.text.dropFirst(2))   // 「高 32%」 → 「32%」
         switch versus.tone {
         case 1:
-            let higher = versus.text.hasSuffix("倍") ? "播放是平常的 \(versus.text)" : "播放比平常高 \(amount)"
+            let higher = versus.text.hasSuffix("倍") ? "\(basis)是平常的 \(versus.text)" : "\(basis)比平常高 \(amount)"
             return WorkVerdict(tone: 1, badge: "跑赢平常", headline: "\(higher)，\(place)",
                                advice: "\(usual)。先记下这条做对了什么——选题、标题还是开头——下次照着用。")
         case -1:
-            return WorkVerdict(tone: -1, badge: "低于平常", headline: "播放比平常低 \(amount)，\(place)",
-                               advice: "\(usual)。播放低多半是没被点开或没留住：先看标题、封面和前 3 秒。")
+            let why = basis == "赞"
+                ? "赞少多半是没打动人或没留到最后：看看开头有没有钩子、结尾有没有一句让人想回应的话。"
+                : "播放低多半是没被点开或没留住：先看标题、封面和前 3 秒。"
+            return WorkVerdict(tone: -1, badge: "低于平常", headline: "\(basis)比平常低 \(amount)，\(place)", advice: "\(usual)。\(why)")
         default:
             let detail = versus.text == "持平" ? "和平常持平" : "比平常\(versus.text)"
             // Within ±20% is still 「about usual」, but say which side: 「正常发挥」 beside 「6 条里最低」 read as a contradiction.
             let badge = versus.text == "持平" ? "正常发挥" : versus.text.hasPrefix("低") ? "略低于平常" : "略高于平常"
-            return WorkVerdict(tone: 0, badge: badge, headline: "播放\(detail)，\(place)",
+            return WorkVerdict(tone: 0, badge: badge, headline: "\(basis)\(detail)，\(place)",
                                advice: "\(usual)。数据平稳，挑一个最想改的地方写下来就够了。")
         }
     }
@@ -82,12 +88,14 @@ extension WorkReviewView {
 
         // The same videos the rank counts (the account's videos with plays), plus this one even at 0 plays — so
         // 「4 条里最低」 has four dots and its own among them.
-        let peers = store.allPublishedWorks().filter {
-            $0.accountID == work.accountID && (($0.views ?? 0) > 0 || ($0.id == work.id && $0.views != nil))
+        let peers = store.allPublishedWorks().filter { other in
+            let theirs = other.reviewBasis
+            return other.accountID == work.accountID && theirs.label == comparison.basis
+                && ((theirs.value ?? 0) > 0 || (other.id == work.id && theirs.value != nil))
         }
-        if verdict.tone != nil, let median = comparison.medianViews, peers.count > 1 {
-            let strip = PeerStripView(points: peers.map { .init(id: $0.id, title: $0.title, views: $0.views ?? 0) },
-                                      currentID: work.id, median: median, tint: tint)
+        if verdict.tone != nil, let median = comparison.medianCount, peers.count > 1 {
+            let strip = PeerStripView(points: peers.map { .init(id: $0.id, title: $0.title, views: $0.reviewBasis.value ?? 0) },
+                                      currentID: work.id, median: median, tint: tint, basis: comparison.basis)
             strip.onSelect = { [weak self] id in self?.select(workID: id) }
             peerStripForTest = strip
             rows.append(strip)
@@ -121,12 +129,15 @@ final class PeerStripView: NSView {
     private let currentID: String
     private let median: Double
     private let tint: NSColor
+    /// What the dots are placed by: 「播放」, or 「赞」 where plays are private.
+    private let basis: String
     /// The log of the fewest and most plays — the ends of the line, worked out once rather than per dot.
     private let logRange: (low: Double, high: Double)
     private var hoveredID: String? { didSet { if hoveredID != oldValue { needsDisplay = true; updateCaption() } } }
-    private static let restingCaption = "每个点是这个账号的一条视频，越靠右播放越多 · 点一下打开那条"
+    private var restingCaption: String { "每个点是这个账号的一条视频，越靠右\(basis)越多 · 点一下打开那条" }
 
-    init(points: [Point], currentID: String, median: Double, tint: NSColor) {
+    init(points: [Point], currentID: String, median: Double, tint: NSColor, basis: String = "播放") {
+        self.basis = basis
         self.points = points
         self.currentID = currentID
         self.median = median
@@ -141,7 +152,7 @@ final class PeerStripView: NSView {
         updateCaption()
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("这个账号 \(points.count) 条视频的播放分布")
+        setAccessibilityLabel("这个账号 \(points.count) 条视频的\(basis)分布")
     }
 
     @available(*, unavailable)
@@ -207,12 +218,12 @@ final class PeerStripView: NSView {
 
     private func updateCaption() {
         guard let id = hoveredID, let point = points.first(where: { $0.id == id }) else {
-            caption.stringValue = Self.restingCaption
+            caption.stringValue = restingCaption
             caption.textColor = .tertiaryLabelColor
             return
         }
         let mine = id == currentID ? "（这一条）" : ""
-        caption.stringValue = "「\(point.title)」\(mine) · 播放 \(PanelUI.formatMetricNumber(point.views, compact: true))"
+        caption.stringValue = "「\(point.title)」\(mine) · \(basis) \(PanelUI.formatMetricNumber(point.views, compact: true))"
         caption.textColor = .secondaryLabelColor
     }
 

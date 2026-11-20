@@ -41,6 +41,8 @@ final class WorkReviewView: NSView {
     let detailStack: NSStackView
     let titleLabel = NSTextField(wrappingLabelWithString: "")
     let metaRow = NSStackView()
+    /// 抖音's post text under the title, two lines at most — the title alone is what 抖音 calls the first line.
+    let captionLabel = SelfSizingWrapLabel(wrappingLabelWithString: "")
     let metricsRow = NSStackView()
     lazy var stage = WorkVideoStage(owner: self)
     let shortcomingsEditor = WorkNoteEditor(title: "哪里不足", placeholder: "看片时最可惜的地方。不知道从哪写？点上面的词起个头",

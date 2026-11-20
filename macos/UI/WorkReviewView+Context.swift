@@ -1,27 +1,43 @@
 import AppKit
 
-/// How one video sits among the same account's other videos: its rank by plays, and each number against the account's
-/// median — plays directly, 赞 / 评论 / 分享 / 收藏 as a share of plays, so a small video isn't punished for being small.
+extension PublishedWork {
+    /// What 复盘 compares a video by: its plays, or its 赞 where the platform keeps plays private.
+    var reviewBasis: (label: String, value: Int?) {
+        if views != nil || likes == nil { return ("播放", views) }
+        return ("赞", likes)
+    }
+}
+
+/// How one video sits among the same account's other videos: its rank by plays (by 赞 where plays are private), and
+/// each number against the account's median — the basis directly, 赞 / 评论 / 分享 / 收藏 as a share of plays, so a
+/// small video isn't punished for being small.
 struct WorkComparison {
-    /// Other videos of the same account that have a play count.
+    /// 「播放」, or 「赞」 on platforms that keep plays private.
+    let basis: String
+    /// Other videos of the same account that have a count of `basis`.
     let peerCount: Int
-    /// 1 = most played, counting this video among its peers.
-    let viewsRank: Int?
+    /// 1 = the most, counting this video among its peers.
+    let rank: Int?
     /// Kept unrounded: at low counts rounding 1.5 to 2 turned 「高 33%」 into 「持平」.
-    let medianViews: Double?
+    let medianCount: Double?
     /// The median as shown: 「平常 3,428」.
-    var usualViews: Int? { medianViews.map { Int($0.rounded()) } }
+    var usualCount: Int? { medianCount.map { Int($0.rounded()) } }
     /// Per metric label (「赞」「评论」…): this video's rate per play, and the median rate of the peers.
     let rates: [String: (own: Double, median: Double?)]
 
     static let minimumPeers = 3
 
     static func make(for work: PublishedWork, among all: [PublishedWork]) -> WorkComparison {
-        let peers = all.filter { $0.accountID == work.accountID && $0.id != work.id && ($0.views ?? 0) > 0 }
+        let basis = work.reviewBasis.label
+        func count(_ other: PublishedWork) -> Int? {
+            let theirs = other.reviewBasis
+            return theirs.label == basis ? theirs.value : nil
+        }
+        let peers = all.filter { $0.accountID == work.accountID && $0.id != work.id && (count($0) ?? 0) > 0 }
         let enough = peers.count >= minimumPeers
         var rank: Int?
-        if let views = work.views, enough { rank = 1 + peers.filter { ($0.views ?? 0) > views }.count }
-        let medianViews = enough ? median(peers.compactMap { $0.views.map(Double.init) }) : nil
+        if let own = count(work), enough { rank = 1 + peers.filter { (count($0) ?? 0) > own }.count }
+        let medianCount = enough ? median(peers.compactMap { count($0).map(Double.init) }) : nil
         var rates: [String: (Double, Double?)] = [:]
         let metrics: [(String, KeyPath<PublishedWork, Int?>)] = [("赞", \.likes), ("评论", \.comments), ("分享", \.shares), ("收藏", \.collects)]
         for (label, path) in metrics {
@@ -32,7 +48,7 @@ struct WorkComparison {
             }
             rates[label] = (Double(value) / Double(views), peerRates.count >= minimumPeers ? median(peerRates) : nil)
         }
-        return WorkComparison(peerCount: peers.count, viewsRank: rank, medianViews: medianViews, rates: rates)
+        return WorkComparison(basis: basis, peerCount: peers.count, rank: rank, medianCount: medianCount, rates: rates)
     }
 
     static func median(_ values: [Double]) -> Double? {
@@ -61,17 +77,17 @@ struct WorkComparison {
 
     /// 「9 条里第 2 · 比平常高 32%」 — among this account's videos; 平常 is the median.
     func viewsLine(_ views: Int?) -> (text: String, tone: Int, help: String)? {
-        guard let views, let rank = viewsRank, let medianViews, let usualViews else { return nil }
-        let versus = Self.versus(Double(views), medianViews)
+        guard let views, let rank = rank, let medianCount, let usualCount else { return nil }
+        let versus = Self.versus(Double(views), medianCount)
         return ("\(peerCount + 1) 条里第 \(rank) · " + (versus.text == "持平" ? "和平常持平" : "比平常\(versus.text)"), versus.tone,
-                "同一账号另外 \(peerCount) 条作品，播放中位数 \(PanelUI.formatMetricNumber(usualViews))")
+                "同一账号另外 \(peerCount) 条作品，\(basis)中位数 \(PanelUI.formatMetricNumber(usualCount))")
     }
 
-    /// The line under 播放, now that the verdict above says how it compares: 「平常 3,400」.
+    /// The line under 播放 (or 赞), now that the verdict above says how it compares: 「平常 3,400」.
     func rankLine() -> (text: String, tone: Int, help: String)? {
-        guard let usualViews else { return nil }
-        return ("平常 \(PanelUI.formatMetricNumber(usualViews, compact: true))", 0,
-                "同一账号另外 \(peerCount) 条作品的播放中位数 \(PanelUI.formatMetricNumber(usualViews))")
+        guard let usualCount else { return nil }
+        return ("平常 \(PanelUI.formatMetricNumber(usualCount, compact: true))", 0,
+                "同一账号另外 \(peerCount) 条作品的\(basis)中位数 \(PanelUI.formatMetricNumber(usualCount))")
     }
 
     /// The line under 赞 / 评论 …: 「赞播比 7.1% · 平常 5.2%」.

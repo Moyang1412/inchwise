@@ -19,6 +19,11 @@ struct PublishedWork: Equatable, Identifiable {
     let fetchedAt: Date?
     let linkedItemID: String?
     let hasReview: Bool
+    /// What the platform sent besides the title: 抖音's text after its title line (see `WorkTitle`). nil elsewhere.
+    var caption: String? = nil
+
+    /// 抖音 and 小红书 don't publish plays to anyone but the author: their lists say 0 for every video.
+    static let platformsWithoutPublicPlays: Set<String> = ["抖音", "小红书"]
 }
 
 struct CalendarPublishEntry: Equatable {
@@ -127,8 +132,11 @@ extension WorkspaceStore {
                 let releaseIndex = matches.index(platform: account.platform, workID: work.id, accountID: account.id)
                 let release = releaseIndex.map { releases[$0] }
                 let publishedAt = work.publishedAt ?? release.flatMap(ReleaseEvidence.publicationDate)
+                // 抖音 and 小红书 send 0 plays for every video they don't let you see the count of: unknown, not zero.
+                let private0 = work.views == 0 && PublishedWork.platformsWithoutPublicPlays.contains(account.platform)
+                let views = private0 ? nil : work.views
                 var viewsDelta: Int?
-                if let views = work.views, let prior = entry.previousValues?["views"] {
+                if let views, let prior = entry.previousValues?["views"] {
                     let (delta, overflow) = views.subtractingReportingOverflow(prior)
                     if !overflow { viewsDelta = delta }
                 }
@@ -136,12 +144,13 @@ extension WorkspaceStore {
                 if publishedAt == nil { orderByAccount[account.id, default: [:]][work.id] = entry.pageIndex ?? offset }
                 let url = work.url ?? release?["publishedUrl"] as? String ?? release?["url"] as? String
                     ?? publishedWorkURL(platform: account.platform, workID: work.id)
+                let named = WorkTitle.split(work.title, platform: account.platform)
                 works.append(PublishedWork(accountID: account.id, brand: account.brand, platform: account.platform,
-                    workID: work.id, title: work.title, url: url,
+                    workID: work.id, title: named.title, url: url,
                     publishedAt: publishedAt, coverFileURL: covers.isEmpty ? nil : covers[workCoverFileKey(platform: account.platform, workID: work.id)],
-                    views: work.views, likes: work.likes, comments: work.comments, shares: work.shares, collects: work.collects,
+                    views: views, likes: work.likes, comments: work.comments, shares: work.shares, collects: work.collects,
                     viewsDelta: viewsDelta, fetchedAt: entry.fetchedAt, linkedItemID: release?["episodeId"] as? String,
-                    hasReview: reviews[id] != nil))
+                    hasReview: reviews[id] != nil, caption: named.caption))
             }
         }
         works.sort { lhs, rhs in

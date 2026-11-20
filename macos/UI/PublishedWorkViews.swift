@@ -144,10 +144,13 @@ final class PublishedWorkRow: ThemedLayerView {
         }
         views += [cover, text]
         if compact {
-            let play = PanelUI.makeInlineCaption(PublishedWorkFormat.number(work.views), size: 12)
+            // 「46 赞」 where the platform keeps plays private (抖音, 小红书) rather than a 「—」 on every row.
+            let basis = work.reviewBasis
+            let number = PublishedWorkFormat.number(basis.value)
+            let play = PanelUI.makeInlineCaption(basis.label == "赞" ? number + " 赞" : number, size: 12)
             play.font = ThemeTokens.Typography.secondaryDigits
             play.alignment = .right
-            play.toolTip = "播放"
+            play.toolTip = basis.label == "赞" ? "赞（\(PanelUI.displayPlatformName(work.platform))不公开播放数）" : "播放"
             viewsLabel = play
         } else {
             let play = Self.metric(PublishedWorkFormat.number(work.views), delta: PublishedWorkFormat.signed(work.viewsDelta), strong: true)

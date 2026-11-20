@@ -4,8 +4,15 @@ import UniformTypeIdentifiers
 
 extension WorkReviewView {
     func buildDetail() {
-        titleLabel.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
-        titleLabel.maximumNumberOfLines = 3
+        // A heading, not a banner: the list beside it already says which video this is.
+        titleLabel.font = NSFont.systemFont(ofSize: 18, weight: .semibold)
+        titleLabel.maximumNumberOfLines = 2
+        captionLabel.font = NSFont.systemFont(ofSize: 12)
+        captionLabel.textColor = .secondaryLabelColor
+        captionLabel.maximumNumberOfLines = 2
+        captionLabel.lineBreakMode = .byTruncatingTail
+        captionLabel.cell?.truncatesLastVisibleLine = true
+        captionLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         metaRow.alignment = .centerY
@@ -39,11 +46,12 @@ extension WorkReviewView {
 
         previousCallout.orientation = .vertical
         previousCallout.alignment = .leading
-        for view in [titleLabel, metaRow, stepsView, verdictHost, metricsRow, stage, notesHeader, previousCallout, notes] as [NSView] {
+        for view in [titleLabel, metaRow, captionLabel, stepsView, verdictHost, metricsRow, stage, notesHeader, previousCallout, notes] as [NSView] {
             PanelUI.addFullWidthRow(view, to: detailStack)
         }
         detailStack.setCustomSpacing(6, after: titleLabel)
         detailStack.setCustomSpacing(16, after: metaRow)
+        detailStack.setCustomSpacing(16, after: captionLabel)
         detailStack.setCustomSpacing(10, after: verdictHost)
         detailStack.setCustomSpacing(24, after: stage)
         detailStack.setCustomSpacing(8, after: notesHeader)
@@ -76,6 +84,11 @@ extension WorkReviewView {
         detailEmptyView.isHidden = true
         titleLabel.stringValue = work.title
         titleLabel.toolTip = work.title
+        let caption = work.caption.map { $0.split(whereSeparator: \.isNewline).joined(separator: "  ") }
+        captionLabel.stringValue = caption ?? ""
+        captionLabel.toolTip = work.caption
+        captionLabel.isHidden = caption == nil
+        detailStack.setCustomSpacing(caption == nil ? 16 : 8, after: metaRow)
 
         metaRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if let account = store.account(byID: work.accountID) {
@@ -105,8 +118,9 @@ extension WorkReviewView {
         let verdict = makeVerdictCard(for: work, comparison: comparison)
         verdictHost.addArrangedSubview(verdict)
         verdict.widthAnchor.constraint(equalTo: verdictHost.widthAnchor).isActive = true
-        for (label, value, delta) in tiles where value != nil || label == "播放" {
-            let context = label == "播放" ? comparison.rankLine() : comparison.rateLine(label)
+        // 播放 always has a tile (「—」 until fetched) except where the platform keeps it private and 赞 leads instead.
+        for (label, value, delta) in tiles where value != nil || (label == "播放" && comparison.basis == "播放") {
+            let context = label == comparison.basis ? comparison.rankLine() : comparison.rateLine(label)
             let tile = metricTile(label, value: value, delta: delta, context: context)
             metricsRow.addArrangedSubview(tile)
             // One wrapped tile makes the row taller; the others stretch to match instead of floating.

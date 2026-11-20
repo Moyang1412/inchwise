@@ -238,7 +238,7 @@ extension AppDelegate {
         let all = [target, work("p1", views: 1_000, likes: 50), work("p2", views: 2_000, likes: 100), work("p3", views: 4_000, likes: 200),
                    work("other", account: "z", views: 99_000, likes: 1)]
         let comparison = WorkComparison.make(for: target, among: all)
-        guard comparison.peerCount == 3, comparison.viewsRank == 2, comparison.medianViews == 2_000,
+        guard comparison.peerCount == 3, comparison.rank == 2, comparison.medianCount == 2_000,
               comparison.viewsLine(3_000)?.text == "4 条里第 2 · 比平常高 50%", comparison.viewsLine(3_000)?.tone == 1,
               comparison.rateLine("赞")?.text == "赞播比 10.0% · 平常 5.0%",
               WorkComparison.versus(102, 100).text == "持平", WorkComparison.versus(250, 100).text == "2.5 倍" else {

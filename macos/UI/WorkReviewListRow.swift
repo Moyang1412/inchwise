@@ -6,9 +6,9 @@ struct ReviewPace: Equatable {
     let text: String
     let tone: Int
 
-    static func make(views: Int?, median: Double?) -> ReviewPace? {
-        guard let views, let median, median > 0 else { return nil }
-        let versus = WorkComparison.versus(Double(views), median)
+    static func make(value: Int?, median: Double?) -> ReviewPace? {
+        guard let value, let median, median > 0 else { return nil }
+        let versus = WorkComparison.versus(Double(value), median)
         guard !versus.text.isEmpty, versus.text != "持平" else { return nil }
         if versus.text.hasSuffix("倍") { return ReviewPace(text: "↑" + versus.text.replacingOccurrences(of: " ", with: ""), tone: versus.tone) }
         let low = versus.text.hasPrefix("低")
@@ -16,16 +16,17 @@ struct ReviewPace: Equatable {
         return ReviewPace(text: (low ? "↓" : "↑") + number, tone: versus.tone)
     }
 
-    /// Per video (by id): the median plays of the account's *other* videos with plays — the same 平常 the detail's
-    /// verdict uses — when there are at least `WorkComparison.minimumPeers` of them.
+    /// Per video (by id): the median plays (or 赞, see `reviewBasis`) of the account's *other* videos — the same 平常
+    /// the detail's verdict uses — when there are at least `WorkComparison.minimumPeers` of them.
     static func medians(_ works: [PublishedWork]) -> [String: Double] {
-        var plays: [String: [Double]] = [:]
-        for work in works { if let views = work.views, views > 0 { plays[work.accountID, default: []].append(Double(views)) } }
-        let sorted = plays.mapValues { $0.sorted() }
+        func key(_ work: PublishedWork) -> String { work.accountID + "\u{1}" + work.reviewBasis.label }
+        var counts: [String: [Double]] = [:]
+        for work in works { if let value = work.reviewBasis.value, value > 0 { counts[key(work), default: []].append(Double(value)) } }
+        let sorted = counts.mapValues { $0.sorted() }
         var result: [String: Double] = [:]
         for work in works {
-            guard let views = work.views, var others = sorted[work.accountID] else { continue }
-            if views > 0, let own = others.firstIndex(of: Double(views)) { others.remove(at: own) }
+            guard let value = work.reviewBasis.value, var others = sorted[key(work)] else { continue }
+            if value > 0, let own = others.firstIndex(of: Double(value)) { others.remove(at: own) }
             guard others.count >= WorkComparison.minimumPeers else { continue }
             let mid = others.count / 2
             result[work.id] = others.count % 2 == 0 ? (others[mid - 1] + others[mid]) / 2 : others[mid]
@@ -98,7 +99,7 @@ final class ReviewListRow: ThemedLayerView {
     init(work: PublishedWork, median: Double?, rowWidth: CGFloat) {
         self.work = work
         mark = ReviewStatusMark(reviewed: work.hasReview)
-        pace = ReviewPace.make(views: work.views, median: median)
+        pace = ReviewPace.make(value: work.reviewBasis.value, median: median)
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("review-row.\(work.id)")
         cornerRadiusValue = ThemeTokens.Radius.md
@@ -136,11 +137,18 @@ final class ReviewListRow: ThemedLayerView {
         let gap = NSView()
         gap.setContentHuggingPriority(.init(1), for: .horizontal)
 
-        let views = NSTextField(labelWithString: PublishedWorkFormat.number(work.views))
+        // Plays; 「46 赞」 where the platform keeps plays private, so the column never shows a row of zeros.
+        let basis = work.reviewBasis
+        let number = PublishedWorkFormat.number(basis.value)
+        let views = NSTextField(labelWithString: basis.label == "赞" ? number + " 赞" : number)
         views.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         views.textColor = .labelColor
         views.alignment = .right
-        views.toolTip = work.views.map { "播放 \(PanelUI.formatMetricNumber($0))" }
+        views.lineBreakMode = .byClipping
+        views.toolTip = basis.value.map { value in
+            basis.label == "赞" ? "赞 \(PanelUI.formatMetricNumber(value))（\(PanelUI.displayPlatformName(work.platform))不公开播放数）"
+                : "播放 \(PanelUI.formatMetricNumber(value))"
+        }
         let trailing = NSStackView(views: [views])
         trailing.orientation = .vertical
         trailing.alignment = .trailing
@@ -150,7 +158,7 @@ final class ReviewListRow: ThemedLayerView {
             label.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
             label.textColor = pace.tone > 0 ? .systemGreen : pace.tone < 0 ? .systemOrange : .secondaryLabelColor
             label.alignment = .right
-            label.toolTip = "和这个账号平常的播放比（中位数）"
+            label.toolTip = "和这个账号平常的\(basis.label)比（中位数）"
             trailing.addArrangedSubview(label)
         }
         trailing.widthAnchor.constraint(equalToConstant: Self.trailingWidth).isActive = true
@@ -180,7 +188,8 @@ final class ReviewListRow: ThemedLayerView {
     }
 
     private func updateAccessibilityLabel() {
-        setAccessibilityLabel([work.title, mark.reviewed ? "已复盘" : "还没复盘", "播放 \(PublishedWorkFormat.number(work.views))",
+        let basis = work.reviewBasis
+        setAccessibilityLabel([work.title, mark.reviewed ? "已复盘" : "还没复盘", "\(basis.label) \(PublishedWorkFormat.number(basis.value))",
                                pace.map { "比平常\($0.text)" }].compactMap { $0 }.joined(separator: "，"))
     }
 
