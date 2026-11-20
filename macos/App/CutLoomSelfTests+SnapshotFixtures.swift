@@ -112,6 +112,11 @@ extension NativeVerification {
             _ = try? store.recordFollowerWorks(accountID: account.id, platform: account.platform, works: works, observedAt: now.addingTimeInterval(-7_200))
         }
         store.rawState["platformBindings"] = bindings
+        // One earlier review, so 复盘 shows 「上一条…你写了下次要」 above the newest video's notes.
+        let all = store.allPublishedWorks()
+        if let newest = all.first, let older = all.first(where: { $0.accountID == newest.accountID && $0.id != newest.id }) {
+            store.saveWorkReview(WorkReviewNote(shortcomings: "开头 8 秒才进主题", improvements: "第一句直接给结论，前 3 秒就让路线图出现"), workID: older.id)
+        }
     }
 
     /// An empty root gets two accounts on four platforms with 90 days of daily counts, so 今天 shows real movement

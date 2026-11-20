@@ -132,6 +132,17 @@ extension AppDelegate {
               review.listRows.count == 2 else {
             return "simplified: 复盘 did not show the selected work"
         }
+        // Unlinked: a slim drop strip (not a black player with 更换 / 取消关联), so the notes stay in view.
+        guard review.stage.isStripForTest, !review.stage.showsFileRowForTest, review.stage.hintTextForTest == "把本地成片拖到这里" else {
+            return "simplified: an unlinked work should open on the drop strip"
+        }
+        review.step(1)
+        let stepped = review.selectedWorkID
+        review.step(-1)
+        guard stepped == "B站:BV1old", review.selectedWorkID == workID else {
+            return "simplified: ↑/↓ should step through the 复盘 list (got \(stepped ?? "nil"))"
+        }
+        if let failure = Self.checkWorkComparison() { return failure }
 
         // Notes save and mark the work as reviewed.
         review.shortcomingsEditor.text = "开头 8 秒才进主题"
@@ -141,6 +152,13 @@ extension AppDelegate {
         guard saved.shortcomings == "开头 8 秒才进主题", saved.improvements == "第一句直接给结论",
               store.publishedWork(id: workID)?.hasReview == true else {
             return "simplified: 复盘 notes were not saved"
+        }
+        // The earlier video's 下次怎么改 shows above this one's notes.
+        guard review.previousCallout.isHidden else { return "simplified: no earlier review, so no callout" }
+        store.saveWorkReview(WorkReviewNote(improvements: "先压低背景音乐"), workID: "B站:BV1old")
+        review.renderDetail()
+        guard !review.previousCallout.isHidden, review.previousImprovement(before: store.publishedWork(id: workID)!)?.text == "先压低背景音乐" else {
+            return "simplified: 复盘 should show what the previous review said to change"
         }
 
         // Linking a local cut plays it; a moved file says so instead of a blank player.
@@ -185,6 +203,29 @@ extension AppDelegate {
             return "simplified: item list and inspector should stay closed"
         }
         print("simplified-pages: PASS (4 pages, 账号 works, 复盘 notes + local video, 排期 calendar)")
+        return nil
+    }
+
+    /// 复盘's numbers against the account: rank, plays vs the median, and per-play rates vs the median rate.
+    static func checkWorkComparison() -> String? {
+        func work(_ id: String, account: String = "a", views: Int, likes: Int) -> PublishedWork {
+            PublishedWork(accountID: account, brand: "b", platform: "B站", workID: id, title: id, url: nil, publishedAt: nil,
+                          coverFileURL: nil, views: views, likes: likes, comments: nil, shares: nil, collects: nil, viewsDelta: nil,
+                          fetchedAt: nil, linkedItemID: nil, hasReview: false)
+        }
+        let target = work("t", views: 3_000, likes: 300)
+        let all = [target, work("p1", views: 1_000, likes: 50), work("p2", views: 2_000, likes: 100), work("p3", views: 4_000, likes: 200),
+                   work("other", account: "z", views: 99_000, likes: 1)]
+        let comparison = WorkComparison.make(for: target, among: all)
+        guard comparison.peerCount == 3, comparison.viewsRank == 2, comparison.medianViews == 2_000,
+              comparison.viewsLine(3_000)?.text == "4 条里第 2 · 比中位数高 50%", comparison.viewsLine(3_000)?.tone == 1,
+              comparison.rateLine("赞")?.text == "赞播比 10.0% · 中位 5.0%",
+              WorkComparison.versus(102, 100).text == "持平", WorkComparison.versus(250, 100).text == "2.5 倍" else {
+            return "simplified: 复盘 comparison (got \(comparison.viewsLine(3_000)?.text ?? "nil"), \(comparison.rateLine("赞")?.text ?? "nil"))"
+        }
+        guard WorkComparison.make(for: target, among: Array(all.prefix(3))).viewsLine(3_000) == nil else {
+            return "simplified: fewer than 3 other videos should not be compared"
+        }
         return nil
     }
 }

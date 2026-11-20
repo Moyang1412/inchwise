@@ -11,6 +11,7 @@ extension WorkReviewView {
         metaRow.alignment = .centerY
         metaRow.spacing = 8
         metricsRow.distribution = .fillEqually
+        metricsRow.alignment = .top
         metricsRow.spacing = ThemeTokens.Spacing.sm
 
         let notesTitle = PanelUI.makeSectionTitle("复盘笔记", size: 15)
@@ -26,12 +27,15 @@ extension WorkReviewView {
             editor.onEndEditing = { [weak self] in self?.commitNotes() }
         }
 
-        for view in [titleLabel, metaRow, metricsRow, stage, notesHeader, notes] as [NSView] {
+        previousCallout.orientation = .vertical
+        previousCallout.alignment = .leading
+        for view in [titleLabel, metaRow, metricsRow, stage, notesHeader, previousCallout, notes] as [NSView] {
             PanelUI.addFullWidthRow(view, to: detailStack)
         }
         detailStack.setCustomSpacing(6, after: titleLabel)
         detailStack.setCustomSpacing(22, after: stage)
         detailStack.setCustomSpacing(8, after: notesHeader)
+        detailStack.setCustomSpacing(12, after: previousCallout)
 
         let empty = PanelUI.makeEmptyState(symbol: "play.rectangle", brand: .insights, title: "选一条已发布的视频",
                                            subtitle: "左边是各账号发过的视频。选一条，关联本地成片，边看边写哪里不足、下次怎么改。")
@@ -65,9 +69,13 @@ extension WorkReviewView {
         if let account = store.account(byID: work.accountID) {
             metaRow.addArrangedSubview(BrandAvatarView.forAccount(account, store: store, diameter: 22))
         }
-        let meta = PanelUI.makeInlineCaption("\(PanelUI.displayPlatformName(work.platform)) · \(work.brand) · \(PublishedWorkFormat.day(work.publishedAt))发布",
-                                             size: 12, horizontalCompression: .defaultLow)
+        var published = PublishedWorkFormat.day(work.publishedAt)
+        if let time = PublishedWorkFormat.time(work) { published += " " + time }
+        var metaParts = [PanelUI.displayPlatformName(work.platform), work.brand, published + " 发布"]
+        if let fetched = work.fetchedAt { metaParts.append("数据 \(AccountWorksSection.relative(fetched))更新") }
+        let meta = PanelUI.makeInlineCaption(metaParts.joined(separator: " · "), size: 12, horizontalCompression: .defaultLow)
         meta.textColor = .secondaryLabelColor
+        meta.toolTip = work.fetchedAt.map { "数字来自 \(PublishedWorkFormat.day($0)) 那次取数，平台上可能已经变了" }
         metaRow.addArrangedSubview(meta)
         metaRow.addArrangedSubview(NSView())
         if work.url.flatMap(URL.init(string:)) != nil {
@@ -80,9 +88,15 @@ extension WorkReviewView {
             ("播放", work.views, PublishedWorkFormat.signed(work.viewsDelta)), ("赞", work.likes, nil), ("评论", work.comments, nil),
             ("分享", work.shares, nil), ("收藏", work.collects, nil),
         ]
+        let comparison = WorkComparison.make(for: work, among: store.allPublishedWorks())
         for (label, value, delta) in tiles where value != nil || label == "播放" {
-            metricsRow.addArrangedSubview(Self.metricTile(label, value: value, delta: delta))
+            let context = label == "播放" ? comparison.viewsLine(value) : comparison.rateLine(label)
+            let tile = metricTile(label, value: value, delta: delta, context: context)
+            metricsRow.addArrangedSubview(tile)
+            // One wrapped tile makes the row taller; the others stretch to match instead of floating.
+            if let first = metricsRow.arrangedSubviews.first, first !== tile { tile.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
         }
+        renderPreviousCallout(for: work)
 
         let note = store.workReview(workID: work.id)
         stage.show(path: note.localVideoPath, workID: work.id)
@@ -93,26 +107,6 @@ extension WorkReviewView {
             improvementsEditor.text = note.improvements
             savedLabel.stringValue = note.updatedAt.map { "上次保存 " + AccountWorksSection.relative($0) } ?? ""
         }
-    }
-
-    private static func metricTile(_ label: String, value: Int?, delta: String?) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
-        let title = PanelUI.makeCaption(label, size: 11)
-        let number = NSTextField(labelWithString: value.map { PanelUI.formatMetricNumber($0, compact: true) } ?? "—")
-        number.font = NSFont.monospacedDigitSystemFont(ofSize: 20, weight: .semibold)
-        number.toolTip = value.map { PanelUI.formatMetricNumber($0) }
-        var views: [NSView] = [title, number]
-        if let delta {
-            let change = PanelUI.makeInlineCaption("比上次 \(delta)", size: 11)
-            change.textColor = .systemOrange
-            views.append(change)
-        }
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 2
-        PanelUI.pin(stack, inside: card, insets: NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 12))
-        return card
     }
 
     @objc private func openOnPlatform() {
@@ -162,9 +156,8 @@ extension WorkReviewView {
     private func refreshRowBadge(_ workID: String) {
         guard let index = listRows.firstIndex(where: { $0.work.id == workID }),
               let work = store.publishedWork(id: workID), work.hasReview != listRows[index].work.hasReview else { return }
-        let row = PublishedWorkRow(work: work, showsAccount: true, store: store, compact: true)
+        let row = makeListRow(work)
         row.isSelectedRow = true
-        row.onActivate = { [weak self] in self?.select(workID: workID) }
         let old = listRows[index]
         guard let stack = old.superview as? NSStackView, let position = stack.arrangedSubviews.firstIndex(of: old) else { return }
         stack.removeArrangedSubview(old)
@@ -186,6 +179,13 @@ final class WorkVideoStage: NSView {
     private let fileLabel = PanelUI.makeInlineCaption("", size: 11, horizontalCompression: .defaultLow)
     private let surface = ThemedLayerView()
     private var shownPath: String?
+    /// Nothing has been shown yet: the first `show` must apply even for `nil`, or an unlinked work opens on a black
+    /// player with 更换 / 取消关联 instead of the drop target.
+    private var configured = false
+    private var videoHeight: [NSLayoutConstraint] = []
+    private var stripHeight: NSLayoutConstraint!
+    private var fileRowBottom: NSLayoutConstraint!
+    private var surfaceBottom: NSLayoutConstraint!
     private var dragging = false { didSet { updateSurface() } }
     static let videoTypes: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .video]
 
@@ -204,20 +204,29 @@ final class WorkVideoStage: NSView {
 
         hintTitle.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         let glyph = NSImageView(image: NSImage(systemSymbolName: "film.stack", accessibilityDescription: nil) ?? NSImage())
-        glyph.symbolConfiguration = .init(pointSize: 30, weight: .light)
+        glyph.symbolConfiguration = .init(pointSize: 26, weight: .light)
         glyph.contentTintColor = .tertiaryLabelColor
         let choose = PanelUI.makeActionButton("选择本地视频…", target: self, action: #selector(chooseTapped), prominent: true)
-        [glyph, hintTitle, hintSubtitle, choose].forEach(dropHint.addArrangedSubview)
-        dropHint.orientation = .vertical
-        dropHint.alignment = .centerX
-        dropHint.spacing = 8
-        dropHint.setCustomSpacing(14, after: hintSubtitle)
+        // Without a video the stage is a slim strip — glyph, two lines, button — so the notes stay in view.
+        let text = NSStackView(views: [hintTitle, hintSubtitle])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        hintSubtitle.lineBreakMode = .byTruncatingTail
+        [glyph, text, NSView(), choose].forEach(dropHint.addArrangedSubview)
+        dropHint.orientation = .horizontal
+        dropHint.alignment = .centerY
+        dropHint.spacing = 14
 
         let change = PanelUI.makeInlineButton("更换…", target: self, action: #selector(chooseTapped))
         let unlink = PanelUI.makeInlineButton("取消关联", target: self, action: #selector(unlinkTapped))
         let reveal = PanelUI.makeInlineButton("在访达中显示", target: self, action: #selector(revealTapped))
-        [fileLabel, NSView(), reveal, change, unlink].forEach(fileRow.addArrangedSubview)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        fileLabel.setContentCompressionResistancePriority(.init(240), for: .horizontal)
+        [fileLabel, spacer, reveal, change, unlink].forEach(fileRow.addArrangedSubview)
         fileRow.alignment = .centerY
+        fileRow.distribution = .fill
         fileRow.spacing = 10
 
         [surface, playerView, dropHint, fileRow].forEach {
@@ -226,24 +235,25 @@ final class WorkVideoStage: NSView {
         }
         let ratio = surface.heightAnchor.constraint(equalTo: surface.widthAnchor, multiplier: 9.0 / 16.0)
         ratio.priority = .defaultHigh
-        NSLayoutConstraint.activate([
+        videoHeight = [ratio, surface.heightAnchor.constraint(lessThanOrEqualToConstant: 440),
+                       surface.heightAnchor.constraint(greaterThanOrEqualToConstant: 200)]
+        stripHeight = surface.heightAnchor.constraint(equalToConstant: 84)
+        fileRowBottom = fileRow.bottomAnchor.constraint(equalTo: bottomAnchor)
+        surfaceBottom = surface.bottomAnchor.constraint(equalTo: bottomAnchor)
+        NSLayoutConstraint.activate(videoHeight + [
             surface.topAnchor.constraint(equalTo: topAnchor),
             surface.leadingAnchor.constraint(equalTo: leadingAnchor),
             surface.trailingAnchor.constraint(equalTo: trailingAnchor),
-            ratio,
-            surface.heightAnchor.constraint(lessThanOrEqualToConstant: 440),
-            surface.heightAnchor.constraint(greaterThanOrEqualToConstant: 200),
             playerView.topAnchor.constraint(equalTo: surface.topAnchor),
             playerView.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
             playerView.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
             playerView.bottomAnchor.constraint(equalTo: surface.bottomAnchor),
-            dropHint.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+            dropHint.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 20),
+            dropHint.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -16),
             dropHint.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
-            dropHint.widthAnchor.constraint(lessThanOrEqualTo: surface.widthAnchor, constant: -32),
             fileRow.topAnchor.constraint(equalTo: surface.bottomAnchor, constant: 6),
             fileRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             fileRow.trailingAnchor.constraint(equalTo: trailingAnchor),
-            fileRow.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         registerForDraggedTypes([.fileURL])
     }
@@ -253,28 +263,54 @@ final class WorkVideoStage: NSView {
 
     var isPlayingVideoForTest: Bool { !playerView.isHidden && playerView.player != nil }
     var hintTextForTest: String { hintTitle.stringValue }
+    var showsFileRowForTest: Bool { !fileRow.isHidden }
+    var isStripForTest: Bool { stripHeight.isActive }
+
+    /// The 成片 row (更换 / 取消关联) only takes room when a file is linked; otherwise the stage ends at the surface.
+    private func setFileRow(_ shown: Bool) {
+        fileRow.isHidden = !shown
+        if shown {
+            surfaceBottom.isActive = false
+            fileRowBottom.isActive = true
+        } else {
+            fileRowBottom.isActive = false
+            surfaceBottom.isActive = true
+        }
+    }
+
+    /// Full 16:9 while a video plays; a slim strip for the drop target or a missing file.
+    private func setPlaying(_ playing: Bool) {
+        playerView.isHidden = !playing
+        dropHint.isHidden = playing
+        if playing {
+            stripHeight.isActive = false
+            NSLayoutConstraint.activate(videoHeight)
+        } else {
+            NSLayoutConstraint.deactivate(videoHeight)
+            stripHeight.isActive = true
+        }
+    }
 
     func show(path: String?, workID: String?, force: Bool = false) {
-        guard force || path != shownPath || (path != nil && playerView.player == nil && FileManager.default.fileExists(atPath: path ?? "")) else { return }
+        guard force || !configured || path != shownPath || (path != nil && playerView.player == nil && FileManager.default.fileExists(atPath: path ?? "")) else { return }
+        configured = true
         shownPath = path
         playerView.player?.pause()
         guard let path else {
             playerView.player = nil
-            playerView.isHidden = true
-            dropHint.isHidden = false
-            fileRow.isHidden = true
+            setPlaying(false)
+            setFileRow(false)
             hintTitle.stringValue = "把本地成片拖到这里"
             hintSubtitle.stringValue = "关联后就在这里播放，边看边写复盘"
             return
         }
-        fileRow.isHidden = false
+        setFileRow(true)
         let url = URL(fileURLWithPath: path)
         fileLabel.stringValue = "成片：" + url.lastPathComponent
         fileLabel.toolTip = path
         guard FileManager.default.fileExists(atPath: path) else {
             playerView.player = nil
-            playerView.isHidden = true
-            dropHint.isHidden = false
+            setPlaying(false)
             hintTitle.stringValue = "找不到「\(url.lastPathComponent)」"
             hintSubtitle.stringValue = "文件可能被移动或删除了。重新选一次，或把它拖到这里。"
             fileLabel.textColor = .systemOrange
@@ -282,8 +318,7 @@ final class WorkVideoStage: NSView {
         }
         fileLabel.textColor = .secondaryLabelColor
         playerView.player = AVPlayer(url: url)
-        playerView.isHidden = false
-        dropHint.isHidden = true
+        setPlaying(true)
     }
 
     func stop() { playerView.player?.pause() }
