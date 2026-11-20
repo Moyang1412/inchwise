@@ -122,24 +122,27 @@ extension WorkReviewView {
         saveTimer = PanelUI.feedbackTimer(after: .milliseconds(800)) { [weak self] in self?.commitNotes() }
     }
 
-    func commitNotes() {
+    /// Saves the notes on screen; false when they could not be saved (and are still only in the editors).
+    @discardableResult
+    func commitNotes() -> Bool {
         saveTimer?.cancel()
         saveTimer = nil
-        guard let workID = loadedNoteWorkID else { return }
+        guard let workID = loadedNoteWorkID else { return true }
         var note = store.workReview(workID: workID)
         let shortcomings = shortcomingsEditor.text, improvements = improvementsEditor.text
         guard note.shortcomings != shortcomings || note.improvements != improvements else {
             if savedLabel.stringValue == "正在输入…" { savedLabel.stringValue = "已保存" }
-            return
+            return true
         }
         note.shortcomings = shortcomings
         note.improvements = improvements
         if store.saveWorkReview(note, workID: workID) {
             savedLabel.stringValue = "已保存"
             refreshRowBadge(workID)
-        } else {
-            savedLabel.stringValue = "没有保存成功，内容还在这里"
+            return true
         }
+        savedLabel.stringValue = "没有保存成功，内容还在这里"
+        return false
     }
 
     func linkVideo(_ url: URL?) {

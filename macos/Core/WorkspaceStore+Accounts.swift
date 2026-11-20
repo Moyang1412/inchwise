@@ -328,14 +328,18 @@ extension WorkspaceStore {
             let combinedNote = existing.previousValuesNote.isEmpty
                 ? noteEntry
                 : "\(existing.previousValuesNote); \(noteEntry)"
+            // Only the manual form edits a whole snapshot (it starts from the stored values, so a field left blank was
+            // cleared on purpose). Every other source — TikHub, the 浏览器助手, CSV, an Agent — sends what it has:
+            // a followers-only capture must not wipe the plays, likes and works already recorded for that day.
+            let replacesAll = incoming.source == "manual"
             let merged = AccountSnapshotRecord(
                 id: existing.id,
                 accountId: incoming.accountId,
                 date: incoming.date,
                 followers: incoming.followers,
-                views: incoming.views ?? (incoming.source == "api:TikHub" ? existing.views : nil),
-                likes: incoming.likes ?? (incoming.source == "api:TikHub" ? existing.likes : nil),
-                works: incoming.works ?? (incoming.source == "api:TikHub" ? existing.works : nil),
+                views: incoming.views ?? (replacesAll ? nil : existing.views),
+                likes: incoming.likes ?? (replacesAll ? nil : existing.likes),
+                works: incoming.works ?? (replacesAll ? nil : existing.works),
                 source: incoming.source,
                 capturedAt: incoming.capturedAt,
                 status: AccountSnapshotStatus.active.rawValue,

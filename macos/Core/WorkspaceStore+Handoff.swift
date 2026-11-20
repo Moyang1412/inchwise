@@ -148,7 +148,8 @@ extension WorkspaceStore {
         if let baseObjectRevision = base["objectRevision"] as? Int {
             if baseObjectRevision != currentObjectRevision {
                 let touched = base["touchedFields"] as? [String] ?? []
-                if touched.isEmpty || hasFieldConflict(objectID: objectID, sinceObjectRevision: baseObjectRevision, touchedFields: touched) {
+                if touched.isEmpty || hasFieldConflict(objectID: objectID, sinceObjectRevision: baseObjectRevision,
+                                                         currentObjectRevision: currentObjectRevision, touchedFields: touched) {
                     return "proposal 与对象最新修改冲突：当前 objectRevision=\(currentObjectRevision)，收到 \(baseObjectRevision)"
                 }
             }
@@ -175,10 +176,16 @@ extension WorkspaceStore {
         return "proposal 可预演，未写入正式状态"
     }
 
-    func hasFieldConflict(objectID: String, sinceObjectRevision: Int, touchedFields: [String]) -> Bool {
+    func hasFieldConflict(objectID: String, sinceObjectRevision: Int, currentObjectRevision: Int, touchedFields: [String]) -> Bool {
         let mutations = rawState["agentMutations"] as? [[String: Any]] ?? []
         let recent = mutations.filter { ($0["objectId"] as? String) == objectID && (($0["afterObjectRevision"] as? NSNumber)?.intValue ?? 0) > sinceObjectRevision }
         if recent.isEmpty { return true }
+        // Every revision since the proposal's base has to be an Agent change we know the fields of. One that isn't —
+        // a hand edit, an import, an undo — could have touched anything, so it counts as a conflict: otherwise a stale
+        // script proposal, accepted after a packaging one, overwrote the body someone had edited in between.
+        let explained = Set(recent.compactMap { ($0["afterObjectRevision"] as? NSNumber)?.intValue })
+        if currentObjectRevision > sinceObjectRevision,
+           !((sinceObjectRevision + 1)...currentObjectRevision).allSatisfy(explained.contains) { return true }
         for mutation in recent {
             let changed = Set(mutation["touchedFields"] as? [String] ?? [])
             if !changed.isDisjoint(with: touchedFields) { return true }
@@ -208,6 +215,7 @@ extension WorkspaceStore {
             var rows = rawState["items"] as? [[String: Any]] ?? []
             let rowIndex = rows.firstIndex(where: { ($0["id"] as? String) == objectID })
             let beforeItem: [String: Any]? = rowIndex.map { rows[$0] }
+            let beforeReleases = releaseRows(episodeID: objectID)
             var touchedFields: [String] = []
 
             switch action {
@@ -361,6 +369,9 @@ extension WorkspaceStore {
                     "touchedFields": touchedFields,
                     "beforeItem": beforeItem,
                     "afterItem": afterItem,
+                    // 排期 also writes the work's releases; undo has to put those back too.
+                    "beforeReleases": beforeReleases,
+                    "afterReleases": releaseRows(episodeID: objectID),
                     "acceptedAt": now,
                     "reverted": false,
                 ])
@@ -452,60 +463,6 @@ extension WorkspaceStore {
             return "退回提案失败：\(error.localizedDescription)"
         }
     }
-
-    func recentAgentMutations() -> [[String: Any]] {
-        (rawState["agentMutations"] as? [[String: Any]] ?? []).filter { ($0["reverted"] as? Bool) != true }.reversed()
-    }
-
-    func undoAgentMutation(mutationID: String) -> String {
-        var mutations = rawState["agentMutations"] as? [[String: Any]] ?? []
-        guard let mIndex = mutations.firstIndex(where: { ($0["id"] as? String) == mutationID }) else {
-            return "找不到可撤销的 Agent 修改记录"
-        }
-        let mutation = mutations[mIndex]
-        guard (mutation["reverted"] as? Bool) != true else { return "该次 Agent 修改已撤销" }
-        guard let objectID = mutation["objectId"] as? String,
-              let beforeItem = mutation["beforeItem"] as? [String: Any],
-              let afterItem = mutation["afterItem"] as? [String: Any] else {
-            return "缺少三方合并撤销快照"
-        }
-        var rows = rawState["items"] as? [[String: Any]] ?? []
-        guard let rowIndex = rows.firstIndex(where: { ($0["id"] as? String) == objectID }) else {
-            return "目标内容已不存在"
-        }
-        let currentItem = rows[rowIndex]
-        guard var reverted = ThreeWayMerge.revert(before: beforeItem, after: afterItem, current: currentItem) as? [String: Any] else {
-            return "三方合并撤销失败"
-        }
-        reverted["objectRevision"] = ((currentItem["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
-        rows[rowIndex] = reverted
-        rawState["items"] = rows
-        mutations[mIndex]["reverted"] = true
-        mutations[mIndex]["revertedAt"] = ISO8601DateFormatter().string(from: Date())
-        rawState["agentMutations"] = mutations
-
-        let receipt: [String: Any] = [
-            "id": "receipt:\(UUID().uuidString.lowercased())",
-            "kind": "undo-receipt",
-            "status": "reverted",
-            "mutationId": mutationID,
-            "proposalId": mutation["proposalId"] as? String ?? "",
-            "target": objectID,
-            "capturedAt": ISO8601DateFormatter().string(from: Date()),
-        ]
-        do {
-            try persist(reason: "undo_agent_mutation", receipt: receipt)
-            rebuildItems()
-            selectedID = objectID
-            statusMessage = "已局部撤销 Agent 修改（保留了后续手工编辑）"
-            notify()
-            return statusMessage
-        } catch {
-            reloadFromDiskAfterFailure()
-            return "局部撤销失败：\(error.localizedDescription)"
-        }
-    }
-
 
     func exportHandoffText(target: String, itemID: String? = nil) -> String {
         if target == "ingest-template" {

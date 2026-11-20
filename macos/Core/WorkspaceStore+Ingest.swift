@@ -274,11 +274,30 @@ extension WorkspaceStore {
         let platform = rawPlat.isEmpty ? "通用" : rawPlat
         let normIncomingURL = normalizeURLForMatch(binding.url)
 
-        if let idx = releases.firstIndex(where: { r in
-            guard (r["episodeId"] as? String) == episodeID else { return false }
-            if let normIncomingURL, (r["platform"] as? String) == platform, normalizeURLForMatch(r["publishedUrl"] as? String) == normIncomingURL { return true }
-            return (r["episodeId"] as? String) == episodeID && (r["platform"] as? String) == platform
-        }) {
+        // Which release this binding is: the same post (by platform post id, then by link) first; failing that, the
+        // one release of this work on this platform that isn't bound to a post yet and isn't another account's. A
+        // second account's post of the same work used to land on the first account's record and overwrite it.
+        let incomingPostID = binding.platformPostId.flatMap { $0.isEmpty ? nil : $0 }
+        let incomingAccount = binding.accountId.flatMap { $0.isEmpty ? nil : $0 }
+        let samePlatform = releases.indices.filter {
+            (releases[$0]["episodeId"] as? String) == episodeID && (releases[$0]["platform"] as? String) == platform
+        }
+        func text(_ index: Int, _ key: String) -> String? { (releases[index][key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        let samePost = samePlatform.first { index in
+            if let incomingPostID, text(index, "platformPostId") == incomingPostID { return true }
+            if let normIncomingURL, normalizeURLForMatch(text(index, "publishedUrl")) == normIncomingURL { return true }
+            return false
+        }
+        let unbound = samePlatform.filter { index in
+            text(index, "platformPostId") == nil && text(index, "publishedUrl") == nil
+                && (incomingAccount == nil || text(index, "accountId") == nil || text(index, "accountId") == incomingAccount)
+        }
+        // Only an account to go by: that account's record here, if it has one.
+        let sameAccount = incomingPostID == nil && normIncomingURL == nil && incomingAccount != nil
+            ? samePlatform.first { text($0, "accountId") == incomingAccount } : nil
+        // With nothing to tell posts apart (no id, link or account), the old behaviour: this platform's record.
+        let anonymous = incomingPostID == nil && normIncomingURL == nil && incomingAccount == nil ? samePlatform.first : nil
+        if let idx = samePost ?? sameAccount ?? (unbound.count == 1 ? unbound.first : nil) ?? anonymous {
             var changed = false
             if (releases[idx]["status"] as? String) != "published" {
                 releases[idx]["status"] = "published"; changed = true

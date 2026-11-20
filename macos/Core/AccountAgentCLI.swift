@@ -16,9 +16,10 @@ enum AccountAgentCLI {
             return printFailure("缺少 account 子命令，支持：list / snapshot add / import / export")
         }
 
-        let store = WorkspaceStore(rootOverride: rootOverride)
         let isReadOnlyCommand = (action == "list" || action == "export")
-        store.load(scanAccountInbox: false, readOnlyDryRun: isDryRun || isReadOnlyCommand)
+        let readOnly = isDryRun || isReadOnlyCommand
+        let store = WorkspaceStore(rootOverride: rootOverride, readOnly: readOnly)
+        if !readOnly { store.load(scanAccountInbox: false) }
 
         switch action {
         case "list":

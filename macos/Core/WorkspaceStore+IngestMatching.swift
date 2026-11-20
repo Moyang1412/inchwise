@@ -1,11 +1,34 @@
 import Foundation
 
 extension WorkspaceStore {
+    /// Query keys that say which video a link is (YouTube's `v`, B站's `p` part…); every other key is tracking or
+    /// share noise and is dropped.
+    static let identityQueryKeys: Set<String> = ["v", "p", "id", "aid", "bvid", "modal_id", "note_id", "item_id", "vid"]
+
+    /// One string per video, for comparing links. Scheme, `www.`/`m.`, fragment, trailing slashes and tracking
+    /// parameters don't count; the host is case-insensitive but the path keeps its case (BV号 and YouTube ids are
+    /// case-sensitive). Dropping the whole query once made every `youtube.com/watch?v=…` the same video.
     func normalizeURLForMatch(_ raw: String?) -> String? {
-        guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
-        while s.hasSuffix("/") { s.removeLast() }
-        if let q = s.firstIndex(of: "?") { s = String(s[..<q]) }
-        return s.lowercased()
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let parts = URLComponents(string: withScheme), var host = parts.host?.lowercased(), !host.isEmpty else {
+            var fallback = trimmed
+            while fallback.hasSuffix("/") { fallback.removeLast() }
+            return fallback.lowercased()
+        }
+        for prefix in ["www.", "m."] where host.hasPrefix(prefix) { host.removeFirst(prefix.count) }
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        var query = (parts.queryItems ?? [])
+            .filter { Self.identityQueryKeys.contains($0.name.lowercased()) && !($0.value ?? "").isEmpty }
+            .map { "\($0.name.lowercased())=\($0.value ?? "")" }
+        if host == "youtu.be", path.count > 1 {       // youtu.be/ID is youtube.com/watch?v=ID
+            query = ["v=\(path.dropFirst())"] + query.filter { !$0.hasPrefix("v=") }
+            host = "youtube.com"
+            path = "/watch"
+        }
+        query.sort()
+        return host + path + (query.isEmpty ? "" : "?" + query.joined(separator: "&"))
     }
 
     func extractIssueCode(from item: [String: Any]) -> String? {

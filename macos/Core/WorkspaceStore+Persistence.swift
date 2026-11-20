@@ -369,6 +369,12 @@ extension WorkspaceStore {
         defer { if !lockHeld { releaseLock() } }
         let beforeHash = snapshot.hash
         let beforeRevision = snapshot.revision
+        if reason == "initialize" || reason == "migrate" {
+            let disk = fileManager.fileExists(atPath: stateURL.path) ? try Data(contentsOf: stateURL) : nil
+            guard disk == loadedDiskBytes else {
+                throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试", "staleState": true])
+            }
+        }
         if fileManager.fileExists(atPath: stateURL.path) && reason != "initialize" && reason != "migrate" && reason != "recover_backup" {
             let diskBytes = try Data(contentsOf: stateURL)
             let diskHash: String
@@ -434,6 +440,7 @@ extension WorkspaceStore {
         try data.write(to: stateURL, options: .atomic)
         securePermissions(stateURL, directory: false)
         verifiedStateBytes = (data, afterHash, payload)
+        loadedDiskBytes = data
         canonicalPayload = payload
 
         snapshot = CoreSnapshot(stateID: meta["stateId"] as? String ?? "", revision: meta["revision"] as? Int ?? 0, hash: afterHash)

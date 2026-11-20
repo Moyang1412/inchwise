@@ -393,11 +393,17 @@ extension WorkspaceStore {
             let extID = "vk:ep:\(parsed.issueCode)"
             var rows = rawState["items"] as? [[String: Any]] ?? []
 
-            let matchedIndex = rows.firstIndex(where: { row in
-                (row["externalId"] as? String) == extID
-                    || (row["sourceDirectory"] as? String) == parsed.directoryURL.path
-                    || ((row["issueCode"] as? String) == parsed.issueCode && !parsed.issueCode.isEmpty)
-            })
+            // The same folder is the same work. Otherwise an issue number is only unique within a brand: matching it
+            // across brands made 乙's 第 62 期 overwrite 甲's (title, body, folder, brand) under 甲's id. Without a
+            // brand given, the existing brand of a candidate is taken as is (the old single-brand behaviour).
+            let wantedBrand = (brand?.isEmpty == false) ? brand : nil
+            let sameIssue = parsed.issueCode.isEmpty ? [] : rows.indices.filter { index in
+                let row = rows[index]
+                guard (row["externalId"] as? String) == extID || (row["issueCode"] as? String) == parsed.issueCode else { return false }
+                return wantedBrand == nil || (row["brand"] as? String ?? "") == wantedBrand
+            }
+            let matchedIndex = rows.firstIndex(where: { ($0["sourceDirectory"] as? String) == parsed.directoryURL.path })
+                ?? (sameIssue.count == 1 ? sameIssue.first : nil)
 
             let itemID: String = {
                 if let idx = matchedIndex, let existingID = rows[idx]["id"] as? String {

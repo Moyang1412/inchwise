@@ -222,7 +222,14 @@ final class WorkReviewView: NSView {
 
     func select(workID: String) {
         guard store.publishedWork(id: workID) != nil else { return }
-        commitNotes()
+        // Notes that didn't save (disk full, a write conflict) live only in the editors; opening another work would
+        // load its notes over them. Stay here until they save.
+        guard commitNotes() || workID == loadedNoteWorkID else {
+            savedLabel.stringValue = "笔记没有保存成功，先留在这一条，内容还在"
+            NSSound.beep()
+            listRows.forEach { $0.isSelectedRow = $0.work.id == selectedWorkID }
+            return
+        }
         selectedWorkID = workID
         if !works.contains(where: { $0.id == workID }) {
             filterControl.selectedSegment = 0

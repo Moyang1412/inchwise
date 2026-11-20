@@ -152,23 +152,29 @@ extension WorkspaceStore {
             let coverExportDir = baseExportRoot.appendingPathComponent("封面", isDirectory: true)
             try fileManager.createDirectory(at: coverExportDir, withIntermediateDirectories: true)
 
-            let videoRef: Any = {
-                guard let vURL = eval.videoURL else { return NSNull() }
+            // publish.json only names files that are really in the bundle: a video or subtitle that couldn't be
+            // linked or copied fails the export instead of shipping a manifest that points at nothing.
+            func required(_ src: URL, as dest: URL, _ what: String) throws -> String {
+                guard linkOrCopyFile(from: src, to: dest), fileManager.isReadableFile(atPath: dest.path) else {
+                    throw NSError(domain: "MediaWorkbench.Export", code: 500,
+                                  userInfo: [NSLocalizedDescriptionKey: "\(what)没能放进发布包（\(src.path)）"])
+                }
+                return dest.lastPathComponent
+            }
+            var videoRef: Any = NSNull()
+            if let vURL = eval.videoURL {
                 let destVideo = baseExportRoot.appendingPathComponent("成片.\(vURL.pathExtension.isEmpty ? "mp4" : vURL.pathExtension)")
-                _ = linkOrCopyFile(from: vURL, to: destVideo)
-                return destVideo.lastPathComponent
-            }()
+                videoRef = try required(vURL, as: destVideo, "成片")
+            }
             if let igURL = VideoContainerChecks.igVariantVideoAssetURL(for: itemID, primaryVideo: eval.videoURL, store: self) {
                 let destIG = baseExportRoot.appendingPathComponent("成片-ig.mp4")
                 _ = linkOrCopyFile(from: igURL, to: destIG)
             }
 
-            let subtitleRef: Any = {
-                guard let sURL = eval.subtitleURL else { return NSNull() }
-                let destSub = baseExportRoot.appendingPathComponent("字幕.srt")
-                _ = linkOrCopyFile(from: sURL, to: destSub)
-                return destSub.lastPathComponent
-            }()
+            var subtitleRef: Any = NSNull()
+            if let sURL = eval.subtitleURL {
+                subtitleRef = try required(sURL, as: baseExportRoot.appendingPathComponent("字幕.srt"), "字幕")
+            }
 
             var exportedCovers: [String: String] = [:]
             for (ratioKey, srcURL) in covers {
@@ -434,7 +440,9 @@ extension WorkspaceStore {
     private func linkOrCopyFile(from src: URL, to dest: URL) -> Bool {
         guard fileManager.fileExists(atPath: src.path) else { return false }
         if src.standardizedFileURL == dest.standardizedFileURL { return true }
-        if fileManager.fileExists(atPath: dest.path) { try? fileManager.removeItem(at: dest) }
+        // attributesOfItem doesn't follow links, so this also finds a link whose target is gone — fileExists said
+        // "nothing here", the stale link stayed, and both the new link and the copy failed on it.
+        if (try? fileManager.attributesOfItem(atPath: dest.path)) != nil { try? fileManager.removeItem(at: dest) }
         do {
             try fileManager.createSymbolicLink(at: dest, withDestinationURL: src)
             return true

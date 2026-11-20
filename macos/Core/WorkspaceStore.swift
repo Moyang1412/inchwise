@@ -54,11 +54,18 @@ final class WorkspaceStore {
     var releaseMetricRowsCache: (revision: Int, byItem: [String: [[String: Any]]])?
     var canonicalPayload: CanonicalJSON.StatePayload?
     var verifiedStateBytes: (data: Data, hash: String, payload: CanonicalJSON.StatePayload)?
+    /// The state file as load() read it (nil: there was none). Initializing or migrating writes without the usual
+    /// hash check, so it checks this instead: if another process (the CLI, a second window) saved in between, the
+    /// write would have replaced that save with this process's stale copy.
+    var loadedDiskBytes: Data?
+    private var reloadingAfterRace = false
     var pendingContentScan: ContentDirectoryScan?
     var inboxMonitorSource: DispatchSourceFileSystemObject?
     var remoteGenerationTasks: [String: Task<Void, Never>] = [:]
 
-    init(rootOverride: URL? = nil) {
+    /// `readOnly` loads without writing anything (no initialize, migration, asset index or inbox scan) — for CLI
+    /// commands like `account list` and `--dry-run`, which used to get a writable load from here before their own.
+    init(rootOverride: URL? = nil, readOnly: Bool = false) {
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         remoteGenerationProvider = OpenAICompatibleTextProvider()
         integrationCredentials = IntegrationCredentials(usesKeychain: rootOverride == nil)
@@ -71,7 +78,7 @@ final class WorkspaceStore {
         legacyStateURL = rootOverride == nil
             ? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".dsh/media-desk/state.json")
             : appRoot.appendingPathComponent("legacy/state.json")
-        load()
+        if readOnly { load(scanAccountInbox: false, readOnlyDryRun: true) } else { load() }
     }
 
     deinit {
@@ -128,6 +135,7 @@ final class WorkspaceStore {
             if fileManager.fileExists(atPath: stateURL.path) {
                 invalidState = true
                 let data = try Data(contentsOf: stateURL)
+                loadedDiskBytes = data
                 rawState = try decodeStateObject(data)
                 let loadedMeta = rawState["coreMeta"] as? [String: Any] ?? [:]
                 let payload: CanonicalJSON.StatePayload
@@ -163,6 +171,7 @@ final class WorkspaceStore {
                     }
                 }
             } else {
+                loadedDiskBytes = nil
                 rawState = emptyState()
                 _ = migrateToEnvelope()
                 _ = ensurePresetAccountsIfNeeded()
@@ -193,6 +202,13 @@ final class WorkspaceStore {
             if !readOnlyDryRun { pruneBackups() }
             errorMessage = recoveryError
         } catch {
+            // Another process saved while this one was initializing or migrating: read what it saved, once.
+            if (error as NSError).userInfo["staleState"] as? Bool == true, !reloadingAfterRace {
+                reloadingAfterRace = true
+                defer { reloadingAfterRace = false }
+                load(scanAccountInbox: scanAccountInbox, readOnlyDryRun: readOnlyDryRun)
+                return
+            }
             if invalidState, !readOnlyDryRun {
                 do {
                     let recoveryMessage = try recoverCorruptState()

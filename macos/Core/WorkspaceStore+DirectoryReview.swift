@@ -58,17 +58,26 @@ extension WorkspaceStore {
         let fm = FileManager.default
         try fm.createDirectory(at: assetsRoot, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: assetsRoot.path)
-        let attrs = try fm.attributesOfItem(atPath: sourceURL.path)
-        let byteCount = (attrs[.size] as? NSNumber)?.intValue ?? 0
-        let digest = try WorkspaceStore.streamingFileDigest(at: sourceURL)
         let ext = sourceURL.pathExtension.isEmpty ? "bin" : (sourceURL.pathExtension.replacingOccurrences(of: "/", with: "_"))
-        let filename = "asset-\(digest).\(ext)"
-        let destination = assetsRoot.appendingPathComponent(filename)
+        // Copy first, then measure and hash the copy: hashing the source and copying it afterwards let a renderer
+        // still writing it leave a file whose bytes don't match the recorded hash, and a failed final move was
+        // ignored, so a missing file was registered as 可用.
+        let tmpDest = assetsRoot.appendingPathComponent(".tmp-\(UUID().uuidString).\(ext)")
+        defer { try? fm.removeItem(at: tmpDest) }
+        try fm.copyItem(at: sourceURL, to: tmpDest)
+        let attrs = try fm.attributesOfItem(atPath: tmpDest.path)
+        let byteCount = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        let digest = try WorkspaceStore.streamingFileDigest(at: tmpDest)
+        let destination = assetsRoot.appendingPathComponent("asset-\(digest).\(ext)")
         if !fm.fileExists(atPath: destination.path) {
-            let tmpDest = assetsRoot.appendingPathComponent(".tmp-\(UUID().uuidString)-\(filename)")
-            try? fm.removeItem(at: tmpDest)
-            try fm.copyItem(at: sourceURL, to: tmpDest)
-            _ = try? fm.replaceItemAt(destination, withItemAt: tmpDest)
+            do {
+                try fm.moveItem(at: tmpDest, to: destination)
+            } catch where fm.fileExists(atPath: destination.path) {
+                // Another import of the same bytes got there first: same name, same content.
+            }
+        }
+        guard fm.isReadableFile(atPath: destination.path) else {
+            throw NSError(domain: "MediaWorkbench.Asset", code: 500, userInfo: [NSLocalizedDescriptionKey: "素材没有复制成功：\(destination.lastPathComponent)"])
         }
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         return (digest, byteCount, ext, destination)
