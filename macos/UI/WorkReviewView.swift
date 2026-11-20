@@ -1,8 +1,9 @@
 import AppKit
 import AVKit
 
-/// 复盘: pick a published video on the left; on the right, its numbers, the local cut playing in place, and two notes —
-/// 哪里不足 / 下次怎么改. Notes save as you type.
+/// 复盘: pick a published video on the left (grouped by the day it went out; ↑/↓ move through them); on the right, its
+/// numbers set against the account's other videos, the local cut playing in place, and two notes — 哪里不足 / 下次怎么改,
+/// with what the previous review said to change. Notes save as you type.
 final class WorkReviewView: NSView {
     static let listWidth: CGFloat = 300
     private static let selectionKey = "CutLoom.workReview.selected"
@@ -41,6 +42,7 @@ final class WorkReviewView: NSView {
     let shortcomingsEditor = WorkNoteEditor(title: "哪里不足", placeholder: "节奏、开头、画面、信息量……写下这条最可惜的地方")
     let improvementsEditor = WorkNoteEditor(title: "下次怎么改", placeholder: "下一条具体要换的做法，越具体越好")
     let savedLabel = PanelUI.makeInlineCaption("", size: 11)
+    let previousCallout = NSStackView()
     var saveTimer: DispatchSourceTimer?
     var loadedNoteWorkID: String?
     private let detailEmpty = NSView()
@@ -142,6 +144,7 @@ final class WorkReviewView: NSView {
         if selectedWorkID.flatMap(store.publishedWork(id:)) == nil { selectedWorkID = works.first?.id }
         renderList()
         renderDetail()
+        revealSelectedRow()
     }
 
     private func renderList() {
@@ -158,13 +161,63 @@ final class WorkReviewView: NSView {
             PanelUI.addFullWidthRow(listEmpty, to: listStack)
             return
         }
+        var lastDay: String?
         for work in works {
-            let row = PublishedWorkRow(work: work, showsAccount: true, store: store, compact: true)
+            let day = work.publishedAt.map(FollowerAPI.day) ?? ""
+            if day != lastDay {
+                let header = PanelUI.makeInlineCaption(Self.dayHeading(work.publishedAt), size: 11)
+                header.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+                header.textColor = .tertiaryLabelColor
+                let wrap = NSStackView(views: [header])
+                wrap.edgeInsets = NSEdgeInsets(top: lastDay == nil ? 4 : 14, left: 8, bottom: 3, right: 8)
+                PanelUI.addFullWidthRow(wrap, to: listStack)
+                lastDay = day
+            }
+            let row = makeListRow(work)
             row.isSelectedRow = work.id == selectedWorkID
-            row.onActivate = { [weak self] in self?.select(workID: work.id) }
             listRows.append(row)
             PanelUI.addFullWidthRow(row, to: listStack)
         }
+    }
+
+    /// A list row: the day sits in the group heading, so the row gives the time; no avatar, so the title gets the room.
+    func makeListRow(_ work: PublishedWork) -> PublishedWorkRow {
+        let row = PublishedWorkRow(work: work, showsAccount: true, store: store, compact: true, showsTime: true, titleLines: 2, showsAvatar: false)
+        row.onActivate = { [weak self] in
+            self?.select(workID: work.id)
+            self?.window?.makeFirstResponder(self)
+        }
+        return row
+    }
+
+    /// 「今天」「昨天」「11月18日 周三」, with the year when it isn't this one.
+    static func dayHeading(_ date: Date?) -> String {
+        guard let date else { return "日期未知" }
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "今天" }
+        if calendar.isDateInYesterday(date) { return "昨天" }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "zh_CN")
+        format.dateFormat = calendar.isDate(date, equalTo: Date(), toGranularity: .year) ? "M月d日 EEE" : "yyyy年M月d日 EEE"
+        return format.string(from: date)
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    /// ↑/↓ step through the list (when the notes aren't being typed in — they take the keys then).
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 125: step(1)
+        case 126: step(-1)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    func step(_ delta: Int) {
+        guard !works.isEmpty else { return }
+        let current = works.firstIndex { $0.id == selectedWorkID } ?? (delta > 0 ? -1 : works.count)
+        let next = min(max(current + delta, 0), works.count - 1)
+        if next != current { select(workID: works[next].id) }
     }
 
     func select(workID: String) {
@@ -179,7 +232,20 @@ final class WorkReviewView: NSView {
         }
         listRows.forEach { $0.isSelectedRow = $0.work.id == workID }
         renderDetail()
-        if let row = listRows.first(where: { $0.work.id == workID }) { row.scrollToVisible(row.bounds) }
+        revealSelectedRow()
+    }
+
+    /// Scrolls the list to the selected row. Lays the list out first: a fresh list has no row frames yet, and scrolling
+    /// to an unplaced row lands somewhere in the middle (复盘 opened from another page showed a list with no selection).
+    func revealSelectedRow() {
+        guard let row = listRows.first(where: { $0.work.id == selectedWorkID }) else { return }
+        listScroll.layoutSubtreeIfNeeded()
+        if listRows.first === row {
+            listScroll.contentView.scroll(to: .zero)
+            listScroll.reflectScrolledClipView(listScroll.contentView)
+        } else {
+            row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -24))
+        }
     }
 
     @objc private func filterChanged() {

@@ -105,7 +105,7 @@ final class PublishedWorkRow: ThemedLayerView {
 
     /// `showsTime`: the list already names the day (排期's day panel), so the row gives the time of day instead of the date.
     init(work: PublishedWork, showsAccount: Bool = false, store: WorkspaceStore? = nil, compact: Bool = false,
-         showsTime: Bool = false, titleLines: Int? = nil) {
+         showsTime: Bool = false, titleLines: Int? = nil, showsAvatar: Bool = true) {
         self.work = work
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("published-work.\(work.id)")
@@ -137,7 +137,7 @@ final class PublishedWorkRow: ThemedLayerView {
         title.widthAnchor.constraint(lessThanOrEqualTo: text.widthAnchor).isActive = true
 
         var views: [NSView] = []
-        if showsAccount, let store, let account = store.account(byID: work.accountID) {
+        if showsAccount, showsAvatar, let store, let account = store.account(byID: work.accountID) {
             views.append(BrandAvatarView.forAccount(account, store: store, diameter: 20))
         }
         views += [cover, text]
