@@ -31,7 +31,8 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
     }
 
     var isShown: Bool { popover.isShown }
-    var contentForTest: PlatformPeekView? { popover.contentViewController?.view as? PlatformPeekView }
+    private var shownView: PlatformPeekView?
+    var contentForTest: PlatformPeekView? { shownView }
 
     func toggle(platform: String, anchor: NSView) {
         if popover.isShown, self.platform == platform { close(); return }
@@ -46,8 +47,8 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
         view.onOpenWork = { [weak self] id in self?.close(); self?.onOpenWork?(id) }
         view.onFetchWorks = { [weak self] account in self?.fetchWorks(account) }
         view.onHidePlatform = { [weak self] in self?.close(); self?.onHidePlatform?(platform) }
-        let controller = NSViewController()
-        controller.view = view
+        let (controller, size) = Self.container(for: view, room: PopoverPlacement.roomBelow(of: anchor))
+        shownView = view
         self.platform = platform
         self.anchor = anchor
         if switching {
@@ -55,13 +56,13 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
             // while the new rows arrive — two motions fighting. Jump instead, then let the new content fade up once.
             popover.animates = false
             popover.contentViewController = controller
-            popover.contentSize = view.fittingSize
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+            popover.contentSize = size
+            PopoverPlacement.showBelow(popover, of: anchor)
             popover.animates = true
         } else {
             popover.contentViewController = controller
-            popover.contentSize = view.fittingSize
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+            popover.contentSize = size
+            PopoverPlacement.showBelow(popover, of: anchor)
         }
         view.animateIn(switching: switching)
         installMonitors()
@@ -81,7 +82,33 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
     func reanchor(_ anchor: NSView) {
         guard popover.isShown, anchor.window != nil else { close(); return }
         self.anchor = anchor
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        PopoverPlacement.showBelow(popover, of: anchor)
+    }
+
+    /// The card at its natural height when that fits under the anchor; otherwise capped there and scrolling, so it
+    /// always opens downward instead of jumping above or beside the card.
+    static func container(for view: PlatformPeekView, room: CGFloat) -> (NSViewController, NSSize) {
+        let controller = NSViewController()
+        view.layoutSubtreeIfNeeded()
+        let natural = view.fittingSize
+        let height = min(natural.height, max(300, room))
+        guard height < natural.height else {
+            controller.view = view
+            return (controller, natural)
+        }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: natural.width, height: height))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        let document = PeekScrollDocument(frame: NSRect(origin: .zero, size: natural))
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.frame = document.bounds
+        view.autoresizingMask = [.width]
+        document.addSubview(view)
+        scroll.documentView = document
+        controller.view = scroll
+        return (controller, NSSize(width: natural.width, height: height))
     }
 
     func close() {
@@ -348,4 +375,9 @@ final class PlatformPeekView: NSView {
         for (index, avatar) in avatars.enumerated() { Motion.pop(avatar, delay: 0.04 + Double(index) * 0.08) }
         for (index, chart) in charts.enumerated() { Motion.drawIn(chart, delay: 0.1 + Double(index) * 0.08) }
     }
+}
+
+/// Flipped so a scrolling card starts at its top.
+private final class PeekScrollDocument: NSView {
+    override var isFlipped: Bool { true }
 }

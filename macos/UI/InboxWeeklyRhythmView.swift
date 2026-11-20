@@ -114,7 +114,7 @@ final class InboxWeeklyRhythmView: NSView {
         popover.behavior = .transient
         popover.contentViewController = controller
         popover.contentSize = NSSize(width: 214, height: 111)
-        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        PopoverPlacement.showBelow(popover, of: sender)
         goalPopover = popover
         goalField.selectText(nil)
     }

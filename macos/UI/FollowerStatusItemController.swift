@@ -97,7 +97,7 @@ final class FollowerStatusItemController: NSObject {
         if popover.isShown { popover.performClose(sender); return }
         refresh()
         popover.contentViewController = makeContent()
-        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        PopoverPlacement.showBelow(popover, of: sender)
         popover.contentViewController?.view.window?.makeKey()
     }
 

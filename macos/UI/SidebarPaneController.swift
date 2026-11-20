@@ -128,7 +128,7 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
     @objc private func showActivity() {
         populateActivity()
         activityPopover.behavior = .transient
-        activityPopover.show(relativeTo: activityButton.bounds, of: activityButton, preferredEdge: .maxX)
+        PopoverPlacement.showBelow(activityPopover, of: activityButton)
     }
 
     @objc private func cancelActivity(_ sender: NSButton) {

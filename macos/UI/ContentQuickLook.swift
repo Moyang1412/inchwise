@@ -26,7 +26,7 @@ final class ContentQuickLook: NSObject, NSPopoverDelegate {
         popover.animates = Motion.duration(Motion.reveal) > 0
         popover.contentViewController = Self.makeContent(look)
         shownItemID = look.id
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxX)
+        PopoverPlacement.showBelow(popover, rect: rect, of: view)
     }
 
     func close() {

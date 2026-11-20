@@ -93,6 +93,14 @@ extension AppDelegate {
               !split.detailController.accountsView.isHidden else {
             return "follower-home: peek did not navigate to 账号 with the platform's account selected"
         }
+        // Cards always open downward: a peek taller than the room below caps there and scrolls instead of flipping.
+        let tall = PlatformPeekView(platform: "B站", store: store, defaults: defaults)
+        let natural = tall.fittingSize
+        let (capped, cappedSize) = PlatformPeekController.container(for: tall, room: 120)
+        let (_, freeSize) = PlatformPeekController.container(for: PlatformPeekView(platform: "B站", store: store, defaults: defaults), room: 5_000)
+        guard (natural.height <= 300 || (capped.view is NSScrollView && cappedSize.height == 300)), freeSize.height == natural.height else {
+            return "follower-home: a tall peek should cap to the room below and scroll (got \(cappedSize), natural \(natural))"
+        }
         print("follower-home: PASS (grid, empty platform, period, colors, startup, platform peek and 账号 navigation)")
         return nil
     }

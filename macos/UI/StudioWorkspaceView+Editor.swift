@@ -367,7 +367,7 @@ extension StudioWorkspaceView {
             pacePopover.contentSize = NSSize(width: 240, height: 100)
             pacePopover.behavior = .transient
         }
-        pacePopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        PopoverPlacement.showBelow(pacePopover, of: sender)
     }
 
     func syncSaveStatus(_ message: String? = nil, color: NSColor? = nil) {
@@ -408,7 +408,7 @@ extension StudioWorkspaceView {
         saveDetailsPopover.contentViewController = controller
         saveDetailsPopover.contentSize = controller.view.fittingSize
         saveDetailsPopover.behavior = .transient
-        saveDetailsPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        PopoverPlacement.showBelow(saveDetailsPopover, of: sender)
     }
 
     func applyScriptTypography() {
