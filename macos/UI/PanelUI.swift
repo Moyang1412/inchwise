@@ -58,10 +58,23 @@ enum PanelUI {
         return trimmed
     }
 
+    private static let xiaohongshuRose = ThemeTokens.dynamic(
+        "platform.xiaohongshu",
+        light: { NSColor(calibratedRed: 0.98, green: 0.20, blue: 0.47, alpha: 1) },
+        dark: { NSColor(calibratedRed: 1.00, green: 0.38, blue: 0.60, alpha: 1) }
+    )
+    private static let douyinGraphite = ThemeTokens.dynamic(
+        "platform.douyin",
+        light: { NSColor(calibratedWhite: 0.16, alpha: 1) },
+        dark: { NSColor(calibratedWhite: 0.88, alpha: 1) }
+    )
+
     static func platformColor(_ platform: String?) -> NSColor {
         switch displayPlatformName(platform) {
-        case "小红书": return NSColor(calibratedRed: 0.96, green: 0.28, blue: 0.38, alpha: 1)
-        case "抖音": return NSColor.systemCyan
+        // Four main platforms, four distinct hues: B站 blue, 小红书 rose, 抖音 graphite (its black-and-white mark),
+        // YouTube red. Rose and red stay apart; two blues or two reds made lines and calendar chips ambiguous.
+        case "小红书": return xiaohongshuRose
+        case "抖音": return douyinGraphite
         case "TikTok": return NSColor.systemTeal
         case "B站": return NSColor(calibratedRed: 0.16, green: 0.56, blue: 0.96, alpha: 1)
         case "YouTube": return .systemRed
