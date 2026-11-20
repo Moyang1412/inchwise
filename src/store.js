@@ -109,12 +109,16 @@ export class Store {
       return
     }
     if (this.state && info.mtimeMs === this.mtimeMs) return
-    const parsed = JSON.parse(await readFile(this.file, 'utf8'))
+    const text = await readFile(this.file, 'utf8')
+    const parsed = JSON.parse(text)
+    // The baseline for the next write is the file as it is on disk — what diskHash() will compare against. Hashing
+    // the migrated copy instead made every write after a migration (an old file without sampleLang…) a 409 conflict.
+    const onDisk = stateHash(JSON.parse(text))
     this.needsCorePersist = !isObject(parsed.coreMeta)
     this.state = migrateState(parsed)
     ensureCoreMeta(this.state)
-    this.loadedHash = stateHash(this.state)
-    this.state.coreMeta.stateHash = this.loadedHash
+    this.loadedHash = onDisk
+    this.state.coreMeta.stateHash = stateHash(this.state)
     this.mtimeMs = info.mtimeMs
   }
 
