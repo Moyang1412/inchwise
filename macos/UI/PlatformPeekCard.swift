@@ -87,11 +87,14 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
 
     /// The card at its natural height when that fits under the anchor; otherwise capped there and scrolling, so it
     /// always opens downward instead of jumping above or beside the card.
+    /// Tall enough for one full row of account columns (header, line, two works, button) on a small screen.
+    static let minimumHeight: CGFloat = 420
+
     static func container(for view: PlatformPeekView, room: CGFloat) -> (NSViewController, NSSize) {
         let controller = NSViewController()
         view.layoutSubtreeIfNeeded()
         let natural = view.fittingSize
-        let height = min(natural.height, max(300, room))
+        let height = min(natural.height, max(minimumHeight, room))
         guard height < natural.height else {
             controller.view = view
             return (controller, natural)
@@ -155,6 +158,15 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
 
 final class PlatformPeekView: NSView {
     static let width: CGFloat = 348
+    /// One account's column. Accounts sit side by side (up to three a row) so a platform with two accounts shows
+    /// both at once instead of a tall stack that only fits one under the card.
+    static let columnWidth: CGFloat = 320
+
+    static func columns(for accounts: Int) -> Int { accounts <= 3 ? max(1, accounts) : 2 }
+
+    static func width(forColumns columns: Int) -> CGFloat {
+        columns <= 1 ? width : 28 + CGFloat(columns) * columnWidth + CGFloat(columns - 1) * 28.5
+    }
     var onOpenAccount: ((AccountRecord) -> Void)?
     var onOpenWork: ((String) -> Void)?
     var onFetchWorks: ((AccountRecord) -> Void)?
@@ -166,7 +178,10 @@ final class PlatformPeekView: NSView {
     private var avatars: [NSView] = []
 
     init(platform: String, store: WorkspaceStore, defaults: UserDefaults) {
-        super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 200))
+        let accounts = store.accounts.filter { $0.platform == platform && $0.enabled }
+        let shown = Array(accounts.prefix(4))
+        let columns = Self.columns(for: shown.count)
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.width(forColumns: columns), height: 200))
         identifier = NSUserInterfaceItemIdentifier("today.platform-peek.\(platform)")
         wantsLayer = true
         content.orientation = .vertical
@@ -180,18 +195,40 @@ final class PlatformPeekView: NSView {
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: Self.width),
+            widthAnchor.constraint(equalToConstant: Self.width(forColumns: columns)),
         ])
 
-        let accounts = store.accounts.filter { $0.platform == platform && $0.enabled }
         accountIDs = accounts.map(\.id)
         addPlatformHeader(platform, accounts: accounts.count, store: store)
         if accounts.isEmpty {
             add(PanelUI.makeCaption("这个平台还没有启用的账号。", size: 12))
         }
-        for (index, account) in accounts.prefix(4).enumerated() {
-            if index > 0 { add(Self.hairline()) }
-            addAccount(account, store: store, defaults: defaults)
+        let rows = stride(from: 0, to: shown.count, by: columns).map { Array(shown[$0..<min($0 + columns, shown.count)]) }
+        for (rowIndex, rowAccounts) in rows.enumerated() {
+            if rowIndex > 0 { add(Self.hairline()) }
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.alignment = .top
+            row.spacing = 14
+            for (index, account) in rowAccounts.enumerated() {
+                if index > 0 {
+                    let divider = ThemedLayerView()
+                    divider.dynamicBackgroundProvider = { ThemeTokens.hairlineBorder }
+                    row.addArrangedSubview(divider)
+                    divider.widthAnchor.constraint(equalToConstant: 0.5).isActive = true
+                    divider.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true
+                }
+                let column = NSStackView()
+                column.orientation = .vertical
+                column.alignment = .leading
+                column.spacing = 12
+                column.widthAnchor.constraint(equalToConstant: columns <= 1 ? Self.width - 28 : Self.columnWidth).isActive = true
+                addAccount(account, into: column, compact: columns > 1, store: store, defaults: defaults)
+                row.addArrangedSubview(column)
+                columnsForTest.append(column)
+            }
+            row.addArrangedSubview(NSView())
+            add(row)
         }
         if accounts.count > 4 {
             add(PanelUI.makeInlineCaption("还有 \(accounts.count - 4) 个账号，在账号页查看", size: 11))
@@ -201,9 +238,12 @@ final class PlatformPeekView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private func add(_ view: NSView) {
-        content.addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -28).isActive = true
+    private(set) var columnsForTest: [NSStackView] = []
+
+    private func add(_ view: NSView, to stack: NSStackView? = nil) {
+        let target = stack ?? content
+        target.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: target.widthAnchor, constant: -(target.edgeInsets.left + target.edgeInsets.right)).isActive = true
     }
 
     private static func hairline() -> NSView {
@@ -230,7 +270,9 @@ final class PlatformPeekView: NSView {
         add(Self.hairline())
     }
 
-    private func addAccount(_ account: AccountRecord, store: WorkspaceStore, defaults: UserDefaults) {
+    /// `compact` (side-by-side columns): a lower line and the two latest works, so the card fits under the cards.
+    private func addAccount(_ account: AccountRecord, into column: NSStackView, compact: Bool, store: WorkspaceStore, defaults: UserDefaults) {
+        func add(_ view: NSView) { self.add(view, to: column) }
         let trend = store.followerTrend(accountID: account.id, days: 30)
         let avatar = BrandAvatarView.forAccount(account, store: store, diameter: 44)
         avatars.append(avatar)
@@ -286,7 +328,7 @@ final class PlatformPeekView: NSView {
         if trend.points.contains(where: { $0.followers != nil }) {
             let chart = FollowerTrendView(points: trend.points, dailyDeltas: trend.dailyDeltas, defaults: defaults, usesOwnFocus: false)
             chart.tint = PanelUI.platformColor(account.platform)
-            chart.heightAnchor.constraint(equalToConstant: 56).isActive = true
+            chart.heightAnchor.constraint(equalToConstant: compact ? 40 : 56).isActive = true
             add(chart)
             charts.append(chart)
         }
@@ -304,13 +346,13 @@ final class PlatformPeekView: NSView {
             let title = PanelUI.makeSectionTitle("最近作品", size: 11)
             title.textColor = .secondaryLabelColor
             add(title)
-            content.setCustomSpacing(4, after: title)
-            for work in works.prefix(3) {
+            column.setCustomSpacing(4, after: title)
+            for work in works.prefix(compact ? 2 : 3) {
                 let row = PublishedWorkRow(work: work, compact: true)
                 row.onActivate = { [weak self] in self?.onOpenWork?(work.id) }
                 workRows.append(row)
                 add(row)
-                content.setCustomSpacing(0, after: row)
+                column.setCustomSpacing(0, after: row)
             }
         }
 
@@ -327,7 +369,7 @@ final class PlatformPeekView: NSView {
         footer.distribution = .fill
         footer.alignment = .centerY
         add(footer)
-        content.setCustomSpacing(14, after: content.arrangedSubviews[content.arrangedSubviews.count - 2])
+        column.setCustomSpacing(14, after: column.arrangedSubviews[column.arrangedSubviews.count - 2])
         accountsByID[account.id] = account
     }
 

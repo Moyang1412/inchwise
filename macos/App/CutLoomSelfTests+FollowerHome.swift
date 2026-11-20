@@ -98,8 +98,13 @@ extension AppDelegate {
         let natural = tall.fittingSize
         let (capped, cappedSize) = PlatformPeekController.container(for: tall, room: 120)
         let (_, freeSize) = PlatformPeekController.container(for: PlatformPeekView(platform: "B站", store: store, defaults: defaults), room: 5_000)
-        guard (natural.height <= 300 || (capped.view is NSScrollView && cappedSize.height == 300)), freeSize.height == natural.height else {
+        guard (natural.height <= PlatformPeekController.minimumHeight || (capped.view is NSScrollView && cappedSize.height == PlatformPeekController.minimumHeight)), freeSize.height == natural.height else {
             return "follower-home: a tall peek should cap to the room below and scroll (got \(cappedSize), natural \(natural))"
+        }
+        // Two or three accounts sit side by side (none hidden below the fold); four wrap into two rows of two.
+        guard PlatformPeekView.columns(for: 1) == 1, PlatformPeekView.columns(for: 2) == 2, PlatformPeekView.columns(for: 3) == 3,
+              PlatformPeekView.columns(for: 4) == 2, PlatformPeekView.width(forColumns: 2) > PlatformPeekView.width(forColumns: 1) else {
+            return "follower-home: a platform's accounts should lay out in side-by-side columns"
         }
         print("follower-home: PASS (grid, empty platform, period, colors, startup, platform peek and 账号 navigation)")
         return nil
