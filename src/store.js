@@ -26,9 +26,9 @@ const keyed = list => list.every(row => isObject(row) && typeof row.id === 'stri
 function revertList(before, after, current) {
   const was = new Map(before.map(row => [row.id, row]))
   const now = new Map(after.map(row => [row.id, row]))
-  // 这一步新增的行撤掉，两边都有的行逐字段撤回，其余（之后才加的）原样保留
+  // 这一步新增的行撤掉（之后被手改过的保留，连同手改），两边都有的行逐字段撤回，其余（之后才加的）原样保留
   const result = current
-    .filter(row => !(now.has(row.id) && !was.has(row.id)))
+    .filter(row => !(now.has(row.id) && !was.has(row.id) && same(row, now.get(row.id))))
     .map(row => (was.has(row.id) && now.has(row.id) ? revertChange(was.get(row.id), now.get(row.id), row) : row))
   // 这一步删掉的行放回原来的位置
   const present = new Set(result.map(row => row.id))

@@ -543,8 +543,14 @@ extension WorkspaceStore {
     }
 
     func restoreBackup(at backup: URL) -> String {
+        let previousState = rawState, previousSnapshot = snapshot
         do {
             let restored = try readObject(from: backup)
+            // A backup that carries a hash must still match it: a damaged file can be valid JSON and would otherwise
+            // be re-hashed below and pass as good. Backups from before hashing (no stateHash) are taken as they are.
+            if (restored["coreMeta"] as? [String: Any])?["stateHash"] != nil, validatedStoredHash(restored) == nil {
+                return "恢复备份失败：「\(backup.lastPathComponent)」的内容和它记录的校验值对不上，可能已损坏。当前工作区没有改动。"
+            }
             let beforeRevision = snapshot.revision
             rawState = restored
             _ = migrateToEnvelope()
@@ -559,6 +565,9 @@ extension WorkspaceStore {
             notify()
             return statusMessage
         } catch {
+            // Nothing was written: put the workspace in memory back the way it was, not half-replaced.
+            rawState = previousState
+            snapshot = previousSnapshot
             return "恢复备份失败：\(error.localizedDescription)"
         }
     }

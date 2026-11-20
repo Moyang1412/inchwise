@@ -456,7 +456,8 @@ enum ThreeWayMerge {
         let now = Dictionary(uniqueKeysWithValues: after.compactMap { row in (row["id"] as? String).map { ($0, row) } })
         var result: [[String: Any]] = current.compactMap { row in
             guard let id = row["id"] as? String else { return row }
-            if now[id] != nil && was[id] == nil { return nil }
+            // Added by this step: taken back only as it was added. A row edited by hand since stays (with the edit).
+            if let added = now[id], was[id] == nil { return (row as NSDictionary).isEqual(to: added) ? nil : row }
             if let b = was[id], let a = now[id] {
                 return (revert(before: b, after: a, current: row) as? [String: Any]) ?? row
             }

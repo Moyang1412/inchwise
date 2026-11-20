@@ -7,7 +7,7 @@ import test from 'node:test';
 import { isExecutableFile, loadConfig, resolveCutLoomBin } from '../src/config.mjs';
 import { openSidecarDB } from '../src/db.mjs';
 import { collectBrandTelemetry } from '../src/collectors.mjs';
-import { fetchWidgetSummary, runCutLoomCLI } from '../src/cutloom-bridge.mjs';
+import { fetchWidgetSummary, matchAccountId, runCutLoomCLI } from '../src/cutloom-bridge.mjs';
 import { resolveFollowerSeries } from '../src/followers.mjs';
 import { parseMetricNumber } from '../src/metrics.mjs';
 
@@ -32,6 +32,15 @@ test('parseMetricNumber and resolveFollowerSeries handle localized numbers and b
     { day: '2026-11-15', total: 980 },
     { day: '2026-11-14', total: 950 },
   ]);
+});
+
+test('matchAccountId only answers when one enabled account fits the brand and platform', () => {
+  const one = { id: 'a1', enabled: true, brand: '墨点实验室', platform: 'B站' };
+  const two = { id: 'a2', enabled: true, brand: '墨点实验室', platform: 'B站' };
+  const off = { id: 'a3', enabled: false, brand: '墨点实验室', platform: 'B站' };
+  assert.equal(matchAccountId([one, off], '墨点实验室', 'bilibili'), 'a1');
+  assert.equal(matchAccountId([one, two], '墨点实验室', 'bilibili'), null);
+  assert.equal(matchAccountId([one], '莫扬', 'bilibili'), null);
 });
 
 test('the native bridge prefers Inchwise and falls back to the executable legacy bundle', (t) => {

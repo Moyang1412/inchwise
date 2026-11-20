@@ -9,6 +9,7 @@ import { platformMetricCollectors } from './metrics.mjs';
 import {
   fetchCutLoomAccounts,
   matchAccountId,
+  matchingAccounts,
   submitPendingFollowerSnapshot,
   writeIngestVideoDataProposal,
 } from './cutloom-bridge.mjs';
@@ -43,7 +44,8 @@ export async function collectBrandTelemetry({
       }
       const accountId = matchAccountId(accounts, profile.brand, slug);
       if (!accountId) {
-        followerResults[slug] = { total: res.total, skippedReason: 'no_matching_cutloom_account' };
+        const ambiguous = matchingAccounts(accounts, profile.brand, slug).length > 1;
+        followerResults[slug] = { total: res.total, skippedReason: ambiguous ? 'ambiguous_cutloom_account' : 'no_matching_cutloom_account' };
         continue;
       }
       const queuedDays = [];

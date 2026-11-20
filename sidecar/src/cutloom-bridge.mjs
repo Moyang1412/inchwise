@@ -29,12 +29,18 @@ export function fetchCutLoomAccounts(config, opts = {}) {
   return parsed.accounts || [];
 }
 
-export function matchAccountId(accounts, brand, platformSlugOrName) {
+export function matchingAccounts(accounts, brand, platformSlugOrName) {
   const cnName = SLUG_TO_CN[platformSlugOrName] || platformSlugOrName;
-  const hit = accounts.find(
+  return accounts.filter(
     (a) => a.enabled && a.brand === brand && (a.platform === cnName || CN_TO_SLUG[a.platform] === platformSlugOrName)
   );
-  return hit ? hit.id : null;
+}
+
+/// The one enabled account of this brand on this platform. Two of them (积微 allows it) and nothing here says which
+/// one the browser was signed in to, so null: better unrecorded than put on the wrong account.
+export function matchAccountId(accounts, brand, platformSlugOrName) {
+  const hits = matchingAccounts(accounts, brand, platformSlugOrName);
+  return hits.length === 1 ? hits[0].id : null;
 }
 
 /// Strictly submits via `--source agent:maitian-chrome` so CutLoom holds the snapshot in `pending` review.

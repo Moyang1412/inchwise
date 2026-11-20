@@ -400,6 +400,15 @@ extension FollowerAPI {
         if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
         if let object = value as? Row, let simple = object["simpleText"] as? String { return workDate(simple, allowEpoch: allowEpoch, now: now) }
         guard let raw = text(["date": value ?? NSNull()], ["date"])?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        // 「20261120」 (YouTube's upload_date) is a day, not 20 million seconds after 1970 — as seconds it would be 1970.
+        if raw.count == 8, raw.allSatisfy(\.isASCII), raw.allSatisfy(\.isNumber), let year = Int(raw.prefix(4)), (1990...2100).contains(year) {
+            let plain = DateFormatter()
+            plain.locale = Locale(identifier: "en_US_POSIX")
+            plain.timeZone = .current
+            plain.dateFormat = "yyyyMMdd"
+            plain.isLenient = false
+            if let date = plain.date(from: raw) { return date }
+        }
         if allowEpoch, let epoch = Double(raw), epoch.isFinite, epoch > 0 {
             return Date(timeIntervalSince1970: epoch >= 100_000_000_000 ? epoch / 1000 : epoch)
         }

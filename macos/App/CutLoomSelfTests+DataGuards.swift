@@ -70,6 +70,12 @@ extension AppDelegate {
         guard merged?.count == 1, merged?.first?["id"] as? String == "r1", merged?.first?["scheduledAt"] as? String == "hand" else {
             return "data-guards: release undo did not three-way merge (\(String(describing: merged)))"
         }
+        // …but a release the proposal added and the user has since re-dated stays, with the new date.
+        let edited: [[String: Any]] = [before[0], ["id": "r2", "episodeId": episode, "scheduledAt": "moved"]]
+        let kept2 = ThreeWayMerge.revert(before: before, after: after, current: edited) as? [[String: Any]]
+        guard kept2?.count == 2, kept2?.last?["scheduledAt"] as? String == "moved" else {
+            return "data-guards: undo deleted a release edited by hand since (\(String(describing: kept2)))"
+        }
 
         if let failure = checkStoreRaces() { return failure }
         print("data-guards: PASS (snapshot merge, link identity, per-account releases, stale proposals, release undo, load races)")
