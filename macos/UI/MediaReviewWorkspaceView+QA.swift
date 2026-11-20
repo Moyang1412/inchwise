@@ -3,16 +3,6 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension MediaReviewWorkspaceView {
-    private func parseTimecode(_ text: String) -> Double {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.contains(":") {
-            let parts = trimmed.split(separator: ":").compactMap { Double($0) }
-            if parts.count == 2 { return parts[0] * 60 + parts[1] }
-            if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
-        }
-        return Double(trimmed) ?? 0
-    }
-
     @objc func selectAssetTapped(_ sender: NSButton) {
         guard sender.tag >= 0, sender.tag < assets.count else { return }
         selectedAssetPath = assets[sender.tag].resolvedPath
@@ -27,9 +17,7 @@ extension MediaReviewWorkspaceView {
     }
 
     @objc func grabTimecodeTapped() {
-        let secs = max(0, playerView.player?.currentTime().seconds ?? 0)
-        let total = Int(secs.rounded())
-        tcField.stringValue = String(format: "%02d:%02d", total / 60, total % 60)
+        tcField.stringValue = TimecodedReviewNote.clock(playerView.player?.currentTime().seconds ?? 0)
     }
 
     @objc func captureFrameCoverTapped(_ sender: NSButton) {
@@ -70,7 +58,14 @@ extension MediaReviewWorkspaceView {
         guard let item = store.selectedItem else { return }
         let msg = noteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !msg.isEmpty else { return }
-        guard store.addReviewNote(itemID: item.id, timecodeSeconds: parseTimecode(tcField.stringValue), category: noteCategory.titleOfSelectedItem ?? "画面", note: msg, assetPath: selectedAssetPath) else { return }
+        guard let seconds = TimecodedReviewNote.parse(tcField.stringValue) else {
+            store.statusMessage = "时间码看不懂：「\(tcField.stringValue)」。写成 分:秒，比如 01:30"
+            store.notify()
+            NSSound.beep()
+            window?.makeFirstResponder(tcField)
+            return
+        }
+        guard store.addReviewNote(itemID: item.id, timecodeSeconds: seconds, category: noteCategory.titleOfSelectedItem ?? "画面", note: msg, assetPath: selectedAssetPath) else { return }
         noteDrafts.clear("review-note:\(item.id)")
         restoredNotes.removeValue(forKey: item.id)
         noteField.stringValue = ""

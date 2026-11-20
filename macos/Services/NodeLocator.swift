@@ -95,11 +95,19 @@ enum NodeLocator {
             .last { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    /// Output goes to a temporary file, not a pipe: a login shell can leave a background child holding a pipe open
+    /// after it exits, and reading that pipe to its end then never returned. A file is read once the process is done.
     private static func run(_ executable: URL, _ arguments: [String], timeout: TimeInterval) -> String? {
+        let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("cutloom-node-\(UUID().uuidString).txt")
+        guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: outputURL) else { return nil }
+        defer {
+            try? output.close()
+            try? FileManager.default.removeItem(at: outputURL)
+        }
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
@@ -108,9 +116,10 @@ enum NodeLocator {
         do { try process.run() } catch { return nil }
         if done.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
+            _ = done.wait(timeout: .now() + 1)
             return nil
         }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        return process.terminationStatus == 0 ? String(data: data, encoding: .utf8) : nil
+        guard process.terminationStatus == 0, let data = try? Data(contentsOf: outputURL) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 }

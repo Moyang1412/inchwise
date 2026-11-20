@@ -28,11 +28,11 @@ struct FollowerWork: Equatable {
         self.title = title
         self.url = url
         self.publishedAt = publishedAt
-        self.views = views
-        self.likes = likes
-        self.comments = comments
-        self.shares = shares
-        self.collects = collects
+        self.views = MetricCeiling.clamp(views)
+        self.likes = MetricCeiling.clamp(likes)
+        self.comments = MetricCeiling.clamp(comments)
+        self.shares = MetricCeiling.clamp(shares)
+        self.collects = MetricCeiling.clamp(collects)
         self.coverURL = coverURL
     }
 }

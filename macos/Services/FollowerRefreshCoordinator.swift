@@ -103,7 +103,7 @@ final class FollowerRefreshCoordinator {
                 Self.avatarBackfillDefaults.set(Date(), forKey: Self.avatarBackfillKey(account, store: store))
             }
             let stateID = store.snapshot.stateID
-            let byID = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
+            let byID = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var avatars: [String: (boundID: String, url: URL)] = [:]
             let report = try await IntegrationLimits.$deadline.withValue(.now + .seconds(IntegrationLimits.followerBatch)) {
                 try await AccountRefreshReport<Int>.collect(accounts.map(\.id)) { accountID in

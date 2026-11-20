@@ -250,6 +250,7 @@ extension WorkspaceStore {
             case "propose_storyboard":
                 guard let index = rowIndex, let rawShots = operation["shots"] as? [[String: Any]] else { return "storyboard 缺少 shots" }
                 let shots = rawShots.enumerated().map { StoryboardShot(raw: $1, fallbackIndex: $0 + 1).toDict() }
+                guard ThreeWayMerge.hasUniqueIDs(shots) else { return "storyboard 里有重复的镜头 id，没有采纳" }
                 rows[index]["storyboardShots"] = shots
                 rows[index]["objectRevision"] = ((rows[index]["objectRevision"] as? NSNumber)?.intValue ?? 0) + 1
                 touchedFields = ["storyboardShots"]

@@ -126,7 +126,7 @@ extension MainSplitViewController {
     func restoreStartupDrafts() {
         guard flushAllPendingEdits() else { reloadAll(); return }
         let selection = store.selectedID
-        let persisted = Dictionary(uniqueKeysWithValues: store.pendingDraftBuffers().map { ($0.key, $0) })
+        let persisted = Dictionary(store.pendingDraftBuffers().map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         startupDrafts.removeAll { persisted[$0.key] != $0 }
         let pending = startupDrafts.filter(isRecoverableDraft)
         var restored = Set<String>()

@@ -123,6 +123,23 @@ struct AccountRecord: Equatable {
     }
 }
 
+/// The largest count (followers, plays, likes…) the app keeps. No account or video comes near a trillion; a value
+/// past it is a typo or a broken file. Holding every count to it is what keeps totals safe: `Int` addition traps on
+/// overflow, and three accounts at 4×10¹⁸ — each under the old per-value limit — crashed 账号's brand summary.
+enum MetricCeiling {
+    static let value = 1_000_000_000_000
+
+    static func clamp(_ count: Int) -> Int { min(max(0, count), value) }
+    static func clamp(_ count: Int?) -> Int? { count.map { clamp($0) } }
+    /// From JSON: NSNumber may hold a Double or an out-of-range value; `intValue` on those is not a count.
+    static func clamp(_ number: NSNumber?) -> Int? {
+        guard let number else { return nil }
+        let double = number.doubleValue
+        guard double.isFinite else { return double > 0 ? value : 0 }
+        return double >= Double(value) ? value : clamp(number.intValue)
+    }
+}
+
 struct AccountSnapshotRecord: Equatable {
     var id: String
     var accountId: String
@@ -162,10 +179,10 @@ struct AccountSnapshotRecord: Equatable {
         self.id = id
         self.accountId = accountId
         self.date = date
-        self.followers = followers
-        self.views = views
-        self.likes = likes
-        self.works = works
+        self.followers = MetricCeiling.clamp(followers)
+        self.views = MetricCeiling.clamp(views)
+        self.likes = MetricCeiling.clamp(likes)
+        self.works = MetricCeiling.clamp(works)
         self.source = source
         self.capturedAt = capturedAt
         self.status = status
@@ -180,14 +197,14 @@ struct AccountSnapshotRecord: Equatable {
               let date = dict["date"] as? String, !date.isEmpty else {
             return nil
         }
-        let parsedFollowers = (dict["followers"] as? NSNumber)?.intValue ?? 0
+        let parsedFollowers = MetricCeiling.clamp(dict["followers"] as? NSNumber) ?? 0
         self.id = (dict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ("acctsnap_" + UUID().uuidString.lowercased())
         self.accountId = accountId
         self.date = date
-        self.followers = max(0, parsedFollowers)
-        self.views = (dict["views"] as? NSNumber).map { $0.intValue }
-        self.likes = (dict["likes"] as? NSNumber).map { $0.intValue }
-        self.works = (dict["works"] as? NSNumber).map { $0.intValue }
+        self.followers = parsedFollowers
+        self.views = MetricCeiling.clamp(dict["views"] as? NSNumber)
+        self.likes = MetricCeiling.clamp(dict["likes"] as? NSNumber)
+        self.works = MetricCeiling.clamp(dict["works"] as? NSNumber)
         self.source = dict["source"] as? String ?? "manual"
         self.capturedAt = dict["capturedAt"] as? String ?? ""
         let rawStatus = dict["status"] as? String ?? AccountSnapshotStatus.active.rawValue
@@ -283,7 +300,7 @@ enum ChineseNumberParser {
         var rounded = Decimal()
         NSDecimalRound(&rounded, &product, 0, .plain)
 
-        let maxAllowed = Decimal(Int.max / 2)
+        let maxAllowed = Decimal(MetricCeiling.value)
         if rounded > maxAllowed {
             return .failure(.message("\(fieldName)超出有效整数范围：「\(trimmed)」"))
         }
@@ -328,6 +345,9 @@ enum ChineseNumberParser {
             let rawDouble = number.doubleValue
             if rawDouble < 0 || !rawDouble.isFinite || floor(rawDouble) != rawDouble {
                 return .failure(.message("\(fieldName)必须为非负整数"))
+            }
+            if rawDouble > Double(MetricCeiling.value) {
+                return .failure(.message("\(fieldName)超出有效整数范围：\(number)"))
             }
             return .success(number.intValue)
         }

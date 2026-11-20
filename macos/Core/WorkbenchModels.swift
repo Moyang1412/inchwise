@@ -157,7 +157,7 @@ struct TimecodedReviewNote {
 
     init(id: String = "rnote:\(UUID().uuidString.lowercased())", timecodeSeconds: Double, category: String, note: String, resolved: Bool = false, createdAt: String = ISO8601DateFormatter().string(from: Date()), assetPath: String? = nil) {
         self.id = id
-        self.timecodeSeconds = max(0, timecodeSeconds)
+        self.timecodeSeconds = Self.sanitized(timecodeSeconds)
         self.category = category
         self.note = note
         self.resolved = resolved
@@ -167,7 +167,7 @@ struct TimecodedReviewNote {
 
     init(raw: [String: Any]) {
         id = raw["id"] as? String ?? "rnote:\(UUID().uuidString.lowercased())"
-        timecodeSeconds = (raw["timecodeSeconds"] as? NSNumber)?.doubleValue ?? 0
+        timecodeSeconds = Self.sanitized((raw["timecodeSeconds"] as? NSNumber)?.doubleValue ?? 0)
         category = raw["category"] as? String ?? "画面"
         note = raw["note"] as? String ?? ""
         resolved = raw["resolved"] as? Bool ?? false
@@ -187,9 +187,45 @@ struct TimecodedReviewNote {
         ]
     }
 
-    var formattedTimecode: String {
-        let total = Int(timecodeSeconds.rounded())
+    var formattedTimecode: String { Self.clock(timecodeSeconds) }
+
+    /// 99:59:59. A timecode past it — 「1e20」 typed into the field, or a broken file — once reached `Int(…)` and
+    /// trapped every time the note's work was opened.
+    static let maximumSeconds: Double = 99 * 3600 + 59 * 60 + 59
+
+    /// Finite, 0…`maximumSeconds`; anything else (NaN, ±inf, negative) becomes 0 or the cap.
+    static func sanitized(_ seconds: Double) -> Double {
+        guard seconds.isFinite else { return seconds == .infinity ? maximumSeconds : 0 }
+        return min(max(0, seconds), maximumSeconds)
+    }
+
+    /// 「05:30」 — minutes may pass 59 for long videos, as before. Safe for any Double.
+    static func clock(_ seconds: Double) -> String {
+        let total = Int(sanitized(seconds).rounded())
         return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    /// What the timecode field means: 「90」, 「1:30」, 「1:02:03」, empty → 0. nil for anything else or beyond the cap,
+    /// so a typo is reported instead of saved.
+    static func parse(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        func number(_ part: Substring) -> Double? {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }), let value = Double(part),
+                  value.isFinite else { return nil }
+            return value
+        }
+        let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false).map(number)
+        guard !parts.contains(where: { $0 == nil }) else { return nil }
+        let values = parts.compactMap { $0 }
+        let seconds: Double
+        switch values.count {
+        case 1: seconds = values[0]
+        case 2: seconds = values[0] * 60 + values[1]
+        case 3: seconds = values[0] * 3600 + values[1] * 60 + values[2]
+        default: return nil
+        }
+        return seconds <= maximumSeconds ? seconds : nil
     }
 }
 
@@ -395,6 +431,10 @@ enum ThreeWayMerge {
             if let bRows = b as? [[String: Any]], let aRows = a as? [[String: Any]], let cRows = c as? [[String: Any]],
                bRows.allSatisfy({ $0["id"] is String }), aRows.allSatisfy({ $0["id"] is String }), cRows.allSatisfy({ $0["id"] is String }),
                (!bRows.isEmpty || !aRows.isEmpty) {
+                // A list keyed by id only works when the ids are unique; two shots sharing one (an Agent proposal, an
+                // old file) used to trap in `Dictionary(uniqueKeysWithValues:)`. Then nothing here can be undone
+                // safely, so the current rows stay as they are.
+                guard [bRows, aRows, cRows].allSatisfy(hasUniqueIDs) else { return current }
                 return revertKeyedList(before: bRows, after: aRows, current: cRows)
             }
             if b.count == a.count, a.count == c.count {
@@ -404,6 +444,11 @@ enum ThreeWayMerge {
             }
         }
         return current
+    }
+
+    static func hasUniqueIDs(_ rows: [[String: Any]]) -> Bool {
+        var seen = Set<String>()
+        return rows.allSatisfy { row in (row["id"] as? String).map { seen.insert($0).inserted } ?? true }
     }
 
     private static func revertKeyedList(before: [[String: Any]], after: [[String: Any]], current: [[String: Any]]) -> [[String: Any]] {

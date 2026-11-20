@@ -105,7 +105,7 @@ final class MediaToolchainService: Sendable {
 
     func findBinary(_ name: String) -> URL? {
         var dirs = [
-            "/Users/milo/homebrew/bin",
+            NSHomeDirectory() + "/homebrew/bin",
             "/opt/homebrew/bin",
             "/usr/local/bin",
             "/usr/bin",

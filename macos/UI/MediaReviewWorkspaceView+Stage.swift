@@ -299,6 +299,6 @@ extension MediaReviewWorkspaceView {
 
     func seekTimeline(to seconds: Double) {
         playerView.player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        tcField.stringValue = String(format: "%02d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+        tcField.stringValue = TimecodedReviewNote.clock(seconds)
     }
 }

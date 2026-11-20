@@ -270,7 +270,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
                   let itemID = rel["episodeId"] as? String,
                   let platform = rel["platform"] as? String else { continue }
             if titleByID == nil {
-                titleByID = Dictionary(uniqueKeysWithValues: store.items.map { ($0.id, $0.title) })
+                titleByID = Dictionary(store.items.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
             }
             seenPairs.insert("\(itemID)::\(platform)")
             entries.append(CalendarScheduleEntry(itemID: itemID, title: titleByID?[itemID] ?? itemID, platform: platform, scheduledAt: iso))

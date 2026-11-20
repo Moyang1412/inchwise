@@ -131,15 +131,19 @@ extension AccountsWorkspaceView {
         panel.treatsFilePackagesAsDirectories = true
         panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory())
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        switch SidecarBridgeService.shared.useNode(at: url) {
-        case .found(_, let version):
-            sidecarStatusLabel.stringValue = "已改用 Node.js \(version)（\(url.path)），可以重新点「登录」了。"
-        case .tooOld, .missing:
-            UserDefaults.standard.removeObject(forKey: NodeLocator.overrideKey)
-            sidecarStatusLabel.stringValue = SidecarBridgeService.shared.nodeProblem
+        sidecarStatusLabel.stringValue = "正在检查这个 node…"
+        SidecarBridgeService.shared.useNode(at: url) { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .found(_, let version):
+                self.sidecarStatusLabel.stringValue = "已改用 Node.js \(version)（\(url.path)），可以重新点「登录」了。"
+            case .tooOld, .missing:
+                UserDefaults.standard.removeObject(forKey: NodeLocator.overrideKey)
+                self.sidecarStatusLabel.stringValue = SidecarBridgeService.problem(for: outcome)
+            }
+            self.sidecarRenderKey = nil
+            self.reload()
         }
-        sidecarRenderKey = nil
-        reload()
     }
 
     @objc private func toggleSidecarDetails(_ sender: NSButton) {
@@ -189,10 +193,12 @@ extension AccountsWorkspaceView {
     }
 
     @objc func toggleWidgetServerTapped() {
-        let out = SidecarBridgeService.shared.toggleWidgetServer(appRoot: store.appRoot)
-        sidecarStatusLabel.stringValue = out.message
-        sidecarRenderKey = nil
-        reload()
+        SidecarBridgeService.shared.toggleWidgetServer(appRoot: store.appRoot) { [weak self] out in
+            guard let self else { return }
+            self.sidecarStatusLabel.stringValue = out.message
+            self.sidecarRenderKey = nil
+            self.reload()
+        }
     }
 
     @objc func copyWidgetInstallURLTapped() {

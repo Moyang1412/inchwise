@@ -9,7 +9,9 @@ final class CoverService: @unchecked Sendable {
     static let shared = CoverService()
 
     private let imageCache = NSCache<NSString, NSImage>()
-    private var inFlightRemote = Set<String>()
+    /// Everyone waiting on a cover download, by item. A second request for the same item used to return without ever
+    /// calling back, and 批量补封面's DispatchGroup then waited forever; now it joins the download already running.
+    private var inFlightRemote: [String: [(Result<String, Error>) -> Void]] = [:]
     @MainActor private var thumbnails: [URL: NSCache<NSString, Thumbnail>] = [:]
     @MainActor private var pendingThumbnails = Set<String>()
     @MainActor private var pendingRefreshes = Set<URL>()
@@ -153,17 +155,14 @@ final class CoverService: @unchecked Sendable {
         }
 
         // Fallback to ffmpeg if installed
-        let ffmpegCandidates = ["/Users/milo/homebrew/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-        if let ffmpegPath = ffmpegCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+        if let ffmpeg = MediaToolchainService.shared.findBinary("ffmpeg") {
             let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: ffmpegPath)
+            proc.executableURL = ffmpeg
             proc.arguments = ["-nostdin", "-loglevel", "error", "-y", "-ss", String(format: "%.2f", max(0, seconds)), "-i", videoURL.path, "-frames:v", "1", "-q:v", "2", dest.path]
             proc.standardInput = FileHandle.nullDevice
             proc.standardOutput = FileHandle.nullDevice
             proc.standardError = FileHandle.nullDevice
-            try proc.run()
-            proc.waitUntilExit()
-            if proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: dest.path) {
+            if Self.runBounded(proc, timeout: 30), proc.terminationStatus == 0, FileManager.default.fileExists(atPath: dest.path) {
                 invalidateCache(for: itemID)
                 return "covers/\(dest.lastPathComponent)"
             }
@@ -180,14 +179,20 @@ final class CoverService: @unchecked Sendable {
         completion: @escaping (Result<String, Error>) -> Void
     ) {
         let key = itemID
-        if inFlightRemote.contains(key) { return }
-        inFlightRemote.insert(key)
+        if inFlightRemote[key] != nil {
+            inFlightRemote[key]?.append(completion)
+            return
+        }
+        inFlightRemote[key] = [completion]
+        let finish: (Result<String, Error>) -> Void = { [weak self] result in
+            DispatchQueue.main.async {
+                let waiters = self?.inFlightRemote.removeValue(forKey: key) ?? []
+                waiters.forEach { $0(result) }
+            }
+        }
 
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
-            defer {
-                DispatchQueue.main.async { self.inFlightRemote.remove(key) }
-            }
             do {
                 let candidateImageURL = try await self.resolveImageURL(sourceURLString: sourceURLString, explicitCoverURL: explicitCoverURL)
                 guard let candidateImageURL else {
@@ -209,13 +214,9 @@ final class CoverService: @unchecked Sendable {
                     try data.write(to: dest, options: .atomic)
                 }
                 self.invalidateCache(for: itemID)
-                DispatchQueue.main.async {
-                    completion(.success("covers/\(dest.lastPathComponent)"))
-                }
+                finish(.success("covers/\(dest.lastPathComponent)"))
             } catch {
-                DispatchQueue.main.async {
-                    completion(.failure(error))
-                }
+                finish(.failure(error))
             }
         }
     }
@@ -393,6 +394,19 @@ final class CoverService: @unchecked Sendable {
         return nil
     }
 
+    /// Runs `process` and waits at most `timeout` seconds; false if it would not start or had to be stopped.
+    static func runBounded(_ process: Process, timeout: TimeInterval) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        do { try process.run() } catch { return false }
+        guard done.wait(timeout: .now() + timeout) == .success else {
+            process.terminate()
+            _ = done.wait(timeout: .now() + 2)
+            return false
+        }
+        return true
+    }
+
     /// Generates a 1920x1080 16:9 blurred-background cover from a 4:3 (or portrait) cover image.
     /// Uses local ffmpeg when available and falls back to CoreGraphics/AppKit soft downscale-blur compositing.
     func deriveBlurred16x9Cover(from4x3URL sourceURL: URL, to destURL: URL) -> Bool {
@@ -400,21 +414,21 @@ final class CoverService: @unchecked Sendable {
         guard fm.fileExists(atPath: sourceURL.path) else { return false }
         try? fm.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        if let ffmpegPath = ["/Users/milo/homebrew/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].first(where: { fm.isExecutableFile(atPath: $0) }) {
+        if let ffmpeg = MediaToolchainService.shared.findBinary("ffmpeg") {
             let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: ffmpegPath)
+            proc.executableURL = ffmpeg
             proc.arguments = [
-                "-nostdin", "-y", "-i", sourceURL.path,
+                "-nostdin", "-loglevel", "error", "-y", "-i", sourceURL.path,
                 "-filter_complex", "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=40:2,eq=brightness=-0.06[bg];[0:v]scale=1920:1080:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2",
                 "-frames:v", "1", destURL.path,
             ]
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
-            if (try? proc.run()) != nil {
-                proc.waitUntilExit()
-                if proc.terminationStatus == 0, fm.fileExists(atPath: destURL.path) {
-                    return true
-                }
+            // Output goes nowhere: two pipes nobody read let ffmpeg fill one and wait, while the main thread waited for
+            // ffmpeg — 导出发布包 froze for good. Bounded too, then the CoreGraphics path below takes over.
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            if Self.runBounded(proc, timeout: 20), proc.terminationStatus == 0, fm.fileExists(atPath: destURL.path) {
+                return true
             }
         }
 

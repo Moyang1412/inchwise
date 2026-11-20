@@ -25,34 +25,51 @@ final class SidecarBridgeService {
 
     /// The node the 浏览器助手 runs on, found once per launch (see NodeLocator) and again after the user picks one.
     private var nodeOutcome: NodeLocator.Outcome?
+    private var nodeWaiters: [@MainActor (NodeLocator.Outcome) -> Void] = []
+    private var nodeGeneration = 0
+    private let nodeQueue = DispatchQueue(label: "cutloom.sidecar.node", qos: .userInitiated)
 
-    func resolveNodeBinary() -> URL? {
-        if case .found(let url, _) = nodeLookup() { return url }
-        return nil
+    /// Finds node off the main thread and answers on it. The search asks the login shell (up to 4 s) and runs
+    /// `node --version` on each candidate (3 s each): on the main thread that froze the window on first use. A found
+    /// node is kept; a miss is looked for again next time (the user may have just installed it). Callers that ask
+    /// while a search runs share its answer.
+    func lookUpNode(_ completion: @escaping @MainActor (NodeLocator.Outcome) -> Void) {
+        if let nodeOutcome, case .found(let url, _) = nodeOutcome, FileManager.default.isExecutableFile(atPath: url.path) {
+            completion(nodeOutcome)
+            return
+        }
+        nodeWaiters.append(completion)
+        guard nodeWaiters.count == 1 else { return }
+        startNodeSearch()
     }
 
-    func nodeLookup() -> NodeLocator.Outcome {
-        if let nodeOutcome, case .found(let url, _) = nodeOutcome, FileManager.default.isExecutableFile(atPath: url.path) {
-            return nodeOutcome
+    private func startNodeSearch() {
+        let generation = nodeGeneration
+        nodeQueue.async { [weak self] in
+            let outcome = NodeLocator.locate()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // 「选择 node…」 during the search: that search predates the choice, so look again.
+                guard generation == self.nodeGeneration else { self.startNodeSearch(); return }
+                self.nodeOutcome = outcome
+                self.lastNodeProblem = Self.problem(for: outcome)
+                let waiters = self.nodeWaiters
+                self.nodeWaiters = []
+                waiters.forEach { $0(outcome) }
+            }
         }
-        let outcome = NodeLocator.locate()
-        nodeOutcome = outcome
-        lastNodeProblem = Self.problem(for: outcome)
-        return outcome
     }
 
     /// After 「选择 node…」: remember the file and look again.
-    func useNode(at url: URL) -> NodeLocator.Outcome {
+    func useNode(at url: URL, completion: @escaping @MainActor (NodeLocator.Outcome) -> Void) {
         UserDefaults.standard.set(url.path, forKey: NodeLocator.overrideKey)
         nodeOutcome = nil
-        return nodeLookup()
+        nodeGeneration += 1
+        lookUpNode(completion)
     }
 
     /// The last lookup's problem ("" when node was found or nobody looked yet) — for the UI, without looking again.
     private(set) var lastNodeProblem = ""
-
-    /// Why the 浏览器助手 can't start, in words that say what to do.
-    var nodeProblem: String { Self.problem(for: nodeLookup()) }
 
     static func problem(for outcome: NodeLocator.Outcome) -> String {
         switch outcome {
@@ -193,14 +210,23 @@ final class SidecarBridgeService {
         runHubCommand(args: ["sync", episodeID], appRoot: appRoot, timeoutSeconds: 180, completion: completion)
     }
 
-    func toggleWidgetServer(appRoot: URL) -> (running: Bool, message: String) {
+    func toggleWidgetServer(appRoot: URL, completion: @escaping @MainActor ((running: Bool, message: String)) -> Void) {
         if isWidgetServerRunning {
             stopWidgetServer()
-            return (false, "已停止 iPhone 小组件只读网关")
+            completion((false, "已停止 iPhone 小组件只读网关"))
+            return
         }
-        guard let nodeURL = resolveNodeBinary() else {
-            return (false, nodeProblem)
+        lookUpNode { [weak self] outcome in
+            guard let self else { return }
+            guard case .found(let nodeURL, _) = outcome else {
+                completion((false, Self.problem(for: outcome)))
+                return
+            }
+            completion(self.startWidgetServer(nodeURL: nodeURL, appRoot: appRoot))
         }
+    }
+
+    private func startWidgetServer(nodeURL: URL, appRoot: URL) -> (running: Bool, message: String) {
         guard let sidecarDir = resolveSidecarDirectory(),
               let cfgURL = ensureConfigFile(in: sidecarDir) else {
             return (false, "没找到浏览器助手的程序目录 sidecar 或 config.example.json")
@@ -214,7 +240,7 @@ final class SidecarBridgeService {
         proc.executableURL = nodeURL
         proc.currentDirectoryURL = sidecarDir
         proc.arguments = [widgetScript.path]
-        proc.environment = buildEnvironment(sidecarDir: sidecarDir, cfgURL: cfgURL, appRoot: appRoot)
+        proc.environment = buildEnvironment(nodeURL: nodeURL, sidecarDir: sidecarDir, cfgURL: cfgURL, appRoot: appRoot)
         let outPipe = Pipe()
         proc.standardOutput = outPipe
         proc.standardError = outPipe
@@ -242,17 +268,30 @@ final class SidecarBridgeService {
         timeoutSeconds: TimeInterval,
         completion: @escaping @MainActor (SidecarCommandResult) -> Void
     ) {
-        guard let nodeURL = resolveNodeBinary() else {
-            completion(SidecarCommandResult(ok: false, exitCode: 127, output: "", errorText: nodeProblem))
-            return
+        lookUpNode { [weak self] outcome in
+            guard let self else { return }
+            guard case .found(let nodeURL, _) = outcome else {
+                completion(SidecarCommandResult(ok: false, exitCode: 127, output: "", errorText: Self.problem(for: outcome)))
+                return
+            }
+            self.runHubCommand(nodeURL: nodeURL, args: args, appRoot: appRoot, timeoutSeconds: timeoutSeconds, completion: completion)
         }
+    }
+
+    private func runHubCommand(
+        nodeURL: URL,
+        args: [String],
+        appRoot: URL,
+        timeoutSeconds: TimeInterval,
+        completion: @escaping @MainActor (SidecarCommandResult) -> Void
+    ) {
         guard let sidecarDir = resolveSidecarDirectory(),
               let cfgURL = ensureConfigFile(in: sidecarDir) else {
             completion(SidecarCommandResult(ok: false, exitCode: 2, output: "", errorText: "没找到浏览器助手的程序目录 sidecar 或它的配置文件（可用环境变量 CUTLOOM_SIDECAR_DIR 指定）"))
             return
         }
         let hubScript = sidecarDir.appendingPathComponent("src/hub.mjs")
-        let env = buildEnvironment(sidecarDir: sidecarDir, cfgURL: cfgURL, appRoot: appRoot)
+        let env = buildEnvironment(nodeURL: nodeURL, sidecarDir: sidecarDir, cfgURL: cfgURL, appRoot: appRoot)
 
         ioQueue.async { [weak self] in
             let proc = Process()
@@ -319,12 +358,12 @@ final class SidecarBridgeService {
         }
     }
 
-    private func buildEnvironment(sidecarDir: URL, cfgURL: URL, appRoot: URL) -> [String: String] {
+    private func buildEnvironment(nodeURL: URL, sidecarDir: URL, cfgURL: URL, appRoot: URL) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let basePath = env["PATH"] ?? "/usr/bin:/bin"
         // The chosen node's own folder first, so anything the sidecar spawns (npx, node) is that same Node.
-        let nodeDir = resolveNodeBinary()?.deletingLastPathComponent().path
-        env["PATH"] = ([nodeDir, "/opt/homebrew/bin", "/usr/local/bin"].compactMap { $0 } + [basePath]).joined(separator: ":")
+        let nodeDir = nodeURL.deletingLastPathComponent().path
+        env["PATH"] = ([nodeDir, "/opt/homebrew/bin", "/usr/local/bin"] + [basePath]).joined(separator: ":")
         env["SIDECAR_CONFIG"] = cfgURL.path
         env["CUTLOOM_ROOT"] = appRoot.path
         if let exe = Bundle.main.executablePath, !exe.isEmpty {

@@ -148,6 +148,7 @@ extension AppDelegate {
             }
         }
         if let failure = checkTitleWrapLayoutSettles() { return failure }
+        if let failure = checkCrashGuards() { return failure }
         // Two-line titles break near the middle and not through a common word.
         let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         let oneLine = ("地铁换乘为什么总要走很远" as NSString).size(withAttributes: [.font: titleFont]).width

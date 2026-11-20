@@ -31,8 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
 
+        // The initializer already loads the workspace; a second load() read and hashed everything again before the
+        // window could appear.
         let store = WorkspaceStore(rootOverride: rootOverride)
-        store.load()
         NotificationCenter.default.addObserver(self, selector: #selector(appFeaturesChanged), name: .appFeaturesDidChange, object: nil)
 
         let split = MainSplitViewController(store: store)
@@ -393,8 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ]
         guard args.contains(where: { cliFlags.contains($0) }) else { return nil }
 
-        let store = WorkspaceStore(rootOverride: rootURL)
-        store.load()
+        let store = WorkspaceStore(rootOverride: rootURL)   // loads on init
 
         if args.contains("--list") {
             return NativeVerification.runListCLI(args: args, store: store)

@@ -10,10 +10,18 @@ extension WorkspaceStore {
         guard fileManager.fileExists(atPath: assetsRoot.path), let enumerator = fileManager.enumerator(at: assetsRoot, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return false }
         var assets = rawState["assets"] as? [[String: Any]] ?? []
         var changed = false
+        // A file already on record at the same path and size is skipped before hashing: hashing every multi-GB video
+        // on each launch, on the main thread, held the window back for as long as that took.
+        var known = Set<String>()
+        for asset in assets {
+            guard let path = asset["relativePath"] as? String, let bytes = (asset["bytes"] as? NSNumber)?.intValue else { continue }
+            known.insert("\(bytes)\u{0}\(path)")
+        }
         for case let url as URL in enumerator {
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { continue }
             let relative = url.path.replacingOccurrences(of: assetsRoot.path + "/", with: "")
-            guard !relative.contains(".."), let digest = try? fileDigest(at: url) else { continue }
+            guard !relative.contains(".."), !known.contains("\(values.fileSize ?? 0)\u{0}\(relative)"),
+                  let digest = try? fileDigest(at: url) else { continue }
             let assetID = "asset:file:\(digest)"
             if assets.contains(where: { ($0["id"] as? String) == assetID }) { continue }
             let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
