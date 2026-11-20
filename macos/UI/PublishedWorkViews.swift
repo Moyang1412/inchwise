@@ -67,6 +67,17 @@ enum PublishedWorkFormat {
         return format.string(from: date)
     }
 
+    /// 「14:30」, or nil when only the day is known: a midnight stamp is a date without a time, and YouTube only says
+    /// 「3天前」, which is counted back from the fetch, so its time of day isn't real.
+    static func time(_ work: PublishedWork) -> String? {
+        guard let date = work.publishedAt, PanelUI.displayPlatformName(work.platform) != "YouTube" else { return nil }
+        let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+        if parts.hour == 0, parts.minute == 0, parts.second == 0 { return nil }
+        let format = DateFormatter()
+        format.dateFormat = "HH:mm"
+        return format.string(from: date)
+    }
+
     static func number(_ value: Int?) -> String { value.map { PanelUI.formatMetricNumber($0, compact: true) } ?? "—" }
 
     static func signed(_ value: Int?) -> String? {
@@ -92,7 +103,9 @@ final class PublishedWorkRow: ThemedLayerView {
 
     static let metricWidths: [CGFloat] = [72, 56, 52]
 
-    init(work: PublishedWork, showsAccount: Bool = false, store: WorkspaceStore? = nil, compact: Bool = false) {
+    /// `showsTime`: the list already names the day (排期's day panel), so the row gives the time of day instead of the date.
+    init(work: PublishedWork, showsAccount: Bool = false, store: WorkspaceStore? = nil, compact: Bool = false,
+         showsTime: Bool = false, titleLines: Int? = nil) {
         self.work = work
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("published-work.\(work.id)")
@@ -103,17 +116,19 @@ final class PublishedWorkRow: ThemedLayerView {
                                   size: compact ? NSSize(width: 54, height: 32) : NSSize(width: 72, height: 42))
         let title = NSTextField(wrappingLabelWithString: work.title)
         title.font = compact ? NSFont.systemFont(ofSize: 12, weight: .medium) : ThemeTokens.Typography.listTitle
-        title.maximumNumberOfLines = compact ? 1 : 2
-        title.lineBreakMode = .byTruncatingTail
+        title.maximumNumberOfLines = titleLines ?? (compact ? 1 : 2)
+        title.lineBreakMode = title.maximumNumberOfLines == 1 ? .byTruncatingTail : .byWordWrapping
         title.cell?.truncatesLastVisibleLine = true
         title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         title.toolTip = work.title
 
-        var metaParts = [PublishedWorkFormat.day(work.publishedAt)]
-        if showsAccount { metaParts.insert("\(PanelUI.displayPlatformName(work.platform)) · \(work.brand)", at: 0) }
+        var metaParts = showsTime ? [PublishedWorkFormat.time(work)].compactMap { $0 } : [PublishedWorkFormat.day(work.publishedAt)]
+        // The time leads (it's short and the part worth keeping when the row truncates); a date trails the account.
+        if showsAccount { metaParts.insert("\(PanelUI.displayPlatformName(work.platform)) · \(work.brand)", at: showsTime ? metaParts.count : 0) }
         if work.hasReview { metaParts.append("已复盘") }
         let meta = PanelUI.makeInlineCaption(metaParts.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)
 
+        titleLabel = title
         let text = NSStackView(views: [title, meta])
         text.orientation = .vertical
         text.alignment = .leading
@@ -156,6 +171,16 @@ final class PublishedWorkRow: ThemedLayerView {
 
     private var metricViews: [NSView] = []
     private var viewsLabel: NSTextField?
+    private var titleLabel: NSTextField?
+
+    /// A wrapping title needs its width to report a two-line height; Auto Layout only knows it after a pass.
+    override func layout() {
+        super.layout()
+        if let title = titleLabel, title.maximumNumberOfLines != 1, abs(title.preferredMaxLayoutWidth - title.frame.width) > 0.5 {
+            title.preferredMaxLayoutWidth = title.frame.width
+            needsLayout = true
+        }
+    }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }

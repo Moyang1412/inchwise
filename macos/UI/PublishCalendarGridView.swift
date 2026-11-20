@@ -2,16 +2,22 @@ import AppKit
 
 /// The month grid for 排期, drawn in one pass: day number, then one line per video — the account's photo and the
 /// title on a platform-tinted chip (solid 已发布, dashed 已排期) — and 「+N」 when a day has more than fits.
-/// Click a day (or a chip) to show it in the day panel; double-click a 已发布 chip to open it in 复盘.
+/// Click a day (or a chip) to show it in the day panel; double-click a 已发布 chip to open it in 复盘. A day's total
+/// plays sit top-right; days still ahead are drawn lighter. Arrow keys move the selected day, Return opens its first video.
 final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     var onSelectDay: ((String) -> Void)?
     var onOpenEntry: ((CalendarPublishEntry) -> Void)?
+    /// Arrow keys: -1/+1 for a day, -7/+7 for a week. The owner may change month.
+    var onMoveSelection: ((Int) -> Void)?
     var selectedDay = "" { didSet { if selectedDay != oldValue { needsDisplay = true } } }
+    private var hoveredDay: String? { didSet { if hoveredDay != oldValue { needsDisplay = true } } }
 
     private let store: WorkspaceStore
     private var month = Date()
     private var days: [Date] = []
     private var byDay: [String: [CalendarPublishEntry]] = [:]
+    private(set) var playsByDay: [String: Int] = [:]
+    private var playRects: [(day: String, rect: NSRect)] = []
     private var cellRects: [(day: String, rect: NSRect)] = []
     private var chipRects: [(entry: CalendarPublishEntry, rect: NSRect)] = []
     private static let headerHeight: CGFloat = 22
@@ -48,6 +54,11 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         byDay = Dictionary(grouping: entries, by: \.day).mapValues { list in
             list.sorted { ($0.time ?? .distantPast) < ($1.time ?? .distantPast) }
         }
+        var plays: [String: Int] = [:]
+        for entry in entries where entry.state == .published {
+            if let views = entry.workID.flatMap(store.publishedWork(id:))?.views { plays[entry.day, default: 0] += views }
+        }
+        playsByDay = plays
         needsDisplay = true
         setAccessibilityValue("\(entries.count) 条")
     }
@@ -58,6 +69,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     override func draw(_ dirtyRect: NSRect) {
         cellRects.removeAll()
         chipRects.removeAll()
+        playRects.removeAll()
         removeAllToolTips()
         guard !days.isEmpty else { return }
         let calendar = Calendar.current
@@ -75,7 +87,6 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             let size = (text as NSString).size(withAttributes: headerAttrs)
             let x = CGFloat(column) * (cellW + gap) + 6
             (text as NSString).draw(at: NSPoint(x: x, y: (Self.headerHeight - size.height) / 2 - 2), withAttributes: headerAttrs)
-            _ = size
         }
 
         let todayKey = FollowerAPI.day(Date())
@@ -85,10 +96,17 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             let rect = NSRect(x: CGFloat(column) * (cellW + gap), y: Self.headerHeight + CGFloat(row) * (cellH + gap), width: cellW, height: cellH)
             cellRects.append((key, rect))
             let inMonth = calendar.isDate(date, equalTo: month, toGranularity: .month)
+            let isFuture = key > todayKey
             let cell = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-            let base = inMonth ? (dark ? NSColor.white.withAlphaComponent(0.05) : NSColor.black.withAlphaComponent(0.035)) : NSColor.clear
+            // Days already lived get the full cell; days ahead a fainter one, so 「now」 reads at a glance.
+            let strength: CGFloat = isFuture ? 0.5 : 1
+            let base = inMonth ? (dark ? NSColor.white.withAlphaComponent(0.05 * strength) : NSColor.black.withAlphaComponent(0.035 * strength)) : NSColor.clear
             base.setFill()
             cell.fill()
+            if key == hoveredDay, key != selectedDay {
+                NSColor.labelColor.withAlphaComponent(dark ? 0.06 : 0.04).setFill()
+                cell.fill()
+            }
             if key == selectedDay {
                 NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
                 cell.fill()
@@ -101,7 +119,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             let isToday = key == todayKey
             let numberAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: isToday ? .bold : .medium),
-                .foregroundColor: isToday ? NSColor.white : (inMonth ? NSColor.labelColor : NSColor.tertiaryLabelColor),
+                .foregroundColor: isToday ? NSColor.white : !inMonth ? NSColor.tertiaryLabelColor : isFuture ? NSColor.secondaryLabelColor : NSColor.labelColor,
             ]
             let numberSize = (number as NSString).size(withAttributes: numberAttrs)
             let numberOrigin = NSPoint(x: rect.minX + 7, y: rect.minY + 5)
@@ -112,6 +130,20 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
                 (number as NSString).draw(at: NSPoint(x: pill.midX - numberSize.width / 2, y: numberOrigin.y), withAttributes: numberAttrs)
             } else {
                 (number as NSString).draw(at: numberOrigin, withAttributes: numberAttrs)
+            }
+
+            if let plays = playsByDay[key], plays > 0, rect.width >= 84 {
+                let text = "▶ " + PanelUI.formatMetricNumber(plays, compact: true)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
+                    .foregroundColor: inMonth ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor,
+                ]
+                let size = (text as NSString).size(withAttributes: attrs)
+                let origin = NSPoint(x: rect.maxX - 7 - size.width, y: numberOrigin.y + (numberSize.height - size.height) / 2)
+                (text as NSString).draw(at: origin, withAttributes: attrs)
+                let hit = NSRect(origin: origin, size: size).insetBy(dx: -3, dy: -2)
+                playRects.append((key, hit))
+                addToolTip(hit, owner: self, userData: nil)
             }
 
             guard let list = byDay[key], !list.isEmpty else { continue }
@@ -148,7 +180,10 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         }
         var textX = rect.minX + 5
         let avatar = NSRect(x: rect.minX + 3, y: rect.minY + 2, width: rect.height - 4, height: rect.height - 4)
-        if let image = entry.accountID.flatMap(store.avatarFileURL(accountID:)).flatMap(BrandAvatarView.cachedImage) {
+        // In a narrow cell the photo would leave two characters of title; the chip's tint already names the platform.
+        if rect.width < 104 {
+            textX = rect.minX + 5
+        } else if let image = entry.accountID.flatMap(store.avatarFileURL(accountID:)).flatMap(BrandAvatarView.cachedImage) {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(ovalIn: avatar).addClip()
             image.draw(in: avatar)
@@ -173,13 +208,44 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     }
 
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        if let play = playRects.first(where: { $0.rect.contains(point) }), let total = playsByDay[play.day] {
+            return "这天发的作品共播放 \(PanelUI.formatMetricNumber(total, compact: false))"
+        }
         guard let hit = chipRects.first(where: { $0.rect.contains(point) })?.entry else { return "" }
         var lines = [hit.title, "\(PanelUI.displayPlatformName(hit.platform)) · \(hit.brand) · \(hit.state == .published ? "已发布" : "已排期")"]
         if let id = hit.workID, let work = store.publishedWork(id: id) { lines.append(PublishedWorkFormat.metricsLine(work)) }
         return lines.joined(separator: "\n")
     }
 
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123: onMoveSelection?(-1)
+        case 124: onMoveSelection?(1)
+        case 126: onMoveSelection?(-7)
+        case 125: onMoveSelection?(7)
+        case 36, 76:
+            if let entry = byDay[selectedDay]?.first(where: { $0.state == .published }) { onOpenEntry?(entry) } else { NSSound.beep() }
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        hoveredDay = cellRects.first(where: { $0.rect.contains(point) })?.day
+    }
+
+    override func mouseExited(with event: NSEvent) { hoveredDay = nil }
+
     override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         if let chip = chipRects.first(where: { $0.rect.contains(point) }) {
             onSelectDay?(chip.entry.day)
