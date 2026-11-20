@@ -44,6 +44,11 @@ extension AppDelegate {
               dashboardViews.compactMap({ $0 as? NSButton }).contains(where: { $0.title == "录入或连接账号" }),
               dashboardViews.compactMap({ $0 as? NSTextField }).contains(where: { $0.stringValue == "1.01 万" }),
               dashboard.visibleColumnCount == 4 else { return "follower-home: cards, mixed empty state or wide grid" }
+        // The next round number: 10,100 is heading for 2 万.
+        guard dashboard.milestoneForTest?.target == 20_000,
+              dashboardViews.contains(where: { $0.identifier?.rawValue == "cutloom.today.follower-milestone" }) else {
+            return "follower-home: the milestone line (\(String(describing: dashboard.milestoneForTest)))"
+        }
         // One growth chart for every platform; each compact card says how much its platform moved in the range.
         let platformCards = dashboardViews.compactMap { $0 as? FollowerPlatformCard }
         guard platformCards.first(where: { $0.platform == "B站" })?.deltaText.hasSuffix("+100") == true,
@@ -150,6 +155,7 @@ extension AppDelegate {
         if let failure = checkTitleWrapLayoutSettles() { return failure }
         if let failure = checkCrashGuards() { return failure }
         if let failure = checkDataGuards() { return failure }
+        if let failure = checkReviewRedesign() { return failure }
         // Two-line titles break near the middle and not through a common word.
         let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         let oneLine = ("地铁换乘为什么总要走很远" as NSString).size(withAttributes: [.font: titleFont]).width

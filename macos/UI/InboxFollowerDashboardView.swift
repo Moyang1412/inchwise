@@ -53,6 +53,7 @@ final class InboxFollowerDashboardView: NSView {
     }()
     /// The one sentence under the total: who grew most, which video played best.
     private(set) var insightText = ""
+    private(set) var milestoneForTest: FollowerMilestone?
     private(set) var endingOn = ""
     var rendered: (trend: FollowerTrend, revision: Int, date: String, days: Int, gainsAreGreen: Bool)?
 
@@ -207,14 +208,15 @@ final class InboxFollowerDashboardView: NSView {
     var selectedPeriodIndex: Int { periodControl.selectedSegment }
 
     @objc private func windowResized() {
-        guard !cards.isEmpty else { return }
-        let columns = (window?.frame.width ?? 0) >= 1280 ? 4 : 2
-        guard columns != visibleColumnCount else { return }
+        // No cards (every platform hidden) still clears the grid, or the last platform's card stays behind.
+        let columns = cards.isEmpty ? 0 : (window?.frame.width ?? 0) >= 1280 ? 4 : 2
+        guard columns != visibleColumnCount || cards.isEmpty else { return }
         visibleColumnCount = columns
         for row in grid.arrangedSubviews {
             if let row = row as? NSStackView { row.arrangedSubviews.forEach { $0.removeFromSuperview() } }
             row.removeFromSuperview()
         }
+        guard columns > 0 else { return }
         for start in stride(from: 0, to: cards.count, by: columns) {
             let group = cards[start..<min(start + columns, cards.count)]
             let placeholders = (group.count..<columns).map { _ in NSView() }
@@ -283,8 +285,13 @@ final class InboxFollowerDashboardView: NSView {
         let titleRow = Self.row([title, NSView(), refreshNote, refreshButton], spacing: 6)
         titleRow.alignment = .firstBaseline
         updateRefreshButton()
-        for view in [titleRow, numbers, insight] { PanelUI.addFullWidthRow(view, to: column) }
+        // Always 90 days, whatever range the chart shows: a 12-day run must not read 「7 天」 on the 7-day chart.
+        let longRun = days >= 90 ? trend : store.followerTrend(days: 90, endingOn: endingOn)
+        let goal = FollowerMilestone.make(current: count, points: longRun.points, dailyDeltas: longRun.dailyDeltas).map(FollowerMilestoneView.init)
+        milestoneForTest = goal?.milestone
+        for view in [titleRow, numbers, goal, insight].compactMap({ $0 }) { PanelUI.addFullWidthRow(view, to: column) }
         column.setCustomSpacing(6, after: numbers)
+        if let goal { column.setCustomSpacing(6, after: goal) }
         return column
     }
 

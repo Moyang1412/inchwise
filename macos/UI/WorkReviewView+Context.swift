@@ -7,7 +7,10 @@ struct WorkComparison {
     let peerCount: Int
     /// 1 = most played, counting this video among its peers.
     let viewsRank: Int?
-    let medianViews: Int?
+    /// Kept unrounded: at low counts rounding 1.5 to 2 turned 「高 33%」 into 「持平」.
+    let medianViews: Double?
+    /// The median as shown: 「平常 3,428」.
+    var usualViews: Int? { medianViews.map { Int($0.rounded()) } }
     /// Per metric label (「赞」「评论」…): this video's rate per play, and the median rate of the peers.
     let rates: [String: (own: Double, median: Double?)]
 
@@ -18,7 +21,7 @@ struct WorkComparison {
         let enough = peers.count >= minimumPeers
         var rank: Int?
         if let views = work.views, enough { rank = 1 + peers.filter { ($0.views ?? 0) > views }.count }
-        let medianViews = enough ? median(peers.compactMap { $0.views.map(Double.init) }).map { Int($0.rounded()) } : nil
+        let medianViews = enough ? median(peers.compactMap { $0.views.map(Double.init) }) : nil
         var rates: [String: (Double, Double?)] = [:]
         let metrics: [(String, KeyPath<PublishedWork, Int?>)] = [("赞", \.likes), ("评论", \.comments), ("分享", \.shares), ("收藏", \.collects)]
         for (label, path) in metrics {
@@ -41,27 +44,37 @@ struct WorkComparison {
 
     /// 「高 32%」「低 18%」「持平」 — within ±5% reads as level.
     static func versus(_ own: Double, _ median: Double) -> (text: String, tone: Int) {
-        guard median > 0 else { return ("", 0) }
-        let change = own / median - 1
+        guard median > 0, own.isFinite, median.isFinite else { return ("", 0) }
+        let ratio = own / median, change = ratio - 1
+        guard change.isFinite else { return ("", 0) }
         if abs(change) < 0.05 { return ("持平", 0) }
-        let percent = Int((abs(change) * 100).rounded())
-        let text = percent >= 100 && change > 0 ? String(format: "%.1f 倍", own / median) : "\(change > 0 ? "高" : "低") \(percent)%"
-        return (text, abs(change) >= 0.2 ? (change > 0 ? 1 : -1) : 0)
+        // Twice usual or more reads as 「2.5 倍」. Checked before any Int conversion: an odd rate (a million likes on
+        // one play) is a ratio far past Int's range.
+        if change * 100 >= 99.5 { return (ratio >= 1_000 ? "999+ 倍" : String(format: "%.1f 倍", ratio), 1) }
+        let percent = Int((abs(change) * 100).rounded())   // under 100 here: change is in (-1, 0.995)
+        return ("\(change > 0 ? "高" : "低") \(percent)%", abs(change) >= 0.2 ? (change > 0 ? 1 : -1) : 0)
     }
 
     static func percent(_ rate: Double) -> String {
         rate >= 0.01 ? String(format: "%.1f%%", rate * 100) : String(format: "%.2f%%", rate * 100)
     }
 
-    /// The line under 播放: 「9 条里第 2 · 比中位数高 32%」 — among this account's videos.
+    /// 「9 条里第 2 · 比平常高 32%」 — among this account's videos; 平常 is the median.
     func viewsLine(_ views: Int?) -> (text: String, tone: Int, help: String)? {
-        guard let views, let rank = viewsRank, let medianViews else { return nil }
-        let versus = Self.versus(Double(views), Double(medianViews))
-        return ("\(peerCount + 1) 条里第 \(rank) · " + (versus.text == "持平" ? "和中位数持平" : "比中位数\(versus.text)"), versus.tone,
-                "同一账号另外 \(peerCount) 条作品，播放中位数 \(PanelUI.formatMetricNumber(medianViews))")
+        guard let views, let rank = viewsRank, let medianViews, let usualViews else { return nil }
+        let versus = Self.versus(Double(views), medianViews)
+        return ("\(peerCount + 1) 条里第 \(rank) · " + (versus.text == "持平" ? "和平常持平" : "比平常\(versus.text)"), versus.tone,
+                "同一账号另外 \(peerCount) 条作品，播放中位数 \(PanelUI.formatMetricNumber(usualViews))")
     }
 
-    /// The line under 赞 / 评论 …: 「赞播比 7.1% · 中位 5.2%」.
+    /// The line under 播放, now that the verdict above says how it compares: 「平常 3,400」.
+    func rankLine() -> (text: String, tone: Int, help: String)? {
+        guard let usualViews else { return nil }
+        return ("平常 \(PanelUI.formatMetricNumber(usualViews, compact: true))", 0,
+                "同一账号另外 \(peerCount) 条作品的播放中位数 \(PanelUI.formatMetricNumber(usualViews))")
+    }
+
+    /// The line under 赞 / 评论 …: 「赞播比 7.1% · 平常 5.2%」.
     func rateLine(_ label: String) -> (text: String, tone: Int, help: String)? {
         guard let rate = rates[label] else { return nil }
         let name = label == "赞" ? "赞播比" : "\(label)率"
@@ -69,7 +82,7 @@ struct WorkComparison {
         var tone = 0
         var help = "\(label)数 ÷ 播放"
         if let median = rate.median {
-            text += " · 中位 \(Self.percent(median))"
+            text += " · 平常 \(Self.percent(median))"
             tone = Self.versus(rate.own, median).tone
             help += "；同一账号其他作品的中位数是 \(Self.percent(median))"
         }
@@ -149,8 +162,9 @@ extension WorkReviewView {
         }
         previousCallout.isHidden = false
         let shortTitle = previous.work.title.count > 18 ? String(previous.work.title.prefix(18)) + "…" : previous.work.title
-        let heading = PanelUI.makeInlineCaption("上一条「\(shortTitle)」里你写了下次要：", size: 11, horizontalCompression: .defaultLow)
-        heading.textColor = .secondaryLabelColor
+        let heading = PanelUI.makeInlineCaption("↩︎ 上一条「\(shortTitle)」说下次要：", size: 11.5, horizontalCompression: .defaultLow)
+        heading.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        heading.textColor = .systemPurple
         let body = NSTextField(wrappingLabelWithString: previous.text)
         body.font = NSFont.systemFont(ofSize: 13)
         body.maximumNumberOfLines = 3
@@ -161,7 +175,10 @@ extension WorkReviewView {
         open.identifier = NSUserInterfaceItemIdentifier(previous.work.id)
         let top = NSStackView(views: [heading, NSView(), open])
         top.alignment = .firstBaseline
-        let stack = NSStackView(views: [top, body])
+        // The loop a review closes: last time's promise, and whether this video kept it.
+        let ask = PanelUI.makeInlineCaption("这一条做到了吗？做到或没做到，都值得在下面写一句。", size: 11, horizontalCompression: .defaultLow)
+        ask.textColor = .tertiaryLabelColor
+        let stack = NSStackView(views: [top, body, ask])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
@@ -169,8 +186,8 @@ extension WorkReviewView {
         body.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         let card = ThemedLayerView()
         card.cornerRadiusValue = ThemeTokens.Radius.md
-        card.dynamicBackgroundProvider = { NSColor.controlAccentColor.withAlphaComponent(0.07) }
-        card.dynamicBorderProvider = { NSColor.controlAccentColor.withAlphaComponent(0.22) }
+        card.dynamicBackgroundProvider = { NSColor.systemPurple.withAlphaComponent(0.06) }
+        card.dynamicBorderProvider = { NSColor.systemPurple.withAlphaComponent(0.20) }
         card.borderWidthValue = 1
         PanelUI.pin(stack, inside: card, insets: NSEdgeInsets(top: 9, left: 12, bottom: 10, right: 12))
         previousCallout.addArrangedSubview(card)

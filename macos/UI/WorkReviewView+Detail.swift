@@ -15,6 +15,16 @@ extension WorkReviewView {
         metricsRow.spacing = ThemeTokens.Spacing.sm
 
         let notesTitle = PanelUI.makeSectionTitle("复盘笔记", size: 15)
+        verdictHost.orientation = .vertical
+        verdictHost.alignment = .leading
+        stepsView.onPickVideo = { [weak self] in self?.stage.chooseVideo() }
+        stepsView.onWrite = { [weak self] in
+            guard let self else { return }
+            let empty = self.shortcomingsEditor.text.isEmpty ? self.shortcomingsEditor : self.improvementsEditor
+            empty.focus()
+            // In the editor's own coordinates: its frame is in the notes row, not in the scroll view's document.
+            empty.scrollToVisible(empty.bounds.insetBy(dx: 0, dy: -40))
+        }
         savedLabel.textColor = .tertiaryLabelColor
         let notesHeader = NSStackView(views: [notesTitle, NSView(), savedLabel])
         notesHeader.alignment = .firstBaseline
@@ -29,16 +39,18 @@ extension WorkReviewView {
 
         previousCallout.orientation = .vertical
         previousCallout.alignment = .leading
-        for view in [titleLabel, metaRow, metricsRow, stage, notesHeader, previousCallout, notes] as [NSView] {
+        for view in [titleLabel, metaRow, stepsView, verdictHost, metricsRow, stage, notesHeader, previousCallout, notes] as [NSView] {
             PanelUI.addFullWidthRow(view, to: detailStack)
         }
         detailStack.setCustomSpacing(6, after: titleLabel)
-        detailStack.setCustomSpacing(22, after: stage)
+        detailStack.setCustomSpacing(16, after: metaRow)
+        detailStack.setCustomSpacing(10, after: verdictHost)
+        detailStack.setCustomSpacing(24, after: stage)
         detailStack.setCustomSpacing(8, after: notesHeader)
         detailStack.setCustomSpacing(12, after: previousCallout)
 
-        let empty = PanelUI.makeEmptyState(symbol: "play.rectangle", brand: .insights, title: "选一条已发布的视频",
-                                           subtitle: "左边是各账号发过的视频。选一条，关联本地成片，边看边写哪里不足、下次怎么改。")
+        let empty = PanelUI.makeEmptyState(symbol: "checklist", brand: .insights, title: "选一条视频开始复盘",
+                                           subtitle: "左边是各账号发过的视频，空心圈是还没复盘的。每条三步：对照数据、回看成片、写下哪里不足和下次怎么改。")
         empty.translatesAutoresizingMaskIntoConstraints = false
         detailEmptyView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(detailEmptyView)
@@ -89,8 +101,12 @@ extension WorkReviewView {
             ("分享", work.shares, nil), ("收藏", work.collects, nil),
         ]
         let comparison = WorkComparison.make(for: work, among: store.allPublishedWorks())
+        verdictHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let verdict = makeVerdictCard(for: work, comparison: comparison)
+        verdictHost.addArrangedSubview(verdict)
+        verdict.widthAnchor.constraint(equalTo: verdictHost.widthAnchor).isActive = true
         for (label, value, delta) in tiles where value != nil || label == "播放" {
-            let context = label == "播放" ? comparison.viewsLine(value) : comparison.rateLine(label)
+            let context = label == "播放" ? comparison.rankLine() : comparison.rateLine(label)
             let tile = metricTile(label, value: value, delta: delta, context: context)
             metricsRow.addArrangedSubview(tile)
             // One wrapped tile makes the row taller; the others stretch to match instead of floating.
@@ -100,13 +116,29 @@ extension WorkReviewView {
 
         let note = store.workReview(workID: work.id)
         stage.show(path: note.localVideoPath, workID: work.id)
-        if loadedNoteWorkID != work.id {
+        // Another work, or this one with nothing typed since the last load/save: show what's stored (it may have
+        // changed underneath — a restored backup, another window). Text being typed is left alone.
+        let stored = (shortcomings: note.shortcomings, improvements: note.improvements)
+        if loadedNoteWorkID != work.id || (!hasUnsavedNotes && stored != noteBaseline) {
             saveTimer?.cancel()
             loadedNoteWorkID = work.id
-            shortcomingsEditor.text = note.shortcomings
-            improvementsEditor.text = note.improvements
+            noteBaseline = stored
+            if shortcomingsEditor.text != stored.shortcomings { shortcomingsEditor.text = stored.shortcomings }
+            if improvementsEditor.text != stored.improvements { improvementsEditor.text = stored.improvements }
             savedLabel.stringValue = note.updatedAt.map { "上次保存 " + AccountWorksSection.relative($0) } ?? ""
         }
+        updateSteps(checkingVideo: true)
+    }
+
+    /// The three steps' ticks, from what's on screen now (the notes as typed, not only as saved).
+    func updateSteps(checkingVideo: Bool = false) {
+        if checkingVideo {
+            let path = selectedWorkID.flatMap { store.workReview(workID: $0).localVideoPath }
+            linkedVideoExists = path.map(FileManager.default.fileExists(atPath:)) ?? false
+        }
+        let filled = [shortcomingsEditor.text, improvementsEditor.text]
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        stepsView.update(videoLinked: linkedVideoExists, notesFilled: filled)
     }
 
     @objc private func openOnPlatform() {
@@ -117,6 +149,7 @@ extension WorkReviewView {
     // MARK: Notes
 
     func notesChanged() {
+        updateSteps()
         savedLabel.stringValue = "正在输入…"
         saveTimer?.cancel()
         saveTimer = PanelUI.feedbackTimer(after: .milliseconds(800)) { [weak self] in self?.commitNotes() }
@@ -130,19 +163,39 @@ extension WorkReviewView {
         guard let workID = loadedNoteWorkID else { return true }
         var note = store.workReview(workID: workID)
         let shortcomings = shortcomingsEditor.text, improvements = improvementsEditor.text
-        guard note.shortcomings != shortcomings || note.improvements != improvements else {
+        guard hasUnsavedNotes, note.shortcomings != shortcomings || note.improvements != improvements else {
+            noteBaseline = (shortcomings, improvements)
             if savedLabel.stringValue == "正在输入…" { savedLabel.stringValue = "已保存" }
             return true
         }
         note.shortcomings = shortcomings
         note.improvements = improvements
         if store.saveWorkReview(note, workID: workID) {
+            noteBaseline = (shortcomings, improvements)
             savedLabel.stringValue = "已保存"
             refreshRowBadge(workID)
+            updateSteps()
             return true
         }
         savedLabel.stringValue = "没有保存成功，内容还在这里"
         return false
+    }
+
+    /// The editors hold text that isn't saved yet.
+    var hasUnsavedNotes: Bool {
+        loadedNoteWorkID != nil && (shortcomingsEditor.text, improvementsEditor.text) != noteBaseline
+    }
+
+    /// 「放弃改动」 when quitting after a failed save: back to the saved notes, and no timer to write them later.
+    func discardPendingNotes() {
+        saveTimer?.cancel()
+        saveTimer = nil
+        guard let workID = loadedNoteWorkID else { return }
+        let note = store.workReview(workID: workID)
+        noteBaseline = (note.shortcomings, note.improvements)
+        shortcomingsEditor.text = note.shortcomings
+        improvementsEditor.text = note.improvements
+        updateSteps()
     }
 
     func linkVideo(_ url: URL?) {
@@ -154,20 +207,14 @@ extension WorkReviewView {
             stage.show(path: note.localVideoPath, workID: workID, force: true)
             refreshRowBadge(workID)
         }
+        updateSteps(checkingVideo: true)
     }
 
+    /// The row's ring turns into a check (or back) and the column's 「已复盘」 count follows, without rebuilding the list.
     private func refreshRowBadge(_ workID: String) {
-        guard let index = listRows.firstIndex(where: { $0.work.id == workID }),
-              let work = store.publishedWork(id: workID), work.hasReview != listRows[index].work.hasReview else { return }
-        let row = makeListRow(work)
-        row.isSelectedRow = true
-        let old = listRows[index]
-        guard let stack = old.superview as? NSStackView, let position = stack.arrangedSubviews.firstIndex(of: old) else { return }
-        stack.removeArrangedSubview(old)
-        old.removeFromSuperview()
-        stack.insertArrangedSubview(row, at: position)
-        row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -(stack.edgeInsets.left + stack.edgeInsets.right)).isActive = true
-        listRows[index] = row
+        guard let row = listRows.first(where: { $0.work.id == workID }), let work = store.publishedWork(id: workID) else { return }
+        row.setReviewed(work.hasReview)
+        updateProgress()
     }
 }
 
@@ -177,7 +224,7 @@ final class WorkVideoStage: NSView {
     let playerView = AVPlayerView()
     private let dropHint = NSStackView()
     private let hintTitle = NSTextField(labelWithString: "把本地成片拖到这里")
-    private let hintSubtitle = PanelUI.makeInlineCaption("关联后就在这里播放，边看边写复盘", size: 12, horizontalCompression: .defaultLow)
+    private let hintSubtitle = PanelUI.makeInlineCaption("可选：关联后在这里播放，边看边写", size: 11.5, horizontalCompression: .defaultLow)
     private let fileRow = NSStackView()
     private let fileLabel = PanelUI.makeInlineCaption("", size: 11, horizontalCompression: .defaultLow)
     private let surface = ThemedLayerView()
@@ -185,6 +232,7 @@ final class WorkVideoStage: NSView {
     /// Nothing has been shown yet: the first `show` must apply even for `nil`, or an unlinked work opens on a black
     /// player with 更换 / 取消关联 instead of the drop target.
     private var configured = false
+    private var shownWorkID: String?
     private var videoHeight: [NSLayoutConstraint] = []
     private var stripHeight: NSLayoutConstraint!
     private var fileRowBottom: NSLayoutConstraint!
@@ -205,16 +253,16 @@ final class WorkVideoStage: NSView {
         playerView.layer?.cornerRadius = ThemeTokens.Radius.lg
         playerView.layer?.masksToBounds = true
 
-        hintTitle.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        let glyph = NSImageView(image: NSImage(systemSymbolName: "film.stack", accessibilityDescription: nil) ?? NSImage())
-        glyph.symbolConfiguration = .init(pointSize: 26, weight: .light)
-        glyph.contentTintColor = .tertiaryLabelColor
-        let choose = PanelUI.makeActionButton("选择本地视频…", target: self, action: #selector(chooseTapped), prominent: true)
+        hintTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let glyph = NSImageView(image: NSImage(systemSymbolName: "play.rectangle.on.rectangle", accessibilityDescription: nil) ?? NSImage())
+        glyph.symbolConfiguration = .init(pointSize: 18, weight: .regular)
+        glyph.contentTintColor = .secondaryLabelColor
+        let choose = PanelUI.makeInlineButton("选择本地视频…", target: self, action: #selector(chooseTapped))
         // Without a video the stage is a slim strip — glyph, two lines, button — so the notes stay in view.
         let text = NSStackView(views: [hintTitle, hintSubtitle])
         text.orientation = .vertical
         text.alignment = .leading
-        text.spacing = 3
+        text.spacing = 1
         hintSubtitle.lineBreakMode = .byTruncatingTail
         [glyph, text, NSView(), choose].forEach(dropHint.addArrangedSubview)
         dropHint.orientation = .horizontal
@@ -240,7 +288,7 @@ final class WorkVideoStage: NSView {
         ratio.priority = .defaultHigh
         videoHeight = [ratio, surface.heightAnchor.constraint(lessThanOrEqualToConstant: 440),
                        surface.heightAnchor.constraint(greaterThanOrEqualToConstant: 200)]
-        stripHeight = surface.heightAnchor.constraint(equalToConstant: 84)
+        stripHeight = surface.heightAnchor.constraint(equalToConstant: 54)
         fileRowBottom = fileRow.bottomAnchor.constraint(equalTo: bottomAnchor)
         surfaceBottom = surface.bottomAnchor.constraint(equalTo: bottomAnchor)
         NSLayoutConstraint.activate(videoHeight + [
@@ -295,23 +343,27 @@ final class WorkVideoStage: NSView {
     }
 
     func show(path: String?, workID: String?, force: Bool = false) {
-        guard force || !configured || path != shownPath || (path != nil && playerView.player == nil && FileManager.default.fileExists(atPath: path ?? "")) else { return }
+        // Same work, same file, and the player matches whether the file is there: nothing to do. Another work with
+        // the same cut starts from the top, and a file that has appeared or gone since flips the stage.
+        let onDisk = path.map(FileManager.default.fileExists(atPath:)) ?? false
+        guard force || !configured || path != shownPath || workID != shownWorkID || (path != nil && (playerView.player != nil) != onDisk) else { return }
         configured = true
         shownPath = path
+        shownWorkID = workID
         playerView.player?.pause()
         guard let path else {
             playerView.player = nil
             setPlaying(false)
             setFileRow(false)
             hintTitle.stringValue = "把本地成片拖到这里"
-            hintSubtitle.stringValue = "关联后就在这里播放，边看边写复盘"
+            hintSubtitle.stringValue = "可选：关联后在这里播放，边看边写"
             return
         }
         setFileRow(true)
         let url = URL(fileURLWithPath: path)
         fileLabel.stringValue = "成片：" + url.lastPathComponent
         fileLabel.toolTip = path
-        guard FileManager.default.fileExists(atPath: path) else {
+        guard onDisk else {
             playerView.player = nil
             setPlaying(false)
             hintTitle.stringValue = "找不到「\(url.lastPathComponent)」"
@@ -328,9 +380,11 @@ final class WorkVideoStage: NSView {
 
     private func updateSurface() {
         let active = dragging
-        surface.dynamicBackgroundProvider = { active ? NSColor.controlAccentColor.withAlphaComponent(0.10) : ThemeTokens.cardSurface }
+        surface.dynamicBackgroundProvider = { active ? NSColor.controlAccentColor.withAlphaComponent(0.10) : NSColor.labelColor.withAlphaComponent(0.025) }
         surface.dynamicBorderProvider = { active ? NSColor.controlAccentColor : ThemeTokens.hairlineBorder }
     }
+
+    func chooseVideo() { chooseTapped() }
 
     @objc private func chooseTapped() {
         let panel = NSOpenPanel()
@@ -369,66 +423,4 @@ final class WorkVideoStage: NSView {
         owner?.linkVideo(url)
         return true
     }
-}
-
-/// One note field: a small title, then an outlined, growing text area with a placeholder.
-final class WorkNoteEditor: NSView, NSTextViewDelegate {
-    var onChange: (() -> Void)?
-    var onEndEditing: (() -> Void)?
-    let textView: NSTextView
-    private let scroll: NSScrollView
-    private let placeholder: NSTextField
-
-    var text: String {
-        get { textView.string }
-        set { textView.string = newValue; placeholder.isHidden = !newValue.isEmpty }
-    }
-
-    init(title: String, placeholder text: String) {
-        (scroll, textView) = PanelUI.makeTextView(inset: NSSize(width: 6, height: 8), lineSpacing: 4, paragraphSpacing: 6)
-        placeholder = PanelUI.makeCaption(text, size: 13)
-        super.init(frame: .zero)
-        let label = PanelUI.makeSectionTitle(title, size: 12)
-        label.textColor = .secondaryLabelColor
-        let field = ThemedLayerView()
-        field.dynamicBackgroundProvider = { .textBackgroundColor }
-        field.dynamicBorderProvider = { ThemeTokens.hairlineBorder }
-        field.borderWidthValue = 1
-        field.cornerRadiusValue = 8
-        scroll.drawsBackground = false
-        textView.delegate = self
-        textView.setAccessibilityLabel(title)
-        placeholder.textColor = .placeholderTextColor
-        [label, field, scroll, placeholder].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
-        addSubview(label)
-        addSubview(field)
-        field.addSubview(scroll)
-        field.addSubview(placeholder)
-        NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: topAnchor),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            field.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 6),
-            field.leadingAnchor.constraint(equalTo: leadingAnchor),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor),
-            field.bottomAnchor.constraint(equalTo: bottomAnchor),
-            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 150),
-            scroll.topAnchor.constraint(equalTo: field.topAnchor, constant: 1),
-            scroll.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: 1),
-            scroll.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -1),
-            scroll.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -1),
-            placeholder.topAnchor.constraint(equalTo: field.topAnchor, constant: 9),
-            placeholder.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: 13),
-            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: field.trailingAnchor, constant: -12),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    func textDidChange(_ notification: Notification) {
-        placeholder.isHidden = !textView.string.isEmpty
-        onChange?()
-    }
-
-    func textDidEndEditing(_ notification: Notification) { onEndEditing?() }
 }

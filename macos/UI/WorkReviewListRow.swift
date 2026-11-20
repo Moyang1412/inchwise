@@ -1,0 +1,239 @@
+import AppKit
+
+/// A video's plays against its account's usual (the median), for the 复盘 list: 「↑32%」 green, 「↓28%」 orange; nothing
+/// when it's level or the account has too few videos to say.
+struct ReviewPace: Equatable {
+    let text: String
+    let tone: Int
+
+    static func make(views: Int?, median: Double?) -> ReviewPace? {
+        guard let views, let median, median > 0 else { return nil }
+        let versus = WorkComparison.versus(Double(views), median)
+        guard !versus.text.isEmpty, versus.text != "持平" else { return nil }
+        if versus.text.hasSuffix("倍") { return ReviewPace(text: "↑" + versus.text.replacingOccurrences(of: " ", with: ""), tone: versus.tone) }
+        let low = versus.text.hasPrefix("低")
+        let number = versus.text.dropFirst(2)   // 「高 32%」 → 「32%」
+        return ReviewPace(text: (low ? "↓" : "↑") + number, tone: versus.tone)
+    }
+
+    /// Per video (by id): the median plays of the account's *other* videos with plays — the same 平常 the detail's
+    /// verdict uses — when there are at least `WorkComparison.minimumPeers` of them.
+    static func medians(_ works: [PublishedWork]) -> [String: Double] {
+        var plays: [String: [Double]] = [:]
+        for work in works { if let views = work.views, views > 0 { plays[work.accountID, default: []].append(Double(views)) } }
+        let sorted = plays.mapValues { $0.sorted() }
+        var result: [String: Double] = [:]
+        for work in works {
+            guard let views = work.views, var others = sorted[work.accountID] else { continue }
+            if views > 0, let own = others.firstIndex(of: Double(views)) { others.remove(at: own) }
+            guard others.count >= WorkComparison.minimumPeers else { continue }
+            let mid = others.count / 2
+            result[work.id] = others.count % 2 == 0 ? (others[mid - 1] + others[mid]) / 2 : others[mid]
+        }
+        return result
+    }
+}
+
+/// Reviewed: a filled check. Not yet: an empty ring — the list reads as what's left to do.
+final class ReviewStatusMark: NSView {
+    var reviewed: Bool { didSet { needsDisplay = true } }
+
+    init(reviewed: Bool) {
+        self.reviewed = reviewed
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 16).isActive = true
+        heightAnchor.constraint(equalToConstant: 16).isActive = true
+        setContentHuggingPriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
+        guard reviewed else {
+            ring.lineWidth = 1.3
+            NSColor.tertiaryLabelColor.setStroke()
+            ring.stroke()
+            return
+        }
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
+        let check = NSBezierPath()
+        check.move(to: NSPoint(x: bounds.minX + 4.6, y: bounds.midY + 0.2))
+        check.line(to: NSPoint(x: bounds.minX + 7.1, y: bounds.midY - 2.4))
+        check.line(to: NSPoint(x: bounds.maxX - 4.2, y: bounds.midY + 2.8))
+        check.lineWidth = 1.7
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        NSColor.white.setStroke()
+        check.stroke()
+    }
+}
+
+/// One row of the 复盘 list: status · title (two lines, broken near the middle) / time · platform · account ·
+/// plays with how they compare to usual. The list column has a fixed width, so the title's width is known up front
+/// and the text is set once — nothing here changes during layout.
+final class ReviewListRow: ThemedLayerView {
+    let work: PublishedWork
+    var onActivate: (() -> Void)?
+    var isSelectedRow = false { didSet { updateFill() } }
+    private var hovering = false { didSet { updateFill() } }
+    private let mark: ReviewStatusMark
+    private(set) var titleText = ""
+    let pace: ReviewPace?
+
+    static let trailingWidth: CGFloat = 58
+    static let insets = NSEdgeInsets(top: 7, left: 8, bottom: 7, right: 8)
+    static let spacing: CGFloat = 9
+    static let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+
+    /// The title's width in a row `rowWidth` wide.
+    static func titleWidth(rowWidth: CGFloat) -> CGFloat {
+        // Less a margin for the scroller and the list's own insets, so the label is never wider than its row allows.
+        rowWidth - insets.left - insets.right - 16 - trailingWidth - spacing * 3 - 12
+    }
+
+    init(work: PublishedWork, median: Double?, rowWidth: CGFloat) {
+        self.work = work
+        mark = ReviewStatusMark(reviewed: work.hasReview)
+        pace = ReviewPace.make(views: work.views, median: median)
+        super.init(frame: .zero)
+        identifier = NSUserInterfaceItemIdentifier("review-row.\(work.id)")
+        cornerRadiusValue = ThemeTokens.Radius.md
+        updateFill()
+
+        let width = Self.titleWidth(rowWidth: rowWidth)
+        // The cell draws text 2 pt in from each side, so the break is chosen for the width the text really gets.
+        titleText = TitleWrap.balanced(work.title, font: Self.titleFont, width: width - 5)
+        let title = NSTextField(wrappingLabelWithString: titleText)
+        title.font = Self.titleFont
+        title.maximumNumberOfLines = 2
+        title.lineBreakMode = .byWordWrapping
+        title.cell?.truncatesLastVisibleLine = true
+        title.preferredMaxLayoutWidth = width
+        // Exactly the width the break was chosen for: a wider label put the break in the wrong place, a narrower one
+        // cut a title that should have taken two lines. The slack (if any) goes to the gap before the numbers.
+        title.widthAnchor.constraint(equalToConstant: width).isActive = true
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
+        title.toolTip = work.title
+
+        let meta = NSTextField(labelWithAttributedString: Self.metaLine(work))
+        meta.maximumNumberOfLines = 1
+        meta.usesSingleLineMode = true
+        meta.cell?.wraps = false
+        meta.lineBreakMode = .byTruncatingTail
+        meta.cell?.truncatesLastVisibleLine = true
+        meta.setContentCompressionResistancePriority(.init(240), for: .horizontal)
+
+        let text = NSStackView(views: [title, meta])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        meta.widthAnchor.constraint(lessThanOrEqualTo: text.widthAnchor).isActive = true
+        meta.widthAnchor.constraint(lessThanOrEqualToConstant: width + Self.trailingWidth).isActive = true
+        let gap = NSView()
+        gap.setContentHuggingPriority(.init(1), for: .horizontal)
+
+        let views = NSTextField(labelWithString: PublishedWorkFormat.number(work.views))
+        views.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        views.textColor = .labelColor
+        views.alignment = .right
+        views.toolTip = work.views.map { "播放 \(PanelUI.formatMetricNumber($0))" }
+        let trailing = NSStackView(views: [views])
+        trailing.orientation = .vertical
+        trailing.alignment = .trailing
+        trailing.spacing = 1
+        if let pace {
+            let label = NSTextField(labelWithString: pace.text)
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+            label.textColor = pace.tone > 0 ? .systemGreen : pace.tone < 0 ? .systemOrange : .secondaryLabelColor
+            label.alignment = .right
+            label.toolTip = "和这个账号平常的播放比（中位数）"
+            trailing.addArrangedSubview(label)
+        }
+        trailing.widthAnchor.constraint(equalToConstant: Self.trailingWidth).isActive = true
+        trailing.setContentHuggingPriority(.required, for: .horizontal)
+        trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [mark, text, gap, trailing])
+        row.distribution = .fill
+        row.alignment = .centerY
+        row.spacing = Self.spacing
+        PanelUI.pin(row, inside: self, insets: Self.insets)
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        updateAccessibilityLabel()
+        setAccessibilityHelp("打开复盘")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    var isReviewedMarkForTest: Bool { mark.reviewed }
+
+    func setReviewed(_ reviewed: Bool) {
+        mark.reviewed = reviewed
+        updateAccessibilityLabel()
+    }
+
+    private func updateAccessibilityLabel() {
+        setAccessibilityLabel([work.title, mark.reviewed ? "已复盘" : "还没复盘", "播放 \(PublishedWorkFormat.number(work.views))",
+                               pace.map { "比平常\($0.text)" }].compactMap { $0 }.joined(separator: "，"))
+    }
+
+    /// 「23:26 · ● B站 · 墨点实验室」 — the platform's dot in its colour.
+    static func metaLine(_ work: PublishedWork) -> NSAttributedString {
+        let font = NSFont.systemFont(ofSize: 11)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let line = NSMutableAttributedString()
+        func add(_ text: String, _ color: NSColor = .secondaryLabelColor) {
+            line.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
+        }
+        if let time = PublishedWorkFormat.time(work) { add(time + "  ") }
+        add("● ", PanelUI.platformColor(work.platform))
+        add(PanelUI.displayPlatformName(work.platform) + " · " + work.brand)
+        return line
+    }
+
+    private func updateFill() {
+        let selected = isSelectedRow, hover = hovering
+        dynamicBackgroundProvider = {
+            selected ? NSColor.controlAccentColor.withAlphaComponent(0.13) : hover ? ThemeTokens.cardSurface : .clear
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) { onActivate?() }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func accessibilityPerformPress() -> Bool { onActivate?(); return onActivate != nil }
+}
+
+/// 「已复盘 3 / 30」's bar: a rounded track filled to the share done.
+final class ReviewProgressBar: NSView {
+    var fraction: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 4) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let track = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        track.fill()
+        guard fraction > 0 else { return }
+        let width = max(bounds.height, bounds.width * min(fraction, 1))
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: width, height: bounds.height),
+                     xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
+}

@@ -14,15 +14,19 @@ final class WorkReviewView: NSView {
     let store: WorkspaceStore
     let defaults: UserDefaults
     private(set) var works: [PublishedWork] = []
-    var listRows: [PublishedWorkRow] = []
+    var listRows: [ReviewListRow] = []
+    /// Median plays per account, for the list's 「↑32%」 and the verdict.
+    private(set) var medians: [String: Double] = [:]
     var selectedWorkID: String? {
         didSet { if selectedWorkID != oldValue { defaults.set(selectedWorkID, forKey: Self.selectionKey) } }
     }
 
-    private let listTitle = PanelUI.makeSectionTitle("复盘", size: 22)
+    /// The column's head is the work left to do — 「已复盘 3 / 30」 and a bar — not a third 「复盘」 under the toolbar's.
+    private let progressTitle = NSTextField(labelWithString: "")
+    private let progressBar = ReviewProgressBar()
     private let listMeta = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
     private lazy var filterControl: NSSegmentedControl = {
-        let control = NSSegmentedControl(labels: ["全部", "还没复盘"], trackingMode: .selectOne, target: self, action: #selector(filterChanged))
+        let control = NSSegmentedControl(labels: ["全部", "待复盘"], trackingMode: .selectOne, target: self, action: #selector(filterChanged))
         control.controlSize = .small
         control.selectedSegment = defaults.integer(forKey: Self.filterKey) == 1 ? 1 : 0
         control.setAccessibilityLabel("复盘筛选")
@@ -39,12 +43,23 @@ final class WorkReviewView: NSView {
     let metaRow = NSStackView()
     let metricsRow = NSStackView()
     lazy var stage = WorkVideoStage(owner: self)
-    let shortcomingsEditor = WorkNoteEditor(title: "哪里不足", placeholder: "节奏、开头、画面、信息量……写下这条最可惜的地方")
-    let improvementsEditor = WorkNoteEditor(title: "下次怎么改", placeholder: "下一条具体要换的做法，越具体越好")
+    let shortcomingsEditor = WorkNoteEditor(title: "哪里不足", placeholder: "看片时最可惜的地方。不知道从哪写？点上面的词起个头",
+                                            starters: ["开头慢", "节奏拖", "信息太满", "画面单调", "标题不准", "结尾仓促"])
+    let improvementsEditor = WorkNoteEditor(title: "下次怎么改", placeholder: "下一条具体换成什么做法——越具体，下次越用得上",
+                                            starters: ["先给结论", "砍掉铺垫", "加对比画面", "只讲一件事", "标题带数字"])
+    let stepsView = ReviewStepsView()
+    let verdictHost = NSStackView()
+    var verdictForTest: WorkVerdict?
+    var peerStripForTest: PeerStripView?
     let savedLabel = PanelUI.makeInlineCaption("", size: 11)
     let previousCallout = NSStackView()
     var saveTimer: DispatchSourceTimer?
     var loadedNoteWorkID: String?
+    /// The notes as last loaded or saved. The editors only count as edited when they differ from this — not when the
+    /// store does, which after restoring a backup would write the old text back over the restored notes.
+    var noteBaseline = (shortcomings: "", improvements: "")
+    /// Whether the open work's linked cut is on disk — checked when the work opens or the link changes, not per keystroke.
+    var linkedVideoExists = false
     private let detailEmpty = NSView()
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard) {
@@ -70,15 +85,19 @@ final class WorkReviewView: NSView {
         brandPopup.target = self
         brandPopup.action = #selector(filterChanged)
         brandPopup.setAccessibilityLabel("按账号筛选")
-        let titleRow = NSStackView(views: [listTitle, NSView()])
+        progressTitle.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        listMeta.textColor = .secondaryLabelColor
+        let titleRow = NSStackView(views: [progressTitle, NSView(), listMeta])
+        titleRow.alignment = .firstBaseline
         let filters = NSStackView(views: [filterControl, NSView(), brandPopup])
         filters.alignment = .centerY
-        let header = NSStackView(views: [titleRow, listMeta, filters])
+        let header = NSStackView(views: [titleRow, progressBar, filters])
         header.orientation = .vertical
         header.alignment = .leading
-        header.spacing = 6
-        header.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 8, right: 14)
-        [titleRow, filters].forEach { $0.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32).isActive = true }
+        header.spacing = 8
+        header.setCustomSpacing(12, after: progressBar)
+        header.edgeInsets = NSEdgeInsets(top: 20, left: 18, bottom: 8, right: 14)
+        [titleRow, progressBar, filters].forEach { $0.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32).isActive = true }
 
         let column = NSView()
         let hairline = ThemedLayerView()
@@ -122,11 +141,18 @@ final class WorkReviewView: NSView {
 
     // MARK: Data
 
+    /// The works of the chosen account (all when none is chosen) — what the progress counts.
+    private var brandWorks: [PublishedWork] {
+        let list = store.allPublishedWorks()
+        guard brandPopup.indexOfSelectedItem > 0, let brand = brandPopup.titleOfSelectedItem else { return list }
+        return list.filter { $0.brand == brand }
+    }
+
+    /// The list. Under 待复盘 the open work stays listed after its notes save, rather than vanishing mid-sentence.
     private var filteredWorks: [PublishedWork] {
-        var list = store.allPublishedWorks()
-        if brandPopup.indexOfSelectedItem > 0, let brand = brandPopup.titleOfSelectedItem { list = list.filter { $0.brand == brand } }
-        if filterControl.selectedSegment == 1 { list = list.filter { !$0.hasReview } }
-        return list
+        let list = brandWorks
+        guard filterControl.selectedSegment == 1 else { return list }
+        return list.filter { !$0.hasReview || $0.id == selectedWorkID }
     }
 
     func reload() {
@@ -138,8 +164,8 @@ final class WorkReviewView: NSView {
         if let chosen, brands.contains(chosen) { brandPopup.selectItem(withTitle: chosen) } else { brandPopup.selectItem(at: 0) }
         brandPopup.isHidden = brands.count < 2
 
-        let reviewed = all.filter(\.hasReview).count
-        listMeta.stringValue = all.isEmpty ? "还没有已发布的作品" : "\(all.count) 条已发布 · \(reviewed) 条写过复盘"
+        medians = ReviewPace.medians(all)
+        updateProgress()
         works = filteredWorks
         if selectedWorkID.flatMap(store.publishedWork(id:)) == nil { selectedWorkID = works.first?.id }
         renderList()
@@ -180,9 +206,22 @@ final class WorkReviewView: NSView {
         }
     }
 
-    /// A list row: the day sits in the group heading, so the row gives the time; no avatar, so the title gets the room.
-    func makeListRow(_ work: PublishedWork) -> PublishedWorkRow {
-        let row = PublishedWorkRow(work: work, showsAccount: true, store: store, compact: true, showsTime: true, titleLines: 2, showsAvatar: false)
+    /// 「已复盘 3 / 30」, the bar, 「还剩 27 条」 and the filter's 「待复盘 27」.
+    func updateProgress() {
+        let all = brandWorks
+        let reviewed = all.filter(\.hasReview).count
+        let left = all.count - reviewed
+        progressTitle.stringValue = all.isEmpty ? "复盘" : "已复盘 \(reviewed) / \(all.count)"
+        listMeta.stringValue = all.isEmpty ? "" : left == 0 ? "全部写完了 🎉" : "还剩 \(left) 条"
+        progressBar.fraction = all.isEmpty ? 0 : CGFloat(reviewed) / CGFloat(all.count)
+        progressBar.isHidden = all.isEmpty
+        filterControl.setLabel(left > 0 ? "待复盘 \(left)" : "待复盘", forSegment: 1)
+    }
+
+    /// A list row: the day sits in the group heading, so the row gives the time.
+    func makeListRow(_ work: PublishedWork) -> ReviewListRow {
+        let rowWidth = Self.listWidth - 20
+        let row = ReviewListRow(work: work, median: medians[work.id], rowWidth: rowWidth)
         row.onActivate = { [weak self] in
             self?.select(workID: work.id)
             self?.window?.makeFirstResponder(self)
@@ -232,9 +271,10 @@ final class WorkReviewView: NSView {
         }
         selectedWorkID = workID
         if !works.contains(where: { $0.id == workID }) {
-            filterControl.selectedSegment = 0
-            brandPopup.selectItem(at: 0)
+            // 待复盘 keeps the open work listed; another account's work needs the filters cleared.
+            if !brandWorks.contains(where: { $0.id == workID }) { brandPopup.selectItem(at: 0) }
             works = filteredWorks
+            updateProgress()
             renderList()
         }
         listRows.forEach { $0.isSelectedRow = $0.work.id == workID }
@@ -255,10 +295,19 @@ final class WorkReviewView: NSView {
         }
     }
 
+    /// A new filter: the counts follow it, and if the open work isn't in it any more, the first one that is opens
+    /// (after its notes save) — so the list, the counts and the editors never speak of different works.
     @objc private func filterChanged() {
         defaults.set(filterControl.selectedSegment, forKey: Self.filterKey)
+        let visible = brandWorks.filter { filterControl.selectedSegment == 0 || !$0.hasReview }
+        if let first = visible.first, !visible.contains(where: { $0.id == selectedWorkID }), commitNotes() {
+            selectedWorkID = first.id
+        }
         works = filteredWorks
+        updateProgress()
         renderList()
+        renderDetail()
+        revealSelectedRow()
     }
 
     @objc private func openAccountsTapped() { onOpenAccounts?() }

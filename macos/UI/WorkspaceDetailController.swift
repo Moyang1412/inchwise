@@ -408,7 +408,8 @@ final class WorkspaceDetailController: NSViewController {
         switch loadedMode {
         case .studio: return studioView.commitAllEdits()
         case .schedule: return scheduleView.commitPendingEdits()
-        case .insights: return showsPostReviewDetail ? insightsView.commitPendingEdits() : true
+        // Not the per-item review: the 复盘 page, whose notes may still be on their 0.8 s save timer.
+        case .insights: return showsPostReviewDetail ? insightsView.commitPendingEdits() : workReview.commitNotes()
         default: return true
         }
     }
@@ -417,6 +418,7 @@ final class WorkspaceDetailController: NSViewController {
         studioView.discardPendingEdits()
         scheduleView.discardPendingEdits()
         insightsView.discardStyleEdits()
+        if loadedMode == .insights, !showsPostReviewDetail { workReview.discardPendingNotes() }
         if let itemID { reviewView.discardNote(itemID: itemID) }
     }
 

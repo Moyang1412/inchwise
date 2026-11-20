@@ -153,6 +153,11 @@ extension AppDelegate {
               store.publishedWork(id: workID)?.hasReview == true else {
             return "simplified: 复盘 notes were not saved"
         }
+        // The row's ring fills in and both notes tick step 3; two videos are too few to compare, so the card says so.
+        guard review.listRows.first(where: { $0.work.id == workID })?.isReviewedMarkForTest == true,
+              review.stepsView.states == [.done, .todo, .done], review.verdictForTest?.badge == "样本还少" else {
+            return "simplified: 复盘 row mark, steps or verdict after saving (\(review.stepsView.states))"
+        }
         // The earlier video's 下次怎么改 shows above this one's notes.
         guard review.previousCallout.isHidden else { return "simplified: no earlier review, so no callout" }
         store.saveWorkReview(WorkReviewNote(improvements: "先压低背景音乐"), workID: "B站:BV1old")
@@ -160,6 +165,19 @@ extension AppDelegate {
         guard !review.previousCallout.isHidden, review.previousImprovement(before: store.publishedWork(id: workID)!)?.text == "先压低背景音乐" else {
             return "simplified: 复盘 should show what the previous review said to change"
         }
+        // A restored backup changes this work's notes underneath: the untouched editors follow, and opening another
+        // work must not write the old text back.
+        var restored = store.workReview(workID: workID)
+        restored.shortcomings = "备份里的不足"
+        store.saveWorkReview(restored, workID: workID)
+        review.renderDetail()
+        review.commitNotes()
+        guard review.shortcomingsEditor.text == "备份里的不足", store.workReview(workID: workID).shortcomings == "备份里的不足" else {
+            return "simplified: a restored note was overwritten by the editor's old text"
+        }
+        restored.shortcomings = "开头 8 秒才进主题"
+        store.saveWorkReview(restored, workID: workID)
+        review.renderDetail()
 
         // Linking a local cut plays it; a moved file says so instead of a blank player.
         let cut = root.appendingPathComponent("cut.mp4")
@@ -221,8 +239,8 @@ extension AppDelegate {
                    work("other", account: "z", views: 99_000, likes: 1)]
         let comparison = WorkComparison.make(for: target, among: all)
         guard comparison.peerCount == 3, comparison.viewsRank == 2, comparison.medianViews == 2_000,
-              comparison.viewsLine(3_000)?.text == "4 条里第 2 · 比中位数高 50%", comparison.viewsLine(3_000)?.tone == 1,
-              comparison.rateLine("赞")?.text == "赞播比 10.0% · 中位 5.0%",
+              comparison.viewsLine(3_000)?.text == "4 条里第 2 · 比平常高 50%", comparison.viewsLine(3_000)?.tone == 1,
+              comparison.rateLine("赞")?.text == "赞播比 10.0% · 平常 5.0%",
               WorkComparison.versus(102, 100).text == "持平", WorkComparison.versus(250, 100).text == "2.5 倍" else {
             return "simplified: 复盘 comparison (got \(comparison.viewsLine(3_000)?.text ?? "nil"), \(comparison.rateLine("赞")?.text ?? "nil"))"
         }
