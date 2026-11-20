@@ -37,7 +37,7 @@ final class RecentWorksSection: NSStackView {
         let title = PanelUI.makeSectionTitle("最近发布")
         let calendarLink = PanelUI.makeInlineButton("在排期里看 →", target: self, action: #selector(scheduleTapped))
         let header = NSStackView(views: [title, summary, NSView(), refreshLink, calendarLink])
-        header.alignment = .firstBaseline
+        header.alignment = .centerY
         header.distribution = .fill
         header.spacing = ThemeTokens.Spacing.sm
         PanelUI.addFullWidthRow(header, to: self)
@@ -150,6 +150,7 @@ final class RecentWorksSection: NSStackView {
 final class RecentWorkTile: ThemedLayerView {
     let work: PublishedWork
     var onActivate: (() -> Void)?
+    private weak var title: NSTextField?
     private var hovering = false {
         didSet { dynamicBackgroundProvider = hovering ? { NSColor.labelColor.withAlphaComponent(0.05) } : nil }
     }
@@ -163,10 +164,26 @@ final class RecentWorkTile: ThemedLayerView {
         let title = NSTextField(wrappingLabelWithString: work.title.isEmpty ? "（无标题）" : work.title)
         title.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         title.maximumNumberOfLines = 2
-        title.lineBreakMode = .byTruncatingTail
+        title.lineBreakMode = .byWordWrapping
         title.cell?.truncatesLastVisibleLine = true
         title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         title.toolTip = work.title
+        // Always two lines tall, so a row of tiles lines up whatever the titles' lengths.
+        title.heightAnchor.constraint(equalToConstant: ceil((title.font?.boundingRectForFont.height ?? 16) * 2) + 1).isActive = true
+        self.title = title
+        if let published = work.publishedAt, Calendar.current.isDateInToday(published) {
+            let badge = ThemedLayerView()
+            badge.dynamicBackgroundProvider = { .controlAccentColor }
+            badge.cornerRadiusValue = 4
+            let text = NSTextField(labelWithString: "今天")
+            text.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+            text.textColor = .white
+            PanelUI.pin(text, inside: badge, insets: NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6))
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            cover.addSubview(badge)
+            NSLayoutConstraint.activate([badge.leadingAnchor.constraint(equalTo: cover.leadingAnchor, constant: 6),
+                                         badge.topAnchor.constraint(equalTo: cover.topAnchor, constant: 6)])
+        }
 
         let plays = work.views.map { " · \(PanelUI.formatMetricNumber($0, compact: true)) 播放" } ?? ""
         let platform = StatusDotLabel(text: PanelUI.displayPlatformName(work.platform) + plays, tint: PanelUI.platformColor(work.platform), dotSize: 6)
@@ -203,6 +220,14 @@ final class RecentWorkTile: ThemedLayerView {
     }()
 
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+    /// A wrapping label needs its width to break into two lines instead of truncating the first.
+    override func layout() {
+        if let title, title.preferredMaxLayoutWidth != max(0, bounds.width - 12) {
+            title.preferredMaxLayoutWidth = max(0, bounds.width - 12)
+        }
+        super.layout()
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

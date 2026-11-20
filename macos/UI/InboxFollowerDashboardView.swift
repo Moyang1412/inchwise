@@ -18,6 +18,7 @@ final class InboxFollowerDashboardView: NSView {
         peek.onHidePlatform = { [weak self] platform in self?.setPlatform(platform, hidden: true) }
         peek.onActiveChange = { [weak self] platform in
             self?.cards.forEach { $0.isPeekActive = $0.platform == platform }
+            self?.growthChart.highlightedPlatform = platform
         }
         return peek
     }()
@@ -119,6 +120,7 @@ final class InboxFollowerDashboardView: NSView {
             work.publishedAt.map { .init(platform: work.platform, day: FollowerAPI.day($0), workID: work.id, title: work.title) }
         })
         PanelUI.addFullWidthRow(growthChart, to: stack)
+        stack.setCustomSpacing(ThemeTokens.Spacing.lg, after: growthChart)
         PanelUI.addFullWidthRow(grid, to: stack)
 
         cards = trends.map { platform, trend in
@@ -129,6 +131,10 @@ final class InboxFollowerDashboardView: NSView {
                 self.peek.toggle(platform: platform, anchor: card)
             }
             card.isPeekActive = peek.isShown && peek.platform == platform
+            card.onHoverChange = { [weak self] inside in
+                guard let self else { return }
+                self.growthChart.highlightedPlatform = inside ? platform : (self.peek.isShown ? self.peek.platform : nil)
+            }
             card.onHide = { [weak self] in self?.setPlatform(platform, hidden: true) }
             return card
         }
@@ -228,8 +234,8 @@ final class InboxFollowerDashboardView: NSView {
         }
         // Deltas only when there's something to compare: a row of 「—」 reads as broken.
         var figures: [NSView] = [total]
-        if let period = trend.periodDelta {
-            let label = Self.delta(period, prefix: "近 \(days) 天 ", defaults: defaults)
+        if let (period, prefix) = Self.rangeDelta(trend, days: days) {
+            let label = Self.delta(period, prefix: prefix, defaults: defaults)
             label.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
             figures.append(label)
         }
@@ -254,11 +260,20 @@ final class InboxFollowerDashboardView: NSView {
         return column
     }
 
+    /// The range's gain and how to say it: 「近 30 天 」 when both ends are complete, else 「自 9月3日 」 from the earliest
+    /// record (tracking began midway, or today isn't refreshed yet) — a gain the chart already shows, never a bare 「—」.
+    static func rangeDelta(_ trend: FollowerTrend, days: Int) -> (Int, String)? {
+        if let period = trend.periodDelta { return (period, "近 \(days) 天 ") }
+        return FollowerGrowthChart.rangeGain(trend.points).map { ($0.gain, $0.since.map { "自 \($0) " } ?? "近 \(days) 天 ") }
+    }
+
     /// 「涨得最多：小红书 · 墨点实验室 +640 · 播放最高：「一分钟讲清复利」2.7 万」, or what's missing to say it.
     static func insight(_ trend: FollowerTrend, works: [PublishedWork]) -> String {
         var parts: [String] = []
-        if let best = trend.perAccount.filter({ ($0.periodDelta ?? 0) > 0 }).max(by: { ($0.periodDelta ?? 0) < ($1.periodDelta ?? 0) }),
-           let gain = best.periodDelta {
+        let gains = trend.perAccount.compactMap { account in
+            (account.periodDelta ?? FollowerGrowthChart.rangeGain(account.points)?.gain).map { (account, $0) }
+        }
+        if let (best, gain) = gains.filter({ $0.1 > 0 }).max(by: { $0.1 < $1.1 }) {
             let who = best.account.displayName.isEmpty ? best.account.brand : best.account.displayName
             parts.append("涨得最多：\(PanelUI.displayPlatformName(best.account.platform)) · \(who) +\(PanelUI.formatMetricNumber(gain))")
         }
@@ -267,7 +282,7 @@ final class InboxFollowerDashboardView: NSView {
             parts.append("播放最高：「\(title)」\(PanelUI.formatMetricNumber(views, compact: true))")
         }
         if parts.isEmpty {
-            return trend.periodDelta == nil ? "再记录一天，就能看到每个平台涨了多少" : "这段时间粉丝没有明显变化"
+            return gains.isEmpty ? "再记录一天，就能看到每个平台涨了多少" : "这段时间粉丝没有明显变化"
         }
         return parts.joined(separator: "　·　")
     }
@@ -312,7 +327,14 @@ final class FollowerPlatformCard: ThemedLayerView {
     var onActivate: (() -> Void)?
     var onHide: (() -> Void)?
     let platform: String
-    private var hovering = false { didSet { if hovering != oldValue { updateRing() } } }
+    var onHoverChange: ((Bool) -> Void)?
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            updateRing()
+            onHoverChange?(hovering)
+        }
+    }
     /// Its peek card is open: a firmer accent ring ties the card to the popover pointing at it.
     var isPeekActive = false { didSet { if isPeekActive != oldValue { updateRing() } } }
 
@@ -366,17 +388,18 @@ final class FollowerPlatformCard: ThemedLayerView {
             let empty = PanelUI.makeInlineCaption("还没有数据 ·", horizontalCompression: .defaultLow)
             PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([empty, manageButton, NSView()], spacing: 4), to: stack)
         } else {
-            let period = InboxFollowerDashboardView.delta(trend.periodDelta, defaults: defaults)
+            let range = InboxFollowerDashboardView.rangeDelta(trend, days: days)
+            let period = InboxFollowerDashboardView.delta(range?.0, defaults: defaults)
             period.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-            if trend.periodDelta == nil { period.textColor = .tertiaryLabelColor }
-            let periodNote = PanelUI.makeInlineCaption("近 \(days) 天", size: 12)
+            if range == nil { period.textColor = .tertiaryLabelColor }
+            let periodNote = PanelUI.makeInlineCaption((range?.1 ?? "近 \(days) 天 ").trimmingCharacters(in: .whitespaces), size: 12)
             var parts: [NSView] = [periodNote, period]
             if let todayDelta = trend.todayDelta {
                 let today = PanelUI.makeInlineCaption("· 今天 " + FollowerGrowthChart.signed(todayDelta), size: 12)
                 today.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
                 parts.append(today)
             }
-            deltaText = "近 \(days) 天 " + (trend.periodDelta.map(FollowerGrowthChart.signed) ?? "—")
+            deltaText = (range?.1 ?? "近 \(days) 天 ") + (range.map { FollowerGrowthChart.signed($0.0) } ?? "—")
             PanelUI.addFullWidthRow(InboxFollowerDashboardView.row(parts + [NSView()], spacing: 4), to: stack)
         }
 
