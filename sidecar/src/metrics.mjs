@@ -15,12 +15,15 @@ export function parseMetricNumber(s) {
 
 const idOf = (url, re) => ((url || '').match(re) || [])[1] || '';
 
+// Each collector finds its post on the creator page. With the post's id (from its link) only that id counts; a title
+// only counts when exactly one post has it. 「ID 相同或标题相同」 once took an earlier post of the same title and filed its
+// plays under this post's link.
 export const platformMetricCollectors = {
   async bilibili(drv, { url, p }) {
     const bvid = idOf(url, /video\/(BV\w+)/);
     const title = p?.title || '';
     const st = await drv.withTab('https://member.bilibili.com/platform/upload-manager/article', (t) => (
-      drv.evaluate(t, `fetch('/x/web/archives?status=is_pubing%2Cpubed%2Cnot_pubed&pn=1&ps=50&coop=1',{credentials:'include'}).then(r=>r.json()).then(x=>{const a=(x.data&&x.data.arc_audits||[]).find(a=>a.Archive.bvid===${J(bvid)}||a.Archive.title===${J(title)});return a?a.stat:null})`)
+      drv.evaluate(t, `fetch('/x/web/archives?status=is_pubing%2Cpubed%2Cnot_pubed&pn=1&ps=50&coop=1',{credentials:'include'}).then(r=>r.json()).then(x=>{const L=(x.data&&x.data.arc_audits||[]);const a=${J(bvid)}?L.find(a=>a.Archive.bvid===${J(bvid)}):((m)=>m.length===1?m[0]:null)(L.filter(a=>a.Archive.title===${J(title)}));return a?a.stat:null})`)
     ));
     return st && { views: st.view, likes: st.like, comments: st.reply, favorites: st.favorite, shares: st.share, extra: { coin: st.coin, danmaku: st.danmaku } };
   },
@@ -29,7 +32,7 @@ export const platformMetricCollectors = {
     const id = idOf(url, /explore\/(\w+)/);
     const title = p?.title || '';
     const n = await drv.withTab('https://creator.xiaohongshu.com/new/note-manager', (t) => (
-      drv.evaluate(t, `(()=>{const c=[...document.querySelectorAll('.note-card')].find(c=>{let i='';try{i=JSON.parse(c.getAttribute('data-impression')).noteTarget.value.noteId}catch(e){};return (${J(id)}&&i===${J(id)})||((c.querySelector('.note-card__title')||{}).innerText||'').trim()===${J(title)}});return c?[...c.querySelectorAll('.note-card__stat')].map(e=>e.innerText.trim()):null})()`)
+      drv.evaluate(t, `(()=>{const M=[...document.querySelectorAll('.note-card')].filter(c=>{let i='';try{i=JSON.parse(c.getAttribute('data-impression')).noteTarget.value.noteId}catch(e){};return ${J(id)}?i===${J(id)}:((c.querySelector('.note-card__title')||{}).innerText||'').trim()===${J(title)}});const c=M.length===1?M[0]:null;return c?[...c.querySelectorAll('.note-card__stat')].map(e=>e.innerText.trim()):null})()`)
     ), { wait: 12000 });
     return n && n.length >= 5 && {
       views: parseMetricNumber(n[0]),
@@ -49,7 +52,7 @@ export const platformMetricCollectors = {
         await sleep(2000);
       }
       await sleep(1500);
-      return drv.evaluate(t, `(()=>{for(const c of document.querySelectorAll('[class*=video-card-info]')){const k=Object.keys(c).find(k=>k.startsWith('__reactFiber'));let f=c[k];for(let i=0;i<25&&f;i++,f=f.return){const pr=f.memoizedProps;if(!pr)continue;const v=Object.values(pr).find(v=>v&&typeof v==='object'&&v.aweme_id&&v.desc!==undefined);if(v){if((${J(id)}&&v.aweme_id===${J(id)})||v.item_title===${J(title)})return v.statistics||null;break;}}}return null})()`);
+      return drv.evaluate(t, `(()=>{const H=[];for(const c of document.querySelectorAll('[class*=video-card-info]')){const k=Object.keys(c).find(k=>k.startsWith('__reactFiber'));let f=c[k];for(let i=0;i<25&&f;i++,f=f.return){const pr=f.memoizedProps;if(!pr)continue;const v=Object.values(pr).find(v=>v&&typeof v==='object'&&v.aweme_id&&v.desc!==undefined);if(v){if(${J(id)}?v.aweme_id===${J(id)}:v.item_title===${J(title)})H.push(v.statistics||null);break;}}}return H.length===1?H[0]:null})()`);
     }, { wait: 6000 });
     return st && { views: st.play_count, likes: st.digg_count, comments: st.comment_count, favorites: st.collect_count, shares: st.share_count };
   },
@@ -57,7 +60,7 @@ export const platformMetricCollectors = {
   async channels(drv, { p }) {
     const first = String(p?.body || p?.shortTitle || '').split('\n')[0].trim().slice(0, 30);
     const n = await drv.withTab('https://channels.weixin.qq.com/platform/post/list', (t) => (
-      drv.evaluate(t, `(()=>{const R=document.querySelector('wujie-app')&&document.querySelector('wujie-app').shadowRoot;if(!R)return null;const c=[...R.querySelectorAll('.post-feed-item')].find(c=>c.innerText.trim().startsWith(${J(first)}));if(!c)return null;const o={};for(const d of c.querySelectorAll('.data-item')){const k=/eyes/.test(d.innerHTML)?'views':/outlined-like/.test(d.innerHTML)?'likes':/comment/.test(d.innerHTML)?'comments':/icon-share/.test(d.innerHTML)?'shares':/thumb/.test(d.innerHTML)?'recommend':'';if(k)o[k]=d.innerText.trim()}return o})()`)
+      drv.evaluate(t, `(()=>{const R=document.querySelector('wujie-app')&&document.querySelector('wujie-app').shadowRoot;if(!R)return null;const M=[...R.querySelectorAll('.post-feed-item')].filter(c=>c.innerText.trim().startsWith(${J(first)}));const c=M.length===1?M[0]:null;if(!c)return null;const o={};for(const d of c.querySelectorAll('.data-item')){const k=/eyes/.test(d.innerHTML)?'views':/outlined-like/.test(d.innerHTML)?'likes':/comment/.test(d.innerHTML)?'comments':/icon-share/.test(d.innerHTML)?'shares':/thumb/.test(d.innerHTML)?'recommend':'';if(k)o[k]=d.innerText.trim()}return o})()`)
     ), { wait: 14000 });
     return n && {
       views: parseMetricNumber(n.views),
@@ -75,7 +78,7 @@ export const platformMetricCollectors = {
     const c = await drv.withTab('https://studio.youtube.com/', async (t) => {
       await drv.evaluate(t, `(location.href = location.href.replace(/(\\/channel\\/[^/]+).*/, '$1/videos/upload'), 1)`);
       await sleep(10000);
-      return drv.evaluate(t, `(()=>{const r=[...document.querySelectorAll('ytcp-video-row')].find(r=>{const a=r.querySelector('a[href*="/video/"]');return (${J(id)}&&a&&a.href.includes(${J(id)}))||((r.querySelector('#video-title')||{}).innerText||'').trim()===${J(title)}});if(!r)return null;const g=(k)=>((r.querySelector('.tablecell-'+k)||{}).innerText||'').trim();return {views:g('views'),comments:g('comments'),likes:g('likes')}})()`);
+      return drv.evaluate(t, `(()=>{const M=[...document.querySelectorAll('ytcp-video-row')].filter(r=>{const a=r.querySelector('a[href*="/video/"]');return ${J(id)}?!!(a&&a.href.includes(${J(id)})):((r.querySelector('#video-title')||{}).innerText||'').trim()===${J(title)}});const r=M.length===1?M[0]:null;if(!r)return null;const g=(k)=>((r.querySelector('.tablecell-'+k)||{}).innerText||'').trim();return {views:g('views'),comments:g('comments'),likes:g('likes')}})()`);
     }, { wait: 9000 });
     return c && { views: parseMetricNumber(c.views), comments: parseMetricNumber(c.comments), likes: parseMetricNumber(c.likes) };
   },

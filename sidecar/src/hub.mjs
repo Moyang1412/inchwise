@@ -104,8 +104,13 @@ export function createHub({ config = loadConfig(), db = openSidecarDB(), createD
 
     let drv = null;
     try {
+      // One work can go out under more than one brand, and each brand's 填表 progress is its own: keyed by the work
+      // alone, running 乙 after 甲 rewrote the episode's brand to 乙 and then skipped 乙's platforms as 甲's locked
+      // tasks. The first brand keeps the plain id (older databases stay valid); another brand gets `id@brandKey`.
+      const baseId = pj.id || path.basename(proj.absDir);
+      const existing = db.getEpisode(baseId);
       const ep = {
-        id: pj.id || path.basename(proj.absDir),
+        id: existing && existing.brand && existing.brand !== profile.brand ? `${baseId}@${profile.key}` : baseId,
         episode: pj.episode ?? pj.x_cutloom?.issueCode ?? null,
         name: pj.name || pj.id,
         brand: profile.brand,
@@ -331,10 +336,17 @@ async function main() {
     } else if (cmd === 'sync') {
       const eid = args[1];
       if (!eid) throw new Error('用法：hub sync <episodeId> [--only a,b]');
-      const out = await hub.sync({ episodeId: eid, only: opt('--only') ? opt('--only').split(',') : null });
-      console.log(out.summary);
+      // The work under every brand it was filled for (see run: `id@brandKey`).
+      const ids = [eid, ...db.episodes().map((e) => e.id).filter((id) => id.startsWith(`${eid}@`))];
+      for (const episodeId of ids) {
+        if (!db.getEpisode(episodeId) && episodeId !== eid) continue;
+        const out = await hub.sync({ episodeId, only: opt('--only') ? opt('--only').split(',') : null });
+        console.log(out.summary);
+      }
     } else if (cmd === 'status') {
-      const list = args[1] ? [db.getEpisode(args[1])].filter(Boolean) : db.episodes().slice(0, 10);
+      const list = args[1]
+        ? [db.getEpisode(args[1]), ...db.episodes().filter((e) => e.id.startsWith(`${args[1]}@`))].filter(Boolean)
+        : db.episodes().slice(0, 10);
       for (const ep of list) {
         console.log(`\n【${ep.id}｜${ep.brand}】${ep.name}\n` + db.getTasks(ep.id).map((t) => `  ${SLUG_TO_CN[t.platform] || t.platform}: ${STATE_CN[t.state] || t.state} ${t.detail || ''}`).join('\n'));
       }

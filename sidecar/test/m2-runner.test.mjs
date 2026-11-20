@@ -156,6 +156,15 @@ test('hub.run stops ALL 7 platforms at awaiting_user with zero submit clicks and
     assert.notEqual(seenProfiles[1].userDataDir, seenProfiles[0].userDataDir);
     assert.ok(notes.some((n) => n.brand === '墨点实验室'));
     assert.ok(notes.some((n) => n.brand === '莫扬'));
+
+    // The same work filled for another brand has its own progress: 墨点's locked tasks must not skip 莫扬's, and
+    // 墨点's record keeps its brand.
+    const crossBrand = await hub.run({ bundleDir: epDir, brand: '莫扬' });
+    assert.equal(crossBrand.episodeId, 'ep62_modian@moyang');
+    assert.equal(crossBrand.tasks.length, 7);
+    assert.ok(crossBrand.tasks.every((t) => t.state === 'awaiting_user'));
+    assert.equal(db.getEpisode('ep62_modian').brand, '墨点实验室');
+    assert.ok(db.getTasks('ep62_modian').every((t) => t.state === 'awaiting_user'));
     db.close();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
