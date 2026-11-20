@@ -1,9 +1,11 @@
 import AppKit
 
-/// 今天's one chart: how many followers each platform gained since the first day of the range, one line per platform
-/// in its color, starting from 0. Absolute totals stacked would be a flat band (a 1,000 gain on 200,000), so the
-/// chart shows the gain — the thing that moves. A dot sits on a platform's line on each day it published a video;
-/// hovering shows that day's numbers and titles, clicking a dot opens the video in 复盘.
+/// 今天's one chart, in one of two modes: 增量 — one line per platform in its color, followers gained since the range's
+/// first day, every line starting from 0 (the thing that moves); 总量 — one line of the follower count itself, all
+/// platforms together (or the platform whose card is hovered), on an axis fitted to that line with labelled gridlines.
+/// Four platforms on one count axis would be four flat lines; one line fitted to its own range shows how it moved.
+/// A dot sits on a platform's line on each day it published a video; hovering shows that day's numbers and titles,
+/// clicking a dot opens the video in 复盘.
 final class FollowerGrowthChart: NSView {
     struct Series: Equatable {
         let platform: String
@@ -17,15 +19,44 @@ final class FollowerGrowthChart: NSView {
         let title: String
     }
 
+    enum Mode: Int { case gain = 0, total = 1 }
+
     var onOpenWork: ((String) -> Void)?
+    var mode: Mode = .gain {
+        didSet {
+            guard mode != oldValue else { return }
+            hoverIndex = nil
+            updateAccessibility()
+            needsDisplay = true
+        }
+    }
     private(set) var series: [Series] = []
     private(set) var dots: [WorkDot] = []
     private var dates: [String] = []
     /// Gain since the series' first known day, per date index; nil before the first value or on missing days.
     private(set) var gains: [[Int?]] = []
+    /// Follower counts per date index (nil on missing days).
+    private var totals: [[Int?]] = []
+    /// All platforms together per date index, for 总量.
+    private var allTotals: [Int?] = []
+    /// 总量's one line: the hovered platform's counts, else all platforms together.
+    private var totalLine: (name: String, color: NSColor, values: [Int?]) {
+        if let highlightedPlatform, let index = series.firstIndex(where: { $0.platform == highlightedPlatform }) {
+            return (PanelUI.displayPlatformName(highlightedPlatform), PanelUI.platformColor(highlightedPlatform), totals[index])
+        }
+        return ("全平台", .labelColor, allTotals)
+    }
+    /// What the lines draw in the current mode (总量: the one line).
+    var plotted: [[Int?]] { mode == .gain ? gains : [totalLine.values] }
     private var hoverIndex: Int?
     /// A platform card is hovered: its line comes forward, the others fade.
-    var highlightedPlatform: String? { didSet { if highlightedPlatform != oldValue { needsDisplay = true } } }
+    var highlightedPlatform: String? {
+        didSet {
+            guard highlightedPlatform != oldValue else { return }
+            if mode == .total { hoverIndex = nil }
+            needsDisplay = true
+        }
+    }
     private var trackingArea: NSTrackingArea?
     private let defaults: UserDefaults
     static let height: CGFloat = 168
@@ -45,19 +76,27 @@ final class FollowerGrowthChart: NSView {
 
     override var isFlipped: Bool { true }
 
-    func update(series: [Series], dots: [WorkDot]) {
+    func update(series: [Series], dots: [WorkDot], all: [FollowerTrendPoint] = []) {
         self.series = series
+        allTotals = all.map(\.followers)
         dates = series.first?.points.map(\.date) ?? []
         gains = series.map { Self.gains($0.points.map(\.followers)) }
+        totals = series.map { $0.points.map(\.followers) }
         let days = Set(dates)
         self.dots = dots.filter { days.contains($0.day) && series.map(\.platform).contains($0.platform) }
         hoverIndex = nil
+        updateAccessibility()
+        needsDisplay = true
+    }
+
+    private func updateAccessibility() {
         let summary = zip(series, gains).compactMap { item, gain -> String? in
             guard let last = gain.last(where: { $0 != nil }) ?? nil else { return nil }
-            return "\(PanelUI.displayPlatformName(item.platform)) \(Self.signed(last))"
+            let total = Self.latest(item).map { " 共 \(PanelUI.formatMetricNumber($0))" } ?? ""
+            return "\(PanelUI.displayPlatformName(item.platform))\(total) \(Self.signed(last))"
         }
-        setAccessibilityLabel(summary.isEmpty ? "涨粉曲线：还没有足够的数据" : "近 \(dates.count) 天涨粉：" + summary.joined(separator: "，"))
-        needsDisplay = true
+        let what = mode == .gain ? "涨粉" : "粉丝总量"
+        setAccessibilityLabel(summary.isEmpty ? "\(what)曲线：还没有足够的数据" : "近 \(dates.count) 天\(what)：" + summary.joined(separator: "，"))
     }
 
     static func gains(_ values: [Int?]) -> [Int?] {
@@ -72,6 +111,9 @@ final class FollowerGrowthChart: NSView {
     /// Room on the right for each line's 「小红书 +640」 (four platforms share two hues, so the name sits at the line),
     /// as wide as the widest label.
     private var labelColumn: CGFloat {
+        if mode == .total {
+            return [allTotals].compactMap { totalEndLabel($0) }.map { $0.size().width }.max().map { $0 + 14 } ?? 8
+        }
         let widths = zip(series, gains).compactMap { item, gain -> CGFloat? in
             guard let last = gain.last(where: { $0 != nil }) ?? nil else { return nil }
             return endLabel(item.platform, last, total: Self.latest(item), faded: false).size().width
@@ -81,19 +123,47 @@ final class FollowerGrowthChart: NSView {
 
     private var plot: NSRect {
         var rect = bounds.divided(atDistance: 18, from: .maxYEdge).remainder.insetBy(dx: 0, dy: 10)
-        rect.origin.x += 8
-        rect.size.width -= 8 + (hasLines ? labelColumn : 8)
+        let left: CGFloat = mode == .total && hasLines ? 44 : 8   // 总量: room for the gridline values
+        rect.origin.x += left
+        rect.size.width -= left + (hasLines ? labelColumn : 8)
         return rect
     }
 
-    private var hasLines: Bool { gains.contains { $0.compactMap { $0 }.count >= 2 } }
+    private var hasLines: Bool {
+        mode == .total ? totalLine.values.compactMap { $0 }.count >= 2 : gains.contains { $0.compactMap { $0 }.count >= 2 }
+    }
 
     private var range: (low: Int, high: Int) {
-        let values = gains.flatMap { $0.compactMap { $0 } }
+        let values = plotted.flatMap { $0.compactMap { $0 } }
+        if mode == .total {
+            // Fitted to the counts, with a little air; never a span so thin that one follower looks like a cliff.
+            let low = values.min() ?? 0, high = values.max() ?? 1
+            let spread = max(high - low, max(10, high / 50))
+            let pad = max(1, spread / 8)
+            return (max(0, low - pad), high + pad)
+        }
         let low = min(0, values.min() ?? 0), high = max(1, values.max() ?? 1)
         let pad = max(1, (high - low) / 10)
         return (low - (low < 0 ? pad : 0), high + pad)
     }
+
+    /// 总量: three round values inside the range, each a faint gridline labelled at the left (「3万」「4万」).
+    private var gridValues: [Int] {
+        let (low, high) = range
+        let raw = Double(high - low) / 3
+        let magnitude = pow(10, floor(log10(max(raw, 1))))
+        let step = [1.0, 2, 2.5, 5, 10].map { $0 * magnitude }.first { $0 >= raw } ?? raw
+        var values: [Int] = []
+        var value = (Double(low) / step).rounded(.up) * step
+        while value <= Double(high) {
+            values.append(Int(value))
+            value += step
+        }
+        return values
+    }
+
+    /// The bottom the fill under a line runs to: the 0 line for 增量, the plot's floor for 总量.
+    private var fillFloor: CGFloat { mode == .gain ? y(0) : plot.maxY }
 
     private func x(_ index: Int) -> CGFloat {
         dates.count < 2 ? plot.midX : plot.minX + plot.width * CGFloat(index) / CGFloat(dates.count - 1)
@@ -107,14 +177,18 @@ final class FollowerGrowthChart: NSView {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        let zero = y(0)
-        let baseline = NSBezierPath()
-        baseline.move(to: NSPoint(x: plot.minX, y: zero))
-        baseline.line(to: NSPoint(x: plot.maxX, y: zero))
-        baseline.lineWidth = 1
-        baseline.setLineDash([3, 3], count: 2, phase: 0)
-        NSColor.separatorColor.setStroke()
-        baseline.stroke()
+        let zero = mode == .gain ? y(0) : plot.midY
+        if mode == .gain {
+            let baseline = NSBezierPath()
+            baseline.move(to: NSPoint(x: plot.minX, y: zero))
+            baseline.line(to: NSPoint(x: plot.maxX, y: zero))
+            baseline.lineWidth = 1
+            baseline.setLineDash([3, 3], count: 2, phase: 0)
+            NSColor.separatorColor.setStroke()
+            baseline.stroke()
+        } else if hasLines {
+            drawGrid()
+        }
         drawAxisLabels()
 
         guard hasLines else {
@@ -122,15 +196,40 @@ final class FollowerGrowthChart: NSView {
                 .draw(at: NSPoint(x: plot.minX, y: zero - 22))
             return
         }
+        if mode == .total {
+            let line = totalLine
+            drawLine(line.values, color: line.color)
+            drawDots()
+            if let label = totalEndLabel(line.values, name: line.name, color: line.color), let last = line.values.last(where: { $0 != nil }) ?? nil {
+                label.draw(at: NSPoint(x: plot.maxX + 10, y: min(plot.maxY - 15, y(last) - 7)))
+            }
+            if let hoverIndex { drawHover(hoverIndex) }
+            return
+        }
         // The highlighted platform last, on top; the rest fade while one is picked.
         let order = series.indices.sorted { (series[$0].platform == highlightedPlatform ? 1 : 0) < (series[$1].platform == highlightedPlatform ? 1 : 0) }
         for index in order {
             let faded = highlightedPlatform != nil && series[index].platform != highlightedPlatform
-            drawLine(gains[index], color: PanelUI.platformColor(series[index].platform).withAlphaComponent(faded ? 0.22 : 1))
+            drawLine(plotted[index], color: PanelUI.platformColor(series[index].platform).withAlphaComponent(faded ? 0.22 : 1))
         }
         drawDots()
         drawEndLabels()
         if let hoverIndex { drawHover(hoverIndex) }
+    }
+
+    private func drawGrid() {
+        for value in gridValues {
+            let level = y(value)
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: plot.minX, y: level))
+            line.line(to: NSPoint(x: plot.maxX, y: level))
+            line.lineWidth = 0.5
+            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+            line.stroke()
+            let label = Self.text(Self.count(value, step: gridValues.count > 1 ? gridValues[1] - gridValues[0] : nil), size: 10,
+                                  color: .tertiaryLabelColor)
+            label.draw(at: NSPoint(x: plot.minX - 8 - label.size().width, y: level - 7))
+        }
     }
 
     /// First day, a few days between (every day for a week, weekly for a month, every 15 days for 90), and 今天.
@@ -168,13 +267,24 @@ final class FollowerGrowthChart: NSView {
         return text
     }
 
+    /// 总量's end label: 「● 全平台 17.34万 +1,991」 — the count now and how it moved across the range.
+    private func totalEndLabel(_ values: [Int?], name: String = "全平台", color: NSColor = .labelColor) -> NSAttributedString? {
+        guard let first = values.first(where: { $0 != nil }) ?? nil, let last = values.last(where: { $0 != nil }) ?? nil else { return nil }
+        let text = NSMutableAttributedString(attributedString: Self.text("● ", size: 8, color: color))
+        text.append(Self.text(name + " ", size: 11, color: .secondaryLabelColor))
+        text.append(Self.text(Self.count(last) + " ", size: 11, color: .labelColor, weight: .semibold))
+        text.append(Self.text(Self.signed(last - first), size: 11, color: .secondaryLabelColor))
+        return text
+    }
+
     /// 「● 小红书 5.1万 +640」 at each line's end, nudged apart so close lines don't overprint.
     private func drawEndLabels() {
         var labels: [(y: CGFloat, text: NSAttributedString)] = []
         for (index, item) in series.enumerated() {
-            guard let last = gains[index].last(where: { $0 != nil }) ?? nil else { continue }
+            guard let last = gains[index].last(where: { $0 != nil }) ?? nil,
+                  let level = plotted[index].last(where: { $0 != nil }) ?? nil else { continue }
             let faded = highlightedPlatform != nil && item.platform != highlightedPlatform
-            labels.append((y(last) - 7, endLabel(item.platform, last, total: Self.latest(item), faded: faded)))
+            labels.append((y(level) - 7, endLabel(item.platform, last, total: Self.latest(item), faded: faded)))
         }
         labels.sort { $0.y < $1.y }
         for index in labels.indices.dropFirst() where labels[index].y - labels[index - 1].y < 15 {
@@ -196,7 +306,7 @@ final class FollowerGrowthChart: NSView {
             if segmentStart == nil {
                 path.move(to: point)
                 area = NSBezierPath()
-                area.move(to: NSPoint(x: point.x, y: y(0)))
+                area.move(to: NSPoint(x: point.x, y: fillFloor))
                 area.line(to: point)
                 segmentStart = point
             } else {
@@ -204,9 +314,9 @@ final class FollowerGrowthChart: NSView {
                 area.line(to: point)
             }
             if index == values.count - 1 || values[index + 1] == nil {
-                area.line(to: NSPoint(x: point.x, y: y(0)))
+                area.line(to: NSPoint(x: point.x, y: fillFloor))
                 area.close()
-                color.withAlphaComponent(0.035).setFill()
+                color.withAlphaComponent(mode == .total ? 0.06 : 0.035).setFill()
                 area.fill()
             }
         }
@@ -233,10 +343,20 @@ final class FollowerGrowthChart: NSView {
     }
 
     private func dotRects() -> [(WorkDot, NSRect)] {
-        dots.compactMap { dot in
+        if mode == .total {
+            // On the one line: every platform's videos for 全平台, only the hovered platform's for its own line.
+            let line = totalLine.values
+            return dots.compactMap { dot in
+                guard highlightedPlatform == nil || dot.platform == highlightedPlatform,
+                      let dayIndex = dates.firstIndex(of: dot.day),
+                      let value = line[dayIndex] ?? line[..<dayIndex].last(where: { $0 != nil }) ?? nil else { return nil }
+                return (dot, NSRect(x: x(dayIndex) - 4, y: y(value) - 4, width: 8, height: 8))
+            }
+        }
+        return dots.compactMap { dot in
             guard let seriesIndex = series.firstIndex(where: { $0.platform == dot.platform }),
                   let dayIndex = dates.firstIndex(of: dot.day),
-                  let value = gains[seriesIndex][dayIndex] ?? gains[seriesIndex][..<dayIndex].last(where: { $0 != nil }) ?? nil else { return nil }
+                  let value = plotted[seriesIndex][dayIndex] ?? plotted[seriesIndex][..<dayIndex].last(where: { $0 != nil }) ?? nil else { return nil }
             return (dot, NSRect(x: x(dayIndex) - 4, y: y(value) - 4, width: 8, height: 8))
         }
     }
@@ -247,7 +367,7 @@ final class FollowerGrowthChart: NSView {
             ThemeTokens.cardSurface.setFill()
             ring.fill()
             ring.lineWidth = 1.5
-            let faded = highlightedPlatform != nil && dot.platform != highlightedPlatform
+            let faded = mode == .gain && highlightedPlatform != nil && dot.platform != highlightedPlatform
             PanelUI.platformColor(dot.platform).withAlphaComponent(faded ? 0.25 : 1).setStroke()
             ring.stroke()
         }
@@ -262,10 +382,16 @@ final class FollowerGrowthChart: NSView {
         guide.stroke()
 
         var lines: [NSAttributedString] = [Self.text(Self.shortDay(dates[index]), size: 11, color: .secondaryLabelColor)]
-        for (seriesIndex, item) in series.enumerated() {
+        if mode == .total, highlightedPlatform == nil, let total = allTotals[index] {
+            lines.append(Self.text("全平台  \(PanelUI.formatMetricNumber(total))", size: 12, color: .labelColor, weight: .semibold))
+        }
+        for (seriesIndex, item) in series.enumerated() where mode == .gain || highlightedPlatform == nil || item.platform == highlightedPlatform {
             guard let value = gains[seriesIndex][index] else { continue }
             let line = NSMutableAttributedString(attributedString: Self.text("● ", size: 9, color: PanelUI.platformColor(item.platform)))
-            line.append(Self.text("\(PanelUI.displayPlatformName(item.platform))  \(Self.signed(value))", size: 12, color: .labelColor))
+            // 总量 leads with the count that day; the gain since the range began follows either way.
+            let total = mode == .total ? totals[seriesIndex][index].map { PanelUI.formatMetricNumber($0) + "  " } ?? "" : ""
+            if mode == .total, totals[seriesIndex][index] == nil { continue }
+            line.append(Self.text("\(PanelUI.displayPlatformName(item.platform))  \(total)\(Self.signed(value))", size: 12, color: .labelColor))
             lines.append(line)
         }
         for dot in dots where dot.day == dates[index] {
@@ -326,6 +452,7 @@ final class FollowerGrowthChart: NSView {
     }
 
     var dotCountForTest: Int { dotRects().count }
+    var gridValuesForTest: [Int] { mode == .total && hasLines ? gridValues : [] }
 
     // MARK: Text
 
@@ -348,6 +475,14 @@ final class FollowerGrowthChart: NSView {
               let last = points.lastIndex(where: { $0.followers != nil }), last > first,
               let start = points[first].followers, let end = points[last].followers else { return nil }
         return (end - start, first == 0 ? nil : shortDay(points[first].date))
+    }
+
+    /// A count the way 今天's total reads it: 「17.34万」 from 10,000 up (more decimals when gridlines are closer than
+    /// 100), plain digits below.
+    static func count(_ value: Int, step: Int? = nil) -> String {
+        guard value >= 10_000 else { return PanelUI.formatMetricNumber(value) }
+        let decimals = step.map { $0 % 1_000 == 0 ? 1 : $0 % 100 == 0 ? 2 : 3 } ?? 2
+        return String(format: "%.\(decimals)f万", Double(value) / 10_000)
     }
 
     private static func clip(_ text: String, _ limit: Int) -> String { text.count > limit ? String(text.prefix(limit)) + "…" : text }

@@ -61,7 +61,7 @@ extension AppDelegate {
         window.setContentSize(NSSize(width: 1060, height: 750))
         window.contentView?.layoutSubtreeIfNeeded()
         guard dashboard.visibleColumnCount == 2,
-              let period = dashboardViews.compactMap({ $0 as? NSSegmentedControl }).first,
+              let period = dashboardViews.compactMap({ $0 as? NSSegmentedControl }).first(where: { $0.identifier?.rawValue == "cutloom.today.follower-period" }),
               period.selectedSegment == 1 else { return "follower-home: compact grid or default 30-day period" }
         period.selectedSegment = 0
         _ = period.sendAction(period.action, to: period.target)
@@ -70,7 +70,7 @@ extension AppDelegate {
         }
         let reopened = InboxDashboardView(store: store, defaults: defaults)
         reopened.reload(now: now)
-        guard views(in: reopened.followerDashboard).compactMap({ $0 as? NSSegmentedControl }).first?.selectedSegment == 0 else {
+        guard views(in: reopened.followerDashboard).compactMap({ $0 as? NSSegmentedControl }).first(where: { $0.identifier?.rawValue == "cutloom.today.follower-period" })?.selectedSegment == 0 else {
             return "follower-home: period setting did not persist"
         }
         guard FollowerTrendAppearance.deltaColor(1, defaults: defaults) == .systemRed,
@@ -121,6 +121,17 @@ extension AppDelegate {
               FollowerFreshness.text(lastNight, now: noon, calendar: calendar) == "昨天 21:04",
               FollowerFreshness.text(earlier, now: noon, calendar: calendar) == "11月3日" else {
             return "follower-home: 刷新粉丝 button or update times (\(dashboard.refreshButton.title))"
+        }
+        // 总量: the same chart plots each platform's follower count itself, on a fitted axis with round gridlines.
+        dashboard.chartModeControl.selectedSegment = 1
+        dashboard.changeChartMode()
+        let chartTotals = dashboard.growthChart.plotted.first?.compactMap { $0 } ?? []
+        let grid = dashboard.growthChart.gridValuesForTest
+        dashboard.chartModeControl.selectedSegment = 0
+        dashboard.changeChartMode()
+        guard chartTotals.last == 10_100, !grid.isEmpty, grid.allSatisfy({ (9_000...11_000).contains($0) }),
+              dashboard.growthChart.mode == .gain, dashboard.growthChart.plotted.first?.compactMap({ $0 }).last == 100 else {
+            return "follower-home: 总量 mode should plot follower counts with gridlines (\(chartTotals.suffix(2)), grid \(grid))"
         }
         // Two or three accounts sit side by side (none hidden below the fold); four wrap into two rows of two.
         guard PlatformPeekView.columns(for: 1) == 1, PlatformPeekView.columns(for: 2) == 2, PlatformPeekView.columns(for: 3) == 3,

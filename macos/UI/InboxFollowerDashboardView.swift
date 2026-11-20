@@ -23,23 +23,38 @@ final class InboxFollowerDashboardView: NSView {
         return peek
     }()
 
-    private let store: WorkspaceStore
-    private let defaults: UserDefaults
+    let store: WorkspaceStore
+    let defaults: UserDefaults
     private let stack = NSStackView()
     private let grid = NSStackView()
     private let periodControl = NSSegmentedControl(labels: InboxFollowerDashboardView.periods.map { "\($0) 天" }, trackingMode: .selectOne,
                                                    target: nil, action: nil)
+    /// 增量 / 总量 for the one chart — the gain since the range began, or each platform's follower count itself.
+    private(set) lazy var chartModeControl: NSSegmentedControl = {
+        let control = NSSegmentedControl(labels: ["增量", "总量"], trackingMode: .selectOne, target: self, action: #selector(changeChartMode))
+        control.segmentStyle = .roundRect
+        control.controlSize = .small
+        control.selectedSegment = defaults.integer(forKey: Self.chartModeKey) == 1 ? 1 : 0
+        control.identifier = .init("cutloom.today.follower-chart-mode")
+        control.setAccessibilityLabel("曲线显示涨了多少还是粉丝总量")
+        control.setToolTip("增量：从区间第一天起涨了多少", forSegment: 0)
+        control.setToolTip("总量：每个平台的粉丝数", forSegment: 1)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return control
+    }()
+    static let chartModeKey = "CutLoom.followerTrends.chartMode"
     private var cards: [FollowerPlatformCard] = []
     /// One chart for all platforms: followers gained since the range's first day, with a dot per published video.
     private(set) lazy var growthChart: FollowerGrowthChart = {
         let chart = FollowerGrowthChart(defaults: defaults)
+        chart.mode = defaults.integer(forKey: Self.chartModeKey) == 1 ? .total : .gain
         chart.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
         return chart
     }()
     /// The one sentence under the total: who grew most, which video played best.
     private(set) var insightText = ""
-    private var endingOn = ""
-    private var rendered: (trend: FollowerTrend, revision: Int, date: String, days: Int, gainsAreGreen: Bool)?
+    private(set) var endingOn = ""
+    var rendered: (trend: FollowerTrend, revision: Int, date: String, days: Int, gainsAreGreen: Bool)?
 
     init(store: WorkspaceStore, defaults: UserDefaults) {
         self.store = store
@@ -118,7 +133,7 @@ final class InboxFollowerDashboardView: NSView {
         growthChart.update(series: trends.map { .init(platform: $0.0, points: $0.1.points) },
                            dots: works.compactMap { work in
             work.publishedAt.map { .init(platform: work.platform, day: FollowerAPI.day($0), workID: work.id, title: work.title) }
-        })
+        }, all: all.points)
         PanelUI.addFullWidthRow(growthChart, to: stack)
         stack.setCustomSpacing(ThemeTokens.Spacing.lg, after: growthChart)
         PanelUI.addFullWidthRow(grid, to: stack)
@@ -248,7 +263,8 @@ final class InboxFollowerDashboardView: NSView {
             label.textColor = .secondaryLabelColor
             figures.append(label)
         }
-        let numbers = Self.row(figures + [NSView(), periodControl], spacing: ThemeTokens.Spacing.md)
+        let numbers = Self.row(figures + [NSView(), chartModeControl, periodControl], spacing: ThemeTokens.Spacing.md)
+        numbers.setCustomSpacing(ThemeTokens.Spacing.sm, after: chartModeControl)
         numbers.alignment = .firstBaseline
 
         insightText = Self.insight(trend, works: works)
@@ -275,46 +291,13 @@ final class InboxFollowerDashboardView: NSView {
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
     }()
-    private lazy var refreshNote: NSTextField = {
+    private(set) lazy var refreshNote: NSTextField = {
         let note = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
         note.textColor = .systemOrange
         note.isHidden = true
         return note
     }()
-    private var refreshing = false
-
-    private func updateRefreshButton() {
-        let count = FollowerRefreshCoordinator.shared.refreshCount(store: store, manual: true)
-        refreshButton.isHidden = count == 0
-        refreshButton.isEnabled = !refreshing
-        refreshButton.title = refreshing ? "正在刷新…" : "刷新粉丝（\(count) 次额度）"
-        refreshButton.toolTip = "现在去取每个已连接账号的粉丝数（每个账号 1 次 TikHub 额度）。平时每天会自动取一次。"
-    }
-
-    @objc private func refreshFollowersTapped() {
-        guard !refreshing else { return }
-        refreshing = true
-        refreshNote.isHidden = true
-        updateRefreshButton()
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let outcome = await FollowerRefreshCoordinator.shared.refresh(store: self.store, manual: true)
-            self.refreshing = false
-            switch outcome {
-            case .updated, .nothingToRefresh, .alreadyRunning: self.refreshNote.isHidden = true
-            case .missingCredentials:
-                self.refreshNote.stringValue = IntegrationError.missingKey(.tikHub).localizedDescription
-                self.refreshNote.isHidden = false
-            case .failed(let message):
-                self.refreshNote.stringValue = message
-                self.refreshNote.isHidden = false
-            }
-            self.refreshNote.toolTip = self.refreshNote.stringValue
-            self.rendered = nil
-            if !self.endingOn.isEmpty { self.reload(endingOn: self.endingOn) }
-            self.updateRefreshButton()
-        }
-    }
+    var refreshing = false
 
     /// The range's gain and how to say it: 「近 30 天 」 when both ends are complete, else 「自 9月3日 」 from the earliest
     /// record (tracking began midway, or today isn't refreshed yet) — a gain the chart already shows, never a bare 「—」.
