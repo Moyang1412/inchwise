@@ -345,9 +345,9 @@ final class FollowerPlatformCard: ThemedLayerView {
         let active = isPeekActive || keyboardFocused, hover = hovering
         dynamicBorderProvider = {
             active ? NSColor.controlAccentColor.withAlphaComponent(0.75)
-                : hover ? NSColor.controlAccentColor.withAlphaComponent(0.3) : nil
+                : hover ? NSColor.controlAccentColor.withAlphaComponent(0.3) : ThemeTokens.raisedBorder
         }
-        borderWidthValue = active ? 1.5 : hover ? 1 : 0
+        borderWidthValue = active ? 1.5 : hover ? 1 : 0.5
     }
     /// The range's gain, 「+640 · 近 7 天」, for tests and VoiceOver.
     private(set) var deltaText = ""
@@ -359,7 +359,7 @@ final class FollowerPlatformCard: ThemedLayerView {
         super.init(frame: .zero)
         identifier = .init("cutloom.today.follower-platform.\(platform)")
         cornerRadiusValue = ThemeTokens.Radius.lg
-        dynamicBackgroundProvider = { ThemeTokens.cardSurface }
+        makeRaised()
         focusRingType = .none
 
         let stack = NSStackView()

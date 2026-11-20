@@ -79,7 +79,7 @@ struct WorkComparison {
 
 extension WorkReviewView {
     func metricTile(_ label: String, value: Int?, delta: String?, context: (text: String, tone: Int, help: String)?) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, raised: true)
         let title = PanelUI.makeCaption(label, size: 11)
         let number = NSTextField(labelWithString: value.map { PanelUI.formatMetricNumber($0, compact: true) } ?? "—")
         number.font = NSFont.monospacedDigitSystemFont(ofSize: 20, weight: .semibold)

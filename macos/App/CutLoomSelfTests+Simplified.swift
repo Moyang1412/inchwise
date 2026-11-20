@@ -181,6 +181,9 @@ extension AppDelegate {
         // 排期 › who posted what.
         split.switchMode(.schedule)
         let calendarView = split.detailController.publishCalendar
+        guard split.detailController.backdrop.mode == .schedule else {
+            return "simplified: the page glow should follow the page (排期)"
+        }
         guard !calendarView.isHidden, calendarView.grid.entryCountForTest >= 2 else {
             return "simplified: 排期 should show the published works (got \(calendarView.grid.entryCountForTest))"
         }

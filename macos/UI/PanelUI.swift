@@ -100,14 +100,17 @@ enum PanelUI {
         return nil
     }
 
-    static func makeCard(radius: CGFloat = ThemeTokens.Radius.lg, borderAlpha _: CGFloat = 0.09, filled: Bool = true) -> ThemedGlassCard {
+    /// `raised`: a top-level card on a page (white, soft shadow over the page's glow). Nested cards stay flat.
+    static func makeCard(radius: CGFloat = ThemeTokens.Radius.lg, borderAlpha _: CGFloat = 0.09, filled: Bool = true, raised: Bool = false) -> ThemedGlassCard {
         let cardRadius: CGFloat
         switch radius {
         case ...ThemeTokens.Radius.sm: cardRadius = ThemeTokens.Radius.sm
         case ...ThemeTokens.Radius.md: cardRadius = ThemeTokens.Radius.md
         default: cardRadius = ThemeTokens.Radius.lg
         }
-        return ThemedGlassCard(radius: cardRadius, filled: filled)
+        let card = ThemedGlassCard(radius: cardRadius, filled: filled)
+        card.raised = raised && filled
+        return card
     }
 
     static func configureScrollView(_ scroll: NSScrollView) {

@@ -78,6 +78,29 @@ enum ThemeTokens {
         if #available(macOS 14, *) { return .quaternarySystemFill }
         return NSColor.labelColor.withAlphaComponent(0.05)
     }()
+    /// A top-level card on a page's glow: near-white and a little translucent in light mode (the glow warms it
+    /// slightly), a faint lift in dark mode. Paired with `raisedShadow`.
+    static let raisedSurface = dynamic(
+        "raisedSurface",
+        light: { NSColor.white.withAlphaComponent(0.92) },
+        dark: { NSColor.white.withAlphaComponent(0.065) }
+    )
+    /// The page canvas under the glow: a step off white in light mode so raised white cards read as cards.
+    static let pageCanvas = dynamic(
+        "pageCanvas",
+        light: { NSColor(srgbRed: 0.965, green: 0.965, blue: 0.972, alpha: 1) },
+        dark: { NSColor(srgbRed: 0.118, green: 0.118, blue: 0.125, alpha: 1) }
+    )
+    static let raisedShadow = dynamic(
+        "raisedShadow",
+        light: { NSColor(calibratedRed: 0.10, green: 0.08, blue: 0.20, alpha: 0.12) },
+        dark: { NSColor.black.withAlphaComponent(0.35) }
+    )
+    static let raisedBorder = dynamic(
+        "raisedBorder",
+        light: { NSColor.black.withAlphaComponent(0.05) },
+        dark: { NSColor.white.withAlphaComponent(0.07) }
+    )
     static let elevatedSurface = NSColor.controlBackgroundColor
     static let subtleSurface = cardSurface
     static let inputSurface = NSColor.textBackgroundColor
@@ -111,8 +134,15 @@ class ThemedPaneBackgroundView: ThemedLayerView {
 /// A borderless group, with optional activation and file drop affordances.
 final class ThemedGlassCard: ThemedLayerView {
     var customFillColor: NSColor? { didSet { needsDisplay = true } }
+    /// A top-level card on a page: raised surface with a soft shadow instead of the flat grey fill.
+    var raised = false {
+        didSet {
+            borderWidthValue = raised ? 0.5 : 0
+            dynamicShadowProvider = raised ? { ThemeTokens.raisedShadow } : nil
+        }
+    }
     var isSelectedCard: Bool = false { didSet { needsDisplay = true; updateHoverActions(animated: false) } }
-    var isDropHighlighted: Bool = false { didSet { borderWidthValue = isDropHighlighted ? 2 : 0 } }
+    var isDropHighlighted: Bool = false { didSet { borderWidthValue = isDropHighlighted ? 2 : (raised ? 0.5 : 0) } }
     var acceptedDropExtensions: [String] = [] {
         didSet {
             if acceptedDropExtensions.isEmpty { unregisterDraggedTypes() }
@@ -221,10 +251,12 @@ final class ThemedGlassCard: ThemedLayerView {
             if isDropHighlighted { return ThemeTokens.dropFill }
             if isSelectedCard { return ThemeTokens.selectionFill }
             if pointerOver { return ThemeTokens.subtleSurface }
-            return customFillColor ?? (filled ? ThemeTokens.cardSurface : .clear)
+            return customFillColor ?? (filled ? (raised ? ThemeTokens.raisedSurface : ThemeTokens.cardSurface) : .clear)
         }
         dynamicBorderProvider = { [weak self] in
-            self?.isDropHighlighted == true ? ThemeTokens.selectionBorder : nil
+            guard let self else { return nil }
+            if isDropHighlighted { return ThemeTokens.selectionBorder }
+            return raised ? ThemeTokens.raisedBorder : nil
         }
     }
 
@@ -265,6 +297,9 @@ class ThemedLayerView: NSView {
     var dynamicBorderProvider: (() -> NSColor?)? { didSet { needsDisplay = true } }
     var cornerRadiusValue: CGFloat = 0 { didSet { layer?.cornerRadius = cornerRadiusValue } }
     var borderWidthValue: CGFloat = 0 { didSet { needsDisplay = true } }
+    /// A soft drop shadow (colour per appearance); nil for none. Raised cards on a page's glow use it.
+    var dynamicShadowProvider: (() -> NSColor?)? { didSet { needsDisplay = true } }
+    var shadowRadiusValue: CGFloat = 10
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -286,7 +321,31 @@ class ThemedLayerView: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = dynamicBackgroundProvider?().cgColor
             layer?.borderColor = dynamicBorderProvider?()?.cgColor
+            if let shadow = dynamicShadowProvider?() {
+                layer?.shadowColor = shadow.cgColor
+                layer?.shadowOpacity = 1
+                layer?.shadowRadius = shadowRadiusValue
+                layer?.shadowOffset = CGSize(width: 0, height: -2)
+                layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: cornerRadiusValue, cornerHeight: cornerRadiusValue, transform: nil)
+            } else {
+                layer?.shadowOpacity = 0
+            }
         }
+    }
+
+    override func layout() {
+        super.layout()
+        if dynamicShadowProvider != nil {
+            layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: cornerRadiusValue, cornerHeight: cornerRadiusValue, transform: nil)
+        }
+    }
+
+    /// Turns this view into a raised card: near-white surface, hairline edge, soft shadow.
+    func makeRaised() {
+        dynamicBackgroundProvider = { ThemeTokens.raisedSurface }
+        dynamicBorderProvider = { ThemeTokens.raisedBorder }
+        borderWidthValue = 0.5
+        dynamicShadowProvider = { ThemeTokens.raisedShadow }
     }
 
     override func viewDidChangeEffectiveAppearance() {

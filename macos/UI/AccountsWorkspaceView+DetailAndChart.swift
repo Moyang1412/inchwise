@@ -236,7 +236,7 @@ extension AccountsWorkspaceView {
         brandSummaryHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard !summaries.isEmpty else { return }
 
-        let card = PanelUI.makeCard()
+        let card = PanelUI.makeCard(raised: true)
         let rows = NSStackView()
         rows.orientation = .vertical
         rows.alignment = .leading

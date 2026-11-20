@@ -33,7 +33,7 @@ final class AccountsWorkspaceView: NSView {
     let detailSubtitleLabel = PanelUI.makeCaption("支持 1.2万 / 12,345 / 1.2w 格式；解析失败不会写入 0", size: 12)
     let accountManagement = NSStackView()
 
-    let manualFormCard = PanelUI.makeCard(radius: 12)
+    let manualFormCard = PanelUI.makeCard(radius: 12, raised: true)
     let accountPopup = SoftPopupButton()
     let dateField = SoftTextField()
     let followersField = SoftTextField()

@@ -100,7 +100,8 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             let cell = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
             // Days already lived get the full cell; days ahead a fainter one, so 「now」 reads at a glance.
             let strength: CGFloat = isFuture ? 0.5 : 1
-            let base = inMonth ? (dark ? NSColor.white.withAlphaComponent(0.05 * strength) : NSColor.black.withAlphaComponent(0.035 * strength)) : NSColor.clear
+            // White cells on the page's glow (the same surface as the page's cards); days ahead are fainter.
+            let base = inMonth ? (dark ? NSColor.white.withAlphaComponent(0.06 * strength) : NSColor.white.withAlphaComponent(isFuture ? 0.45 : 0.88)) : NSColor.clear
             base.setFill()
             cell.fill()
             if key == hoveredDay, key != selectedDay {

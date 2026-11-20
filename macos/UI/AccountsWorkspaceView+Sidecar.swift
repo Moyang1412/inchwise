@@ -7,7 +7,7 @@ extension AccountsWorkspaceView {
     /// from 积微's own accounts, matched to the sidecar's browser profiles by name.
     func buildSidecarControlSection() {
         sidecarHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let card = PanelUI.makeCard(radius: 12)
+        let card = PanelUI.makeCard(radius: 12, raised: true)
 
         let title = PanelUI.makeActionButton(sidecarExpanded ? "收起侧车" : "侧车：用已登录的浏览器取数据…", target: self,
                                              action: #selector(toggleSidecarDetails(_:)))

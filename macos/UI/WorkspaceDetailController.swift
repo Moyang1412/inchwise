@@ -44,6 +44,8 @@ final class WorkspaceDetailController: NSViewController {
     private lazy var worksView = WorksReviewView(store: store, defaults: defaults)
     lazy var workReview = WorkReviewView(store: store, defaults: defaults)
     lazy var publishCalendar = PublishCalendarView(store: store, defaults: defaults)
+    /// The canvas under every page, with the page's own colour glowing across the top.
+    let backdrop = PageBackdropView()
     private let scheduleHost = NSView()
     private var comparingWorks = false
     private var loadedMode: WorkspaceMode = .inbox
@@ -84,7 +86,7 @@ final class WorkspaceDetailController: NSViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let root = ThemedPaneBackgroundView()
+        let root = backdrop
 
         draftBanner.spacing = 8
         draftBanner.alignment = .centerY
@@ -312,6 +314,7 @@ final class WorkspaceDetailController: NSViewController {
         for (m, constraints) in modeViewConstraints where m != mode {
             NSLayoutConstraint.deactivate(constraints)
         }
+        backdrop.mode = mode
         inboxView.isHidden = (mode != .inbox)
         studioView.isHidden = (mode != .studio)
         reviewView.isHidden = (mode != .review)
