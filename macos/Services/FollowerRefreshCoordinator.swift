@@ -53,6 +53,11 @@ final class FollowerRefreshCoordinator {
         }
     }
 
+    /// How many requests a refresh would send — one per account, which is what 「刷新粉丝（N 次额度）」 says.
+    func refreshCount(store: WorkspaceStore, manual: Bool) -> Int {
+        accountsToRefresh(store: store, manual: manual, day: FollowerAPI.day()).count
+    }
+
     func hasAccountsToRefresh(store: WorkspaceStore, manual: Bool) -> Bool {
         !accountsToRefresh(store: store, manual: manual, day: FollowerAPI.day()).isEmpty
     }

@@ -110,6 +110,18 @@ extension AppDelegate {
         if views(in: peek).compactMap({ $0 as? NSTextField }).contains(where: { !$0.isHidden && $0.stringValue.hasPrefix("B站 · ") }) {
             return "follower-home: the peek repeats 「B站 · 名字」 under the account name"
         }
+        // 实时-ish: 今天 offers one manual fetch (one request per connected account) and says when each count was taken.
+        let calendar = Calendar(identifier: .gregorian)
+        let noon = calendar.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 12)) ?? Date()
+        let morning = calendar.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 9, minute: 32)) ?? Date()
+        let lastNight = calendar.date(from: DateComponents(year: 2026, month: 11, day: 19, hour: 21, minute: 4)) ?? Date()
+        let earlier = calendar.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 8)) ?? Date()
+        guard dashboard.refreshButton.title == "刷新粉丝（1 次额度）", !dashboard.refreshButton.isHidden,
+              FollowerFreshness.text(morning, now: noon, calendar: calendar) == "9:32",
+              FollowerFreshness.text(lastNight, now: noon, calendar: calendar) == "昨天 21:04",
+              FollowerFreshness.text(earlier, now: noon, calendar: calendar) == "11月3日" else {
+            return "follower-home: 刷新粉丝 button or update times (\(dashboard.refreshButton.title))"
+        }
         // Two or three accounts sit side by side (none hidden below the fold); four wrap into two rows of two.
         guard PlatformPeekView.columns(for: 1) == 1, PlatformPeekView.columns(for: 2) == 2, PlatformPeekView.columns(for: 3) == 3,
               PlatformPeekView.columns(for: 4) == 2, PlatformPeekView.width(forColumns: 2) > PlatformPeekView.width(forColumns: 1) else {

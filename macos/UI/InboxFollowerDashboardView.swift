@@ -215,7 +215,11 @@ final class InboxFollowerDashboardView: NSView {
 
     /// 「20.26 万  近 7 天 +1,240  今天 +80」 and one sentence on where the growth came from.
     private func makeSummary(_ trend: FollowerTrend, days: Int, works: [PublishedWork]) -> NSStackView {
-        let title = PanelUI.makeInlineCaption(trend.latestFollowers == nil ? "全平台粉丝 · 已有数据" : "全平台粉丝", size: 12)
+        var heading = trend.latestFollowers == nil ? "全平台粉丝 · 已有数据" : "全平台粉丝"
+        if let captured = FollowerFreshness.lastCaptured(accountIDs: trend.perAccount.map(\.account.id), in: store) {
+            heading += " · \(FollowerFreshness.text(captured)) 更新"
+        }
+        let title = PanelUI.makeInlineCaption(heading, size: 12)
         let available = trend.perAccount.compactMap(\.latestFollowers)
         let count = trend.latestFollowers ?? available.reduce(Optional(0)) { total, value in
             guard let total else { return nil }
@@ -255,9 +259,61 @@ final class InboxFollowerDashboardView: NSView {
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 2
-        for view in [title, numbers, insight] { PanelUI.addFullWidthRow(view, to: column) }
+        let titleRow = Self.row([title, NSView(), refreshNote, refreshButton], spacing: 6)
+        titleRow.alignment = .firstBaseline
+        updateRefreshButton()
+        for view in [titleRow, numbers, insight] { PanelUI.addFullWidthRow(view, to: column) }
         column.setCustomSpacing(6, after: numbers)
         return column
+    }
+
+    /// 「刷新粉丝（N 次额度）」: fetch every connected account's count now, one TikHub request each — the way to see a
+    /// fresher number than the day's automatic fetch. Kept across re-renders so its 「正在刷新…」 survives a reload.
+    private(set) lazy var refreshButton: NSButton = {
+        let button = PanelUI.makeInlineButton("刷新粉丝", target: self, action: #selector(refreshFollowersTapped))
+        button.identifier = .init("cutloom.today.follower-refresh")
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
+    }()
+    private lazy var refreshNote: NSTextField = {
+        let note = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
+        note.textColor = .systemOrange
+        note.isHidden = true
+        return note
+    }()
+    private var refreshing = false
+
+    private func updateRefreshButton() {
+        let count = FollowerRefreshCoordinator.shared.refreshCount(store: store, manual: true)
+        refreshButton.isHidden = count == 0
+        refreshButton.isEnabled = !refreshing
+        refreshButton.title = refreshing ? "正在刷新…" : "刷新粉丝（\(count) 次额度）"
+        refreshButton.toolTip = "现在去取每个已连接账号的粉丝数（每个账号 1 次 TikHub 额度）。平时每天会自动取一次。"
+    }
+
+    @objc private func refreshFollowersTapped() {
+        guard !refreshing else { return }
+        refreshing = true
+        refreshNote.isHidden = true
+        updateRefreshButton()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await FollowerRefreshCoordinator.shared.refresh(store: self.store, manual: true)
+            self.refreshing = false
+            switch outcome {
+            case .updated, .nothingToRefresh, .alreadyRunning: self.refreshNote.isHidden = true
+            case .missingCredentials:
+                self.refreshNote.stringValue = IntegrationError.missingKey(.tikHub).localizedDescription
+                self.refreshNote.isHidden = false
+            case .failed(let message):
+                self.refreshNote.stringValue = message
+                self.refreshNote.isHidden = false
+            }
+            self.refreshNote.toolTip = self.refreshNote.stringValue
+            self.rendered = nil
+            if !self.endingOn.isEmpty { self.reload(endingOn: self.endingOn) }
+            self.updateRefreshButton()
+        }
     }
 
     /// The range's gain and how to say it: 「近 30 天 」 when both ends are complete, else 「自 9月3日 」 from the earliest
@@ -372,7 +428,15 @@ final class FollowerPlatformCard: ThemedLayerView {
         let dot = StatusDotLabel(text: name, tint: PanelUI.platformColor(platform), dotSize: 7)
         dot.label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         dot.label.textColor = .labelColor
-        PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([dot, NSView()]), to: stack)
+        var headerViews: [NSView] = [dot, NSView()]
+        if let captured = FollowerFreshness.lastCaptured(accountIDs: trend.perAccount.map(\.account.id), in: store) {
+            let time = PanelUI.makeInlineCaption(FollowerFreshness.text(captured) + " 更新", size: 11)
+            time.textColor = .tertiaryLabelColor
+            time.toolTip = "这个平台最近一次取到粉丝数的时间"
+            headerViews.append(time)
+            updatedText = time.stringValue
+        }
+        PanelUI.addFullWidthRow(InboxFollowerDashboardView.row(headerViews), to: stack)
 
         let amount = trend.latestFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—"
         let total = InboxFollowerDashboardView.number(amount, font: ThemeTokens.Typography.followerPlatformTotal)
@@ -411,6 +475,8 @@ final class FollowerPlatformCard: ThemedLayerView {
     /// Each account's own follower count under the platform total: 「(墨) 墨点实验室   9,582 +6」 — what each account
     /// stands at, not only how the platform grew. Up to three; more read 「还有 N 个账号」.
     private(set) var accountCountsForTest: [String] = []
+    /// 「9:32 更新」 in the card's corner, for tests.
+    private(set) var updatedText = ""
 
     private func addAccountRows(_ accounts: [FollowerAccountTrend], to stack: NSStackView, store: WorkspaceStore, defaults: UserDefaults) {
         guard !accounts.isEmpty else { return }
@@ -440,6 +506,7 @@ final class FollowerPlatformCard: ThemedLayerView {
                 views.append(delta)
             }
             let row = InboxFollowerDashboardView.row(views, spacing: 6)
+            row.toolTip = FollowerFreshness.lastCaptured(accountID: item.account.id, in: store).map { "\(FollowerFreshness.text($0)) 取到" }
             row.setCustomSpacing(3, after: count)
             PanelUI.addFullWidthRow(row, to: stack)
             stack.setCustomSpacing(4, after: row)
