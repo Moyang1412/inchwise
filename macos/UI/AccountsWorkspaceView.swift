@@ -251,7 +251,7 @@ final class AccountsWorkspaceView: NSView {
         let stats = platformStats()
         let total = Self.sum(enabled.map { stats[$0.id]?.followers })
         summaryLabel.stringValue = store.accounts.isEmpty ? "一个账号是一个品牌或一个人，下面挂它在各平台的主页" :
-            "\(brandOrder.count) 个账号 · \(store.accounts.count) 个平台" + (total.map { " · 共 " + FollowerStatusItemController.compact($0) + "粉丝" } ?? "")
+            "\(brandOrder.count) 个账号 · \(Set(store.accounts.map(\.platform)).count) 个平台" + (total.map { " · 共 " + FollowerStatusItemController.compact($0) + "粉丝" } ?? "")
         let selection = store.selectedAccountID
         let accounts = store.accounts
         if renderedAccountList?.accounts != accounts || renderedAccountList?.selectedID != selection {

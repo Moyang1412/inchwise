@@ -178,6 +178,10 @@ final class PublishedWorkRow: ThemedLayerView {
         super.layout()
         if let title = titleLabel, title.maximumNumberOfLines != 1, abs(title.preferredMaxLayoutWidth - title.frame.width) > 0.5 {
             title.preferredMaxLayoutWidth = title.frame.width
+            // Break a two-line title near its middle (「地铁换乘为什么 / 总要走很远」, not 「…走很 / 远」).
+            if title.maximumNumberOfLines == 2, let font = title.font {
+                title.stringValue = TitleWrap.balanced(title.toolTip ?? title.stringValue, font: font, width: title.frame.width)
+            }
             needsLayout = true
         }
     }

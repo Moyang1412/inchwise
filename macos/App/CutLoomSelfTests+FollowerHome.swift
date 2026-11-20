@@ -133,6 +133,30 @@ extension AppDelegate {
               dashboard.growthChart.mode == .gain, dashboard.growthChart.plotted.first?.compactMap({ $0 }).last == 100 else {
             return "follower-home: 总量 mode should plot follower counts with gridlines (\(chartTotals.suffix(2)), grid \(grid))"
         }
+        // 现在的粉丝: each account's newest count added up, even when one account wasn't fetched today (the same total
+        // 账号 shows); the account behind is named. Deltas keep using complete days.
+        let presets = AccountRecord.presetAccounts
+        if presets.count >= 2 {
+            func account(_ record: AccountRecord, _ date: String, _ count: Int) -> FollowerAccountTrend {
+                let trend = FollowerTrend(points: [], dailyDeltas: [], perAccount: [], latestFollowers: count, latestDate: date, periodDelta: nil)
+                return FollowerAccountTrend(account: record, trend: trend)
+            }
+            let mixed = FollowerTrend(points: [], dailyDeltas: [], perAccount: [account(presets[0], "2026-11-20", 32_080),
+                                                                                 account(presets[1], "2026-11-19", 21_198)],
+                                      latestFollowers: 53_248, latestDate: "2026-11-19", periodDelta: nil)
+            guard mixed.currentFollowers == 53_278, mixed.laggingAccounts.map(\.account.id) == [presets[1].id] else {
+                return "follower-home: current followers should add each account's newest count (\(mixed.currentFollowers ?? -1))"
+            }
+        }
+        // Two-line titles break near the middle and not through a common word.
+        let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        let oneLine = ("地铁换乘为什么总要走很远" as NSString).size(withAttributes: [.font: titleFont]).width
+        let wrapped = TitleWrap.balanced("地铁换乘为什么总要走很远", font: titleFont, width: oneLine * 0.9)
+        let halves = wrapped.split(separator: "\n").map(String.init)
+        guard halves.count == 2, !halves[0].hasSuffix("为什"), halves.allSatisfy({ $0.count >= 4 }),
+              TitleWrap.balanced("一分钟讲清复利", font: titleFont, width: 400) == "一分钟讲清复利" else {
+            return "follower-home: balanced title wrapping (\(wrapped))"
+        }
         // Two or three accounts sit side by side (none hidden below the fold); four wrap into two rows of two.
         guard PlatformPeekView.columns(for: 1) == 1, PlatformPeekView.columns(for: 2) == 2, PlatformPeekView.columns(for: 3) == 3,
               PlatformPeekView.columns(for: 4) == 2, PlatformPeekView.width(forColumns: 2) > PlatformPeekView.width(forColumns: 1) else {

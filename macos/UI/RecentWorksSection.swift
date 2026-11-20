@@ -171,6 +171,7 @@ final class RecentWorkTile: ThemedLayerView {
         // Always two lines tall, so a row of tiles lines up whatever the titles' lengths.
         title.heightAnchor.constraint(equalToConstant: ceil((title.font?.boundingRectForFont.height ?? 16) * 2) + 1).isActive = true
         self.title = title
+        fullTitle = title.stringValue
         if let published = work.publishedAt, Calendar.current.isDateInToday(published) {
             let badge = ThemedLayerView()
             badge.dynamicBackgroundProvider = { .controlAccentColor }
@@ -222,12 +223,18 @@ final class RecentWorkTile: ThemedLayerView {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
     /// A wrapping label needs its width to break into two lines instead of truncating the first.
+    /// It also breaks a two-line title near its middle, so 「地铁换乘为什么总要走很」 never leaves 「远」 alone below.
     override func layout() {
         if let title, title.preferredMaxLayoutWidth != max(0, bounds.width - 12) {
             title.preferredMaxLayoutWidth = max(0, bounds.width - 12)
+            if let font = title.font {
+                title.stringValue = TitleWrap.balanced(fullTitle, font: font, width: title.preferredMaxLayoutWidth)
+            }
         }
         super.layout()
     }
+
+    private var fullTitle = ""
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

@@ -172,8 +172,7 @@ extension AccountsWorkspaceView {
         // Column header, then one row per platform.
         PanelUI.addFullWidthRow(Self.platformColumns([
             PanelUI.makeCaption("平台", size: 11), PanelUI.makeCaption("主页名称", size: 11),
-            Self.rightCaption("粉丝"), Self.rightCaption("近 7 天"), PanelUI.makeCaption("数据来源", size: 11),
-            Self.rightCaption("更新"), NSView(),
+            Self.rightCaption("粉丝"), Self.rightCaption("近 7 天"), PanelUI.makeCaption("更新", size: 11), NSView(),
         ], insetsLeft: 10), to: platformTableHost)
         for account in accounts {
             let row = makePlatformRow(account, stat: stats[account.id])
@@ -195,14 +194,15 @@ extension AccountsWorkspaceView {
         return items
     }
 
-    /// Fixed column widths so rows line up like a table: 平台 96 · 名称 flex · 粉丝 76 · 7 天 64 · 来源 120 · 更新 64 · ⋯ 28.
-    /// When the page is narrow the name keeps 72 pt and the side columns drop out — 更新 first, then 近 7 天, then
-    /// 数据来源 — the same way in the header and every row because their widths are identical.
+    /// Fixed column widths so rows line up like a table: 平台 96 · 名称 flex · 粉丝 76 · 7 天 64 · 更新 130 · ⋯ 28.
+    /// 更新 says how the count arrives and how fresh it is in one cell (「● 今天 20:00」 green when fetched today, orange
+    /// when behind; 「连接…」; 「手动 · 11月19日」). When the page is narrow the name keeps 72 pt and the side columns drop
+    /// out — 近 7 天 first, then 更新 — the same way in the header and every row because their widths are identical.
     static let platformNameMinWidth: CGFloat = 72
 
     static func platformColumns(_ views: [NSView], insetsLeft: CGFloat = 0) -> NSStackView {
-        let widths: [CGFloat?] = [96, nil, 76, 64, 120, 64, 28]
-        let visibility: [Float] = [1000, 1000, 1000, 850, 870, 800, 1000]
+        let widths: [CGFloat?] = [96, nil, 76, 64, 130, 28]
+        let visibility: [Float] = [1000, 1000, 1000, 850, 870, 1000]
         for (view, width) in zip(views, widths) {
             if let width { view.widthAnchor.constraint(equalToConstant: width).isActive = true }
             else {
@@ -251,7 +251,13 @@ extension AccountsWorkspaceView {
         if !account.enabled {
             source = StatusDotLabel(text: "已停用", tint: .tertiaryLabelColor, dotSize: 6)
         } else if stat?.connected == true {
-            source = StatusDotLabel(text: "自动更新", tint: .systemGreen, dotSize: 6)
+            let today = stat?.latestDate == FollowerAPI.day()
+            let captured = FollowerFreshness.lastCaptured(accountID: account.id, in: store)
+            let when = today ? "今天" + (captured.map { " " + FollowerFreshness.text($0) } ?? "")
+                : stat?.latestDate.map(Self.shortDay) ?? "还没取到"
+            let label = StatusDotLabel(text: when, tint: today ? .systemGreen : .systemOrange, dotSize: 6)
+            label.toolTip = "每天自动更新" + (today ? "" : "；今天还没取到，显示的是最近一次的数")
+            source = label
         } else if stat?.canConnect == true {
             let connect = PanelUI.makeInlineButton("连接…", target: self, action: #selector(connectPlatformTapped(_:)))
             connect.alignment = .left
@@ -259,17 +265,13 @@ extension AccountsWorkspaceView {
             connect.toolTip = "用 TikHub 找到这个平台上的主页，之后每天自动更新粉丝数"
             source = connect
         } else {
-            source = StatusDotLabel(text: "手动录入", tint: .secondaryLabelColor, dotSize: 6)
+            source = StatusDotLabel(text: "手动" + (stat?.latestDate.map { " · " + Self.shortDay($0) } ?? ""), tint: .secondaryLabelColor, dotSize: 6)
+            source.toolTip = "手动录入的粉丝数" + (stat?.latestDate.map { "；最近一条：\($0)" } ?? "")
         }
-        let updated = NSTextField(labelWithString: stat?.latestDate.map(Self.shortDay) ?? "—")
-        updated.font = ThemeTokens.Typography.secondaryDigits
-        updated.textColor = .secondaryLabelColor
-        updated.alignment = .right
-        updated.toolTip = stat?.latestDate.map { "最近一条快照：\($0)" }
         let more = PanelUI.makeMoreMenuButton(Self.detachedItems(makeAccountMenu(for: account)))
         more.identifier = NSUserInterfaceItemIdentifier("accounts.platform-menu.\(account.id)")
 
-        let row = Self.platformColumns([platform, name, followers, week, source, updated, more])
+        let row = Self.platformColumns([platform, name, followers, week, source, more])
         PanelUI.pin(row, inside: card, insets: NSEdgeInsets(top: 9, left: 10, bottom: 9, right: 0))
         card.onActivate = { [weak self] in
             guard let self, self.store.selectedAccountID != account.id else { return }

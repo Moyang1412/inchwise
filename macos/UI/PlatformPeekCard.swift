@@ -203,7 +203,7 @@ final class PlatformPeekView: NSView {
         if accounts.isEmpty {
             add(PanelUI.makeCaption("这个平台还没有启用的账号。", size: 12))
         }
-        let platformFollowers = shown.count > 1 ? store.followerTrend(platform: platform, days: 7).latestFollowers : nil
+        let platformFollowers = shown.count > 1 ? store.followerTrend(platform: platform, days: 7).currentFollowers : nil
         let rows = stride(from: 0, to: shown.count, by: columns).map { Array(shown[$0..<min($0 + columns, shown.count)]) }
         for (rowIndex, rowAccounts) in rows.enumerated() {
             if rowIndex > 0 { add(Self.hairline()) }
@@ -258,7 +258,7 @@ final class PlatformPeekView: NSView {
     /// Which card this is, at a glance: platform dot + name, how many accounts, their followers together.
     private func addPlatformHeader(_ platform: String, accounts: Int, store: WorkspaceStore) {
         let dot = StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 7)
-        let total = store.followerTrend(platform: platform, days: 7).latestFollowers
+        let total = store.followerTrend(platform: platform, days: 7).currentFollowers
         var parts = ["\(accounts) 个账号"]
         if let total { parts.append("共 \(PanelUI.formatMetricNumber(total, compact: true)) 粉丝") }
         let caption = PanelUI.makeInlineCaption(parts.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)

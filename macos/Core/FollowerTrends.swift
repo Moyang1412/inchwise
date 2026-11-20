@@ -31,6 +31,29 @@ struct FollowerTrend: Equatable {
     var hasData: Bool { latestFollowers != nil || perAccount.contains(where: \.hasData) }
 }
 
+extension FollowerTrend {
+    /// Where followers stand now: each account's newest count added up — the same total 账号 shows. `latestFollowers`
+    /// is the last day every account has a count (what deltas and the chart need), which lags whenever one account
+    /// hasn't been fetched today; this doesn't. Falls back to `latestFollowers` for a trend without accounts.
+    var currentFollowers: Int? {
+        let known = perAccount.compactMap(\.latestFollowers)
+        guard !known.isEmpty else { return latestFollowers }
+        var total = 0
+        for value in known {
+            let sum = total.addingReportingOverflow(value)
+            if sum.overflow { return nil }
+            total = sum.partialValue
+        }
+        return total
+    }
+
+    /// Accounts whose newest count is from an earlier day than the newest among them — 「1 个账号还是 11月19日 的数」.
+    var laggingAccounts: [FollowerAccountTrend] {
+        guard let newest = perAccount.compactMap(\.latestDate).max() else { return [] }
+        return perAccount.filter { ($0.latestDate ?? newest) < newest }
+    }
+}
+
 @MainActor
 extension WorkspaceStore {
     func followerTrend(platform: String, days: Int, endingOn: String = FollowerAPI.day()) -> FollowerTrend {

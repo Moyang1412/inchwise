@@ -234,20 +234,25 @@ final class InboxFollowerDashboardView: NSView {
         if let captured = FollowerFreshness.lastCaptured(accountIDs: trend.perAccount.map(\.account.id), in: store) {
             heading += " · \(FollowerFreshness.text(captured)) 更新"
         }
-        let title = PanelUI.makeInlineCaption(heading, size: 12)
-        let available = trend.perAccount.compactMap(\.latestFollowers)
-        let count = trend.latestFollowers ?? available.reduce(Optional(0)) { total, value in
-            guard let total else { return nil }
-            let sum = total.addingReportingOverflow(value)
-            return sum.overflow ? nil : sum.partialValue
+        // Each account's newest count added up (the same total 账号 shows); an account not fetched today is named.
+        let lagging = trend.laggingAccounts
+        if let oldest = lagging.compactMap(\.latestDate).min() {
+            heading += " · \(lagging.count) 个账号还是\(Self.dayName(oldest))的数"
         }
+        let title = PanelUI.makeInlineCaption(heading, size: 12, horizontalCompression: .defaultLow)
+        title.toolTip = lagging.isEmpty ? nil : "还没更新：" + lagging.map {
+            "\(PanelUI.displayPlatformName($0.account.platform)) · \($0.account.displayName)（\($0.latestDate.map(Self.dayName) ?? "无数据")）"
+        }.joined(separator: "、")
+        let available = trend.perAccount.compactMap(\.latestFollowers)
+        let count = trend.currentFollowers
         let formattedCount = count.map { value in
             value >= 10_000 ? String(format: "%.2f 万", Double(value) / 10_000) : PanelUI.formatMetricNumber(value)
         } ?? "—"
         let total = Self.number(formattedCount, font: ThemeTokens.Typography.followerTotal)
         if let count {
-            let scope = trend.latestDate.map { "数据日期 \($0)" }
-                ?? "\(available.count)/\(trend.perAccount.count) 个账号的最近一次记录，日期可能不同"
+            let scope = lagging.isEmpty && available.count == trend.perAccount.count
+                ? (trend.perAccount.compactMap(\.latestDate).max().map { "数据日期 \($0)" } ?? "")
+                : "\(available.count) 个账号各自最近一次的数加起来，其中 \(lagging.count) 个不是今天的"
             total.toolTip = "\(PanelUI.formatMetricNumber(count)) · \(scope)"
             total.setAccessibilityLabel("\(title.stringValue) \(PanelUI.formatMetricNumber(count)) · \(scope)")
         }
@@ -421,7 +426,8 @@ final class FollowerPlatformCard: ThemedLayerView {
         }
         PanelUI.addFullWidthRow(InboxFollowerDashboardView.row(headerViews), to: stack)
 
-        let amount = trend.latestFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—"
+        // The sum of the rows below it, so the card never disagrees with its own accounts.
+        let amount = trend.currentFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—"
         let total = InboxFollowerDashboardView.number(amount, font: ThemeTokens.Typography.followerPlatformTotal)
         total.toolTip = trend.latestDate.map { "数据日期 \($0)" } ?? "缺少同一天的完整快照"
         PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([total, NSView()]), to: stack)
@@ -458,6 +464,8 @@ final class FollowerPlatformCard: ThemedLayerView {
     /// Each account's own follower count under the platform total: 「(墨) 墨点实验室   9,582 +6」 — what each account
     /// stands at, not only how the platform grew. Up to three; more read 「还有 N 个账号」.
     private(set) var accountCountsForTest: [String] = []
+    /// Accounts in this card not fetched today, for tests.
+    private(set) var laggingForTest: [String] = []
     /// 「9:32 更新」 in the card's corner, for tests.
     private(set) var updatedText = ""
 
@@ -480,7 +488,16 @@ final class FollowerPlatformCard: ThemedLayerView {
             count.textColor = item.latestFollowers == nil ? .tertiaryLabelColor : .labelColor
             count.setContentCompressionResistancePriority(.required, for: .horizontal)
             var views: [NSView] = [avatar, name, NSView(), count]
-            if let today = item.todayDelta, today != 0 {
+            if let latest = item.latestDate, latest < FollowerAPI.day() {
+                // Not fetched today: say so in place of today's change, so 「7/8 个账号已更新」 points somewhere.
+                let behind = NSTextField(labelWithString: InboxFollowerDashboardView.dayName(latest))
+                behind.font = NSFont.systemFont(ofSize: 11)
+                behind.textColor = .systemOrange
+                behind.toolTip = "今天还没取到这个账号的粉丝数，显示的是\(InboxFollowerDashboardView.dayName(latest))的数"
+                behind.setContentCompressionResistancePriority(.required, for: .horizontal)
+                views.append(behind)
+                laggingForTest.append(name.stringValue)
+            } else if let today = item.todayDelta, today != 0 {
                 let delta = NSTextField(labelWithString: FollowerGrowthChart.signed(today))
                 delta.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
                 delta.textColor = FollowerTrendAppearance.deltaColor(today, defaults: defaults)

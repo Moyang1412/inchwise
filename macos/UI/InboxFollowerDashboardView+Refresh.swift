@@ -40,4 +40,13 @@ extension InboxFollowerDashboardView {
         defaults.set(mode.rawValue, forKey: Self.chartModeKey)
         growthChart.mode = mode
     }
+
+    /// 「昨天」 / 「11月19日」 for a yyyy-MM-dd day.
+    static func dayName(_ day: String) -> String {
+        if day == FollowerAPI.day() { return "今天" }
+        if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date()), day == FollowerAPI.day(yesterday) { return "昨天" }
+        let parts = day.split(separator: "-")
+        guard parts.count == 3, let month = Int(parts[1]), let date = Int(parts[2]) else { return day }
+        return "\(month)月\(date)日"
+    }
 }

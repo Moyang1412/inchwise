@@ -114,11 +114,28 @@ final class FollowerStatusItemController: NSObject {
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
 
         let caption = PanelUI.makeCaption("全平台粉丝")
-        let total = NSTextField(labelWithString: all.latestFollowers.map { Self.compact($0) } ?? "—")
+        let total = NSTextField(labelWithString: all.currentFollowers.map { Self.compact($0) } ?? "—")
         total.font = ThemeTokens.Typography.followerTotal
-        let today = NSTextField(labelWithString: all.todayDelta.map { "今天 \($0 >= 0 ? "+" : "")\($0.formatted())" } ?? "今天暂无数据")
+        // Today's change from the accounts fetched today, and how many aren't yet — never a bare 「今天暂无数据」 when
+        // most accounts have moved.
+        let lagging = all.laggingAccounts.filter { ($0.latestDate ?? "") < day }
+        let partial = all.perAccount.compactMap(\.todayDelta)
+        let todayValue = all.todayDelta ?? (partial.isEmpty ? nil : partial.reduce(0, +))
+        var todayText = todayValue.map { "今天 \($0 >= 0 ? "+" : "")\($0.formatted())" } ?? "今天还没取到"
+        if !lagging.isEmpty, todayValue != nil { todayText += " · \(lagging.count) 个账号没更新" }
+        let today = NSTextField(labelWithString: todayText)
         today.font = ThemeTokens.Typography.secondaryDigits
-        today.textColor = all.todayDelta.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+        today.textColor = todayValue.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+        if !lagging.isEmpty, todayValue != nil, let font = today.font {
+            // The change keeps its colour; 「· 1 个账号没更新」 reads as a quiet note after it.
+            let text = NSMutableAttributedString(string: todayText, attributes: [.font: font, .foregroundColor: today.textColor ?? .labelColor])
+            let note = (todayText as NSString).range(of: " · \(lagging.count) 个账号没更新")
+            text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: note)
+            today.attributedStringValue = text
+        }
+        today.toolTip = lagging.isEmpty ? nil : "还没更新：" + lagging.map {
+            "\(PanelUI.displayPlatformName($0.account.platform)) · \($0.account.displayName)"
+        }.joined(separator: "、")
         let totalRow = NSStackView(views: [total, today])
         totalRow.alignment = .firstBaseline
         totalRow.spacing = ThemeTokens.Spacing.sm
@@ -135,11 +152,13 @@ final class FollowerStatusItemController: NSObject {
         for platform in ordered {
             let trend = store.followerTrend(platform: platform, days: 30, endingOn: day)
             let name = StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 7)
-            let count = NSTextField(labelWithString: trend.latestFollowers?.formatted() ?? "—")
+            let count = NSTextField(labelWithString: trend.currentFollowers?.formatted() ?? "—")
             count.font = ThemeTokens.Typography.bodyDigits
-            let delta = NSTextField(labelWithString: trend.todayDelta.map { "\($0 >= 0 ? "+" : "")\($0.formatted())" } ?? "")
+            let behind = trend.perAccount.contains { ($0.latestDate ?? "") < day }
+            let delta = NSTextField(labelWithString: trend.todayDelta.map { "\($0 >= 0 ? "+" : "")\($0.formatted())" } ?? (behind ? "未更新" : ""))
             delta.font = ThemeTokens.Typography.secondaryDigits
-            delta.textColor = trend.todayDelta.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+            delta.textColor = trend.todayDelta.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? (behind ? .systemOrange : .secondaryLabelColor)
+            if trend.todayDelta == nil, behind { delta.toolTip = "这个平台有账号今天还没取到粉丝数" }
             delta.alignment = .right
             let chart = FollowerTrendView(points: trend.points, dailyDeltas: trend.dailyDeltas, defaults: defaults,
                                           compact: true, usesOwnFocus: false)
@@ -162,7 +181,8 @@ final class FollowerStatusItemController: NSObject {
         let open = NSButton(title: "打开积微", target: self, action: #selector(openApp))
         open.bezelStyle = .rounded
         open.keyEquivalent = "\r"
-        let note = PanelUI.makeCaption(lastRefreshNote ?? all.latestDate.map { "数据日期 \($0)" } ?? "")
+        let captured = FollowerFreshness.lastCaptured(accountIDs: all.perAccount.map(\.account.id), in: store)
+        let note = PanelUI.makeCaption(lastRefreshNote ?? captured.map { FollowerFreshness.text($0) + " 更新" } ?? "")
         let coordinator = FollowerRefreshCoordinator.shared
         let refresh = NSButton(title: coordinator.isRunning ? "正在刷新…" : "刷新", target: self, action: #selector(refreshFollowers(_:)))
         refresh.bezelStyle = .rounded
