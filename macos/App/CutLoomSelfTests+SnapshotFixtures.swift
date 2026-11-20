@@ -96,6 +96,7 @@ extension NativeVerification {
     /// Screenshot-only: give every account a page of videos through the normal save path (so the state hash stays
     /// valid). Image files for avatars / covers, if any, are already in the copied workspace.
     private static func seedDemoWorks(_ store: WorkspaceStore) {
+        if store.accountSnapshots.isEmpty { seedDemoAccounts(store) }
         let titles = ["城市骑行路线怎么选", "菜市场的摊位为什么这样排", "电梯里的镜子有什么用", "一分钟讲清复利", "为什么同一杯茶喝起来不一样",
                       "三步清理电脑桌面", "地铁换乘为什么总要走很远", "雨天骑车的三个习惯", "便利店的灯为什么这么亮", "早餐摊的定价学问"]
         var bindings = store.rawState["platformBindings"] as? [String: Any] ?? [:]
@@ -111,6 +112,44 @@ extension NativeVerification {
             _ = try? store.recordFollowerWorks(accountID: account.id, platform: account.platform, works: works, observedAt: now.addingTimeInterval(-7_200))
         }
         store.rawState["platformBindings"] = bindings
+    }
+
+    /// An empty root gets two accounts on four platforms with 90 days of daily counts, so 今天 shows real movement
+    /// (one platform's latest day is missing, which draws the dashed "not recorded yet" tail).
+    private static func seedDemoAccounts(_ store: WorkspaceStore) {
+        // A fresh workspace already has the preset accounts; make two brands on four platforms only when it doesn't.
+        let platforms = ["B站", "小红书", "抖音", "YouTube"]
+        var accounts = store.accounts
+        if accounts.isEmpty {
+            accounts = [("墨点实验室", "moodot"), ("莫扬", "moyang")].flatMap { brand in
+                platforms.enumerated().map { AccountRecord(id: "demo-\(brand.1)-\($0.offset)", brand: brand.0, platform: $0.element, displayName: brand.0) }
+            }
+        }
+        let brandNames = Array(Set(accounts.map(\.brand))).sorted()
+        var snapshots: [AccountSnapshotRecord] = []
+        let today = Date()
+        for account in accounts {
+            let b = brandNames.firstIndex(of: account.brand) ?? 0, p = platforms.firstIndex(of: account.platform) ?? 0
+                let platform = account.platform
+                let start = 9_000 + (b * 13 + p * 7) % 9 * 3_100
+                let pace = 6 + (b * 5 + p * 11) % 9 * 4
+                for offset in stride(from: 89, through: 0, by: -1) {
+                    if platform == "YouTube", b == 0, offset == 0 { continue }
+                    guard let date = Calendar.current.date(byAdding: .day, value: -offset, to: today) else { continue }
+                    let day = FollowerAPI.day(date)
+                    let wobble = ((offset * 37 + p * 13 + b * 7) % 11) - 4
+                    let followers = start + (89 - offset) * pace + wobble * 3 + (offset < 5 ? (5 - offset) * pace * 2 : 0)
+                    snapshots.append(AccountSnapshotRecord(id: "demo-\(account.id)-\(day)", accountId: account.id, date: day,
+                                                           followers: followers, source: "manual", capturedAt: "\(day)T12:00:00Z"))
+                }
+        }
+        // Written to the scratch root like a real workspace: the captures reload the store between pages.
+        store.rawState["accounts"] = accounts.map { $0.toDict() }
+        store.rawState["accountSnapshots"] = snapshots.map { $0.toDict() }
+        store.accounts = accounts
+        store.accountSnapshots = snapshots
+        do { try store.persist(reason: "snapshot-fixture") } catch { fputs("dump-snapshots: demo accounts not saved: \(error)\n", stderr) }
+        store.load()
     }
 
     /// 今天's platform peek and 复盘 with a work selected — the two states a still frame of each page doesn't show.

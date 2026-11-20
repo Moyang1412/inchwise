@@ -47,7 +47,7 @@ extension AppDelegate {
         // One growth chart for every platform; each compact card says how much its platform moved in the range.
         let platformCards = dashboardViews.compactMap { $0 as? FollowerPlatformCard }
         let days = InboxFollowerDashboardView.periods[dashboard.selectedPeriodIndex]
-        guard platformCards.first(where: { $0.platform == "B站" })?.deltaText.hasPrefix("近 \(days) 天 ") == true,
+        guard platformCards.first(where: { $0.platform == "B站" })?.deltaText.hasSuffix("+100") == true,
               dashboard.growthChart.series.map(\.platform) == ["B站", "抖音"], !dashboard.insightText.isEmpty,
               dashboardViews.compactMap({ $0 as? FollowerTrendView }).isEmpty else {
             return "follower-home: one growth chart and compact platform cards (\(platformCards.map(\.deltaText)))"
