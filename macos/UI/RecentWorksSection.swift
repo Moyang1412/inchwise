@@ -228,7 +228,8 @@ final class RecentWorkTile: ThemedLayerView {
         if let title, title.preferredMaxLayoutWidth != max(0, bounds.width - 12) {
             title.preferredMaxLayoutWidth = max(0, bounds.width - 12)
             if let font = title.font {
-                title.stringValue = TitleWrap.balanced(fullTitle, font: font, width: title.preferredMaxLayoutWidth)
+                let wrapped = TitleWrap.balanced(fullTitle, font: font, width: title.preferredMaxLayoutWidth)
+                if wrapped != title.stringValue { title.stringValue = wrapped }
             }
         }
         super.layout()

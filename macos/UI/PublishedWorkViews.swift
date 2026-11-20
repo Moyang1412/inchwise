@@ -129,7 +129,9 @@ final class PublishedWorkRow: ThemedLayerView {
         let meta = PanelUI.makeInlineCaption(metaParts.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)
 
         titleLabel = title
+        fullTitle = work.title
         let text = NSStackView(views: [title, meta])
+        textColumn = text
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 2
@@ -172,17 +174,50 @@ final class PublishedWorkRow: ThemedLayerView {
     private var metricViews: [NSView] = []
     private var viewsLabel: NSTextField?
     private var titleLabel: NSTextField?
+    /// The title's column: it fills the row (hugging 1), so its width doesn't depend on the title's text.
+    private weak var textColumn: NSStackView?
+    private var fullTitle = ""
+    private var wrapWidth: CGFloat = 0
+    /// Rewraps since the window's width last changed. Where a list sizes rows to their content, a rewrap can move
+    /// the column it is keyed to (and the row with it); after a few the row keeps the text it has, so layout always
+    /// settles. Keyed to the window, which a layout pass can't move, so the count can't be reset by the loop itself.
+    private var rewraps = 0
+    private var windowWidthAtRewrap: CGFloat = -1
+    private static let rewrapLimit = 3
 
-    /// A wrapping title needs its width to report a two-line height; Auto Layout only knows it after a pass.
+    /// A wrapping title needs its width to report a two-line height, and a two-line title breaks near its middle
+    /// (「地铁换乘为什么 / 总要走很远」). Both are keyed to the text column's width — which the text doesn't change —
+    /// and applied before the layout pass: keying them to the title's own frame made each rewrap shrink the frame and
+    /// ask for another, a layout loop AppKit ends by raising (the 复盘 crash).
     override func layout() {
+        applyTitleWidth()
         super.layout()
-        if let title = titleLabel, title.maximumNumberOfLines != 1, abs(title.preferredMaxLayoutWidth - title.frame.width) > 0.5 {
-            title.preferredMaxLayoutWidth = title.frame.width
-            // Break a two-line title near its middle (「地铁换乘为什么 / 总要走很远」, not 「…走很 / 远」).
-            if title.maximumNumberOfLines == 2, let font = title.font {
-                title.stringValue = TitleWrap.balanced(title.toolTip ?? title.stringValue, font: font, width: title.frame.width)
-            }
-            needsLayout = true
+        // Only when there is a width to wrap to: a column squeezed to zero rewraps nothing, so asking again would never
+        // count toward the cap — the same loop by another road.
+        if let column = textColumn, column.frame.width > 0, abs(column.frame.width - wrapWidth) > 0.5,
+           titleLabel?.maximumNumberOfLines != 1, rewraps < Self.rewrapLimit {
+            needsLayout = true   // first pass, or the row was resized: once more with the real width (then stable)
+        }
+    }
+
+    private func applyTitleWidth() {
+        guard let title = titleLabel, title.maximumNumberOfLines != 1, let column = textColumn else { return }
+        let width = column.frame.width
+        guard width > 0, abs(width - wrapWidth) > 0.5 else { return }
+        // The window's width, plus the scroll view's (a sidebar toggling moves it): neither depends on this row's text.
+        let windowWidth = (window?.frame.width ?? 0) + (enclosingScrollView?.frame.width ?? 0) * 10_000
+        if abs(windowWidth - windowWidthAtRewrap) > 0.5 {
+            windowWidthAtRewrap = windowWidth
+            rewraps = 0
+        }
+        guard rewraps < Self.rewrapLimit else { return }
+        rewraps += 1
+        wrapWidth = width
+        // Only touch what changes: each assignment invalidates the label's size and asks the window for a pass.
+        if abs(title.preferredMaxLayoutWidth - width) > 0.5 { title.preferredMaxLayoutWidth = width }
+        if title.maximumNumberOfLines == 2, let font = title.font {
+            let wrapped = TitleWrap.balanced(fullTitle, font: font, width: width)
+            if wrapped != title.stringValue { title.stringValue = wrapped }
         }
     }
 

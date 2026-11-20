@@ -46,7 +46,6 @@ extension AppDelegate {
               dashboard.visibleColumnCount == 4 else { return "follower-home: cards, mixed empty state or wide grid" }
         // One growth chart for every platform; each compact card says how much its platform moved in the range.
         let platformCards = dashboardViews.compactMap { $0 as? FollowerPlatformCard }
-        let days = InboxFollowerDashboardView.periods[dashboard.selectedPeriodIndex]
         guard platformCards.first(where: { $0.platform == "B站" })?.deltaText.hasSuffix("+100") == true,
               dashboard.growthChart.series.map(\.platform) == ["B站", "抖音"], !dashboard.insightText.isEmpty,
               dashboardViews.compactMap({ $0 as? FollowerTrendView }).isEmpty else {
@@ -148,6 +147,7 @@ extension AppDelegate {
                 return "follower-home: current followers should add each account's newest count (\(mixed.currentFollowers ?? -1))"
             }
         }
+        if let failure = checkTitleWrapLayoutSettles() { return failure }
         // Two-line titles break near the middle and not through a common word.
         let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         let oneLine = ("地铁换乘为什么总要走很远" as NSString).size(withAttributes: [.font: titleFont]).width
