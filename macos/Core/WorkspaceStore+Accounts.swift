@@ -264,7 +264,8 @@ extension WorkspaceStore {
         if let works, works < 0 { return .failure(.message("作品数不能为负数")) }
 
         let nowISO = capturedAt ?? ISO8601DateFormatter().string(from: Date())
-        let targetStatus: AccountSnapshotStatus
+        var rows = rawState["accountSnapshots"] as? [[String: Any]] ?? []
+        var targetStatus: AccountSnapshotStatus
         if let statusOverride, let parsed = AccountSnapshotStatus(rawValue: statusOverride) {
             targetStatus = parsed
         } else if source.hasPrefix("agent:") {
@@ -272,6 +273,7 @@ extension WorkspaceStore {
         } else {
             targetStatus = .active
         }
+        targetStatus = statusGuardingZero(targetStatus, followers: followers, accountId: accountId, source: source, rows: rows)
 
         let candidate = AccountSnapshotRecord(
             id: "acctsnap_" + UUID().uuidString.lowercased(),
@@ -290,11 +292,11 @@ extension WorkspaceStore {
             previousValuesNote: ""
         )
 
-        var rows = rawState["accountSnapshots"] as? [[String: Any]] ?? []
         let stored: AccountSnapshotRecord
         if targetStatus == .active {
             stored = upsertActiveSnapshot(candidate, into: &rows)
         } else {
+            dropPendingDuplicate(of: candidate, from: &rows)
             rows.append(candidate.toDict())
             stored = candidate
         }

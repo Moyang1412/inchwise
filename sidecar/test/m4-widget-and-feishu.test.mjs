@@ -119,6 +119,8 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     assert.equal(modian.todayDelta, 345);
     assert.equal(moyang.totalFollowers, 4567);
     assert.equal(data.latestEpisode.totalViews, 6500);
+    assert.equal(data.latestEpisode.coverPath, undefined);
+    assert.equal(data.latestEpisode.hasCover, true);
 
     // 4. /api/widget/img returns valid thumbnail bytes
     const imgRes = await fetch(`${base}/api/widget/img?t=${token}&w=240`);
@@ -126,17 +128,9 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     const imgBuf = Buffer.from(await imgRes.arrayBuffer());
     assert.ok(imgBuf.length > 50);
 
-    // 5. /api/widget/code returns valid JS syntax ending cleanly with Script.complete()
+    // 5. No code is served for the phone to download and run; the install page carries the whole widget instead.
     const codeRes = await fetch(`${base}/api/widget/code?t=${token}`);
-    assert.equal(codeRes.status, 200);
-    const codeText = await codeRes.text();
-    assert.match(codeText, /Script\.complete\(\)/);
-    assert.ok(!codeText.includes('__WIDGET_TOKEN__'));
-    // Syntax check generated Scriptable code with AsyncFunction compiler (same as maitian-loader.js)
-    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-    assert.equal(typeof new AsyncFunction(codeText), 'function');
-    const loaderCode = fs.readFileSync(path.join(import.meta.dirname, '../widget/maitian-loader.js'), 'utf8');
-    assert.equal(typeof new AsyncFunction(loaderCode), 'function');
+    assert.equal(codeRes.status, 410);
 
     // 6. /widget returns installer HTML
     const pageRes = await fetch(`${base}/widget?t=${token}`);
@@ -145,6 +139,14 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     assert.match(html, /<title>积微 iPhone 小组件安装<\/title>/);
     assert.match(html, /积微双品牌只读小组件/);
     assert.match(html, /「积微看板」/);
+    const embedded = JSON.parse(html.match(/const code = (".*?");\n/s)[1]);
+    assert.match(embedded, /Script\.complete\(\)/);
+    assert.ok(!embedded.includes('__WIDGET_TOKEN__') && !embedded.includes('/api/widget/code') && !embedded.includes('AsyncFunction'));
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    assert.equal(typeof new AsyncFunction(embedded), 'function');
+
+    // 7. Weak tokens can't start the gateway, whichever entry point is used.
+    await assert.rejects(startWidgetServer({ config: { ...testCfg, web: { ...testCfg.web, widgetToken: 'short' } } }), /至少 24 位/);
   } finally {
     if (serverObj?.server) await new Promise((r) => serverObj.server.close(r));
     fs.rmSync(tmp, { recursive: true, force: true });

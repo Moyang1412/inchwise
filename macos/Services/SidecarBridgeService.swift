@@ -360,6 +360,11 @@ final class SidecarBridgeService {
 
     private func buildEnvironment(nodeURL: URL, sidecarDir: URL, cfgURL: URL, appRoot: URL) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
+        // The sidecar never calls TikHub or a model; it shouldn't hold those keys (or pass them to Chrome and the pages it opens).
+        for key in env.keys where key.hasPrefix("TIKHUB_") || key.hasPrefix("DEEPSEEK_") || key.hasPrefix("MEDIA_WORKBENCH_LLM_")
+            || key.hasSuffix("_API_KEY") {
+            env.removeValue(forKey: key)
+        }
         let basePath = env["PATH"] ?? "/usr/bin:/bin"
         // The chosen node's own folder first, so anything the sidecar spawns (npx, node) is that same Node.
         let nodeDir = nodeURL.deletingLastPathComponent().path

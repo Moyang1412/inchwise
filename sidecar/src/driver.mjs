@@ -97,4 +97,10 @@ export class ChromeDriver {
   async close() {
     this.shim.closeConnection();
   }
+
+  /// Quits the Chrome only if this run started it (see chrome-shim `shutdownIfLaunched`).
+  async shutdownIfStarted() {
+    if (this.shim.shutdownIfLaunched) await this.shim.shutdownIfLaunched();
+    else this.shim.closeConnection();
+  }
 }

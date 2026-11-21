@@ -24,7 +24,7 @@ export function makeThumbnailJPEG(srcPath, maxWidth = 480, cacheDir = path.join(
     const key = crypto.createHash('sha1').update(`${srcPath}|${st.mtimeMs}|${width}`).digest('hex');
     const outPath = path.join(cacheDir, `${key}.jpg`);
     if (fs.existsSync(outPath)) return outPath;
-    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     if (fs.existsSync('/usr/bin/sips')) {
       execFileSync('/usr/bin/sips', ['-Z', String(width), '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', srcPath, '--out', outPath], { stdio: 'ignore', timeout: 20000 });
       if (fs.existsSync(outPath)) return outPath;
@@ -43,6 +43,24 @@ function send(res, statusCode, body, contentType = 'application/json; charset=ut
     ...extraHeaders,
   });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+/// The placeholder in config.example.json, or anything short enough to guess.
+export function isWeakWidgetToken(token) {
+  const value = String(token || '');
+  return value.length < 24 || value === 'REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN';
+}
+
+/// A cover the widget may send: a real image file (by extension, symlinks resolved), never anything else on disk.
+export function servableCoverPath(coverPath) {
+  try {
+    if (!coverPath) return null;
+    const real = fs.realpathSync(coverPath);
+    if (!/\.(jpe?g|png|webp|heic)$/i.test(real) || !fs.statSync(real).isFile()) return null;
+    return real;
+  } catch {
+    return null;
+  }
 }
 
 function renderWidgetScript(fileName, baseUrl, token) {
@@ -77,11 +95,11 @@ function renderWidgetInstallHTML(loaderCode, baseUrl) {
   <p class="tip">服务地址：<code>${baseUrl.replace(/</g, '&lt;')}</code>（仅展示积微已采纳生效的数据）</p>
   <ol>
     <li>App Store 下载安装 <b>Scriptable</b>（免费）。</li>
-    <li>点击下方按钮复制自动加载器脚本（只粘贴这一次，后续随端自动更新）。</li>
+    <li>点击下方按钮复制小组件脚本。脚本整段装在手机上，之后只从这里取数字和封面，不再下载代码。</li>
     <li>在 Scriptable 中新建脚本、全选粘贴并命名为「积微看板」。</li>
     <li>在 iPhone 桌面或锁屏添加 Scriptable 小组件，Script 选「积微看板」。</li>
   </ol>
-  <button id="copyBtn">复制小组件加载器脚本</button>
+  <button id="copyBtn">复制小组件脚本</button>
   <p class="tip">该页与接口受只读 <code>widgetToken</code> 保护，不提供任何写入接口。如需失效，修改 <code>sidecar/config.json</code> 的 <code>widgetToken</code> 重启即可。</p>
   <pre id="codePre"></pre>
 </div>
@@ -91,7 +109,7 @@ document.getElementById('codePre').textContent = code;
 document.getElementById('copyBtn').onclick = async () => {
   try {
     await navigator.clipboard.writeText(code);
-    copyBtn.textContent = '已复制加载器 ✓';
+    copyBtn.textContent = '已复制 ✓';
   } catch {
     const r = document.createRange();
     r.selectNodeContents(codePre);
@@ -143,24 +161,34 @@ export function createWidgetRequestHandler({
     const baseUrl = config.web?.publicUrl || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host || `127.0.0.1:${config.web?.port || 8787}`}`;
 
     if (url.pathname === '/api/widget') {
-      return send(res, 200, summaryLoader());
+      // The cover is fetched from /api/widget/img; the phone has no use for where it sits on this Mac.
+      const summary = summaryLoader();
+      if (summary.latestEpisode) {
+        const { coverPath, ...episode } = summary.latestEpisode;
+        summary.latestEpisode = { ...episode, hasCover: Boolean(coverPath) };
+      }
+      return send(res, 200, summary);
     }
+    // The phone used to download and run code from here over plain HTTP on every refresh: anyone able to tamper
+    // with the Wi-Fi traffic could have run their own. The whole widget is now pasted once; this route is gone.
     if (url.pathname === '/api/widget/code') {
-      return send(res, 200, renderWidgetScript('maitian-widget.js', baseUrl, token), 'text/javascript; charset=utf-8');
+      return send(res, 410, { error: '小组件已改为整段安装：请在积微「账号」页重新复制安装地址，再装一次' });
     }
     if (url.pathname === '/widget') {
-      const loaderCode = renderWidgetScript('maitian-loader.js', baseUrl, token);
-      return send(res, 200, renderWidgetInstallHTML(loaderCode, baseUrl), 'text/html; charset=utf-8');
+      const widgetCode = renderWidgetScript('maitian-widget.js', baseUrl, token);
+      return send(res, 200, renderWidgetInstallHTML(widgetCode, baseUrl), 'text/html; charset=utf-8');
     }
     if (url.pathname === '/api/widget/img') {
       const summary = summaryLoader();
-      const coverPath = summary.latestEpisode?.coverPath;
-      if (!coverPath || !fs.existsSync(coverPath)) {
+      const coverPath = servableCoverPath(summary.latestEpisode?.coverPath);
+      if (!coverPath) {
         return send(res, 404, { error: '暂无已生效封面' });
       }
+      // A thumbnail, or the original only when it's already a JPEG/PNG the phone can show.
       const thumbPath = makeThumbnailJPEG(coverPath, url.searchParams.get('w') || 480, thumbCacheDir);
-      const chosen = thumbPath || coverPath;
-      const mime = chosen.endsWith('.jpg') || chosen.endsWith('.jpeg') ? 'image/jpeg' : 'image/png';
+      const chosen = thumbPath || (/\.(jpe?g|png)$/i.test(coverPath) ? coverPath : null);
+      if (!chosen) return send(res, 404, { error: '封面无法转换' });
+      const mime = /\.jpe?g$/i.test(chosen) ? 'image/jpeg' : 'image/png';
       return send(res, 200, fs.readFileSync(chosen), mime, { 'cache-control': 'max-age=1800' });
     }
 
@@ -191,6 +219,10 @@ export function startWidgetServer({
   getSummary,
   thumbCacheDir,
 } = {}) {
+  // Every way in (`widget-server.mjs`, `hub web`, the app's button) goes through here, so the check can't be skipped.
+  if (isWeakWidgetToken(config.web?.widgetToken)) {
+    return Promise.reject(new Error('请在 sidecar/config.json 中把 web.widgetToken 设成至少 24 位的随机口令后再启动小组件网关'));
+  }
   const handler = createWidgetRequestHandler({ config, rootOverride, getSummary, thumbCacheDir });
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res)).catch((err) => {
@@ -213,11 +245,11 @@ export function startWidgetServer({
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const cfg = loadConfig();
-  if (!cfg.web?.widgetToken || cfg.web.widgetToken === 'REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN') {
-    console.error('请在 sidecar/config.json 中配置强随机 web.widgetToken 后再启动只读小组件网关');
+  const started = await startWidgetServer({ config: cfg }).catch((error) => {
+    console.error(error.message);
     process.exit(1);
-  }
-  const started = await startWidgetServer({ config: cfg });
+  });
   startTunnelIfConfigured(cfg);
-  console.log(`积微只读小组件网关已启动：${started.url}/widget?t=${encodeURIComponent(cfg.web.widgetToken)}`);
+  // The address only: the token stays out of logs (copy the install link from 积微's 账号 page).
+  console.log(`积微只读小组件网关已启动：${started.url}（安装地址在积微「账号」页复制）`);
 }

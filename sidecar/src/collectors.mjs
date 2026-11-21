@@ -125,7 +125,8 @@ export async function collectBrandTelemetry({
 
     return { brand: profile.brand, followers: followerResults, metricProposals };
   } finally {
-    await drv.close().catch(() => {});
+    // Collecting runs unattended: don't leave a debugging port on the signed-in Chrome it opened.
+    await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});
   }
 }
 

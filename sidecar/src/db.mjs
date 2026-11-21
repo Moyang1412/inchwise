@@ -20,10 +20,11 @@ export const STATE_CN = {
 
 export function openSidecarDB(dbPath = process.env.SIDECAR_DB || path.join(SIDECAR_ROOT, 'data', 'hub.db')) {
   if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
   }
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+  if (dbPath !== ':memory:') restrictToOwner(dbPath);
   db.exec(`
     CREATE TABLE IF NOT EXISTS episodes (
       id TEXT PRIMARY KEY,
@@ -126,4 +127,16 @@ export function openSidecarDB(dbPath = process.env.SIDECAR_DB || path.join(SIDEC
       db.prepare('DELETE FROM leases WHERE brand_key=? AND owner=?').run(brandKey, owner);
     },
   };
+}
+
+/// Run logs, titles, links and error text live here: only this user may read them (the folder and the database with
+/// its WAL files, fixed for files made before this rule too).
+function restrictToOwner(dbPath) {
+  const dir = path.dirname(dbPath);
+  try { fs.chmodSync(dir, 0o700); } catch {}
+  for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try { if (fs.existsSync(file)) fs.chmodSync(file, 0o600); } catch {}
+  }
+  const thumbs = path.join(dir, 'thumbs');
+  try { if (fs.existsSync(thumbs)) fs.chmodSync(thumbs, 0o700); } catch {}
 }

@@ -168,7 +168,8 @@ extension AccountsWorkspaceView {
         sidecarStatusLabel.stringValue = "正在从「\(shown)」的专用 Chrome 读取粉丝与播放，写入待审…"
         SidecarBridgeService.shared.collectTelemetry(brand: profile, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
-            self.sidecarStatusLabel.stringValue = res.ok ? "「\(shown)」采集完成，已进待审，请在本页上方核对采纳。"
+            self.sidecarStatusLabel.stringValue = res.ok
+                ? "「\(shown)」" + (SidecarCollectReport.summary(from: res.output) ?? "采集完成，请在本页上方核对待审。")
                 : "「\(shown)」采集异常：\(res.errorText.isEmpty ? res.output : res.errorText)"
             self.store.load()
             self.reload()
@@ -185,7 +186,7 @@ extension AccountsWorkspaceView {
             self.reload()
             self.onMutated?()
             if res.ok {
-                self.sidecarStatusLabel.stringValue = "采集完成并已投递至待审队列（请在本页上方与「今天」页核对采纳）。\n" + res.output.prefix(280)
+                self.sidecarStatusLabel.stringValue = SidecarCollectReport.summary(from: res.output) ?? "采集完成，请在本页上方核对待审。"
             } else {
                 self.sidecarStatusLabel.stringValue = "采集异常：\(res.errorText.isEmpty ? res.output : res.errorText)"
             }

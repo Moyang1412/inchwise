@@ -76,9 +76,18 @@ extension WorkspaceStore {
             if $0.date != $1.date { return $0.date < $1.date }
             return $0.submittedAt < $1.submittedAt
         }
+        var superseded = 0
         for var pending in candidates {
-            pending.status = AccountSnapshotStatus.active.rawValue
             pending.decidedAt = nowISO
+            // A newer count for that day (TikHub fetched after this capture) stays; this one is kept as declined, with why.
+            if let live = newerActive(than: pending, in: rows) {
+                pending.status = AccountSnapshotStatus.rejected.rawValue
+                pending.previousValuesNote = "没有采用：这一天已有更新的数据（\(live.followers)，\(live.source)）"
+                rows.append(pending.toDict())
+                superseded += 1
+                continue
+            }
+            pending.status = AccountSnapshotStatus.active.rawValue
             _ = upsertActiveSnapshot(pending, into: &rows)
         }
         rawState["accountSnapshots"] = rows
@@ -86,10 +95,12 @@ extension WorkspaceStore {
         do {
             try persist(reason: "approve_agent_account_snapshot")
             rebuildItems()
-            statusMessage = "已采纳 \(candidates.count) 条 Agent 账号数据"
+            let applied = candidates.count - superseded
+            statusMessage = "已采纳 \(applied) 条 Agent 账号数据"
+                + (superseded > 0 ? "；\(superseded) 条比现有数据旧，没有采用" : "")
             errorMessage = nil
             notify()
-            return .success(candidates.count)
+            return .success(applied)
         } catch {
             reloadFromDiskAfterFailure()
             let msg = "采纳 Agent 数据失败：\(error.localizedDescription)"

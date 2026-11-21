@@ -11,6 +11,7 @@ export function createChromeShim(profileCfg, deps = {}) {
   const WebSocketImpl = deps.WebSocket || globalThis.WebSocket;
   const spawnImpl = deps.spawn || spawn;
   const fsImpl = deps.fs || fs;
+  const processCommand = deps.processCommand || listeningCommand;
 
   if (!port || !profileDir) {
     throw new Error(`品牌 Chrome Profile 配置不完整：port=${port}, userDataDir=${profileDir}`);
@@ -23,6 +24,10 @@ export function createChromeShim(profileCfg, deps = {}) {
   const waiting = new Map();
   const tabs = new Map();
   const byTarget = new Map();
+  // This run started the Chrome (rather than finding the one opened for 登录): it may close it when done.
+  let launchedHere = false;
+  // The port's owner was checked (or started here): no lsof/ps on every tab.
+  let verified = false;
 
   async function version() {
     const r = await fetchImpl(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
@@ -30,14 +35,37 @@ export function createChromeShim(profileCfg, deps = {}) {
     return r.json();
   }
 
+  /// A Chrome already on this port must be this brand's: a different profile there would hand one brand's
+  /// signed-in sessions to the other (or to whatever else took the port).
+  function assertOwnProfile() {
+    if (verified) return;
+    const command = processCommand(port);
+    const flag = `--user-data-dir=${profileDir}`;
+    const at = command ? command.indexOf(flag) : -1;
+    // The whole folder, not a longer one that starts the same (…/profiles/modian vs …/profiles/modian-old).
+    const own = at >= 0 && /^(\s|$)/.test(command.slice(at + flag.length, at + flag.length + 1));
+    if (command && !own) {
+      throw new Error(`端口 ${port} 上运行的不是「${profileCfg.brand}」的专用 Chrome，已停止，没有读取任何页面`);
+    }
+    verified = true;
+  }
+
   async function launchChrome({ foreground = false } = {}) {
+    let running = true;
     try {
       await version();
     } catch {
-      fsImpl.mkdirSync(profileDir, { recursive: true });
+      running = false;
+    }
+    if (running) {
+      assertOwnProfile();
+    } else {
+      // Signed-in sessions live here: only this user may read the folder.
+      fsImpl.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
       const args = [
         `--user-data-dir=${profileDir}`,
         `--remote-debugging-port=${port}`,
+        '--remote-debugging-address=127.0.0.1',
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-backgrounding-occluded-windows',
@@ -47,6 +75,8 @@ export function createChromeShim(profileCfg, deps = {}) {
       ];
       const child = spawnImpl(chromeBin, args, { detached: true, stdio: 'ignore' });
       if (child && typeof child.unref === 'function') child.unref();
+      launchedHere = true;
+      verified = true;
       for (let i = 0; i < 30; i++) {
         await sleep(500);
         try {
@@ -57,6 +87,7 @@ export function createChromeShim(profileCfg, deps = {}) {
         }
       }
     }
+    try { fsImpl.chmodSync(profileDir, 0o700); } catch {}
     if (foreground) {
       try {
         const pid = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN']).toString().trim().split('\n')[0];
@@ -232,5 +263,28 @@ export function createChromeShim(profileCfg, deps = {}) {
     }
   }
 
-  return { profileCfg, launchChrome, adoptTargets, closeConnection, chrome };
+  /// After an unattended run: quit the Chrome this run started, so its debugging port (full control of the signed-in
+  /// sessions for anything on this Mac) doesn't stay open. A Chrome the user opened to sign in is left alone.
+  async function shutdownIfLaunched() {
+    if (launchedHere && ws && ws.readyState === 1) {
+      await raw('Browser.close').catch(() => {});
+    }
+    launchedHere = false;
+    verified = false;
+    closeConnection();
+  }
+
+  return { profileCfg, launchChrome, adoptTargets, closeConnection, shutdownIfLaunched, chrome };
+}
+
+/// The command line of the process listening on `port`, or '' when that can't be told (no lsof, nothing listening).
+function listeningCommand(port) {
+  try {
+    const pid = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString().trim().split('\n')[0];
+    if (!pid) return '';
+    return execFileSync('ps', ['-ww', '-o', 'command=', '-p', pid], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
 }
