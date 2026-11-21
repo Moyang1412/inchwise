@@ -18,7 +18,11 @@ enum IntegrationSelfTests {
             try await platformPosts()
             let budget = directory.appendingPathComponent("budget")
             let path = "/api/v1/youtube/web_v2/search_channels"
-            for _ in 0..<100 { try FollowerAPI.reserve(path: path, root: budget) }
+            try check(FollowerAPI.monthlyRequestLimit == 5_000, "US$50 monthly ceiling")
+            let month = budget.appendingPathComponent(String(FollowerAPI.day().prefix(7)) + ".json")
+            try FileManager.default.createDirectory(at: budget, withIntermediateDirectories: true)
+            try JSONEncoder().encode(FollowerAPI.monthlyRequestLimit - 2).write(to: month)
+            for _ in 0..<2 { try FollowerAPI.reserve(path: path, root: budget) }
             try await expectFailure("预算") { try FollowerAPI.reserve(path: path, root: budget) }
             try await expectFailure("未知") { try FollowerAPI.reserve(path: "/unknown", root: budget) }
             try check(FollowerAPI.candidates(["channels":[["channel_id":"UCexample","title":"示例"]]], platform:"YouTube").first?.0 == "UCexample", "Formatted channel ID")

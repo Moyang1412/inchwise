@@ -174,6 +174,10 @@ enum FollowerAPI {
 
     static func day(_ date: Date = Date()) -> String { dayFormatter.string(from: date) }
 
+    /// TikHub requests allowed per calendar month: 5,000 at about US$0.01 each, a US$50 ceiling.
+    static let monthlyRequestLimit = 5_000
+    static let monthlyBudgetText = "50 美元"
+
     static func reserve(path: String, root: URL, date: Date = Date()) throws {
         guard knownPaths.contains(path) else { throw IntegrationError.message("接口费用上限未知，未发送请求。") }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -184,7 +188,7 @@ enum FollowerAPI {
         let used: Int
         do { used = try JSONDecoder().decode(Int.self, from: Data(contentsOf: file)) }
         catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { used = 0 }
-        guard (0..<100).contains(used) else { throw IntegrationError.followerBudgetExhausted }
+        guard (0..<monthlyRequestLimit).contains(used) else { throw IntegrationError.followerBudgetExhausted }
         try JSONEncoder().encode(used + 1).write(to: file, options: .atomic)
     }
 

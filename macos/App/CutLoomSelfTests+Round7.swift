@@ -301,7 +301,7 @@ extension AppDelegate {
         let spent = try JSONDecoder().decode(Int.self, from: Data(contentsOf: month))
         // 10 requests + 1 (an empty v2 search asks the backup once) + 5 (timeout, flat v2, embedded card).
         try requireRound7(spent == 16, "round7 search paths reserve one budget slot each (got \(spent))")
-        try JSONEncoder().encode(100).write(to: month, options: .atomic)
+        try JSONEncoder().encode(FollowerAPI.monthlyRequestLimit).write(to: month, options: .atomic)
         let exhausted = await failure("已达额度")
         try requireRound7(exhausted?.contains("预算已用完") == true, "round7 exhausted budget blocks lookup and fallback")
         let attempts = await fixture.attempts

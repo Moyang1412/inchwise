@@ -32,7 +32,7 @@ enum IntegrationError: LocalizedError, Sendable {
         case .malformed(let provider): return "\(provider.rawValue) 没有返回可读取的结果。"
         case .toolFailure(let provider): return "\(provider.rawValue) 未完成处理。请检查输入或稍后再试。"
         case .offline(let provider): return "无法连接 \(provider.rawValue)。请检查网络连接。"
-        case .followerBudgetExhausted: return "本月 1 美元预算已用完，未发送请求。"
+        case .followerBudgetExhausted: return "本月 \(FollowerAPI.monthlyBudgetText)预算已用完，未发送请求。"
         case .message(let message): return message
         }
     }
