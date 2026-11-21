@@ -175,8 +175,26 @@ extension AppDelegate {
         chart.highlightedPlatform = nil
         let together = chart.barsForTest
         chart.highlightedPlatform = "抖音"
-        guard together == [nil, 1, 1], chart.barsForTest == [nil, nil, -2] else {
-            return "simplified: daily bars (\(together), \(chart.barsForTest))"
+        guard together.values == [nil, 1, 1], together.missing[1] == ["抖音"], chart.barsForTest.values == [nil, nil, -2] else {
+            return "simplified: daily bars (\(together.values), \(chart.barsForTest.values))"
+        }
+        // From the page itself: B站 has the day before, 抖音 doesn't — the sum names it; 总量's 全平台 bar follows its
+        // line (every account, hidden platforms too), so it is unknown rather than B站's change alone.
+        let yesterday = WorkspaceStore.shiftDateString(day, byDays: -1) ?? day
+        store.accountSnapshots.append(AccountSnapshotRecord(id: "simple-bili-before", accountId: first.id, date: yesterday,
+                                                            followers: 970, source: "fixture", capturedAt: yesterday))
+        let barsPage = InboxFollowerDashboardView(store: store, defaults: defaults)
+        barsPage.reload(endingOn: day)
+        barsPage.pinnedChartPlatform = nil   // (B站 is still kept for the chart from the check above)
+        barsPage.growthChart.mode = .gain
+        let pageBars = barsPage.growthChart.barsForTest
+        barsPage.setPlatform("抖音", hidden: true)
+        barsPage.growthChart.mode = .total
+        let totalBars = barsPage.growthChart.barsForTest
+        barsPage.setPlatform("抖音", hidden: false)
+        store.accountSnapshots.removeAll { $0.id == "simple-bili-before" }
+        guard pageBars.values.last == 30, pageBars.missing.last == ["抖音"], totalBars.values.last == .some(nil) else {
+            return "simplified: 今天's daily bars (\(pageBars.values.suffix(2)), 总量 \(totalBars.values.suffix(2)))"
         }
 
         // 今天: no creation pieces; 最近发布 lists the newest videos across accounts.
