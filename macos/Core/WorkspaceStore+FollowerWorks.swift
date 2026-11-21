@@ -26,12 +26,12 @@ extension WorkspaceStore {
     /// Cached works belong to the platform and binding they were fetched for. After the account's platform or
     /// binding changes they're hidden (not deleted: changing it back shows them again), and its next fetch replaces them.
     func followerWorksOwner(accountID: String, platform: String) -> String {
-        Self.worksOwner(platform: platform, bound: (rawState["platformBindings"] as? [String: [String: String]])?[accountID])
+        let bindings = rawState["platformBindings"] as? [String: [String: String]] ?? [:]
+        let account = self.account(byID: accountID).map { found -> AccountRecord in var copy = found; copy.platform = platform; return copy }
+        return Self.worksOwner(platform: platform, binding: account.flatMap { FollowerRefreshCoordinator.binding(for: $0, bindings: bindings) })
     }
 
-    private static func worksOwner(platform: String, bound: [String: String]?) -> String {
-        platform + ":" + (bound?["platform"] == platform ? bound?["id"] ?? "" : "")
-    }
+    private static func worksOwner(platform: String, binding: String?) -> String { platform + ":" + (binding ?? "") }
 
     /// Whether an account's cached works are its own (read once for many accounts). Works cached before owners were
     /// recorded count as its own.
@@ -39,7 +39,9 @@ extension WorkspaceStore {
         let owners = rawState["followerWorksOwners"] as? [String: String] ?? [:]
         let bindings = rawState["platformBindings"] as? [String: [String: String]] ?? [:]
         return { account in
-            owners[account.id].map { $0 == Self.worksOwner(platform: account.platform, bound: bindings[account.id]) } ?? true
+            owners[account.id].map {
+                $0 == Self.worksOwner(platform: account.platform, binding: FollowerRefreshCoordinator.binding(for: account, bindings: bindings))
+            } ?? true
         }
     }
 

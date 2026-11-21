@@ -101,8 +101,10 @@ extension NativeVerification {
                       "三步清理电脑桌面", "地铁换乘为什么总要走很远", "雨天骑车的三个习惯", "便利店的灯为什么这么亮", "早餐摊的定价学问"]
         var bindings = store.rawState["platformBindings"] as? [String: Any] ?? [:]
         let now = Date()
+        // Bound first: works belong to the binding they're fetched for.
+        for account in store.accounts { bindings[account.id] = ["platform": account.platform, "id": "demo-\(account.id)"] }
+        store.rawState["platformBindings"] = bindings
         for (index, account) in store.accounts.enumerated() {
-            bindings[account.id] = ["platform": account.platform, "id": "demo-\(account.id)"]
             let works = (0..<(6 + index % 4)).map { k -> FollowerWork in
                 let views = (3_000 + (index * 7_919 + k * 3_571) % 52_000) / (k + 1)
                 let published = now.addingTimeInterval(-Double(k * 4 + index % 3) * 86_400 - Double((index + k) % 8) * 3_600)
@@ -111,7 +113,6 @@ extension NativeVerification {
             }
             _ = try? store.recordFollowerWorks(accountID: account.id, platform: account.platform, works: works, observedAt: now.addingTimeInterval(-7_200))
         }
-        store.rawState["platformBindings"] = bindings
         // One earlier review, so 复盘 shows 「上一条…你写了下次要」 above the newest video's notes.
         let all = store.allPublishedWorks()
         if let newest = all.first, let older = all.first(where: { $0.accountID == newest.accountID && $0.id != newest.id }) {
