@@ -13,11 +13,15 @@ final class RecentWorksSection: NSStackView {
     private let listStack = NSStackView()
     private let empty = NSStackView()
     private let emptyText = PanelUI.makeCaption("", size: 12)
-    private(set) lazy var fetchButton = PanelUI.makeActionButton("", target: self, action: #selector(fetchTapped), prominent: true)
+    private(set) lazy var fetchButton = PanelUI.makePillButton("取一次作品", symbol: "arrow.down.circle", target: self, action: #selector(fetchTapped))
+    /// Three cards fanning out while there's nothing yet; film running while a fetch is under way.
+    private(set) lazy var emptyArt = LineArtView(.works, tint: BrandGlyphs.gradient(for: .inbox).1, size: CGSize(width: 112, height: 80))
+    /// Tiles fan in once, right after a fetch brought them (not on every redraw).
+    private var animateTiles = false
     private(set) var rows: [RecentWorkTile] = []
     private(set) var columnCount = 0
     private var fetching = false
-    private(set) lazy var refreshLink = PanelUI.makeInlineButton("", target: self, action: #selector(fetchTapped))
+    private(set) lazy var refreshLink = PanelUI.makePillButton("刷新作品", symbol: "arrow.clockwise", target: self, action: #selector(fetchTapped), style: .quiet)
     /// The last 取作品 outcome ("已刷新 3 个账号…；1 个账号失败，…"), kept until the next fetch.
     private(set) lazy var resultLabel: NSTextField = {
         let label = PanelUI.makeCaption("", size: 11)
@@ -47,11 +51,15 @@ final class RecentWorksSection: NSStackView {
         listStack.alignment = .leading
         listStack.spacing = ThemeTokens.Spacing.md
         PanelUI.addFullWidthRow(listStack, to: self)
-        empty.orientation = .vertical
-        empty.alignment = .leading
-        empty.spacing = ThemeTokens.Spacing.sm
-        empty.addArrangedSubview(emptyText)
-        empty.addArrangedSubview(fetchButton)
+        let words = NSStackView(views: [emptyText, fetchButton])
+        words.orientation = .vertical
+        words.alignment = .leading
+        words.spacing = ThemeTokens.Spacing.sm
+        empty.orientation = .horizontal
+        empty.alignment = .centerY
+        empty.spacing = ThemeTokens.Spacing.lg
+        empty.addArrangedSubview(emptyArt)
+        empty.addArrangedSubview(words)
         PanelUI.addFullWidthRow(empty, to: self)
     }
 
@@ -66,7 +74,6 @@ final class RecentWorksSection: NSStackView {
     func reload(now: Date = Date()) {
         let works = store.allPublishedWorks()
         let weekAgo = now.addingTimeInterval(-7 * 86_400)
-        let thisWeek = works.filter { ($0.publishedAt ?? .distantPast) >= weekAgo }
         summary.stringValue = Self.weekSummary(works, since: weekAgo)
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -77,15 +84,20 @@ final class RecentWorksSection: NSStackView {
         let boundCount = boundAccountIDs.count
         refreshLink.isHidden = works.isEmpty || boundCount == 0
         let fullFetches = AccountWorksRefresher.needsFullFetch(boundAccountIDs, store: store)
-        refreshLink.title = fetching ? "正在刷新…" : fullFetches > 0 ? "刷新作品（首次翻页拉全，每页 1 次额度）" : "刷新作品（\(AccountWorksRefresher.requestsPerRefresh(boundAccountIDs, store: store)) 次额度）"
+        let perRefresh = AccountWorksRefresher.requestsPerRefresh(boundAccountIDs, store: store)
+        refreshLink.title = fetching ? "正在刷新…" : fullFetches > 0 ? "刷新作品 · 首次拉全" : "刷新作品 · \(perRefresh) 次额度"
+        refreshLink.toolTip = fullFetches > 0 ? "有 \(fullFetches) 个账号的作品还没拉全：翻页拉全，每页 1 次额度" : "每个账号取最新一页，共 \(perRefresh) 次额度"
         refreshLink.isEnabled = !fetching
         guard !works.isEmpty else {
             let bound = boundCount
             emptyText.stringValue = bound == 0 ? "先在账号页连接平台账号，发过的视频会列在这里。"
                 : "还没取过作品。取一次，每个账号最近发的视频和播放、赞、评论就会出现在这里、排期和复盘里。"
             fetchButton.isHidden = bound == 0
-            fetchButton.title = fetching ? "正在取作品…" : "取一次作品（\(bound) 个账号，翻页拉全，每页 1 次额度）"
+            fetchButton.title = fetching ? "正在取作品…" : "取一次作品 · \(bound) 个账号"
+            fetchButton.toolTip = "翻页拉全每个账号的作品，每页 1 次额度"
             fetchButton.isEnabled = !fetching
+            emptyArt.isHidden = bound == 0 && !fetching
+            emptyArt.art = fetching ? .fetching : .works
             return
         }
         rows = works.prefix(Self.limit).map { work in
@@ -94,6 +106,11 @@ final class RecentWorksSection: NSStackView {
             return tile
         }
         layoutTiles()
+        if animateTiles {
+            animateTiles = false
+            layoutSubtreeIfNeeded()
+            for (index, tile) in rows.enumerated() { Motion.enter(tile, delay: Double(index) * 0.06, offset: 18) }
+        }
     }
 
     /// 「近 7 天发了 3 条 · 1.2万 播放」. Works the platform sent no date for can't be counted in or out, so they're
@@ -146,12 +163,16 @@ final class RecentWorksSection: NSStackView {
         let ids = boundAccountIDs
         guard !fetching, !ids.isEmpty else { return }
         fetching = true
+        let hadWorks = !store.allPublishedWorks().isEmpty
         reload()
         Task { @MainActor [weak self] in
             guard let self else { return }
             let summary = await AccountWorksRefresher.refresh(store: self.store, accountIDs: ids)
             self.fetching = false
+            self.animateTiles = true
             self.reload()
+            // The first works ever: a small celebration from the strip.
+            if !hadWorks, !self.rows.isEmpty { Motion.confetti(from: self.listStack, pieces: 26) }
             self.resultLabel.stringValue = summary
             self.resultLabel.isHidden = summary.isEmpty
         }

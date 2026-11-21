@@ -301,7 +301,9 @@ enum PanelUI {
 
     /// `brand`: workspace-level empty states (nothing selected, nothing yet) show that workspace's 40 pt tile from
     /// `BrandGlyphs`; small inline ones (no shots, no notes) keep the quiet tertiary SF Symbol.
-    static func makeEmptyState(symbol: String, brand: WorkspaceMode? = nil, title: String, subtitle: String, actionTitle: String? = nil, target: AnyObject? = nil, action: Selector? = nil, actionProminent: Bool = true) -> NSView {
+    /// `art`: a line drawing that draws itself (LineArtView) in place of the symbol or the brand tile.
+    @MainActor
+    static func makeEmptyState(symbol: String, brand: WorkspaceMode? = nil, art: LineArtView.Art? = nil, title: String, subtitle: String, actionTitle: String? = nil, target: AnyObject? = nil, action: Selector? = nil, actionProminent: Bool = true) -> NSView {
         let container = NSView()
         let col = NSStackView()
         col.orientation = .vertical
@@ -335,7 +337,12 @@ enum PanelUI {
         subLbl.maximumNumberOfLines = 3
         subLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
-        col.addArrangedSubview(img)
+        if let art {
+            col.addArrangedSubview(LineArtView(art, tint: BrandGlyphs.gradient(for: brand ?? .inbox).0))
+            col.spacing = ThemeTokens.Spacing.md
+        } else {
+            col.addArrangedSubview(img)
+        }
         col.addArrangedSubview(titleLbl)
         col.addArrangedSubview(subLbl)
         if let actionTitle, let target, let action {

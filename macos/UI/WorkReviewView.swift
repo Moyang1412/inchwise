@@ -25,7 +25,7 @@ final class WorkReviewView: NSView {
 
     /// The column's head is the work left to do — 「已复盘 3 / 30」 and a bar — not a third 「复盘」 under the toolbar's.
     private let progressTitle = NSTextField(labelWithString: "")
-    private let progressBar = ReviewProgressBar()
+    let progressBar = ReviewProgressBar()
     private let listMeta = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
     private lazy var filterControl: NSSegmentedControl = {
         let control = NSSegmentedControl(labels: ["全部", "待复盘"], trackingMode: .selectOne, target: self, action: #selector(filterChanged))
@@ -157,7 +157,7 @@ final class WorkReviewView: NSView {
     // MARK: Data
 
     /// The works of the chosen account (all when none is chosen) — what the progress counts.
-    private var brandWorks: [PublishedWork] {
+    var brandWorks: [PublishedWork] {
         let list = store.allPublishedWorks()
         guard brandPopup.indexOfSelectedItem > 0, let brand = brandPopup.titleOfSelectedItem else { return list }
         return list.filter { $0.brand == brand }
@@ -210,10 +210,18 @@ final class WorkReviewView: NSView {
         listEmpty.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard !works.isEmpty else {
             let all = store.allPublishedWorks()
-            let text = all.isEmpty ? "连接账号、取一次作品后，发过的视频会列在这里。" : "这个筛选下没有作品。"
+            // 待复盘 with nothing left: everything is written up, which deserves more than "no works".
+            let allDone = !all.isEmpty && filterControl.selectedSegment == 1 && brandWorks.allSatisfy({ $0.hasReview })
+            let text = all.isEmpty ? "连接账号、取一次作品后，发过的视频会列在这里。"
+                : allDone ? "这些视频都复盘过了。下一条发出来，记得回来写两句。" : "这个筛选下没有作品。"
+            if all.isEmpty || allDone {
+                let art = LineArtView(allDone ? .allDone : .works, tint: BrandGlyphs.gradient(for: .insights).0, size: CGSize(width: 112, height: 80))
+                listEmpty.addArrangedSubview(art)
+            }
             listEmpty.addArrangedSubview(PanelUI.makeCaption(text, size: 12))
             if all.isEmpty {
-                listEmpty.addArrangedSubview(PanelUI.makeActionButton("去账号连接平台", target: self, action: #selector(openAccountsTapped), prominent: true))
+                listEmpty.addArrangedSubview(PanelUI.makePillButton("去账号连接平台", symbol: "link", target: self, action: #selector(openAccountsTapped),
+                                                                    tint: BrandGlyphs.gradient(for: .insights).1))
             }
             PanelUI.addFullWidthRow(listEmpty, to: listStack)
             return true

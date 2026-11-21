@@ -22,7 +22,10 @@ final class AccountWorksSection: NSView {
         control.setAccessibilityLabel("作品排序")
         return control
     }()
-    private lazy var refreshButton = PanelUI.makeActionButton("刷新作品", target: self, action: #selector(refreshTapped))
+    private lazy var refreshButton = PanelUI.makePillButton("刷新作品", symbol: "arrow.clockwise", target: self, action: #selector(refreshTapped), style: .quiet)
+    private var fetching = false
+    /// Rows rise in once, right after a fetch (not on every redraw).
+    private var animateRows = false
     private let rowsHost = NSStackView()
     private var account: AccountRecord?
     private var expanded = false
@@ -37,10 +40,9 @@ final class AccountWorksSection: NSView {
         stack.alignment = .leading
         stack.spacing = 6
         PanelUI.pinFill(stack, inside: self)
-        refreshButton.controlSize = .small
         refreshButton.toolTip = "从平台取最新的作品和数据（每页 1 次接口额度；第一次会往前翻页拉全）"
         let header = NSStackView(views: [titleLabel, metaLabel, NSView(), sortControl, refreshButton])
-        header.alignment = .firstBaseline
+        header.alignment = .centerY
         header.spacing = ThemeTokens.Spacing.sm
         metaLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         PanelUI.addFullWidthRow(header, to: stack)
@@ -74,24 +76,32 @@ final class AccountWorksSection: NSView {
         rows.removeAll()
         guard let account else { isHidden = true; return }
         isHidden = false
-        titleLabel.stringValue = "\(PanelUI.displayPlatformName(account.platform)) 作品"
+        // The platform is named in the header above (账号 › the selected platform).
+        titleLabel.stringValue = "作品"
         let works = sorted
         let bound = isBound(account)
         refreshButton.isHidden = !bound
         sortControl.isHidden = works.count < 2
         if works.isEmpty {
             metaLabel.stringValue = ""
-            let caption: String, button: NSButton?
+            let caption: String, button: NSButton
             if bound {
-                caption = "还没有取过这个账号的作品"
-                button = PanelUI.makeActionButton("取一次作品", target: self, action: #selector(refreshTapped), prominent: true)
+                caption = fetching ? "正在一页页取这个账号的作品…" : "还没有取过这个账号的作品"
+                button = PanelUI.makePillButton(fetching ? "正在取…" : "取一次作品", symbol: "arrow.down.circle", target: self, action: #selector(refreshTapped))
+                button.isEnabled = !fetching
             } else {
                 caption = "连接这个平台的主页后，这里会列出它发过的视频和每条的数据"
-                button = PanelUI.makeActionButton("连接…", target: self, action: #selector(connectTapped), prominent: true)
+                button = PanelUI.makePillButton("连接…", symbol: "link", target: self, action: #selector(connectTapped))
             }
             let label = PanelUI.makeInlineCaption(caption, size: 12, horizontalCompression: .defaultLow)
-            let empty = NSStackView(views: [label, NSView()] + [button].compactMap { $0 })
+            let art = LineArtView(fetching ? .fetching : .works, tint: BrandGlyphs.gradient(for: .accounts).0, size: CGSize(width: 84, height: 60))
+            let words = NSStackView(views: [label, button])
+            words.orientation = .vertical
+            words.alignment = .leading
+            words.spacing = 8
+            let empty = NSStackView(views: [art, words, NSView()])
             empty.alignment = .centerY
+            empty.spacing = ThemeTokens.Spacing.md
             empty.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
             let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: true)
             PanelUI.pin(empty, inside: card, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
@@ -109,6 +119,11 @@ final class AccountWorksSection: NSView {
             row.onActivate = { [weak self] in self?.onOpenWork?(work.id) }
             rows.append(row)
             PanelUI.addFullWidthRow(row, to: rowsHost)
+        }
+        if animateRows {
+            animateRows = false
+            layoutSubtreeIfNeeded()
+            for (index, row) in rows.enumerated() { Motion.enter(row, delay: Double(index) * 0.035, offset: 10) }
         }
         if works.count > visible.count {
             let more = PanelUI.makeInlineButton("显示全部 \(works.count) 条", target: self, action: #selector(showAll))
@@ -138,15 +153,19 @@ final class AccountWorksSection: NSView {
     @objc private func connectTapped() { if let account { onConnect?(account) } }
 
     @objc private func refreshTapped() {
-        guard let account else { return }
+        guard let account, !fetching else { return }
         refreshButton.isEnabled = false
         let original = refreshButton.title
         refreshButton.title = "正在取…"
+        fetching = true
+        render()
         Task { @MainActor [weak self] in
             guard let self else { return }
             let summary = await AccountWorksRefresher.refresh(store: self.store, accountIDs: [account.id])
             self.refreshButton.title = original
             self.refreshButton.isEnabled = true
+            self.fetching = false
+            self.animateRows = true
             self.store.statusMessage = summary
             self.render()
         }

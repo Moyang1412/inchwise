@@ -212,9 +212,11 @@ final class PublishCalendarView: NSView {
         guard let date = Self.date(day) else { return }
         let target = Self.firstOfMonth(date)
         if target != month {
+            let forward = target > month
             month = target
             selectedDay = day
             reload()
+            Motion.pageTurn(grid, forward: forward)
         } else {
             selectDay(day)
         }
@@ -232,7 +234,13 @@ final class PublishCalendarView: NSView {
         return parser.date(from: day)
     }
 
+    /// Set when the day changes (not on a reload of the same day), so its rows play their entrance once.
+    private var animateDay = false
+    private var renderedDay = ""
+
     private func renderDay() {
+        animateDay = animateDay || (renderedDay != selectedDay && !renderedDay.isEmpty)
+        renderedDay = selectedDay
         dayStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         dayRows.removeAll()
         let date = Self.date(selectedDay) ?? Date()
@@ -260,6 +268,12 @@ final class PublishCalendarView: NSView {
             dayRows.append(row)
             PanelUI.addFullWidthRow(row, to: dayStack)
         }
+        // A newly picked day's videos arrive one after another.
+        if animateDay {
+            layoutSubtreeIfNeeded()
+            for (index, row) in dayRows.enumerated() { Motion.enter(row, delay: Double(index) * 0.05, offset: 10) }
+        }
+        animateDay = false
     }
 
     static func relativeName(_ day: String) -> String? {
@@ -302,7 +316,11 @@ final class PublishCalendarView: NSView {
         let hint = PanelUI.makeCaption(future ? "这天还没有排期的视频。给作品定好发布时间后会出现在这里。"
                                               : "这天没有发视频。日历上有标签的日子，点开能看各账号当天的作品和数据。", size: 12)
         hint.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // A sprout growing out of the page: the day is still open.
+        let art = LineArtView(.day, tint: BrandGlyphs.gradient(for: .schedule).0, size: CGSize(width: 126, height: 90))
+        PanelUI.addFullWidthRow(NSStackView(views: [art, NSView()]), to: dayStack)
         PanelUI.addFullWidthRow(hint, to: dayStack)
+        animateDay = false
         let (previous, next) = nearestDays(around: selectedDay)
         let short = DateFormatter()
         short.locale = Locale(identifier: "zh_CN")
@@ -322,7 +340,10 @@ final class PublishCalendarView: NSView {
     }
 
     private func jumpButton(_ title: String, day: String) -> NSButton {
-        let button = PanelUI.makeInlineButton(title, target: self, action: #selector(jump(_:)))
+        let earlier = title.hasPrefix("←")
+        let words = title.replacingOccurrences(of: "← ", with: "").replacingOccurrences(of: " →", with: "")
+        let button = PanelUI.makePillButton(words, symbol: earlier ? "chevron.left" : "chevron.right", target: self,
+                                            action: #selector(jump(_:)), tint: BrandGlyphs.gradient(for: .schedule).1, style: .tinted)
         button.identifier = NSUserInterfaceItemIdentifier(day)
         return button
     }
@@ -350,12 +371,17 @@ final class PublishCalendarView: NSView {
     func shiftMonth(_ delta: Int) {
         month = Calendar.current.date(byAdding: .month, value: delta, to: month).map(Self.firstOfMonth) ?? month
         reload()
+        Motion.pageTurn(grid, forward: delta > 0)
     }
 
     @objc private func goToday() {
-        month = Self.firstOfMonth(Date())
+        let target = Self.firstOfMonth(Date())
+        let turn = target != month
+        let forward = target > month
+        month = target
         selectedDay = FollowerAPI.day(Date())
         reload()
+        if turn { Motion.pageTurn(grid, forward: forward) }
     }
 
     @objc private func brandChanged() {

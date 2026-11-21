@@ -158,7 +158,7 @@ extension AccountsWorkspaceView {
         titleColumn.orientation = .vertical
         titleColumn.alignment = .leading
         titleColumn.spacing = 2
-        let add = PanelUI.makeActionButton("添加平台…", target: self, action: #selector(addPlatformTapped(_:)))
+        let add = PanelUI.makePillButton("添加平台…", symbol: "plus", target: self, action: #selector(addPlatformTapped(_:)), style: .quiet)
         add.identifier = NSUserInterfaceItemIdentifier(brand)
         let more = PanelUI.makeMoreMenuButton(Self.detachedItems(makeBrandMenu(brand)).filter { $0.action != #selector(addPlatformTapped(_:)) && !$0.isSeparatorItem })
         titleColumn.setContentCompressionResistancePriority(.init(249), for: .horizontal)

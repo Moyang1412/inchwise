@@ -305,6 +305,9 @@ final class WorkspaceDetailController: NSViewController {
         host.addSubview(page)
     }
 
+    /// The page last shown, so only a move to another page plays its entrance.
+    private var shownMode: WorkspaceMode?
+
     /// The page that redrew itself just before asking for the app-wide reload (see accountsView.onMutated).
     private var pageJustReloaded: WorkspaceMode?
 
@@ -349,6 +352,9 @@ final class WorkspaceDetailController: NSViewController {
         accountsView.isHidden = (mode != .accounts)
         attachPage(mode)
         NSLayoutConstraint.activate(modeViewConstraints[mode] ?? [])
+        // Moving to another page: it rises into place (not at launch, and not on a reload of the same page).
+        if let shown = shownMode, shown != mode, view.window?.isVisible == true, let page = pageViews[mode] { Motion.pageEnter(page) }
+        shownMode = mode
 
         switch mode {
         case .inbox: inboxView.reload()

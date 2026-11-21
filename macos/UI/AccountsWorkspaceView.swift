@@ -32,6 +32,7 @@ final class AccountsWorkspaceView: NSView {
     let detailTitleLabel = PanelUI.makeSectionTitle("请选择账号")
     let detailSubtitleLabel = PanelUI.makeCaption("支持 1.2万 / 12,345 / 1.2w 格式；解析失败不会写入 0", size: 12)
     let accountManagement = NSStackView()
+    let detailLogo = NSImageView()
 
     let manualFormCard = PanelUI.makeCard(radius: 12, raised: true)
     let accountPopup = SoftPopupButton()
@@ -122,9 +123,8 @@ final class AccountsWorkspaceView: NSView {
     }
 
     private func configureHeaderCard() {
-        let addAccountBtn = PanelUI.makeActionButton("新增账号…", target: self, action: #selector(newBrandTapped), prominent: true)
+        let addAccountBtn = PanelUI.makePillButton("新增账号…", symbol: "plus", target: self, action: #selector(newBrandTapped))
         addAccountBtn.toolTip = "一个账号是一个品牌或一个人；建好后在右侧给它添加平台"
-        addAccountBtn.controlSize = .large
         headerActionsStack.orientation = .horizontal
         headerActionsStack.alignment = .centerY
         headerActionsStack.spacing = ThemeTokens.Spacing.sm
@@ -216,17 +216,23 @@ final class AccountsWorkspaceView: NSView {
         }
 
         detailTitleLabel.lineBreakMode = .byTruncatingTail
-        detailTitleLabel.font = ThemeTokens.Typography.listTitle
+        detailTitleLabel.font = NSFont.systemFont(ofSize: 16, weight: .semibold)
         detailTitleLabel.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        detailLogo.imageScaling = .scaleNone
+        detailLogo.setContentHuggingPriority(.required, for: .horizontal)
 
         accountManagement.orientation = .horizontal
         accountManagement.alignment = .centerY
         accountManagement.spacing = 6
-        let detailCol = NSStackView(views: [detailTitleLabel, detailSubtitleLabel, accountManagement])
-        detailCol.orientation = .vertical
-        detailCol.alignment = .leading
-        detailCol.spacing = 3
-        PanelUI.pin(detailCol, inside: detailHeaderCard, insets: NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14))
+        // The selected platform as the heading of everything under it (作品, 趋势, 录入): logo, name, its actions.
+        let titles = NSStackView(views: [detailTitleLabel, detailSubtitleLabel])
+        titles.orientation = .vertical
+        titles.alignment = .leading
+        titles.spacing = 1
+        let detailRow = NSStackView(views: [detailLogo, titles, NSView(), accountManagement])
+        detailRow.alignment = .centerY
+        detailRow.spacing = 10
+        PanelUI.pin(detailRow, inside: detailHeaderCard, insets: NSEdgeInsets(top: 4, left: 2, bottom: 0, right: 2))
 
         platformTableHost.spacing = 4
         brandHeaderHost.spacing = 0
@@ -236,11 +242,12 @@ final class AccountsWorkspaceView: NSView {
         PanelUI.addFullWidthRow(pendingReviewHost, to: rightStack)
         PanelUI.addFullWidthRow(brandHeaderHost, to: rightStack)
         PanelUI.addFullWidthRow(platformTableHost, to: rightStack)
-        // 作品 right under the platforms: what this account published and how each video did is the first question.
+        // The selected platform's heading, then 作品 right under it: what this account published and how each video
+        // did is the first question.
+        PanelUI.addFullWidthRow(detailHeaderCard, to: rightStack)
         PanelUI.addFullWidthRow(worksSection, to: rightStack)
         worksSection.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
         worksSection.onConnect = { [weak self] account in self?.onConnectAccount?(account) }
-        PanelUI.addFullWidthRow(detailHeaderCard, to: rightStack)
         PanelUI.addFullWidthRow(chartHost, to: rightStack)
         PanelUI.addFullWidthRow(manualFormCard, to: rightStack)
         PanelUI.addFullWidthRow(snapshotsHost, to: rightStack)
@@ -305,18 +312,15 @@ final class AccountsWorkspaceView: NSView {
     }
 
     private func reloadAccountManagement(_ acc: AccountRecord) {
-        let toggleBtn = PanelUI.makeActionButton(acc.enabled ? "停用" : "启用", target: self, action: #selector(toggleAccountEnabledTapped(_:)))
-        toggleBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
-        let editBtn = PanelUI.makeActionButton("编辑", target: self, action: #selector(editAccountTapped(_:)))
+        let editBtn = PanelUI.makePillButton("编辑", symbol: "pencil", target: self, action: #selector(editAccountTapped(_:)), style: .quiet)
         editBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
-        let delBtn = PanelUI.makeActionButton("删除平台…", target: self, action: #selector(deleteAccountTapped(_:)))
-        delBtn.contentTintColor = .systemRed
+        let toggleBtn = PanelUI.makePillButton(acc.enabled ? "停用" : "启用", symbol: acc.enabled ? "pause.circle" : "play.circle",
+                                               target: self, action: #selector(toggleAccountEnabledTapped(_:)), style: .quiet)
+        toggleBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
+        let delBtn = PanelUI.makePillButton("删除平台…", symbol: "trash", target: self, action: #selector(deleteAccountTapped(_:)), tint: .systemRed)
         delBtn.toolTip = "从这个账号里删除该平台和它的全部快照（可用 ⌘Z 撤销）。也可以在平台行上右键，或选中后按 Delete。"
         delBtn.identifier = NSUserInterfaceItemIdentifier(acc.id)
-        for button in [toggleBtn, editBtn, delBtn] {
-            button.controlSize = .small
-            accountManagement.addArrangedSubview(button)
-        }
+        for button in [editBtn, toggleBtn, delBtn] { accountManagement.addArrangedSubview(button) }
     }
 
     private func reloadDetailHeader() {
@@ -324,11 +328,13 @@ final class AccountsWorkspaceView: NSView {
         guard let selectedID = store.selectedAccountID,
               let acc = store.account(byID: selectedID) else {
             detailTitleLabel.stringValue = "选一个平台"
+            detailLogo.image = nil
             detailSubtitleLabel.stringValue = "在上面的平台列表里点一行，查看它的走势、录入数据"
             detailSubtitleLabel.isHidden = false
             return
         }
         detailTitleLabel.stringValue = "\(PanelUI.displayPlatformName(acc.platform)) · \(acc.displayName)"
+        detailLogo.image = PlatformLogo.image(for: acc.platform, size: 26)
         var meta: [String] = acc.enabled ? [] : ["已停用"]
         if !acc.notes.isEmpty { meta.append("备注：\(acc.notes)") }
         if !acc.url.isEmpty { meta.append(acc.url) }

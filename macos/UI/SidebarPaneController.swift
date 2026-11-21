@@ -238,7 +238,7 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
         onSelectMode?(mode)
     }
 
-    /// The page you move to: its tile gives a small spring pop (not at launch, and not again for the same page).
+    /// The page you move to: its tile redraws itself (BrandGlyphs+Motion) (not at launch, and not again for the same page).
     private func popSelectedTile(_ row: Int) {
         // A reload can leave no row selected (-1); asking the table for that row's view would raise.
         guard navigation.indices.contains(row), row < sourceList.numberOfRows, case .mode(let mode) = navigation[row] else { return }
@@ -246,7 +246,7 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
         poppedMode = mode
         guard let previous, previous != mode, view.window?.isVisible == true,
               let icon = (sourceList.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView)?.imageView else { return }
-        Motion.pop(icon, from: 0.78)
+        BrandGlyphs.animate(mode, over: icon)
     }
 }
 

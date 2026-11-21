@@ -59,7 +59,7 @@ extension WorkReviewView {
         detailStack.setCustomSpacing(8, after: notesHeader)
         detailStack.setCustomSpacing(12, after: previousCallout)
 
-        let empty = PanelUI.makeEmptyState(symbol: "checklist", brand: .insights, title: "选一条视频开始复盘",
+        let empty = PanelUI.makeEmptyState(symbol: "checklist", brand: .insights, art: .review, title: "选一条视频开始复盘",
                                            subtitle: "左边是各账号发过的视频，空心圈是还没复盘的。每条三步：对照数据、回看成片、写下哪里不足和下次怎么改。")
         empty.translatesAutoresizingMaskIntoConstraints = false
         detailEmptyView.translatesAutoresizingMaskIntoConstraints = false
@@ -237,6 +237,10 @@ extension WorkReviewView {
         row.setReviewed(work.hasReview, celebrate: justReviewed)
         if justReviewed, work.hasReview { celebrating = (workID, Date().addingTimeInterval(1)) }
         updateProgress()
+        // The last one written up: a proper burst from the progress bar.
+        if justReviewed, work.hasReview, !brandWorks.isEmpty, brandWorks.allSatisfy({ $0.hasReview }), window?.isVisible == true {
+            Motion.confetti(from: progressBar, pieces: 34, spread: 1.2)
+        }
     }
 }
 

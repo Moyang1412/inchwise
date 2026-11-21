@@ -362,6 +362,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Foundation.exit(code)
         }
 
+        if let motionIdx = args.firstIndex(of: "--dump-motion-frames"), motionIdx + 1 < args.count {
+            Foundation.exit(NativeVerification.dumpMotionFrames(to: URL(fileURLWithPath: args[motionIdx + 1])))
+        }
+
         if let snapIdx = args.firstIndex(of: "--dump-snapshots"), snapIdx + 1 < args.count {
             let outDir = URL(fileURLWithPath: args[snapIdx + 1])
             let code = NativeVerification.dumpSnapshots(to: outDir, rootOverride: rootOverride, capturePipeline: args.contains("--snapshot-pipeline"))

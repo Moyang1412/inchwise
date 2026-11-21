@@ -57,73 +57,78 @@ enum BrandGlyphs {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    private static func stroke(_ path: NSBezierPath, alpha: CGFloat = 1) {
-        path.lineWidth = 1.6
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        NSColor.white.withAlphaComponent(alpha).setStroke()
-        path.stroke()
+    /// One piece of a glyph on the 22-unit grid (y up): a white stroke, or a filled dot. The static tile draws them;
+    /// `BrandGlyphs+Motion` animates the same pieces in order.
+    enum Part {
+        case stroke(CGPath, alpha: CGFloat)
+        case dot(CGPoint, radius: CGFloat, seed: Bool)
     }
 
-    private static func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ color: NSColor = seed) {
-        color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: r * 2, height: r * 2)).fill()
-    }
-
-    private static func line(_ points: [(CGFloat, CGFloat)]) -> NSBezierPath {
-        let path = NSBezierPath()
-        for (index, point) in points.enumerated() {
-            let p = NSPoint(x: point.0, y: point.1)
-            index == 0 ? path.move(to: p) : path.line(to: p)
+    static func parts(for mode: WorkspaceMode) -> [Part] {
+        func line(_ points: [(CGFloat, CGFloat)], alpha: CGFloat = 1) -> Part {
+            let path = CGMutablePath()
+            path.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
+            return .stroke(path, alpha: alpha)
         }
-        return path
-    }
-
-    private static func drawGlyph(_ mode: WorkspaceMode) {
+        func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, seed: Bool = true) -> Part { .dot(CGPoint(x: x, y: y), radius: r, seed: seed) }
         switch mode {
         case .inbox:
             // The 葵心 mark: seeds at the golden angle around a centre seed.
-            dot(11, 11, 1.7, .white)
-            for n in 1...8 {
+            return [dot(11, 11, 1.7, seed: false)] + (1...8).map { n in
                 let angle = CGFloat(n) * 137.508 * .pi / 180
                 let radius = 2.05 * CGFloat(n).squareRoot()
-                dot(11 + radius * cos(angle), 11 + radius * sin(angle), 0.8 + 0.13 * CGFloat(n), .white)
+                return dot(11 + radius * cos(angle), 11 + radius * sin(angle), 0.8 + 0.13 * CGFloat(n), seed: false)
             }
         case .studio:
             // Lines of a script, the last one ending in the caret seed.
-            stroke(line([(6, 15), (16, 15)]))
-            stroke(line([(6, 11), (14, 11)]))
-            stroke(line([(6, 7), (10.2, 7)]))
-            dot(13.4, 7, 1.6)
+            return [line([(6, 15), (16, 15)]), line([(6, 11), (14, 11)]), line([(6, 7), (10.2, 7)]), dot(13.4, 7, 1.6)]
         case .review:
             // Viewfinder corners with the seed in focus.
             let (l, r, b, t, k): (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = (5.5, 16.5, 6.5, 15.5, 3)
-            stroke(line([(l, t - k), (l, t), (l + k, t)]))
-            stroke(line([(r - k, t), (r, t), (r, t - k)]))
-            stroke(line([(l, b + k), (l, b), (l + k, b)]))
-            stroke(line([(r - k, b), (r, b), (r, b + k)]))
-            dot(11, 11, 1.8)
+            return [line([(l, t - k), (l, t), (l + k, t)]), line([(r - k, t), (r, t), (r, t - k)]),
+                    line([(r - k, b), (r, b), (r, b + k)]), line([(l, b + k), (l, b), (l + k, b)]), dot(11, 11, 1.8)]
         case .schedule:
             // A calendar page with one day seeded.
-            let page = NSBezierPath(roundedRect: NSRect(x: 5.5, y: 5.5, width: 11, height: 10.5), xRadius: 2.2, yRadius: 2.2)
-            stroke(page)
-            stroke(line([(5.5, 12.4), (16.5, 12.4)]))
-            stroke(line([(8.6, 15.2), (8.6, 17.2)]))
-            stroke(line([(13.4, 15.2), (13.4, 17.2)]))
-            dot(13.1, 8.7, 1.5)
+            let page = CGPath(roundedRect: CGRect(x: 5.5, y: 5.5, width: 11, height: 10.5), cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)
+            return [.stroke(page, alpha: 1), line([(5.5, 12.4), (16.5, 12.4)]), line([(8.6, 15.2), (8.6, 17.2)]),
+                    line([(13.4, 15.2), (13.4, 17.2)]), dot(13.1, 8.7, 1.5)]
         case .insights:
             // A rising line on a faint baseline, the seed at the latest point.
-            stroke(line([(5.5, 5.6), (16.5, 5.6)]), alpha: 0.45)
-            stroke(line([(5.5, 8), (9, 11), (11.8, 9.4), (15.6, 14.4)]))
-            dot(15.6, 14.4, 1.75)
+            return [line([(5.5, 5.6), (16.5, 5.6)], alpha: 0.45), line([(5.5, 8), (9, 11), (11.8, 9.4), (15.6, 14.4)]), dot(15.6, 14.4, 1.75)]
         case .accounts:
             // A person, with a seed badge.
-            let head = NSBezierPath(ovalIn: NSRect(x: 7.4, y: 11, width: 5.2, height: 5.2))
-            stroke(head)
-            let shoulders = NSBezierPath()
-            shoulders.appendArc(withCenter: NSPoint(x: 10, y: 5.6), radius: 4.4, startAngle: 0, endAngle: 180)
-            stroke(shoulders)
-            dot(15.7, 15.2, 1.5)
+            let head = CGPath(ellipseIn: CGRect(x: 7.4, y: 11, width: 5.2, height: 5.2), transform: nil)
+            let shoulders = CGMutablePath()
+            shoulders.addArc(center: CGPoint(x: 10, y: 5.6), radius: 4.4, startAngle: .pi, endAngle: 0, clockwise: true)
+            return [.stroke(head, alpha: 1), .stroke(shoulders, alpha: 1), dot(15.7, 15.2, 1.5)]
+        }
+    }
+
+    /// The tile alone (no glyph), for the animated copy to draw its pieces on.
+    static func blankTile(for mode: WorkspaceMode, size: CGFloat = 22) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.scaleBy(x: rect.width / 22, y: rect.width / 22)
+            drawTile(mode)
+            return true
+        }
+    }
+
+    private static func drawGlyph(_ mode: WorkspaceMode) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        for part in parts(for: mode) {
+            switch part {
+            case let .stroke(path, alpha):
+                context.addPath(path)
+                context.setLineWidth(1.6)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.setStrokeColor(NSColor.white.withAlphaComponent(alpha).cgColor)
+                context.strokePath()
+            case let .dot(center, radius, seed):
+                context.setFillColor((seed ? Self.seed : .white).cgColor)
+                context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+            }
         }
     }
 }

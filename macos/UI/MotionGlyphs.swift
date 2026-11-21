@@ -26,6 +26,8 @@ final class MotionGlyphView: NSView {
     private var running: Set<String> = []
     private var finished = Result.nothing
     private var problems: [String: String] = [:]
+    /// Whether a job that brought something in ends with confetti (今天's refreshes).
+    var celebrates = false
     /// Spoken when the last job ends, for VoiceOver (the glyph itself is decoration).
     var announcements: (done: String, problem: String) = ("已刷新", "刷新遇到问题")
     static let side: CGFloat = 14
@@ -77,6 +79,10 @@ final class MotionGlyphView: NSView {
         let outcome: State = finished == .problem ? .problem : finished == .done ? .done : .idle
         set(outcome)
         guard outcome != .idle else { return }
+        // A job that brought something in ends with a small burst of confetti from the check.
+        if outcome == .done, celebrates, window?.isVisible == true, !isHiddenOrHasHiddenAncestor {
+            Motion.confetti(from: self, pieces: 16, spread: 0.7)
+        }
         let text = outcome == .done ? announcements.done : announcements.problem
         NSAccessibility.post(element: NSApp?.mainWindow ?? self, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])

@@ -295,6 +295,7 @@ extension AppDelegate {
 
         if let failure = checkFollowerHome(root: tmp.appendingPathComponent("follower-home")) { return fail(failure) }
         if let failure = verifyMotionDetails() { return fail(failure) }
+        if let failure = verifyMotionArt() { return fail(failure) }
         if let failure = verifyWorksPaging(root: tmp.appendingPathComponent("works-paging")) { return fail(failure) }
         if let failure = verifyWorksOwnership(root: tmp.appendingPathComponent("works-ownership")) { return fail(failure) }
         // Last: it opens a window and a player whose background work would skew the timing checks above.

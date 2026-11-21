@@ -284,7 +284,7 @@ final class InboxFollowerDashboardView: NSView {
         column.alignment = .leading
         column.spacing = 2
         let titleRow = Self.row([title, NSView(), refreshNote, refreshGlyph, browserRefreshButton, refreshButton], spacing: 10)
-        titleRow.alignment = .firstBaseline
+        titleRow.alignment = .centerY
         updateRefreshButton()
         updateBrowserRefreshButton()
         // Always 90 days, whatever range the chart shows: a 12-day run must not read 「7 天」 on the 7-day chart.
@@ -300,7 +300,7 @@ final class InboxFollowerDashboardView: NSView {
     /// 「刷新粉丝（N 次额度）」: fetch every connected account's count now, one TikHub request each — the way to see a
     /// fresher number than the day's automatic fetch. Kept across re-renders so its 「正在刷新…」 survives a reload.
     private(set) lazy var refreshButton: NSButton = {
-        let button = PanelUI.makeInlineButton("刷新粉丝", target: self, action: #selector(refreshFollowersTapped))
+        let button = PanelUI.makePillButton("刷新粉丝", symbol: "arrow.clockwise", target: self, action: #selector(refreshFollowersTapped))
         button.identifier = .init("cutloom.today.follower-refresh")
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
@@ -311,9 +311,10 @@ final class InboxFollowerDashboardView: NSView {
         note.isHidden = true
         return note
     }()
-    var refreshing = false; let refreshGlyph = MotionGlyphView()   // turning, then ✓ or ! (+Refresh)
+    var refreshing = false; let refreshGlyph: MotionGlyphView = { let g = MotionGlyphView(); g.celebrates = true; return g }()   // turning, then ✓ or ! (+Refresh)
     /// 「用登录账号刷新」: the same counts read through each brand's signed-in browser (InboxFollowerDashboardView+Refresh).
-    private(set) lazy var browserRefreshButton = PanelUI.makeInlineButton("用登录账号刷新", target: self, action: #selector(refreshThroughBrowserTapped))
+    private(set) lazy var browserRefreshButton = PanelUI.makePillButton("用登录账号刷新", symbol: "person.crop.circle.badge.checkmark",
+                                                                         target: self, action: #selector(refreshThroughBrowserTapped), style: .quiet)
     var browserRefreshing = false
 
 

@@ -242,7 +242,11 @@ final class ReviewListRow: ThemedLayerView {
     /// `celebrate`: the user just finished this review (the check draws itself); a reload only shows the state.
     func setReviewed(_ reviewed: Bool, celebrate: Bool = false) {
         mark.reviewed = reviewed
-        if reviewed, celebrate { mark.celebrate() }
+        if reviewed, celebrate {
+            mark.celebrate()
+            // A few pieces of confetti off the check as it draws.
+            if window?.isVisible == true { Motion.confetti(from: mark, pieces: 12, spread: 0.45) }
+        }
         updateAccessibilityLabel()
     }
 

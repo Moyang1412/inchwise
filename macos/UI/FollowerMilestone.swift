@@ -104,10 +104,13 @@ struct FollowerMilestone: Equatable {
 }
 
 /// The milestone as a line: a flag, a short bar filled to the way from the last round number to the next, the
-/// words. The bar fills in once (left to right, under a second) the first time a target is shown.
+/// words. The bar fills in once (left to right, under a second) the first time a target is shown; then the flag
+/// flutters, or for a target just crossed the popper goes off.
 final class FollowerMilestoneView: NSStackView {
     let milestone: FollowerMilestone
     private let fill = ThemedLayerView()
+    private var glyph = NSImageView()
+    private var popper: DispatchSourceTimer?
     private static var revealed = Set<Int>()
     static let barWidth: CGFloat = 96
 
@@ -119,8 +122,9 @@ final class FollowerMilestoneView: NSStackView {
         spacing = 8
         identifier = NSUserInterfaceItemIdentifier("cutloom.today.follower-milestone")
 
-        let glyph = NSImageView(image: NSImage(systemSymbolName: milestone.crossedOn == nil ? "flag.checkered" : "party.popper",
-                                               accessibilityDescription: nil) ?? NSImage())
+        glyph = NSImageView(image: NSImage(systemSymbolName: milestone.crossedOn == nil ? "flag.checkered" : "party.popper",
+                                           accessibilityDescription: nil) ?? NSImage())
+        glyph.wantsLayer = true
         glyph.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
         glyph.contentTintColor = milestone.crossedOn == nil ? .systemOrange : .systemPink
 
@@ -170,5 +174,29 @@ final class FollowerMilestoneView: NSStackView {
         grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
         layer.anchorPoint = .zero
         layer.add(grow, forKey: "milestone.reveal")
+        flutter(after: duration * 0.75)
+        if milestone.crossedOn != nil {
+            popper = PanelUI.feedbackTimer(after: .milliseconds(Int(duration * 700))) { [weak self] in
+                guard let self, self.window != nil else { return }
+                Motion.confetti(from: self.glyph, pieces: 20, spread: 0.8)
+            }
+        }
+    }
+
+    /// The flag waves about its pole's foot: a few swings, each smaller than the last.
+    private func flutter(after delay: CFTimeInterval) {
+        guard let layer = glyph.layer, layer.bounds.width > 0 else { return }
+        let foot = CGPoint(x: layer.bounds.minX + 2, y: layer.bounds.minY + 1)
+        func swing(_ angle: CGFloat) -> NSValue {
+            var t = CATransform3DMakeTranslation(foot.x, foot.y, 0)
+            t = CATransform3DRotate(t, angle, 0, 0, 1)
+            return NSValue(caTransform3D: CATransform3DTranslate(t, -foot.x, -foot.y, 0))
+        }
+        let wave = CAKeyframeAnimation(keyPath: "transform")
+        wave.values = [0, -0.32, 0.22, -0.12, 0.05, 0].map(swing)
+        wave.duration = 1.1
+        wave.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        wave.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(wave, forKey: "milestone.flutter")
     }
 }
