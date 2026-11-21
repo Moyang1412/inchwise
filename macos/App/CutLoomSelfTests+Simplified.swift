@@ -113,6 +113,40 @@ extension AppDelegate {
         guard rebuilt.growthChart.highlightedPlatform == nil, rebuilt.chartPlatformPopup.titleOfSelectedItem == "全平台" else {
             return "simplified: picking 全平台 again didn't clear the chart's platform"
         }
+        // 「全部账号 ▾」: one brand's accounts only, for the total and the cards; back to all of them.
+        let other = AccountRecord(id: "simple-moyang", brand: "莫扬", platform: "B站", displayName: "莫扬")
+        store.accounts.append(other)
+        store.accountSnapshots.append(AccountSnapshotRecord(id: "simple-moyang-snap", accountId: other.id, date: day, followers: 500,
+                                                            source: "fixture", capturedAt: day))
+        defer { defaults.removeObject(forKey: InboxFollowerDashboardView.chartBrandKey) }
+        let byBrand = InboxFollowerDashboardView(store: store, defaults: defaults)
+        byBrand.reload(endingOn: day)
+        let allCount = byBrand.rendered?.trend.currentFollowers
+        defaults.set("莫扬", forKey: InboxFollowerDashboardView.chartBrandKey)
+        byBrand.rendered = nil
+        byBrand.reload(endingOn: day)
+        guard byBrand.chartBrandPopup.itemTitles == ["全部账号", "墨点实验室", "莫扬"], !byBrand.chartBrandPopup.isHidden, allCount == 2_500,
+              byBrand.chartBrandPopup.titleOfSelectedItem == "莫扬", byBrand.rendered?.trend.currentFollowers == 500,
+              byBrand.visiblePlatformsForTest == ["B站"] else {
+            return "simplified: picking one account on 今天 (all \(String(describing: allCount)), one \(String(describing: byBrand.rendered?.trend.currentFollowers)), \(byBrand.visiblePlatformsForTest))"
+        }
+        // One card left: no platform menu, so a kept platform can't strand the chart; the peek lists that brand only.
+        defaults.set("B站", forKey: InboxFollowerDashboardView.chartPlatformKey)
+        defer { defaults.removeObject(forKey: InboxFollowerDashboardView.chartPlatformKey) }
+        byBrand.rendered = nil
+        byBrand.reload(endingOn: day)
+        guard byBrand.chartPlatformPopup.isHidden, byBrand.pinnedChartPlatform == nil, byBrand.growthChart.highlightedPlatform == nil,
+              byBrand.peek.brand == "莫扬",
+              PlatformPeekView(platform: "B站", store: store, defaults: defaults, brand: "莫扬").accountIDs == [other.id] else {
+            return "simplified: one brand's 今天 with one card (pinned \(String(describing: byBrand.pinnedChartPlatform)), peek \(String(describing: byBrand.peek.brand)))"
+        }
+        store.accounts.removeAll { $0.id == other.id }
+        store.accountSnapshots.removeAll { $0.accountId == other.id }
+        byBrand.rendered = nil
+        byBrand.reload(endingOn: day)
+        guard byBrand.rendered?.trend.currentFollowers == 2_000, byBrand.chartBrandPopup.isHidden else {
+            return "simplified: with one brand left, 今天 should show every account again"
+        }
         // 全平台 starting inside the range says which platform had no data before.
         let chart = FollowerGrowthChart(defaults: defaults)
         let p = { (date: String, n: Int?) in FollowerTrendPoint(date: date, followers: n, missingAccountNames: []) }
@@ -122,6 +156,14 @@ extension AppDelegate {
         chart.mode = .total
         guard chart.lateStartNote == "11月2日前抖音没有数据，全平台从这天画起" else {
             return "simplified: late 全平台 note (\(chart.lateStartNote ?? "nil"))"
+        }
+        // A platform with only a gap before that day had data: it isn't named as having none.
+        chart.update(series: [.init(platform: "B站", points: [p("2026-11-01", 10), p("2026-11-02", 11), p("2026-11-03", 12)]),
+                              .init(platform: "抖音", points: [p("2026-11-01", nil), p("2026-11-02", nil), p("2026-11-03", 6)]),
+                              .init(platform: "小红书", points: [p("2026-11-01", 3), p("2026-11-02", nil), p("2026-11-03", 4)])],
+                     dots: [], all: [p("2026-11-01", nil), p("2026-11-02", nil), p("2026-11-03", 22)])
+        guard chart.lateStartNote == "11月3日前有平台缺数据，全平台从这天画起" else {
+            return "simplified: late 全平台 note with a gap (\(chart.lateStartNote ?? "nil"))"
         }
         chart.highlightedPlatform = "B站"
         guard chart.lateStartNote == nil else { return "simplified: a single platform's line needs no 全平台 note" }

@@ -224,9 +224,14 @@ final class FollowerGrowthChart: NSView {
         guard mode == .total, highlightedPlatform == nil,
               let first = allTotals.firstIndex(where: { $0 != nil }), first > 0, dates.indices.contains(first) else { return nil }
         let missing = series.indices.filter { totals[$0].prefix(first).contains { $0 == nil } }
-            .map { PanelUI.displayPlatformName(series[$0].platform) }
         guard !missing.isEmpty else { return nil }
-        let names = missing.count > 3 ? missing.prefix(3).joined(separator: "、") + "等" : missing.joined(separator: "、")
+        // A platform is named only when it has nothing at all before that day; one with a gap of a few days had
+        // data, so 「没有数据」 would be wrong about it.
+        guard missing.allSatisfy({ totals[$0].prefix(first).allSatisfy { $0 == nil } }) else {
+            return "\(Self.shortDay(dates[first]))前有平台缺数据，全平台从这天画起"
+        }
+        let missingNames = missing.map { PanelUI.displayPlatformName(series[$0].platform) }
+        let names = missingNames.count > 3 ? missingNames.prefix(3).joined(separator: "、") + "等" : missingNames.joined(separator: "、")
         return "\(Self.shortDay(dates[first]))前\(names)没有数据，全平台从这天画起"
     }
 

@@ -10,6 +10,8 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
     /// The platform whose card the peek is attached to (nil once it closes) — the card draws its active ring from it.
     var onActiveChange: ((String?) -> Void)?
     var onHidePlatform: ((String) -> Void)?
+    /// The brand 今天 is narrowed to (「全部账号 ▾」); nil shows every account on the platform.
+    var brand: String?
 
     private let store: WorkspaceStore
     private let defaults: UserDefaults
@@ -42,7 +44,7 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
     func show(platform: String, anchor: NSView) {
         // Already open — another card, or this card's content refreshed after 取作品: swap in place.
         let switching = popover.isShown
-        let view = PlatformPeekView(platform: platform, store: store, defaults: defaults)
+        let view = PlatformPeekView(platform: platform, store: store, defaults: defaults, brand: brand)
         view.onOpenAccount = { [weak self] account in self?.close(); self?.onOpenAccount?(account) }
         view.onOpenWork = { [weak self] id in self?.close(); self?.onOpenWork?(id) }
         view.onFetchWorks = { [weak self] account in self?.fetchWorks(account) }
@@ -177,8 +179,8 @@ final class PlatformPeekView: NSView {
     private var charts: [NSView] = []
     private var avatars: [NSView] = []
 
-    init(platform: String, store: WorkspaceStore, defaults: UserDefaults) {
-        let accounts = store.accounts.filter { $0.platform == platform && $0.enabled }
+    init(platform: String, store: WorkspaceStore, defaults: UserDefaults, brand: String? = nil) {
+        let accounts = store.accounts.filter { $0.platform == platform && $0.enabled && (brand == nil || $0.brand == brand) }
         let shown = Array(accounts.prefix(4))
         let columns = Self.columns(for: shown.count)
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width(forColumns: columns), height: 200))
@@ -199,11 +201,11 @@ final class PlatformPeekView: NSView {
         ])
 
         accountIDs = accounts.map(\.id)
-        addPlatformHeader(platform, accounts: accounts.count, store: store)
+        addPlatformHeader(platform, accounts: accounts.count, store: store, brand: brand)
         if accounts.isEmpty {
             add(PanelUI.makeCaption("这个平台还没有启用的账号。", size: 12))
         }
-        let platformFollowers = shown.count > 1 ? store.followerTrend(platform: platform, days: 7).currentFollowers : nil
+        let platformFollowers = shown.count > 1 ? store.followerTrend(platform: platform, days: 7, brand: brand).currentFollowers : nil
         let rows = stride(from: 0, to: shown.count, by: columns).map { Array(shown[$0..<min($0 + columns, shown.count)]) }
         for (rowIndex, rowAccounts) in rows.enumerated() {
             if rowIndex > 0 { add(Self.hairline()) }
@@ -256,9 +258,9 @@ final class PlatformPeekView: NSView {
     }
 
     /// Which card this is, at a glance: platform dot + name, how many accounts, their followers together.
-    private func addPlatformHeader(_ platform: String, accounts: Int, store: WorkspaceStore) {
+    private func addPlatformHeader(_ platform: String, accounts: Int, store: WorkspaceStore, brand: String?) {
         let dot = StatusDotLabel.platform(platform)
-        let total = store.followerTrend(platform: platform, days: 7).currentFollowers
+        let total = store.followerTrend(platform: platform, days: 7, brand: brand).currentFollowers
         var parts = ["\(accounts) 个账号"]
         if let total { parts.append("共 \(PanelUI.formatMetricNumber(total, compact: true)) 粉丝") }
         let caption = PanelUI.makeInlineCaption(parts.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)

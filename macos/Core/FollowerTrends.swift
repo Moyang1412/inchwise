@@ -56,23 +56,24 @@ extension FollowerTrend {
 
 @MainActor
 extension WorkspaceStore {
-    func followerTrend(platform: String, days: Int, endingOn: String = FollowerAPI.day()) -> FollowerTrend {
-        followerTrend(scope: .platform(platform), days: days, endingOn: endingOn)
+    /// `brand` narrows it to one brand's accounts (今天's 「全部账号 ▾」); nil is every enabled account.
+    func followerTrend(platform: String, days: Int, endingOn: String = FollowerAPI.day(), brand: String? = nil) -> FollowerTrend {
+        followerTrend(scope: .platform(platform), days: days, endingOn: endingOn, brand: brand)
     }
 
     func followerTrend(accountID: String, days: Int, endingOn: String = FollowerAPI.day()) -> FollowerTrend {
         followerTrend(scope: .account(accountID), days: days, endingOn: endingOn)
     }
 
-    func followerTrend(days: Int, endingOn: String = FollowerAPI.day()) -> FollowerTrend {
-        followerTrend(scope: .all, days: days, endingOn: endingOn)
+    func followerTrend(days: Int, endingOn: String = FollowerAPI.day(), brand: String? = nil) -> FollowerTrend {
+        followerTrend(scope: .all, days: days, endingOn: endingOn, brand: brand)
     }
 
     private static let followerTrendCaches = NSMapTable<WorkspaceStore, FollowerTrendCache>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
     )
 
-    private func followerTrend(scope: FollowerTrendCache.Scope, days: Int, endingOn: String) -> FollowerTrend {
+    private func followerTrend(scope: FollowerTrendCache.Scope, days: Int, endingOn: String, brand: String? = nil) -> FollowerTrend {
         let cache: FollowerTrendCache
         if let existing = Self.followerTrendCaches.object(forKey: self), existing.matches(self) {
             cache = existing
@@ -80,7 +81,7 @@ extension WorkspaceStore {
             cache = FollowerTrendCache(store: self)
             Self.followerTrendCaches.setObject(cache, forKey: self)
         }
-        return cache.trend(scope: scope, days: days, endingOn: endingOn)
+        return cache.trend(scope: scope, days: days, endingOn: endingOn, brand: brand)
     }
 }
 
@@ -94,6 +95,7 @@ private final class FollowerTrendCache {
         let scope: Scope
         let days: Int
         let endingOn: String
+        let brand: String?
     }
 
     private let revision: Int
@@ -141,17 +143,18 @@ private final class FollowerTrendCache {
         }
     }
 
-    func trend(scope: Scope, days: Int, endingOn: String) -> FollowerTrend {
-        let query = Query(scope: scope, days: days, endingOn: endingOn)
+    func trend(scope: Scope, days: Int, endingOn: String, brand: String? = nil) -> FollowerTrend {
+        let query = Query(scope: scope, days: days, endingOn: endingOn, brand: brand)
         if let existing = results[query] { return existing }
         let dates = Self.dates(days: days, endingOn: endingOn)
         guard !dates.isEmpty else { return makeTrend(points: [], latest: nil) }
-        let accounts: [AccountRecord]
+        var accounts: [AccountRecord]
         switch scope {
         case .all: accounts = enabledAccounts
         case .platform(let platform): accounts = enabledAccounts.filter { $0.platform == platform }
         case .account(let id): accounts = enabledAccounts.filter { $0.id == id }
         }
+        if let brand { accounts = accounts.filter { $0.brand == brand } }
 
         let accountTrends = accounts.map { account in
             let snapshots = snapshotsByAccount[account.id] ?? [:]

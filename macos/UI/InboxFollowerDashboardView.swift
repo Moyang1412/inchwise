@@ -42,8 +42,8 @@ final class InboxFollowerDashboardView: NSView {
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
         return control
     }()
-    static let chartModeKey = "CutLoom.followerTrends.chartMode"
     private(set) lazy var chartPlatformPopup = makeChartPlatformPopup()
+    private(set) lazy var chartBrandPopup = makeChartBrandPopup()
     private var cards: [FollowerPlatformCard] = []
     /// One chart for all platforms: followers gained since the range's first day, with a dot per published video.
     private(set) lazy var growthChart: FollowerGrowthChart = {
@@ -102,7 +102,7 @@ final class InboxFollowerDashboardView: NSView {
     func reload(endingOn: String) {
         self.endingOn = endingOn
         let days = Self.periods[periodControl.selectedSegment]
-        let all = store.followerTrend(days: days, endingOn: endingOn)
+        let all = store.followerTrend(days: days, endingOn: endingOn, brand: chartBrand)
         let gainsAreGreen = FollowerTrendAppearance.gainsAreGreen(in: defaults)
         if let rendered, rendered.revision == store.snapshot.revision, rendered.date == endingOn,
            rendered.days == days, rendered.gainsAreGreen == gainsAreGreen, rendered.trend == all { return }
@@ -115,7 +115,7 @@ final class InboxFollowerDashboardView: NSView {
             let label = PanelUI.makeInlineCaption("还没有粉丝数据 · 连接账号后，每天打开就能看到各平台涨了多少",
                                                  size: 12, horizontalCompression: .defaultLow)
             label.toolTip = label.stringValue
-            PanelUI.addFullWidthRow(Self.row([label, NSView(), manageButton("管理账号")]), to: stack)
+            PanelUI.addFullWidthRow(Self.row([label, NSView()] + emptyStateControls() + [manageButton("管理账号")]), to: stack)
             grid.arrangedSubviews.forEach { $0.removeFromSuperview() }
             return
         }
@@ -124,10 +124,10 @@ final class InboxFollowerDashboardView: NSView {
         let known = AccountRecord.supportedPlatforms.filter { platforms.contains($0) }
         let hidden = Set(hiddenPlatforms)
         let ordered = (known + platforms.subtracting(known).sorted()).filter { !hidden.contains($0) }
-        let trends = ordered.map { ($0, store.followerTrend(platform: $0, days: days, endingOn: endingOn)) }
+        let trends = ordered.map { ($0, store.followerTrend(platform: $0, days: days, endingOn: endingOn, brand: chartBrand)) }
         let firstDay = all.points.first?.date ?? endingOn
         let works = store.allPublishedWorks().filter { work in
-            work.publishedAt.map { (firstDay...endingOn).contains(FollowerAPI.day($0)) } ?? false
+            (chartBrand.map { $0 == work.brand } ?? true) && (work.publishedAt.map { (firstDay...endingOn).contains(FollowerAPI.day($0)) } ?? false)
         }
 
         PanelUI.addFullWidthRow(makeSummary(all, days: days, works: works), to: stack)
@@ -235,7 +235,7 @@ final class InboxFollowerDashboardView: NSView {
 
     /// 「20.26 万  近 7 天 +1,240  今天 +80」 and one sentence on where the growth came from.
     private func makeSummary(_ trend: FollowerTrend, days: Int, works: [PublishedWork]) -> NSStackView {
-        var heading = trend.latestFollowers == nil ? "全平台粉丝 · 已有数据" : "全平台粉丝"
+        var heading = (chartBrand.map { "\($0) · " } ?? "") + (trend.latestFollowers == nil ? "全平台粉丝 · 已有数据" : "全平台粉丝")
         if let captured = FollowerFreshness.lastCaptured(accountIDs: trend.perAccount.map(\.account.id), in: store) {
             heading += " · \(FollowerFreshness.text(captured)) 更新"
         }
@@ -273,7 +273,7 @@ final class InboxFollowerDashboardView: NSView {
             label.textColor = .secondaryLabelColor
             figures.append(label)
         }
-        let numbers = Self.row(figures + [NSView(), chartPlatformPopup, chartModeControl, periodControl], spacing: ThemeTokens.Spacing.md)
+        let numbers = Self.row(figures + [NSView(), chartBrandPopup, chartPlatformPopup, chartModeControl, periodControl], spacing: ThemeTokens.Spacing.md)
         numbers.setCustomSpacing(ThemeTokens.Spacing.sm, after: chartModeControl)
         numbers.alignment = .firstBaseline
 
@@ -290,7 +290,7 @@ final class InboxFollowerDashboardView: NSView {
         updateRefreshButton()
         updateBrowserRefreshButton()
         // Always 90 days, whatever range the chart shows: a 12-day run must not read 「7 天」 on the 7-day chart.
-        let longRun = days >= 90 ? trend : store.followerTrend(days: 90, endingOn: endingOn)
+        let longRun = days >= 90 ? trend : store.followerTrend(days: 90, endingOn: endingOn, brand: chartBrand)
         let goal = FollowerMilestone.make(current: count, points: longRun.points, dailyDeltas: longRun.dailyDeltas).map(FollowerMilestoneView.init)
         milestoneForTest = goal?.milestone
         for view in [titleRow, numbers, goal, insight].compactMap({ $0 }) { PanelUI.addFullWidthRow(view, to: column) }
