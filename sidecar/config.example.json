@@ -11,7 +11,7 @@
       "userDataDir": "~/Library/Application Support/CutLoomSidecar/profiles/modian",
       "xHandle": ""
     },
-    "莫扬": {
+    "莫扬Moyang": {
       "key": "moyang",
       "chromePort": 9334,
       "userDataDir": "~/Library/Application Support/CutLoomSidecar/profiles/moyang",
@@ -33,7 +33,7 @@
     "port": 8787,
     "widgetToken": "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN",
     "name": "积微",
-    "owner": "墨点实验室 · 莫扬",
+    "owner": "墨点实验室 · 莫扬Moyang",
     "avatar": "",
     "tunnelEnabled": false
   }

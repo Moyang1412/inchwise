@@ -155,7 +155,8 @@ test('hub.run stops ALL 7 platforms at awaiting_user with zero submit clicks and
     assert.equal(seenProfiles[1].chromePort, 9334);
     assert.notEqual(seenProfiles[1].userDataDir, seenProfiles[0].userDataDir);
     assert.ok(notes.some((n) => n.brand === '墨点实验室'));
-    assert.ok(notes.some((n) => n.brand === '莫扬'));
+    // Cards carry the browser's own brand name (积微 calls it 「莫扬Moyang」), however the work names it.
+    assert.ok(notes.some((n) => n.brand === resolveBrandProfile('莫扬', cfg).brand));
 
     // The same work filled for another brand has its own progress: 墨点's locked tasks must not skip 莫扬's, and
     // 墨点's record keeps its brand.

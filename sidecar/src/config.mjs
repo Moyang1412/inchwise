@@ -79,25 +79,20 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
       brand,
       key: entry.key || (brand.includes('莫扬') ? 'moyang' : 'modian'),
       chromePort: Number(entry.chromePort || (brand.includes('莫扬') ? 9334 : 9333)),
-      userDataDir: expandHome(entry.userDataDir || `~/Library/Application Support/CutLoomSidecar/profiles/${entry.key || 'modian'}`),
+      userDataDir: expandHome(entry.userDataDir || `~/Library/Application Support/CutLoomSidecar/profiles/${entry.key || (brand.includes('莫扬') ? 'moyang' : 'modian')}`),
       xHandle: entry.xHandle || '',
     };
   }
-  if (!profiles['墨点实验室']) {
-    profiles['墨点实验室'] = {
-      brand: '墨点实验室',
-      key: 'modian',
-      chromePort: 9333,
-      userDataDir: expandHome('~/Library/Application Support/CutLoomSidecar/profiles/modian'),
-      xHandle: '',
-    };
-  }
-  if (!profiles['莫扬']) {
-    profiles['莫扬'] = {
-      brand: '莫扬',
-      key: 'moyang',
-      chromePort: 9334,
-      userDataDir: expandHome('~/Library/Application Support/CutLoomSidecar/profiles/moyang'),
+  // The two built-in browsers, unless a profile already uses that browser under its own name (积微 calls the
+  // second brand 「莫扬Moyang」); a second entry on the same port and folder would fight the first one.
+  const builtIns = [['墨点实验室', 'modian', 9333], ['莫扬Moyang', 'moyang', 9334]];
+  for (const [brand, key, chromePort] of builtIns) {
+    if (Object.values(profiles).some((p) => p.key === key)) continue;
+    profiles[brand] = {
+      brand,
+      key,
+      chromePort,
+      userDataDir: expandHome(`~/Library/Application Support/CutLoomSidecar/profiles/${key}`),
       xHandle: '',
     };
   }

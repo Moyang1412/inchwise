@@ -71,3 +71,31 @@ test('a browser profile writes to the one 积微 brand it names, never a guess b
   assert.equal(resolveTargetBrand([acc('莫扬Moyang'), acc('莫扬工作室')], '莫扬'), null);
   assert.equal(resolveTargetBrand([acc('墨点实验室')], '莫扬'), null);
 });
+
+test('a renamed brand keeps its browser, and the built-in fallback never adds a second profile on it', async () => {
+  const { loadConfig, resolveBrandProfile } = await import('../src/config.mjs');
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'cutloom-cfg-'));
+  const write = (profiles) => {
+    const file = pathMod.join(dir, `c${Math.random().toString(16).slice(2)}.json`);
+    fsMod.writeFileSync(file, JSON.stringify({ profiles }));
+    return loadConfig(file);
+  };
+  try {
+    const renamed = write({ 莫扬Moyang: { key: 'moyang', chromePort: 9334 }, 墨点实验室: { key: 'modian', chromePort: 9333 } });
+    assert.deepEqual(Object.keys(renamed.profiles).sort(), ['墨点实验室', '莫扬Moyang'].sort());
+    assert.equal(resolveBrandProfile('莫扬', renamed).brand, '莫扬Moyang');
+    assert.match(resolveBrandProfile('莫扬', renamed).userDataDir, /profiles\/moyang$/);
+
+    // An older config still says 「莫扬」: it keeps working, with no extra 「莫扬Moyang」 beside it.
+    const old = write({ 莫扬: { chromePort: 9334 } });
+    assert.deepEqual(Object.keys(old.profiles).sort(), ['墨点实验室', '莫扬'].sort());
+    assert.match(old.profiles['莫扬'].userDataDir, /profiles\/moyang$/);
+    const ports = Object.values(old.profiles).map((p) => p.chromePort);
+    assert.equal(new Set(ports).size, ports.length);
+  } finally {
+    fsMod.rmSync(dir, { recursive: true, force: true });
+  }
+});
