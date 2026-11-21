@@ -237,9 +237,12 @@ extension WorkReviewView {
         row.setReviewed(work.hasReview, celebrate: justReviewed)
         if justReviewed, work.hasReview { celebrating = (workID, Date().addingTimeInterval(1)) }
         updateProgress()
-        // The last one written up: a proper burst from the progress bar.
-        if justReviewed, work.hasReview, !brandWorks.isEmpty, brandWorks.allSatisfy({ $0.hasReview }), window?.isVisible == true {
+        // One burst per review: a few pieces off the check, or for the last one written up a proper one from the progress bar.
+        guard justReviewed, work.hasReview else { return }
+        if !brandWorks.isEmpty, brandWorks.allSatisfy({ $0.hasReview }) {
             Motion.confetti(from: progressBar, pieces: 34, spread: 1.2)
+        } else {
+            row.throwConfetti()
         }
     }
 }

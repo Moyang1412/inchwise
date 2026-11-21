@@ -42,7 +42,8 @@ final class PillButton: NSButton {
             heightAnchor.constraint(equalToConstant: 26),
         ])
         setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.required, for: .horizontal)
+        // Squeezed after the labels around it (which sit at defaultLow), and then the title truncates rather than overflowing.
+        setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         self.title = title
         updateSymbol()
         recolor()

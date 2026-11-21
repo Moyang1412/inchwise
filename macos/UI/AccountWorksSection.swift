@@ -132,7 +132,8 @@ final class AccountWorksSection: NSView {
     }
 
     private func isBound(_ account: AccountRecord) -> Bool {
-        (store.rawState["platformBindings"] as? [String: Any])?[account.id] != nil
+        // The same test the refresh uses: a built-in default counts, a binding left from another platform doesn't.
+        FollowerRefreshCoordinator.binding(for: account, in: store) != nil
     }
 
     static func relative(_ date: Date) -> String {

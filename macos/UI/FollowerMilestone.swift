@@ -164,6 +164,7 @@ final class FollowerMilestoneView: NSStackView {
     /// scaled in from the left by a layer animation.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { popper?.cancel(); popper = nil }
         guard window != nil, Self.revealed.insert(milestone.target).inserted else { return }
         let duration = Motion.duration(0.9)
         guard duration > 0, let layer = fill.layer else { return }
@@ -177,7 +178,8 @@ final class FollowerMilestoneView: NSStackView {
         flutter(after: duration * 0.75)
         if milestone.crossedOn != nil {
             popper = PanelUI.feedbackTimer(after: .milliseconds(Int(duration * 700))) { [weak self] in
-                guard let self, self.window != nil else { return }
+                guard let self else { return }
+                self.popper = nil
                 Motion.confetti(from: self.glyph, pieces: 20, spread: 0.8)
             }
         }

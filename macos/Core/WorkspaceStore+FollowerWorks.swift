@@ -33,14 +33,22 @@ extension WorkspaceStore {
 
     private static func worksOwner(platform: String, binding: String?) -> String { platform + ":" + (binding ?? "") }
 
+    /// The owner as first recorded (saved bindings only, before a built-in default counted): works fetched then
+    /// for an account still bound the same way stay its own.
+    private static func savedBindingOwner(_ account: AccountRecord, bindings: [String: [String: String]]) -> String {
+        let saved = bindings[account.id]
+        return worksOwner(platform: account.platform, binding: saved?["platform"] == account.platform ? saved?["id"] : nil)
+    }
+
     /// Whether an account's cached works are its own (read once for many accounts). Works cached before owners were
     /// recorded count as its own.
     func followerWorksOwnership() -> (AccountRecord) -> Bool {
         let owners = rawState["followerWorksOwners"] as? [String: String] ?? [:]
         let bindings = rawState["platformBindings"] as? [String: [String: String]] ?? [:]
         return { account in
-            owners[account.id].map {
-                $0 == Self.worksOwner(platform: account.platform, binding: FollowerRefreshCoordinator.binding(for: account, bindings: bindings))
+            owners[account.id].map { owner in
+                owner == Self.worksOwner(platform: account.platform, binding: FollowerRefreshCoordinator.binding(for: account, bindings: bindings))
+                    || owner == Self.savedBindingOwner(account, bindings: bindings)
             } ?? true
         }
     }

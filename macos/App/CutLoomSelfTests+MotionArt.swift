@@ -18,7 +18,12 @@ extension AppDelegate {
             view.play()
             guard view.pieceCountForTest >= 4 else { return "motion-art: \(art) has \(view.pieceCountForTest) pieces" }
             guard Motion.reduced || view.isIdlingForTest else { return "motion-art: \(art) doesn't keep moving after it draws" }
+            view.isHidden = true
+            guard !view.isIdlingForTest else { return "motion-art: \(art) keeps moving while hidden" }
+            view.isHidden = false
+            guard Motion.reduced || view.isIdlingForTest else { return "motion-art: \(art) doesn't move again when shown" }
             view.removeFromSuperview()
+            guard !view.isIdlingForTest else { return "motion-art: \(art) keeps moving out of the window" }
         }
         let switching = LineArtView(.works, tint: .systemPink)
         switching.art = .fetching
@@ -47,14 +52,20 @@ extension AppDelegate {
         guard let turn = (grid.layer?.animation(forKey: kCATransition) ?? grid.layer?.animation(forKey: "motion.pageTurn")) as? CATransition,
               Motion.reduced ? turn.type == .fade : (turn.type == .push && turn.subtype == .fromRight) else { return "motion-art: month turn" }
 
-        // Not in a window: nothing to throw from, nothing drawn. In one: a burst above the content.
+        // Not in a window, or in one nobody can see (this one was never put on screen): no confetti.
         Motion.confetti(from: button, pieces: 10)
         content.addSubview(button)
         content.layoutSubtreeIfNeeded()
         let before = content.layer?.sublayers?.count ?? 0
         Motion.confetti(from: button, pieces: 10)
-        guard Motion.reduced || (content.layer?.sublayers?.count ?? 0) > before else { return "motion-art: confetti not drawn" }
-        print("motion-art: PASS (five drawings, tile redraw, capsule button, month turn, confetti)")
+        guard !Motion.canCelebrate(button), (content.layer?.sublayers?.count ?? 0) == before else { return "motion-art: confetti for an unseen window" }
+        // The burst itself: one layer above the content holding every piece, each flying for about a second.
+        guard let host = content.layer else { return "motion-art: no content layer" }
+        Motion.confetti(at: CGPoint(x: 100, y: 100), in: host, up: 1, pieces: 10, spread: 1)
+        guard let burst = host.sublayers?.last, host.sublayers?.count == before + 1, burst.sublayers?.count == 10,
+              let flight = burst.sublayers?.first?.animation(forKey: "confetti"), (0.8...1.3).contains(flight.duration),
+              flight.isRemovedOnCompletion else { return "motion-art: confetti not drawn" }
+        print("motion-art: PASS (five drawings that rest when unseen, tile redraw, capsule button, month turn, confetti only where seen)")
         return nil
     }
 }

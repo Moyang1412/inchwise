@@ -43,6 +43,7 @@ final class LineArtView: NSView {
         layer?.addSublayer(canvas)
         setAccessibilityElement(false)
         rebuild()
+        watchReduceMotion()
     }
 
     @available(*, unavailable)
@@ -59,8 +60,32 @@ final class LineArtView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, !played { play() }
+        if window == nil { pauseIdle() } else if !played { play() } else { resumeIdle() }
     }
+
+    // The idle loop runs only while it can be seen, and not at all with 减弱动态效果 on.
+    override func viewDidHide() { super.viewDidHide(); pauseIdle() }
+    override func viewDidUnhide() { super.viewDidUnhide(); resumeIdle() }
+
+    private func pauseIdle() { idleAnimations.forEach { $0.0.removeAnimation(forKey: "idle") } }
+
+    private func resumeIdle() {
+        guard played, window != nil, !isHiddenOrHasHiddenAncestor, !Motion.reduced else { return pauseIdle() }
+        for (layer, animation) in idleAnimations where layer.animation(forKey: "idle") == nil {
+            animation.beginTime = 0
+            layer.add(animation, forKey: "idle")
+        }
+    }
+
+    nonisolated(unsafe) private var motionObserver: NSObjectProtocol?
+
+    private func watchReduceMotion() {
+        motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.resumeIdle() } }
+    }
+
+    deinit { if let motionObserver { NSWorkspace.shared.notificationCenter.removeObserver(motionObserver) } }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -304,6 +329,7 @@ final class LineArtView: NSView {
                 delay += 0.11
             }
         }
+        guard window != nil, !isHiddenOrHasHiddenAncestor else { return }
         for (layer, animation) in idleAnimations {
             animation.beginTime = now + delay + 0.1
             layer.add(animation, forKey: "idle")

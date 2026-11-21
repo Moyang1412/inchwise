@@ -63,13 +63,20 @@ extension Motion {
     /// A burst of small vector shapes (dots, strips, triangles and squiggles) thrown up from `view`'s centre, falling
     /// and spinning out within about a second. Drawn above the window's content; removed when done.
     static func confetti(from view: NSView, pieces: Int = 22, spread: CGFloat = 1) {
-        guard !reduced, let content = view.window?.contentView else { return }
+        guard !reduced, canCelebrate(view), let content = view.window?.contentView else { return }
         content.wantsLayer = true
         guard let host = content.layer else { return }
         // A layer-backed view's layer shares its coordinates (AppKit flips the layer of a flipped view), so only
         // which way is "up" depends on that.
         let origin = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: content)
         confetti(at: origin, in: host, up: content.isFlipped ? -1 : 1, pieces: pieces, spread: spread)
+    }
+
+    /// Someone can see `view` right now: its window is on screen, not minimized or covered, and no ancestor is hidden
+    /// (a page you've moved away from). Otherwise a celebration would play to nobody.
+    static func canCelebrate(_ view: NSView) -> Bool {
+        guard let window = view.window, window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible) else { return false }
+        return !view.isHiddenOrHasHiddenAncestor
     }
 
     /// The burst itself, from `origin` in `host`'s coordinates (`up` is +1 when y grows upward).
@@ -137,8 +144,7 @@ extension Motion {
             group.animations = [fly, spin, fade]
             group.duration = duration
             group.beginTime = now + delay
-            group.fillMode = .both
-            group.isRemovedOnCompletion = false
+            group.fillMode = .backwards
             piece.add(group, forKey: "confetti")
             longest = max(longest, duration + delay)
         }
