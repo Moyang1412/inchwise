@@ -132,7 +132,7 @@ final class InboxFollowerDashboardView: NSView {
 
         PanelUI.addFullWidthRow(makeSummary(all, days: days, works: works), to: stack)
         stack.setCustomSpacing(ThemeTokens.Spacing.lg, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 1])
-        growthChart.update(series: trends.map { .init(platform: $0.0, points: $0.1.points) },
+        growthChart.update(series: trends.map { .init(platform: $0.0, points: $0.1.points, deltas: $0.1.dailyDeltas) },
                            dots: works.compactMap { work in
             work.publishedAt.map { .init(platform: work.platform, day: FollowerAPI.day($0), workID: work.id, title: work.title) }
         }, all: all.points)

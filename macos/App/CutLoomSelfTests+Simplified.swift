@@ -167,6 +167,17 @@ extension AppDelegate {
         }
         chart.highlightedPlatform = "B站"
         guard chart.lateStartNote == nil else { return "simplified: a single platform's line needs no 全平台 note" }
+        // The daily bars: every shown platform's change added up, or the hovered platform's alone.
+        chart.update(series: [.init(platform: "B站", points: [p("2026-11-01", 10), p("2026-11-02", 11), p("2026-11-03", 14)], deltas: [nil, 1, 3]),
+                              .init(platform: "抖音", points: [p("2026-11-01", nil), p("2026-11-02", 5), p("2026-11-03", 3)], deltas: [nil, nil, -2])],
+                     dots: [], all: [p("2026-11-01", nil), p("2026-11-02", 16), p("2026-11-03", 17)])
+        chart.mode = .gain
+        chart.highlightedPlatform = nil
+        let together = chart.barsForTest
+        chart.highlightedPlatform = "抖音"
+        guard together == [nil, 1, 1], chart.barsForTest == [nil, nil, -2] else {
+            return "simplified: daily bars (\(together), \(chart.barsForTest))"
+        }
 
         // 今天: no creation pieces; 最近发布 lists the newest videos across accounts.
         split.switchMode(.inbox)

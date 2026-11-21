@@ -5,11 +5,13 @@ import AppKit
 /// platforms together (or the platform whose card is hovered), on an axis fitted to that line with labelled gridlines.
 /// Four platforms on one count axis would be four flat lines; one line fitted to its own range shows how it moved.
 /// A dot sits on a platform's line on each day it published a video; hovering shows that day's numbers and titles,
-/// clicking a dot opens the video in 复盘.
+/// clicking a dot opens the video in 复盘. Under the lines, a strip of daily bars (as in a platform's peek): how much
+/// the followers moved each day — all platforms shown together, or the hovered platform's alone.
 final class FollowerGrowthChart: NSView {
     struct Series: Equatable {
         let platform: String
         let points: [FollowerTrendPoint]
+        var deltas: [Int?] = []   // each point's change from the day before (nil where either day has no count)
     }
 
     struct WorkDot: Equatable {
@@ -59,7 +61,8 @@ final class FollowerGrowthChart: NSView {
     }
     private var trackingArea: NSTrackingArea?
     private let defaults: UserDefaults
-    static let height: CGFloat = 168
+    static let height: CGFloat = 198
+    private static let barStrip: CGFloat = 30
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -129,22 +132,46 @@ final class FollowerGrowthChart: NSView {
         let bounds: NSRect, mode: Mode, highlighted: String?, data: Int
     }
     private var dataGeneration = 0
-    private var geometry: (key: GeometryKey, plot: NSRect, range: (low: Int, high: Int), hasLines: Bool)?
+    private typealias Geometry = (plot: NSRect, range: (low: Int, high: Int), hasLines: Bool, bars: [Int?])
+    private var geometry: (key: GeometryKey, value: Geometry)?
 
-    private var cachedGeometry: (plot: NSRect, range: (low: Int, high: Int), hasLines: Bool) {
+    private var cachedGeometry: Geometry {
         let key = GeometryKey(bounds: bounds, mode: mode, highlighted: highlightedPlatform, data: dataGeneration)
-        if let geometry, geometry.key == key { return (geometry.plot, geometry.range, geometry.hasLines) }
-        let fresh = (plot: computedPlot, range: computedRange, hasLines: computedHasLines)
-        geometry = (key, fresh.plot, fresh.range, fresh.hasLines)
+        if let geometry, geometry.key == key { return geometry.value }
+        let fresh: Geometry = (computedPlot, computedRange, computedHasLines, computedBars)
+        geometry = (key, fresh)
         return fresh
     }
 
     private var plot: NSRect { cachedGeometry.plot }
     private var range: (low: Int, high: Int) { cachedGeometry.range }
     private var hasLines: Bool { cachedGeometry.hasLines }
+    /// Each day's change for the bar strip; empty when there is nothing to draw (the lines then take the room).
+    private var bars: [Int?] { cachedGeometry.bars }
+    var barsForTest: [Int?] { bars }
+
+    /// The hovered platform's daily changes, else every shown platform's added up (a day counts the platforms that
+    /// have both it and the day before).
+    private var computedBars: [Int?] {
+        guard computedHasLines else { return [] }
+        let picked = series.filter { highlightedPlatform == nil || $0.platform == highlightedPlatform }
+        let days = dates.indices.map { day -> Int? in
+            let known = picked.compactMap { $0.deltas.indices.contains(day) ? $0.deltas[day] : nil }
+            return known.isEmpty ? nil : known.reduce(0, +)
+        }
+        return days.contains { ($0 ?? 0) != 0 } ? days : []
+    }
+
+    /// The strip under the plot where the daily bars stand, above the date labels.
+    private var barRect: NSRect {
+        let rest = bounds.divided(atDistance: 18, from: .maxYEdge).remainder
+        return NSRect(x: plot.minX, y: rest.maxY - Self.barStrip, width: plot.width, height: Self.barStrip)
+    }
 
     private var computedPlot: NSRect {
-        var rect = bounds.divided(atDistance: 18, from: .maxYEdge).remainder.insetBy(dx: 0, dy: 10)
+        var rest = bounds.divided(atDistance: 18, from: .maxYEdge).remainder
+        if !computedBars.isEmpty { rest = rest.divided(atDistance: Self.barStrip, from: .maxYEdge).remainder }
+        var rect = rest.insetBy(dx: 0, dy: 10)
         let lines = computedHasLines
         let left: CGFloat = mode == .total && lines ? 44 : 8   // 总量: room for the gridline values
         rect.origin.x += left
@@ -213,6 +240,7 @@ final class FollowerGrowthChart: NSView {
             drawGrid()
         }
         drawAxisLabels()
+        drawBars()
 
         guard hasLines else {
             Self.text("再记录一天，就能画出每个平台涨了多少", size: 12, color: .tertiaryLabelColor)
@@ -267,6 +295,27 @@ final class FollowerGrowthChart: NSView {
             text.draw(at: NSPoint(x: plot.minX + (room - text.size().width) / 2, y: plot.midY - 7))
         } else {
             text.draw(with: NSRect(x: plot.minX, y: plot.midY - 16, width: room, height: 34), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+    }
+
+    /// One bar per day, as tall as that day's change against the range's biggest; gains and losses in the colours
+    /// chosen in 设置. While a day is hovered, the other bars step back.
+    private func drawBars() {
+        let deltas = bars
+        guard let biggest = deltas.compactMap({ $0?.magnitude }).max(), biggest > 0 else { return }
+        let strip = barRect
+        let spacing = dates.count > 1 ? plot.width / CGFloat(dates.count - 1) : plot.width
+        let width = max(1.5, min(6, spacing * 0.7))
+        let tallest = strip.height - 6
+        let (gain, loss) = (FollowerTrendAppearance.deltaColor(1, defaults: defaults), FollowerTrendAppearance.deltaColor(-1, defaults: defaults))
+        for (index, delta) in deltas.enumerated() {
+            guard let delta, delta != 0 else { continue }
+            // A change too small to see at this scale stays a faint 1 pt tick, not a row of dashes.
+            let scaled = tallest * CGFloat(delta.magnitude) / CGFloat(biggest), height = max(1, scaled)
+            let bar = NSRect(x: x(index) - width / 2, y: strip.maxY - 2 - height, width: width, height: height)
+            let dimmed = hoverIndex != nil && hoverIndex != index
+            (delta > 0 ? gain : loss).withAlphaComponent((dimmed ? 0.35 : 0.85) * (scaled < 1 ? 0.45 : 1)).setFill()
+            NSBezierPath(roundedRect: bar, xRadius: min(1.5, width / 2), yRadius: min(1.5, width / 2)).fill()
         }
     }
 
@@ -429,12 +478,19 @@ final class FollowerGrowthChart: NSView {
     private func drawHover(_ index: Int) {
         let guide = NSBezierPath()
         guide.move(to: NSPoint(x: x(index), y: plot.minY))
-        guide.line(to: NSPoint(x: x(index), y: plot.maxY))
+        guide.line(to: NSPoint(x: x(index), y: bars.isEmpty ? plot.maxY : barRect.maxY - 2))
         guide.lineWidth = 1
         NSColor.tertiaryLabelColor.setStroke()
         guide.stroke()
 
-        var lines: [NSAttributedString] = [Self.text(Self.shortDay(dates[index]), size: 11, color: .secondaryLabelColor)]
+        let day = NSMutableAttributedString(attributedString: Self.text(Self.shortDay(dates[index]), size: 11, color: .secondaryLabelColor))
+        if bars.indices.contains(index), let change = bars[index] {
+            let whose = highlightedPlatform.map { PanelUI.displayPlatformName($0) + " " } ?? ""
+            day.append(Self.text("  \(whose)当天 ", size: 11, color: .secondaryLabelColor))
+            day.append(Self.text(Self.signed(change), size: 11, color: change == 0 ? .secondaryLabelColor
+                                 : FollowerTrendAppearance.deltaColor(change, defaults: defaults), weight: .semibold))
+        }
+        var lines: [NSAttributedString] = [day]
         if mode == .total, highlightedPlatform == nil, let total = allTotals[index] {
             let line = NSMutableAttributedString(attributedString: Self.text("● ", size: 9, color: PanelUI.allPlatformsColor))
             line.append(Self.text("全平台  \(PanelUI.formatMetricNumber(total))", size: 12, color: .labelColor, weight: .semibold))
