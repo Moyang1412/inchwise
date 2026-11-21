@@ -134,7 +134,7 @@ final class AccountWorksSection: NSView {
     }
 
     @objc private func showAll() { expanded = true; render() }
-    @objc private func mediaChanged() { if !isHidden { render() } }
+    @objc private func mediaChanged() { if !isHiddenOrHasHiddenAncestor, window != nil { render() } }
     @objc private func connectTapped() { if let account { onConnect?(account) } }
 
     @objc private func refreshTapped() {

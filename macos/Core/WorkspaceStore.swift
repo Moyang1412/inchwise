@@ -51,6 +51,13 @@ final class WorkspaceStore {
     var publishedWorksCache: PublishedWorksIndex?
     var publishCalendarCache: PublishCalendarIndex?
     var refreshingWorkAccounts = Set<String>()
+    /// notifyAccountImagesChanged's throttle: a notice was just sent, and another photo landed since.
+    var imageNoticeHold: DispatchSourceTimer?
+    var imageNoticeQueued = false
+    var notifyCount = 0
+    var inboxProposalReading: InboxProposalReading?
+    /// What rebuildAccountsAndSnapshots last decoded, and from which rows.
+    var built: (accounts: (rows: NSArray, records: [AccountRecord])?, snapshots: (rows: NSArray, records: [AccountSnapshotRecord])?) = (nil, nil)
     var releaseMetricRowsCache: (revision: Int, byItem: [String: [[String: Any]]])?
     var canonicalPayload: CanonicalJSON.StatePayload?
     var verifiedStateBytes: (data: Data, hash: String, payload: CanonicalJSON.StatePayload)?
@@ -451,4 +458,11 @@ final class WorkspaceStore {
         }
     }
 
+}
+
+/// The handoff inbox as last read (WorkspaceStore+Handoff), and what it was read against.
+struct InboxProposalReading {
+    struct Key: Equatable { let files: [String]; let revision: Int; let hash: String; let items: Int }
+    let key: Key
+    let proposals: [PendingInboxProposal]
 }

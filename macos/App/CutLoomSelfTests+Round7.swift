@@ -162,6 +162,8 @@ extension AppDelegate {
         let coverName = store.workCoverFileKey(platform: "抖音", workID: "fixture")
         store.recordWorkCover(platform: "抖音", workID: "fixture", remoteURL: source)
         await store.remoteImages.pendingTask(in: .workCovers, named: coverName)?.value
+        // A photo landing within moments of another is announced with the rest of its burst, a little later.
+        for _ in 0..<20 where observation.count < 2 { try await Task.sleep(nanoseconds: 50_000_000) }
         try requireRound7(store.workCoverFileURLs()[coverName]?.path == root.appendingPathComponent("covers/works/抖音-fixture.png").path
                           && observation.count == 2, "work cover was not cached or did not notify")
 
@@ -187,6 +189,7 @@ extension AppDelegate {
         }, credentials: IntegrationCredentials(usesKeychain: false, environment: ["TIKHUB_API_KEY": "fixture-only"]))
         let outcome = await coordinator.refresh(store: store, manual: true)
         await store.remoteImages.pendingTask(in: .avatars, named: RemoteImageCache.fileKey(account.id))?.value
+        for _ in 0..<20 where observation.count < 5 { try await Task.sleep(nanoseconds: 50_000_000) }
         let finalCalls = await fixture.calls
         try requireRound7(outcome == .updated(accounts: 1) && finalCalls.last == "profile" && observation.count == 5,
                           "profile refresh did not cache avatar from the existing payload")

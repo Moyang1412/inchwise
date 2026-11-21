@@ -4,23 +4,40 @@ import Foundation
 extension WorkspaceStore {
     // MARK: - Multi-Agent Coordination (Inbox, Field-Level Concurrency, Proposal v1/v2, 3-Way Undo)
 
+    /// 今天 and its health line both ask on every visit. The files are read again only when one is added, removed or
+    /// rewritten, or the workspace changed (a proposal's status depends on it); otherwise the last reading stands.
     func listInboxProposals() -> [PendingInboxProposal] {
-        guard let urls = try? inboxProposalFiles() else { return [] }
-        return urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url in
+        (try? readInboxProposals()) ?? []
+    }
+
+    /// The count only needs the files to parse; checking each proposal against the workspace is left to the list.
+    func pendingInboxProposalCount() throws -> Int {
+        let (urls, key) = try inboxProposalFiles()
+        if let cached = inboxProposalReading, cached.key == key { return cached.proposals.count }
+        return urls.reduce(into: 0) { count, url in if (try? readObject(from: url)) != nil { count += 1 } }
+    }
+
+    private func inboxProposalFiles() throws -> ([URL], InboxProposalReading.Key) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        let urls = try fileManager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+            .filter { $0.pathExtension.lowercased() == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let files = urls.map { url -> String in
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            return "\(url.lastPathComponent)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? -1)"
+        }
+        return (urls, InboxProposalReading.Key(files: files, revision: snapshot.revision, hash: snapshot.hash, items: itemsGeneration))
+    }
+
+    private func readInboxProposals() throws -> [PendingInboxProposal] {
+        let (urls, key) = try inboxProposalFiles()
+        if let cached = inboxProposalReading, cached.key == key { return cached.proposals }
+        let proposals = urls.compactMap { url -> PendingInboxProposal? in
             guard let raw = try? readObject(from: url) else { return nil }
             return inspectProposal(raw: raw, url: url)
         }
-    }
-
-    func pendingInboxProposalCount() throws -> Int {
-        try inboxProposalFiles().reduce(into: 0) { count, url in
-            if (try? readObject(from: url)) != nil { count += 1 }
-        }
-    }
-
-    private func inboxProposalFiles() throws -> [URL] {
-        try fileManager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-            .filter { $0.pathExtension.lowercased() == "json" }
+        inboxProposalReading = InboxProposalReading(key: key, proposals: proposals)
+        return proposals
     }
 
     func inspectProposal(raw: [String: Any], url: URL) -> PendingInboxProposal {

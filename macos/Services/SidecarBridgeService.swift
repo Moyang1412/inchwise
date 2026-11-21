@@ -28,6 +28,8 @@ final class SidecarBridgeService {
     private var nodeOutcome: NodeLocator.Outcome?
     private var nodeWaiters: [@MainActor (NodeLocator.Outcome) -> Void] = []
     private var nodeGeneration = 0
+    private var profileCache: (stamp: String, names: [String])?
+    private let profileCacheLock = NSLock()
     private let nodeQueue = DispatchQueue(label: "cutloom.sidecar.node", qos: .userInitiated)
 
     /// Finds node off the main thread and answers on it. The search asks the login shell (up to 4 s) and runs
@@ -155,11 +157,22 @@ final class SidecarBridgeService {
     }
 
     /// The browser profiles the sidecar knows (config.json › profiles), read without writing anything.
+    /// 今天 asks on every render: the file is read again only when it changed.
     func profileNames() -> [String] {
         guard let dir = resolveSidecarDirectory() else { return [] }
         let candidates = ["config.json", "config.example.json"].map { dir.appendingPathComponent($0) }
-        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
-              let data = try? Data(contentsOf: url),
+        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return [] }
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let stamp = "\(url.path)|\(modified?.timeIntervalSince1970 ?? 0)"
+        profileCacheLock.lock()
+        defer { profileCacheLock.unlock() }
+        if let profileCache, profileCache.stamp == stamp { return profileCache.names }
+        let names = Self.readProfileNames(url)
+        profileCache = (stamp, names)
+        return names
+    }
+    private static func readProfileNames(_ url: URL) -> [String] {
+        guard let data = try? Data(contentsOf: url),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let profiles = object["profiles"] as? [String: Any] else { return [] }
         return profiles.keys.sorted()

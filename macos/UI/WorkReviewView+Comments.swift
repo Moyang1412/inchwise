@@ -15,10 +15,12 @@ extension WorkReviewView {
         commentsHost.setHuggingPriority(.init(1), for: .horizontal)
     }
 
-    func renderComments(for work: PublishedWork) {
-        commentsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    /// `ifChanged`: from a whole-page redraw — the section stays as it is when nothing it shows has changed (laying
+    /// out a few hundred comments again was most of a 复盘 reload).
+    func renderComments(for work: PublishedWork, ifChanged: Bool = false) {
         let supported = WorkComments.slug(for: work.platform) != nil
-        let file = supported ? WorkComments.load(root: store.appRoot, accountID: work.accountID, workID: work.workID) : nil
+        let stamped = supported ? WorkComments.loadStamped(root: store.appRoot, accountID: work.accountID, workID: work.workID) : nil
+        let file = stamped?.file
         let fetching = commentsFetchingWorkIDs.contains(work.id)
 
         let title = PanelUI.makeSectionTitle("评论区", size: 15)
@@ -34,6 +36,11 @@ extension WorkReviewView {
         }
         if fetching { captionText = "正在用浏览器助手读评论（约半分钟到几分钟）…" }
         let caption = PanelUI.makeInlineCaption(captionText, size: 12, horizontalCompression: .defaultLow)
+        let key = [work.id, stamped?.stamp ?? "-", captionText, commentsStatus[work.id] ?? "",
+                   commentsExpandedWorkID == work.id ? "open" : ""].joined(separator: "\u{1}")
+        if ifChanged, key == renderedCommentsKey, !commentsHost.arrangedSubviews.isEmpty { return }
+        renderedCommentsKey = key
+        commentsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         caption.textColor = .secondaryLabelColor
         caption.toolTip = captionText
         var headerViews: [NSView] = [title, caption, NSView()]

@@ -16,6 +16,7 @@ final class MainSplitViewController: NSSplitViewController {
     var pickingManualReviewItem = false
     var writingFocus: WritingFocusState?
     private var isRestoringLayout = false
+    private var reloadedAtNotice = -1
     let sidebarController: SidebarPaneController
     let listController: ContentListPaneController
     let detailController: WorkspaceDetailController
@@ -27,9 +28,7 @@ final class MainSplitViewController: NSSplitViewController {
     private let paletteController = CommandPaletteController()
     private var integrationWindow: IntegrationToolsWindow?
     let deletionUndoManager = UndoManager()
-    private static let sidebarMinimumWidth: CGFloat = 180
-    private static let sidebarMaximumWidth: CGFloat = 220
-    private static let sidebarDefaultWidth: CGFloat = 200
+    private static let sidebarMinimumWidth: CGFloat = 180, sidebarMaximumWidth: CGFloat = 220, sidebarDefaultWidth: CGFloat = 200
 
     enum LayoutKey {
         static let sidebarCollapsed = "CutLoom.layout.sidebarCollapsed"
@@ -108,9 +107,8 @@ final class MainSplitViewController: NSSplitViewController {
             }
             return true
         }
-        store.onChange = { [weak self] in
-            DispatchQueue.main.async { self?.reloadAll() }
-        }
+        // A burst of notices, or one already redrawn for (a page's onMutated), reloads once.
+        store.onChange = { [weak self] in if let self, self.store.notifyCount != self.reloadedAtNotice { self.reloadAll() } }
         store.startInboxWatcher()
         if persistLayout {
             if let saved = layoutDefaults.string(forKey: LayoutKey.selection), store.items.contains(where: { $0.id == saved }) {
@@ -280,7 +278,8 @@ final class MainSplitViewController: NSSplitViewController {
     }
 
     func reloadAll() {
-        // Cheap for the observer (revision compare): keeps the menu-bar follower count in step with in-app changes.
+        reloadedAtNotice = store.notifyCount
+        // Cheap for the observer (revision compare): keeps the menu-bar count in step with in-app changes.
         defer { NotificationCenter.default.post(name: FollowerStatusItemController.storeDidChange, object: nil) }
         if persistLayout {
             layoutDefaults.set(activeMode.rawValue, forKey: LayoutKey.activeMode)

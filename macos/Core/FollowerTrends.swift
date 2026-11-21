@@ -98,8 +98,6 @@ private final class FollowerTrendCache {
         let brand: String?
     }
 
-    private let revision: Int
-    private let hash: String
     private let accounts: [AccountRecord]
     private let snapshots: [AccountSnapshotRecord]
     private let enabledAccounts: [AccountRecord]
@@ -116,8 +114,6 @@ private final class FollowerTrendCache {
     }()
 
     init(store: WorkspaceStore) {
-        revision = store.snapshot.revision
-        hash = store.snapshot.hash
         accounts = store.accounts
         snapshots = store.accountSnapshots
         enabledAccounts = accounts.filter(\.enabled)
@@ -131,9 +127,10 @@ private final class FollowerTrendCache {
         snapshotsByAccount = index
     }
 
+    /// A trend depends only on the accounts and their counts: a save that left both as they were (the arrays are
+    /// kept, see rebuildAccountsAndSnapshots) keeps every computed trend.
     func matches(_ store: WorkspaceStore) -> Bool {
-        revision == store.snapshot.revision && hash == store.snapshot.hash
-            && sharesElements(accounts, store.accounts) && sharesElements(snapshots, store.accountSnapshots)
+        sharesElements(accounts, store.accounts) && sharesElements(snapshots, store.accountSnapshots)
     }
 
     private func sharesElements<Element>(_ cached: [Element], _ current: [Element]) -> Bool {

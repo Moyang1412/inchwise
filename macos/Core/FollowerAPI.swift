@@ -164,10 +164,15 @@ enum FollowerAPI {
         return url
     }
 
-    static func day(_ date: Date = Date()) -> String {
-        let format = DateFormatter(); format.locale = Locale(identifier: "en_US_POSIX"); format.calendar = Calendar(identifier: .gregorian); format.timeZone = .current; format.dateFormat = "yyyy-MM-dd"
-        return format.string(from: date)
-    }
+    /// One formatter for the whole app (it was made anew on every call, dozens of times a redraw). It follows the
+    /// Mac's time zone as it changes; formatting is thread-safe.
+    private static let dayFormatter: DateFormatter = {
+        let format = DateFormatter(); format.locale = Locale(identifier: "en_US_POSIX"); format.calendar = Calendar(identifier: .gregorian)
+        format.timeZone = .autoupdatingCurrent; format.dateFormat = "yyyy-MM-dd"
+        return format
+    }()
+
+    static func day(_ date: Date = Date()) -> String { dayFormatter.string(from: date) }
 
     static func reserve(path: String, root: URL, date: Date = Date()) throws {
         guard knownPaths.contains(path) else { throw IntegrationError.message("接口费用上限未知，未发送请求。") }

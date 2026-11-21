@@ -213,7 +213,8 @@ final class InboxDashboardView: NSView {
         if selectedProposalIndex >= proposals.count { selectedProposalIndex = 0 }
         followerDashboard.reload(endingOn: FollowerAPI.day(now))
         insightsView.update(store.followerInsights(days: 7, endingOn: FollowerAPI.day(now)))
-        latestEpisode.update(store.latestEpisodeSummary(endingOn: FollowerAPI.day(now)))
+        // Only the older creation layout shows it; worked out for nothing otherwise.
+        if AppFeatures.showsLegacyCreation { latestEpisode.update(store.latestEpisodeSummary(endingOn: FollowerAPI.day(now))) }
         healthBar.showsOnlyAttention = !AppFeatures.showsLegacyCreation
         healthBar.update(store.systemHealth(now: now))
         reloadAgentSections()

@@ -8,6 +8,13 @@ extension InboxFollowerDashboardView {
     static let chartPlatformKey = "CutLoom.followerTrends.chartPlatform"
     static let chartBrandKey = "CutLoom.followerTrends.brand"
 
+    /// Everything besides the trend that this section draws from. A save elsewhere (a 复盘 note) changes the
+    /// workspace's revision but none of these, so it no longer rebuilds the section.
+    var pageInputs: FollowerPageInputs {
+        FollowerPageInputs(works: store.allPublishedWorks(), accounts: store.accounts, images: store.remoteImageRevision,
+                           brand: chartBrand, profiles: SidecarBridgeService.shared.profileNames())
+    }
+
     /// The brands with an enabled account, in the order 账号 lists them.
     var followerBrands: [String] {
         var seen = Set<String>()
@@ -121,4 +128,12 @@ extension InboxFollowerDashboardView {
     @objc private func chartPlatformPicked() {
         pinnedChartPlatform = chartPlatformPopup.selectedItem?.representedObject as? String
     }
+}
+
+struct FollowerPageInputs: Equatable {
+    let works: [PublishedWork]
+    let accounts: [AccountRecord]
+    let images: Int
+    let brand: String?
+    let profiles: [String]
 }

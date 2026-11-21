@@ -9,8 +9,18 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     var onOpenEntry: ((CalendarPublishEntry) -> Void)?
     /// Arrow keys: -1/+1 for a day, -7/+7 for a week. The owner may change month.
     var onMoveSelection: ((Int) -> Void)?
-    var selectedDay = "" { didSet { if selectedDay != oldValue { needsDisplay = true } } }
-    private var hoveredDay: String? { didSet { if hoveredDay != oldValue { needsDisplay = true } } }
+    var selectedDay = "" {
+        didSet {
+            guard selectedDay != oldValue else { return }
+            for rect in [cellRect(oldValue), cellRect(selectedDay)].compactMap({ $0 }) { setNeedsDisplay(rect) }
+        }
+    }
+    private var hoveredDay: String? {
+        didSet {
+            guard hoveredDay != oldValue else { return }
+            for rect in [cellRect(oldValue), cellRect(hoveredDay)].compactMap({ $0 }) { setNeedsDisplay(rect) }
+        }
+    }
 
     private let store: WorkspaceStore
     private var month = Date()
@@ -59,14 +69,43 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             if let views = entry.workID.flatMap(store.publishedWork(id:))?.views { plays[entry.day, default: 0] += views }
         }
         playsByDay = plays
+        dayKeys = days.map { FollowerAPI.day($0) }
+        // Photos looked up once per render, not once per chip per draw.
+        avatarImages = Dictionary(entries.compactMap { entry in
+            entry.accountID.flatMap { id in store.avatarFileURL(accountID: id).flatMap(BrandAvatarView.cachedImage).map { (id, $0) } }
+        }, uniquingKeysWith: { first, _ in first })
+        layoutFor = nil
         needsDisplay = true
         setAccessibilityValue("\(entries.count) 条")
     }
 
     var entryCountForTest: Int { byDay.values.reduce(0) { $0 + $1.count } }
-    func chipRectsForTest() -> [(String, NSRect)] { chipRects.map { ($0.entry.title, $0.rect) } }
+    func chipRectsForTest() -> [(String, NSRect)] { layoutCells(); return chipRects.map { ($0.entry.title, $0.rect) } }
 
-    override func draw(_ dirtyRect: NSRect) {
+    /// One day's place in the grid, worked out when the month, its videos or the size change — not on every draw, so
+    /// moving the pointer across days repaints just the two cells it leaves and enters.
+    private struct Cell {
+        let key: String, date: Date, rect: NSRect, inMonth: Bool, isFuture: Bool, isToday: Bool
+        let number: String, numberOrigin: NSPoint, numberSize: NSSize
+        let play: (text: String, origin: NSPoint)?
+        let chips: [(entry: CalendarPublishEntry, rect: NSRect)]
+        let more: (text: String, origin: NSPoint)?
+    }
+    private var cells: [Cell] = []
+    private var dayKeys: [String] = []
+    private var layoutFor: (size: NSSize, today: String)?
+    private var avatarImages: [String: NSImage] = [:]
+    private static let headerAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
+    private static let playFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    private static let moreAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor]
+
+    private func numberFont(today: Bool) -> NSFont { NSFont.monospacedDigitSystemFont(ofSize: 12, weight: today ? .bold : .medium) }
+
+    private func layoutCells() {
+        let todayKey = FollowerAPI.day(Date())
+        if let layoutFor, layoutFor.size == bounds.size, layoutFor.today == todayKey { return }
+        layoutFor = (bounds.size, todayKey)
+        cells.removeAll()
         cellRects.removeAll()
         chipRects.removeAll()
         playRects.removeAll()
@@ -77,31 +116,81 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         let gap: CGFloat = 4
         let cellW = (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
         let cellH = max(44, (bounds.height - Self.headerHeight - gap * CGFloat(rows - 1)) / CGFloat(rows))
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-
-        let symbols = calendar.veryShortStandaloneWeekdaySymbols
-        let headerAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
-        for column in 0..<columns {
-            let index = (calendar.firstWeekday - 1 + column) % 7
-            let text = "周" + symbols[index]
-            let size = (text as NSString).size(withAttributes: headerAttrs)
-            let x = CGFloat(column) * (cellW + gap) + 6
-            (text as NSString).draw(at: NSPoint(x: x, y: (Self.headerHeight - size.height) / 2 - 2), withAttributes: headerAttrs)
-        }
-
-        let todayKey = FollowerAPI.day(Date())
         for (index, date) in days.enumerated() {
-            let key = FollowerAPI.day(date)
+            let key = dayKeys.indices.contains(index) ? dayKeys[index] : FollowerAPI.day(date)
             let column = index % 7, row = index / 7
             let rect = NSRect(x: CGFloat(column) * (cellW + gap), y: Self.headerHeight + CGFloat(row) * (cellH + gap), width: cellW, height: cellH)
             cellRects.append((key, rect))
-            let inMonth = calendar.isDate(date, equalTo: month, toGranularity: .month)
-            let isFuture = key > todayKey
+            let isToday = key == todayKey
+            let number = "\(calendar.component(.day, from: date))"
+            let numberSize = (number as NSString).size(withAttributes: [.font: numberFont(today: isToday)])
+            let numberOrigin = NSPoint(x: rect.minX + 7, y: rect.minY + 5)
+            var play: (text: String, origin: NSPoint)?
+            if let plays = playsByDay[key], plays > 0, rect.width >= 84 {
+                let text = "▶ " + PanelUI.formatMetricNumber(plays, compact: true)
+                let size = (text as NSString).size(withAttributes: [.font: Self.playFont])
+                let origin = NSPoint(x: rect.maxX - 7 - size.width, y: numberOrigin.y + (numberSize.height - size.height) / 2)
+                play = (text, origin)
+                let hit = NSRect(origin: origin, size: size).insetBy(dx: -3, dy: -2)
+                playRects.append((key, hit))
+                addToolTip(hit, owner: self, userData: nil)
+            }
+            var chips: [(entry: CalendarPublishEntry, rect: NSRect)] = []
+            var more: (text: String, origin: NSPoint)?
+            if let list = byDay[key], !list.isEmpty {
+                let top = rect.minY + numberSize.height + 9
+                let available = rect.maxY - 4 - top
+                let fit = max(0, Int((available + 2) / (Self.chipHeight + 2)))
+                let shown = list.count > fit ? max(0, fit - 1) : list.count
+                for (offset, entry) in list.prefix(shown).enumerated() {
+                    let chip = NSRect(x: rect.minX + 4, y: top + CGFloat(offset) * (Self.chipHeight + 2), width: rect.width - 8, height: Self.chipHeight)
+                    chips.append((entry, chip))
+                    chipRects.append((entry, chip))
+                    addToolTip(chip, owner: self, userData: nil)
+                }
+                if list.count > shown {
+                    more = ("+\(list.count - shown) 条", NSPoint(x: rect.minX + 8, y: top + CGFloat(shown) * (Self.chipHeight + 2) + 1))
+                }
+            }
+            cells.append(Cell(key: key, date: date, rect: rect, inMonth: calendar.isDate(date, equalTo: month, toGranularity: .month),
+                              isFuture: key > todayKey, isToday: isToday, number: number, numberOrigin: numberOrigin,
+                              numberSize: numberSize, play: play, chips: chips, more: more))
+        }
+        window?.invalidateCursorRects(for: self)
+    }
+
+    private func cellRect(_ day: String?) -> NSRect? {
+        guard let day else { return nil }
+        return cells.first { $0.key == day }?.rect.insetBy(dx: -2, dy: -2)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        layoutCells()
+        guard !days.isEmpty else { return }
+        let calendar = Calendar.current
+        let columns = 7
+        let gap: CGFloat = 4
+        let cellW = (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+
+        if dirtyRect.minY < Self.headerHeight {
+            let symbols = calendar.veryShortStandaloneWeekdaySymbols
+            for column in 0..<columns {
+                let index = (calendar.firstWeekday - 1 + column) % 7
+                let text = "周" + symbols[index]
+                let size = (text as NSString).size(withAttributes: Self.headerAttrs)
+                let x = CGFloat(column) * (cellW + gap) + 6
+                (text as NSString).draw(at: NSPoint(x: x, y: (Self.headerHeight - size.height) / 2 - 2), withAttributes: Self.headerAttrs)
+            }
+        }
+
+        for item in cells where item.rect.intersects(dirtyRect) {
+            let rect = item.rect, key = item.key
             let cell = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
             // Days already lived get the full cell; days ahead a fainter one, so 「now」 reads at a glance.
-            let strength: CGFloat = isFuture ? 0.5 : 1
+            let strength: CGFloat = item.isFuture ? 0.5 : 1
             // White cells on the page's glow (the same surface as the page's cards); days ahead are fainter.
-            let base = inMonth ? (dark ? NSColor.white.withAlphaComponent(0.06 * strength) : NSColor.white.withAlphaComponent(isFuture ? 0.45 : 0.88)) : NSColor.clear
+            let base = item.inMonth ? (dark ? NSColor.white.withAlphaComponent(0.06 * strength) : NSColor.white.withAlphaComponent(item.isFuture ? 0.45 : 0.88)) : NSColor.clear
             base.setFill()
             cell.fill()
             if key == hoveredDay, key != selectedDay {
@@ -116,53 +205,28 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
                 cell.stroke()
             }
 
-            let number = "\(calendar.component(.day, from: date))"
-            let isToday = key == todayKey
             let numberAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: isToday ? .bold : .medium),
-                .foregroundColor: isToday ? NSColor.white : !inMonth ? NSColor.tertiaryLabelColor : isFuture ? NSColor.secondaryLabelColor : NSColor.labelColor,
+                .font: numberFont(today: item.isToday),
+                .foregroundColor: item.isToday ? NSColor.white : !item.inMonth ? NSColor.tertiaryLabelColor : item.isFuture ? NSColor.secondaryLabelColor : NSColor.labelColor,
             ]
-            let numberSize = (number as NSString).size(withAttributes: numberAttrs)
-            let numberOrigin = NSPoint(x: rect.minX + 7, y: rect.minY + 5)
-            if isToday {
+            let numberSize = item.numberSize, numberOrigin = item.numberOrigin
+            if item.isToday {
                 let pill = NSRect(x: numberOrigin.x - 4, y: numberOrigin.y - 1, width: max(numberSize.width + 8, numberSize.height + 2), height: numberSize.height + 2)
                 NSColor.controlAccentColor.setFill()
                 NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
-                (number as NSString).draw(at: NSPoint(x: pill.midX - numberSize.width / 2, y: numberOrigin.y), withAttributes: numberAttrs)
+                (item.number as NSString).draw(at: NSPoint(x: pill.midX - numberSize.width / 2, y: numberOrigin.y), withAttributes: numberAttrs)
             } else {
-                (number as NSString).draw(at: numberOrigin, withAttributes: numberAttrs)
+                (item.number as NSString).draw(at: numberOrigin, withAttributes: numberAttrs)
             }
 
-            if let plays = playsByDay[key], plays > 0, rect.width >= 84 {
-                let text = "▶ " + PanelUI.formatMetricNumber(plays, compact: true)
+            if let play = item.play {
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
-                    .foregroundColor: inMonth ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor,
+                    .font: Self.playFont, .foregroundColor: item.inMonth ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor,
                 ]
-                let size = (text as NSString).size(withAttributes: attrs)
-                let origin = NSPoint(x: rect.maxX - 7 - size.width, y: numberOrigin.y + (numberSize.height - size.height) / 2)
-                (text as NSString).draw(at: origin, withAttributes: attrs)
-                let hit = NSRect(origin: origin, size: size).insetBy(dx: -3, dy: -2)
-                playRects.append((key, hit))
-                addToolTip(hit, owner: self, userData: nil)
+                (play.text as NSString).draw(at: play.origin, withAttributes: attrs)
             }
-
-            guard let list = byDay[key], !list.isEmpty else { continue }
-            let top = rect.minY + numberSize.height + 9
-            let available = rect.maxY - 4 - top
-            let fit = max(0, Int((available + 2) / (Self.chipHeight + 2)))
-            let shown = list.count > fit ? max(0, fit - 1) : list.count
-            for (offset, entry) in list.prefix(shown).enumerated() {
-                let chip = NSRect(x: rect.minX + 4, y: top + CGFloat(offset) * (Self.chipHeight + 2), width: rect.width - 8, height: Self.chipHeight)
-                drawChip(entry, in: chip, dark: dark)
-                chipRects.append((entry, chip))
-                addToolTip(chip, owner: self, userData: nil)
-            }
-            if list.count > shown {
-                let more = "+\(list.count - shown) 条"
-                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor]
-                (more as NSString).draw(at: NSPoint(x: rect.minX + 8, y: top + CGFloat(shown) * (Self.chipHeight + 2) + 1), withAttributes: attrs)
-            }
+            for chip in item.chips { drawChip(chip.entry, in: chip.rect, dark: dark) }
+            if let more = item.more { (more.text as NSString).draw(at: more.origin, withAttributes: Self.moreAttrs) }
         }
     }
 
@@ -188,7 +252,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         let avatar = NSRect(x: textX, y: rect.minY + 2, width: side, height: side)
         if rect.width < 140 {
             // Narrow: the photo would leave two characters of title.
-        } else if let image = entry.accountID.flatMap(store.avatarFileURL(accountID:)).flatMap(BrandAvatarView.cachedImage) {
+        } else if let image = entry.accountID.flatMap({ avatarImages[$0] }) {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(ovalIn: avatar).addClip()
             image.draw(in: avatar)
@@ -243,6 +307,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        layoutCells()
         let point = convert(event.locationInWindow, from: nil)
         hoveredDay = cellRects.first(where: { $0.rect.contains(point) })?.day
     }
@@ -251,6 +316,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        layoutCells()
         let point = convert(event.locationInWindow, from: nil)
         if let chip = chipRects.first(where: { $0.rect.contains(point) }) {
             onSelectDay?(chip.entry.day)
@@ -261,11 +327,13 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     }
 
     override func resetCursorRects() {
+        layoutCells()
         for chip in chipRects { addCursorRect(chip.rect, cursor: .pointingHand) }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        layoutFor = nil
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
     }

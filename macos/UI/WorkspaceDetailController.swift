@@ -7,6 +7,7 @@ final class WorkspaceDetailController: NSViewController {
     private let store: WorkspaceStore
     private let defaults: UserDefaults
     private var modeViewConstraints: [WorkspaceMode: [NSLayoutConstraint]] = [:]
+    private var pageViews: [WorkspaceMode: NSView] = [:]
     private let draftLabel = PanelUI.makeCaption("", size: 12)
     private let draftIcon: NSImageView = {
         let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "未保存的文字") ?? NSImage())
@@ -120,9 +121,11 @@ final class WorkspaceDetailController: NSViewController {
             (.insights, postReviewHost),
             (.accounts, accountsView),
         ]
+        // A page joins the window the first time it's shown (attachPage): hidden pages still take part in every
+        // layout of the window, and laying out all six at once was most of the wait before the window appeared.
         for (m, v) in pairs {
             v.translatesAutoresizingMaskIntoConstraints = false
-            host.addSubview(v)
+            pageViews[m] = v
             modeViewConstraints[m] = [
                 v.topAnchor.constraint(equalTo: host.topAnchor),
                 v.leadingAnchor.constraint(equalTo: host.leadingAnchor),
@@ -130,6 +133,7 @@ final class WorkspaceDetailController: NSViewController {
                 v.bottomAnchor.constraint(equalTo: host.bottomAnchor),
             ]
         }
+        attachPage(.inbox)
         NSLayoutConstraint.activate(modeViewConstraints[.inbox] ?? [])
         // 化繁为简: 排期 and 复盘 show the account-based pages; the item-based ones stay behind 设置 › 高级.
         PanelUI.pinFill(scheduleView, inside: scheduleHost)
@@ -203,7 +207,12 @@ final class WorkspaceDetailController: NSViewController {
             self?.onSelectMode?(.accounts)
         }
         postReviewOverview.onRecord = { [weak self] anchor in self?.showRecordDataMenu(from: anchor) }
-        accountsView.onMutated = { [weak self] in self?.onMutated?() }
+        // 账号 has already redrawn itself when it reports a change: the app-wide pass that follows leaves it alone.
+        accountsView.onMutated = { [weak self] in
+            self?.pageJustReloaded = .accounts
+            self?.onMutated?()
+            self?.pageJustReloaded = nil
+        }
 
         mainColumn.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(mainColumn)
@@ -291,6 +300,14 @@ final class WorkspaceDetailController: NSViewController {
 
     func refreshFollowerTrendColors() { inboxView.followerDashboard.refreshColors() }
 
+    private func attachPage(_ mode: WorkspaceMode) {
+        guard let page = pageViews[mode], page.superview == nil else { return }
+        host.addSubview(page)
+    }
+
+    /// The page that redrew itself just before asking for the app-wide reload (see accountsView.onMutated).
+    private var pageJustReloaded: WorkspaceMode?
+
     func reload(mode: WorkspaceMode) {
         studioView.reconcileGenerationActivities()
         recoveryRow.isHidden = mode != .inbox || recoveryLabel.stringValue.isEmpty
@@ -330,6 +347,7 @@ final class WorkspaceDetailController: NSViewController {
         insightsView.isHidden = mode != .insights || !showsPostReviewDetail
         if insightsView.isHidden { insightsView.cancelCohortReview() }
         accountsView.isHidden = (mode != .accounts)
+        attachPage(mode)
         NSLayoutConstraint.activate(modeViewConstraints[mode] ?? [])
 
         switch mode {
@@ -340,7 +358,7 @@ final class WorkspaceDetailController: NSViewController {
         case .insights:
             if showsPostReviewDetail { insightsView.reload() } else if comparingWorks { postReviewOverview.reload() }
             else if legacy { worksView.reload() } else { workReview.reload() }
-        case .accounts: accountsView.reload()
+        case .accounts: if pageJustReloaded != .accounts { accountsView.reload() }
         }
     }
 

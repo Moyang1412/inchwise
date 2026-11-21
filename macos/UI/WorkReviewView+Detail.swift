@@ -129,7 +129,7 @@ extension WorkReviewView {
             if let first = metricsRow.arrangedSubviews.first, first !== tile { tile.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
         }
         renderPreviousCallout(for: work)
-        renderComments(for: work)
+        renderComments(for: work, ifChanged: true)
 
         let note = store.workReview(workID: work.id)
         stage.show(path: note.localVideoPath, workID: work.id)

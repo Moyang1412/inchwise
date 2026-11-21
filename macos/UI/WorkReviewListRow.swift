@@ -84,6 +84,8 @@ final class ReviewListRow: ThemedLayerView {
     private let mark: ReviewStatusMark
     private(set) var titleText = ""
     let pace: ReviewPace?
+    /// The peer median the row was made with (复盘 keeps a row while its work and this are unchanged).
+    let median: Double?
 
     static let trailingWidth: CGFloat = 58
     static let insets = NSEdgeInsets(top: 7, left: 8, bottom: 7, right: 8)
@@ -100,6 +102,7 @@ final class ReviewListRow: ThemedLayerView {
         self.work = work
         mark = ReviewStatusMark(reviewed: work.hasReview)
         pace = ReviewPace.make(value: work.reviewBasis.value, median: median)
+        self.median = median
         super.init(frame: .zero)
         identifier = NSUserInterfaceItemIdentifier("review-row.\(work.id)")
         cornerRadiusValue = ThemeTokens.Radius.md

@@ -308,6 +308,9 @@ extension AccountsWorkspaceView {
         let activeAsc = store.accountSnapshotIndex.activeByAccount[selectedID] ?? []
         guard previous?.account != acc || previous?.snapshots != activeAsc else { return }
         renderedAccountHistory = (acc, activeAsc)
+        if let previous, previous.account.id != acc.id { showsAllSnapshots = false }
+        let limit = showsAllSnapshots ? Int.max : Self.recentSnapshotRows
+        let shown = Array(activeAsc.reversed().prefix(limit))
 
         trendChartView.chartTitle = "\(acc.brand) · \(PanelUI.displayPlatformName(acc.platform)) 粉丝趋势"
         trendChartView.points = activeAsc.map { AccountTrendChartView.Point(date: $0.date, followers: $0.followers) }
@@ -323,9 +326,12 @@ extension AccountsWorkspaceView {
         let tableTitle = "历史快照（\(activeAsc.count) 条生效记录）"
         if let previous, previous.account.id == acc.id {
             if previous.snapshots == activeAsc { return }
-            if !previous.snapshots.isEmpty && !activeAsc.isEmpty {
+            // Rows change in place while every row is listed and the 「显示全部」 line stays as it was.
+            let recent = Self.recentSnapshotRows
+            if !previous.snapshots.isEmpty && !activeAsc.isEmpty, max(previous.snapshots.count, activeAsc.count) <= limit,
+               (previous.snapshots.count > recent) == (activeAsc.count > recent) {
                 (snapshotsHost.arrangedSubviews.first as? NSTextField)?.stringValue = tableTitle
-                applySnapshotRowChanges(activeAsc.reversed().difference(from: previous.snapshots.reversed()))
+                applySnapshotRowChanges(shown.difference(from: Array(previous.snapshots.reversed())))
                 return
             }
         }
@@ -380,9 +386,23 @@ extension AccountsWorkspaceView {
         PanelUI.pin(colHdrRow, inside: colHeaderCard, insets: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
         PanelUI.addFullWidthRow(colHeaderCard, to: snapshotsHost)
 
-        for snap in activeAsc.reversed() {
+        for snap in shown {
             PanelUI.addFullWidthRow(makeSnapshotTableRow(snap), to: snapshotsHost)
         }
+        if activeAsc.count > Self.recentSnapshotRows {
+            let title = showsAllSnapshots ? "只看最近 \(Self.recentSnapshotRows) 条" : "显示全部 \(activeAsc.count) 条"
+            let toggle = PanelUI.makeInlineButton(title, target: self, action: #selector(toggleAllSnapshotsTapped))
+            toggle.identifier = .init("accounts.snapshots.show-all")
+            snapshotsHost.addArrangedSubview(toggle)
+        }
+    }
+
+    static let recentSnapshotRows = 14
+
+    @objc func toggleAllSnapshotsTapped() {
+        showsAllSnapshots.toggle()
+        renderedAccountHistory = nil
+        reloadChartAndSnapshotsTable()
     }
 
     private func applySnapshotRowChanges(_ changes: CollectionDifference<AccountSnapshotRecord>) {

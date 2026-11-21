@@ -51,6 +51,9 @@ final class AccountsWorkspaceView: NSView {
     var onOpenWork: ((String) -> Void)?
     let snapshotsHost = NSStackView()
     var renderedAccountHistory: (account: AccountRecord, snapshots: [AccountSnapshotRecord])?
+    /// 历史快照 lists the newest two weeks unless 「显示全部」 was clicked (90 days of rows made 账号 the heaviest page
+    /// in the window, even while another page showed). Back to two weeks for another account.
+    var showsAllSnapshots = false
     var renderedBrandSummaries: [BrandAccountSummary]?
     let sidecarHost = NSStackView()
     let sidecarStatusLabel = PanelUI.makeCaption("", size: 11)
@@ -71,8 +74,9 @@ final class AccountsWorkspaceView: NSView {
 
     /// A photo arrived: redraw the 账号 list and table (their cache keys don't include avatars).
     @objc private func avatarsChanged() {
-        guard window != nil else { return }
         renderedAccountList = nil
+        // Off screen (another page is showing): the next visit redraws with the new photos.
+        guard window != nil, !isHiddenOrHasHiddenAncestor else { return }
         reload()
     }
 

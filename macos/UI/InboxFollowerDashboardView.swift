@@ -56,7 +56,7 @@ final class InboxFollowerDashboardView: NSView {
     private(set) var insightText = ""
     private(set) var milestoneForTest: FollowerMilestone?
     private(set) var endingOn = ""
-    var rendered: (trend: FollowerTrend, revision: Int, date: String, days: Int, gainsAreGreen: Bool)?
+    var rendered: (trend: FollowerTrend, inputs: FollowerPageInputs, date: String, days: Int, gainsAreGreen: Bool)?
 
     init(store: WorkspaceStore, defaults: UserDefaults) {
         self.store = store
@@ -81,8 +81,8 @@ final class InboxFollowerDashboardView: NSView {
     }
 
     @objc private func avatarsChanged() {
-        guard !endingOn.isEmpty, window != nil else { return }
         rendered = nil
+        guard !endingOn.isEmpty, window != nil, !isHiddenOrHasHiddenAncestor else { return }
         reload(endingOn: endingOn)
     }
 
@@ -103,10 +103,10 @@ final class InboxFollowerDashboardView: NSView {
         self.endingOn = endingOn
         let days = Self.periods[periodControl.selectedSegment]
         let all = store.followerTrend(days: days, endingOn: endingOn, brand: chartBrand)
-        let gainsAreGreen = FollowerTrendAppearance.gainsAreGreen(in: defaults)
-        if let rendered, rendered.revision == store.snapshot.revision, rendered.date == endingOn,
+        let gainsAreGreen = FollowerTrendAppearance.gainsAreGreen(in: defaults), inputs = pageInputs
+        if let rendered, rendered.inputs == inputs, rendered.date == endingOn,
            rendered.days == days, rendered.gainsAreGreen == gainsAreGreen, rendered.trend == all { return }
-        rendered = (all, store.snapshot.revision, endingOn, days, gainsAreGreen)
+        rendered = (all, inputs, endingOn, days, gainsAreGreen)
 
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         cards.removeAll()

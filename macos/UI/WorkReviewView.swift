@@ -17,6 +17,8 @@ final class WorkReviewView: NSView {
     var listRows: [ReviewListRow] = []
     /// Median plays per account, for the list's 「↑32%」 and the verdict.
     private(set) var medians: [String: Double] = [:]
+    private var renderedList: ListContent?
+    private var revealedWorkID: String?
     var selectedWorkID: String? {
         didSet { if selectedWorkID != oldValue { defaults.set(selectedWorkID, forKey: Self.selectionKey) } }
     }
@@ -67,6 +69,8 @@ final class WorkReviewView: NSView {
     /// 评论区 (WorkReviewView+Comments): the section, which work shows all its comments, pulls running, their outcome.
     let commentsHost = NSStackView()
     var commentsExpandedWorkID: String?
+    /// What the comments section last showed (renderComments skips a redraw that would show the same).
+    var renderedCommentsKey: String?
     var commentsFetchingWorkIDs: Set<String> = []
     var commentsStatus: [String: String] = [:]
     private let detailEmpty = NSView()
@@ -178,12 +182,24 @@ final class WorkReviewView: NSView {
         updateProgress()
         works = filteredWorks
         if selectedWorkID.flatMap(store.publishedWork(id:)) == nil { selectedWorkID = works.first?.id }
-        renderList()
+        let revealed = revealedWorkID
+        let rebuilt = renderList()
         renderDetail()
-        revealSelectedRow()
+        // Scrolling there lays the whole list out: only when the list or the open work changed.
+        if rebuilt || revealed != selectedWorkID { revealSelectedRow() }
     }
 
-    private func renderList() {
+    /// Rebuilds the list only when what it shows changed (works, their pace, the day the headings count from);
+    /// rows whose work is unchanged are kept rather than made and measured again. Returns whether it rebuilt.
+    @discardableResult
+    private func renderList() -> Bool {
+        let shown = ListContent(works: works, medians: works.map { medians[$0.id] }, day: FollowerAPI.day())
+        if !works.isEmpty, shown == renderedList {
+            listRows.forEach { $0.isSelectedRow = $0.work.id == selectedWorkID }
+            return false
+        }
+        renderedList = shown
+        let reusable = Dictionary(listRows.map { ($0.work.id, $0) }, uniquingKeysWith: { first, _ in first })
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         listRows.removeAll()
         listEmpty.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -195,7 +211,7 @@ final class WorkReviewView: NSView {
                 listEmpty.addArrangedSubview(PanelUI.makeActionButton("去账号连接平台", target: self, action: #selector(openAccountsTapped), prominent: true))
             }
             PanelUI.addFullWidthRow(listEmpty, to: listStack)
-            return
+            return true
         }
         var lastDay: String?
         for work in works {
@@ -209,12 +225,15 @@ final class WorkReviewView: NSView {
                 PanelUI.addFullWidthRow(wrap, to: listStack)
                 lastDay = day
             }
-            let row = makeListRow(work)
+            let kept = reusable[work.id].flatMap { $0.work == work && $0.median == medians[work.id] ? $0 : nil }
+            let row = kept ?? makeListRow(work)
             row.isSelectedRow = work.id == selectedWorkID
             listRows.append(row)
             PanelUI.addFullWidthRow(row, to: listStack)
         }
+        return true
     }
+    private struct ListContent: Equatable { let works: [PublishedWork]; let medians: [Double?]; let day: String }
 
     /// 「已复盘 3 / 30」, the bar, 「还剩 27 条」 and the filter's 「待复盘 27」.
     func updateProgress() {
@@ -296,6 +315,7 @@ final class WorkReviewView: NSView {
     /// to an unplaced row lands somewhere in the middle (复盘 opened from another page showed a list with no selection).
     func revealSelectedRow() {
         guard let row = listRows.first(where: { $0.work.id == selectedWorkID }) else { return }
+        revealedWorkID = selectedWorkID
         listScroll.layoutSubtreeIfNeeded()
         if listRows.first === row {
             listScroll.contentView.scroll(to: .zero)
@@ -332,7 +352,8 @@ final class WorkReviewView: NSView {
     @objc private func openAccountsTapped() { onOpenAccounts?() }
 
     @objc private func mediaChanged() {
-        guard !isHidden, window != nil else { return }
+        // Its parent is what hides on other pages: check the whole chain, or every cover reloads an unseen list.
+        guard !isHiddenOrHasHiddenAncestor, window != nil else { return }
         listRows.forEach { $0.needsDisplay = true }
         reload()
     }

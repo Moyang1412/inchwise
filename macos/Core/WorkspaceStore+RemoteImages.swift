@@ -35,7 +35,7 @@ extension WorkspaceStore {
                                     isCurrent: { [weak self] in
             guard let self, snapshot.stateID == stateID else { return false }
             return account(byID: accountID) != nil
-        }, didInstall: { [weak self] in self?.notifyAccountImagesChanged() },
+        }, didInstall: { [weak self] in self?.notifyImageDownloaded() },
            didFail: { [weak self] detail in
             self?.logAvatarIssue(accountID: accountID, platform: platform, reason: "download_failed", detail: detail)
         })
@@ -59,7 +59,7 @@ extension WorkspaceStore {
         let stateID = snapshot.stateID
         remoteImages.record(in: .workCovers, named: workCoverFileKey(platform: platform, workID: workID), url: remoteURL,
                             isCurrent: { [weak self] in self?.snapshot.stateID == stateID },
-                            didInstall: { [weak self] in self?.notifyAccountImagesChanged() })
+                            didInstall: { [weak self] in self?.notifyImageDownloaded() })
     }
 
     /// logs/avatar.jsonl — why a photo didn't land (no field, host, HTTP status), never URLs' queries or keys.
@@ -85,7 +85,21 @@ extension WorkspaceStore {
         }
     }
 
+    /// A photo removed or put back (deleting an account, undo): said at once.
     func notifyAccountImagesChanged() {
+        imageNoticeQueued = false
         NotificationCenter.default.post(name: .accountAvatarsDidChange, object: self)
+    }
+
+    /// A downloaded photo: the first of a batch shows at once; the rest of a burst (a page of covers landing together)
+    /// arrive as one more notice a moment later, instead of one full page reload per picture.
+    func notifyImageDownloaded() {
+        if imageNoticeHold != nil { imageNoticeQueued = true; return }
+        notifyAccountImagesChanged()
+        imageNoticeHold = PanelUI.feedbackTimer(after: .milliseconds(400)) { [weak self] in
+            guard let self else { return }
+            self.imageNoticeHold = nil
+            if self.imageNoticeQueued { self.notifyImageDownloaded() }
+        }
     }
 }

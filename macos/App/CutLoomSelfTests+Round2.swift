@@ -238,10 +238,19 @@ extension AppDelegate {
             return "round2-accounts: native window was not installed"
         }
         let accountView = detail.accountsView
+        // Two headings, the newest two weeks, and 「显示全部 90 条」; then every row.
+        guard accountView.snapshotsHost.arrangedSubviews.count == 2 + AccountsWorkspaceView.recentSnapshotRows + 1,
+              (accountView.snapshotsHost.arrangedSubviews.last as? NSButton)?.title == "显示全部 90 条" else {
+            return "round2-accounts: history should list the newest two weeks first (\(accountView.snapshotsHost.arrangedSubviews.count))"
+        }
+        accountView.toggleAllSnapshotsTapped()
         let originalRows = accountView.snapshotsHost.arrangedSubviews
-        guard originalRows.count == 92, accountView.trendChartView.points.count == 90 else {
+        guard originalRows.count == 93, accountView.trendChartView.points.count == 90 else {
             return "round2-accounts: fixture did not render 90 history rows"
         }
+        // Each page joins the window on its first visit (a one-off cost that used to be paid at launch); the budget
+        // is for switching back and forth after that.
+        for mode in [WorkspaceMode.studio, .accounts] { split.switchMode(mode); content.layoutSubtreeIfNeeded() }
         var durations: [Double] = []
         for _ in 0..<15 {
             split.switchMode(.studio)

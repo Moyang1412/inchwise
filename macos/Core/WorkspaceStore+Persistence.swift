@@ -110,7 +110,9 @@ extension WorkspaceStore {
         securePermissions(url, directory: false)
     }
 
+    /// Counts every change notice, so the window can tell a notice it has already redrawn for (see reloadAll).
     func notify() {
+        notifyCount &+= 1
         DispatchQueue.main.async { [weak self] in self?.onChange?() }
     }
 

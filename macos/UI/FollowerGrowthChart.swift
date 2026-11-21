@@ -84,6 +84,7 @@ final class FollowerGrowthChart: NSView {
         totals = series.map { $0.points.map(\.followers) }
         let days = Set(dates)
         self.dots = dots.filter { days.contains($0.day) && series.map(\.platform).contains($0.platform) }
+        dataGeneration &+= 1
         hoverIndex = nil
         updateAccessibility()
         needsDisplay = true
@@ -121,19 +122,41 @@ final class FollowerGrowthChart: NSView {
         return (widths.max() ?? 0) + 14
     }
 
-    private var plot: NSRect {
+    /// Where the lines go and the values they span. Measuring every end label and scanning every value is not free,
+    /// and each point drawn asks for both: worked out once per data, size, mode and highlighted platform, so moving
+    /// the pointer across the chart only redraws.
+    private struct GeometryKey: Equatable {
+        let size: NSSize, mode: Mode, highlighted: String?, data: Int
+    }
+    private var dataGeneration = 0
+    private var geometry: (key: GeometryKey, plot: NSRect, range: (low: Int, high: Int), hasLines: Bool)?
+
+    private var cachedGeometry: (plot: NSRect, range: (low: Int, high: Int), hasLines: Bool) {
+        let key = GeometryKey(size: bounds.size, mode: mode, highlighted: highlightedPlatform, data: dataGeneration)
+        if let geometry, geometry.key == key { return (geometry.plot, geometry.range, geometry.hasLines) }
+        let fresh = (plot: computedPlot, range: computedRange, hasLines: computedHasLines)
+        geometry = (key, fresh.plot, fresh.range, fresh.hasLines)
+        return fresh
+    }
+
+    private var plot: NSRect { cachedGeometry.plot }
+    private var range: (low: Int, high: Int) { cachedGeometry.range }
+    private var hasLines: Bool { cachedGeometry.hasLines }
+
+    private var computedPlot: NSRect {
         var rect = bounds.divided(atDistance: 18, from: .maxYEdge).remainder.insetBy(dx: 0, dy: 10)
-        let left: CGFloat = mode == .total && hasLines ? 44 : 8   // 总量: room for the gridline values
+        let lines = computedHasLines
+        let left: CGFloat = mode == .total && lines ? 44 : 8   // 总量: room for the gridline values
         rect.origin.x += left
-        rect.size.width -= left + (hasLines ? labelColumn : 8)
+        rect.size.width -= left + (lines ? labelColumn : 8)
         return rect
     }
 
-    private var hasLines: Bool {
+    private var computedHasLines: Bool {
         mode == .total ? totalLine.values.compactMap { $0 }.count >= 2 : gains.contains { $0.compactMap { $0 }.count >= 2 }
     }
 
-    private var range: (low: Int, high: Int) {
+    private var computedRange: (low: Int, high: Int) {
         let values = plotted.flatMap { $0.compactMap { $0 } }
         if mode == .total {
             // Fitted to the counts, with a little air; never a span so thin that one follower looks like a cliff.

@@ -51,9 +51,29 @@ enum WorkComments {
     }
 
     static func load(root: URL, accountID: String, workID: String) -> WorkCommentFile? {
-        guard let data = try? Data(contentsOf: fileURL(root: root, accountID: accountID, workID: workID)) else { return nil }
-        return decode(data)
+        loadStamped(root: root, accountID: accountID, workID: workID)?.file
     }
+
+    /// The file and when it last changed. 复盘 redraws a work's page often (a note saved, a cover landed): the same file
+    /// is decoded once, until it is pulled again.
+    static func loadStamped(root: URL, accountID: String, workID: String) -> (file: WorkCommentFile, stamp: String)? {
+        let url = fileURL(root: root, accountID: accountID, workID: workID)
+        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+              let modified = values.contentModificationDate else { return nil }
+        let stamp = "\(modified.timeIntervalSince1970)|\(values.fileSize ?? -1)"
+        loadLock.lock()
+        let hit = loaded[url.path]
+        loadLock.unlock()
+        if let hit, hit.stamp == stamp { return (hit.file, stamp) }
+        guard let data = try? Data(contentsOf: url), let file = decode(data) else { return nil }
+        loadLock.lock()
+        if loaded.count > 24 { loaded.removeAll() }
+        loaded[url.path] = (stamp, file)
+        loadLock.unlock()
+        return (file, stamp)
+    }
+    nonisolated(unsafe) private static var loaded: [String: (stamp: String, file: WorkCommentFile)] = [:]
+    private static let loadLock = NSLock()
 
     static func decode(_ data: Data) -> WorkCommentFile? {
         let decoder = JSONDecoder()

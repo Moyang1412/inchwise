@@ -354,7 +354,7 @@ final class PublishCalendarView: NSView {
         reload()
     }
 
-    @objc private func mediaChanged() { if !isHidden, window != nil { reload() } }
+    @objc private func mediaChanged() { if !isHiddenOrHasHiddenAncestor, window != nil { reload() } }
 }
 
 /// A 已排期 entry in the day panel: time, account, title; opens the item if it has one.

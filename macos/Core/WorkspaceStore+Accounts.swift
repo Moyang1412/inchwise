@@ -81,24 +81,6 @@ extension WorkspaceStore {
         return true
     }
 
-    func rebuildAccountsAndSnapshots() {
-        let accountRows = rawState["accounts"] as? [[String: Any]] ?? []
-        accounts = accountRows.map(AccountRecord.init(dict:))
-
-        let snapshotRows = rawState["accountSnapshots"] as? [[String: Any]] ?? []
-        accountSnapshots = snapshotRows.compactMap(AccountSnapshotRecord.init(dict:)).sorted { lhs, rhs in
-            if lhs.date != rhs.date { return lhs.date < rhs.date }
-            if lhs.capturedAt != rhs.capturedAt { return lhs.capturedAt < rhs.capturedAt }
-            return lhs.id < rhs.id
-        }
-
-        if let current = selectedAccountID, accounts.contains(where: { $0.id == current }) {
-            // keep current selection
-        } else {
-            selectedAccountID = accounts.first(where: { $0.enabled })?.id ?? accounts.first?.id
-        }
-    }
-
     func account(byID id: String) -> AccountRecord? {
         accounts.first { $0.id == id }
     }
