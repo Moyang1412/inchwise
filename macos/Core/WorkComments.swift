@@ -35,11 +35,13 @@ enum WorkComments {
 
     static func slug(for platform: String) -> String? { sidecarSlugs[PanelUI.displayPlatformName(platform)] }
 
-    /// The same file name the sidecar writes (`comments.mjs` safeName).
+    /// The same file name the sidecar writes (`comments.mjs` safeName), never 「.」 or 「..」.
     static func safeName(_ text: String) -> String {
         let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
         let mapped = String(text.map { allowed.contains($0) ? $0 : "_" }.prefix(120))
-        return mapped.isEmpty ? "_" : mapped
+        if mapped.isEmpty { return "_" }
+        // 「.」 and 「..」 would point outside the comments folder.
+        return mapped.allSatisfy { $0 == "." } ? String(repeating: "_", count: mapped.count) : mapped
     }
 
     static func fileURL(root: URL, accountID: String, workID: String) -> URL {

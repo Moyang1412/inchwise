@@ -124,13 +124,18 @@ extension WorkspaceStore {
     func exportAccountWorksJSON() -> String {
         var byAccount: [String: [[String: Any]]] = [:]
         var order: [String] = []
-        for work in allPublishedWorks() {
-            if byAccount[work.accountID] == nil { order.append(work.accountID) }
-            var row: [String: Any] = ["id": work.workID, "title": work.title, "platform": work.platform]
-            if let url = work.url { row["url"] = url }
-            if let comments = work.comments { row["comments"] = comments }
-            if let publishedAt = work.publishedAt { row["publishedAt"] = publishedAt.ISO8601Format() }
-            byAccount[work.accountID, default: []].append(row)
+        // Per account, not the deduplicated list: an old duplicate binding mustn't leave an enabled account empty.
+        for account in accounts where account.enabled {
+            let works = publishedWorks(accountID: account.id)
+            guard !works.isEmpty, byAccount[account.id] == nil else { continue }
+            order.append(account.id)
+            byAccount[account.id] = works.map { work in
+                var row: [String: Any] = ["id": work.workID, "title": work.title, "platform": work.platform]
+                if let url = work.url { row["url"] = url }
+                if let comments = work.comments { row["comments"] = comments }
+                if let publishedAt = work.publishedAt { row["publishedAt"] = publishedAt.ISO8601Format() }
+                return row
+            }
         }
         let payload: [String: Any] = [
             "ok": true,

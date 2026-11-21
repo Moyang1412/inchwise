@@ -109,7 +109,8 @@ test('pulling writes one owner-only file per work, skips works the platform says
     { id: 'm_c', brand: '墨点实验室', platform: '视频号', enabled: true },
   ];
   const works = [
-    { accountId: 'm_b', works: [{ id: 'BV1', title: '有评论', comments: 2 }, { id: 'BV0', title: '没人评论', comments: 0 }] },
+    { accountId: 'm_b', works: [{ id: 'BV1', title: '有评论', comments: 2 }, { id: 'BV0', title: '没人评论', comments: 0 },
+      { id: 'BVnew', title: '昨天发的', comments: 0, publishedAt: '2026-11-20T02:00:00Z' }] },
     { accountId: 'm_y', works: [{ id: 'yt1', title: 'YouTube 没给数' }] },
   ];
   const asked = {};
@@ -126,10 +127,10 @@ test('pulling writes one owner-only file per work, skips works the platform says
       now: new Date('2026-11-21T00:00:00Z'),
     });
     assert.deepEqual(Object.keys(out.platforms), ['bilibili', 'youtube'], '视频号 isn\'t readable yet; 抖音/小红书 have no account');
-    assert.deepEqual(asked.bilibili, ['BV1']);
+    assert.deepEqual(asked.bilibili, ['BV1', 'BVnew'], 'a new work\'s 0 may be stale: read it again');
     assert.deepEqual(asked.youtube, ['yt1']);
-    assert.equal(out.platforms.bilibili.files, 1);
-    assert.equal(out.platforms.bilibili.comments, 2);
+    assert.equal(out.platforms.bilibili.files, 2);
+    assert.equal(out.platforms.bilibili.comments, 4);
     assert.match(out.platforms.youtube.errors[0], /YouTube 没给数：页面没有加载完/);
 
     const file = commentFilePath(root, 'm_b', 'BV1');
@@ -169,4 +170,77 @@ test('B站 keeps paging past a page B站 sent short (a folded comment), up to th
   const out = await inPage(bilibiliPage, { id: 'BV1', ...fast }, { fetch });
   assert.equal(out.comments.length, 42);
   assert.equal(out.truncated, false);
+});
+
+test('file names never leave the comments folder, and errors don\'t carry what the page sent back', async () => {
+  const { safeName, briefError } = await import('../src/comments.mjs');
+  assert.equal(safeName('..'), '__');
+  assert.equal(safeName('.'), '_');
+  assert.equal(safeName('a..b'), 'a..b');
+  assert.equal(commentFilePath('/r', '..', 'state'), path.join('/r', 'comments', '__', 'state.json'));
+  assert.equal(commentFilePath('/r', '..', '..'), path.join('/r', 'comments', '__', '__.json'));
+  const leaked = briefError(new Error('Unexpected token \'<\', "<html>某位评论者的名字</html>" is not valid JSON'));
+  assert.ok(!leaked.includes('评论者'), leaked);
+  assert.match(leaked, /not valid JSON/);
+});
+
+test('B站 keeps neighbouring huge reply ids apart and marks a list that broke off as partial', async () => {
+  const big = (s) => ({ rpid: Number(s), rpid_str: s, member: { uname: 'u' }, content: { message: s }, ctime: 1795000000, rcount: 0 });
+  const fetch = async (url) => {
+    if (url.includes('/view?')) return { json: async () => ({ code: 0, data: { aid: 1 } }) };
+    const pn = Number(new URL(url).searchParams.get('pn'));
+    if (pn === 2) return { ok: false, status: 412, json: async () => ({}) };
+    return { json: async () => ({ code: 0, data: { page: { count: 60, acount: 60 }, replies: [big('9007199254740993'), big('9007199254740995'), ...Array.from({ length: 18 }, (_, i) => big(String(i + 1)))] } }) };
+  };
+  const out = await inPage(bilibiliPage, { id: 'BV1', ...fast }, { fetch });
+  assert.ok(out.comments.some((c) => c.id === '9007199254740993') && out.comments.some((c) => c.id === '9007199254740995'));
+  assert.equal(out.comments.length, 20);
+  assert.equal(out.truncated, true, 'page 2 failed: the file must not claim it is complete');
+});
+
+test('抖音 stops on a cursor it has seen, without saving a comment twice', async () => {
+  const fetch = async () => ({ json: async () => ({ status_code: 0, total: 9, has_more: 1, cursor: 20, comments: [{ cid: 'same', text: 't', user: { nickname: 'n' } }, { cid: `n${Math.random()}`, text: 't', user: { nickname: 'n' } }] }) });
+  const out = await inPage(douyinPage, { id: '1', ...fast }, { fetch });
+  assert.equal(out.comments.filter((c) => c.id === 'same').length, 1);
+  assert.ok(out.comments.length <= 3, `read ${out.comments.length}`);
+  assert.equal(out.truncated, true);
+});
+
+test('YouTube refusing the comment request is an error, not an empty comment section', async () => {
+  const window = {
+    ytcfg: { get: () => ({ client: {} }) },
+    ytInitialData: { contents: { itemSectionRenderer: { sectionIdentifier: 'comment-item-section', contents: [{ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: 'top' } } } }] } } },
+  };
+  const out = await inPage(youtubePage, fast, { fetch: async () => ({ ok: false, status: 403, json: async () => ({}) }), window });
+  assert.match(out.error, /403/);
+});
+
+test('a pull keeps each work it read, keeps the last good file over an empty read, refuses a vague work, and frees Chrome', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m7b-'));
+  const db = openSidecarDB(path.join(tmp, 'hub.db'));
+  const root = path.join(tmp, 'root');
+  const accounts = [{ id: 'm_b', brand: '墨点实验室', platform: 'B站', enabled: true }];
+  const works = [{ accountId: 'm_b', works: [{ id: 'BV1', title: '一', comments: 2 }, { id: 'BV2', title: '二', comments: 5 }] }];
+  const drv = { async ensure() {}, async close() {} };
+  const one = { total: 1, comments: [{ id: '1', author: 'a', text: 'x', time: null }] };
+  const base = { config: loadConfig(), db, brand: '墨点实验室', rootOverride: root, accounts, works, drvFactory: () => drv };
+  try {
+    // The second work stops the whole platform (a timeout): the first is already on disk.
+    await collectComments({ ...base, readers: { bilibili: async (_d, list, _l, onRead) => { await onRead(list[0], one); throw new Error('Runtime.evaluate 超时'); } } });
+    assert.ok(fs.existsSync(commentFilePath(root, 'm_b', 'BV1')));
+    assert.ok(db.acquireLease('modian', 'someone-else'), 'the lease was given back');
+    db.releaseLease('modian', 'someone-else');
+
+    // Empty, without the platform saying there are none: the comments from last time stay.
+    const empty = await collectComments({ ...base, work: 'B站:BV1', readers: { bilibili: async () => ({ BV1: { total: null, comments: [] } }) } });
+    assert.equal(JSON.parse(fs.readFileSync(commentFilePath(root, 'm_b', 'BV1'), 'utf8')).comments.length, 1);
+    assert.match(empty.platforms.bilibili.errors[0], /留着上次/);
+    assert.equal(empty.failed, true);
+
+    await assert.rejects(collectComments({ ...base, work: 'bilibili:', readers: {}, drvFactory: () => { throw new Error('must not open Chrome'); } }), /没认出/);
+    await assert.rejects(collectComments({ ...base, work: '视频号:x', readers: {} }), /没认出/);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

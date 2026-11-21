@@ -109,3 +109,39 @@ test('collecting reads only the added platforms, and skips the browser when ther
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('an unreadable 积微 makes 登录体检 say so instead of alerting on platforms the brand never added', async () => {
+  const broken = hubWith(() => { throw new Error('找不到积微可执行文件'); });
+  try {
+    const doc = await broken.hub.doctor({ brand: '墨点实验室' });
+    assert.equal(broken.checked.length, 0);
+    assert.equal(doc.accountsUnknown, true);
+    assert.match(doc.lines[0], /没读到积微的账号列表/);
+  } finally { broken.done(); }
+});
+
+test('a brand name finds its own browser: explicit entries stay, 「莫扬」 is the 莫扬Moyang browser, and a vague name is refused', async () => {
+  const { resolveBrandProfile, sameBrowser } = await import('../src/config.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m6p-'));
+  const write = (profiles) => {
+    const file = path.join(tmp, `c${Math.random()}.json`);
+    fs.writeFileSync(file, JSON.stringify({ profiles }));
+    return loadConfig(file);
+  };
+  try {
+    const custom = write({ 莫扬Moyang: { key: 'mine', chromePort: 9400 } });
+    assert.equal(custom.profiles['莫扬Moyang'].key, 'mine', 'a built-in name with its own key keeps it');
+    assert.equal(custom.profiles['莫扬Moyang'].chromePort, 9400);
+
+    const two = write({ 莫扬工作室: { key: 'studio', chromePort: 9500 } });
+    assert.equal(resolveBrandProfile('莫扬', two).key, 'moyang', 'the old name goes to the built-in browser, not the first 「莫扬…」');
+    assert.ok(sameBrowser('莫扬', two.profiles['莫扬Moyang'], two), 'an episode stored as 「莫扬」 is the renamed browser\'s');
+    assert.ok(!sameBrowser('墨点实验室', two.profiles['莫扬Moyang'], two));
+
+    const vague = write({ 莫扬甲: { key: 'a', chromePort: 9501 }, 莫扬乙: { key: 'b', chromePort: 9502 } });
+    assert.throws(() => resolveBrandProfile('扬', vague), /多个/);
+    assert.equal(resolveBrandProfile('莫扬甲', vague).key, 'a');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

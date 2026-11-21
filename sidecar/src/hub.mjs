@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ALL_PLATFORMS, LOGIN_PAGES, SLUG_TO_CN, loadConfig, resolveBrandProfile } from './config.mjs';
+import { ALL_PLATFORMS, LOGIN_PAGES, SLUG_TO_CN, loadConfig, resolveBrandProfile, sameBrowser } from './config.mjs';
 import { LOCKED_STATES, STATE_CN, openSidecarDB } from './db.mjs';
 import { ChromeDriver, sleep } from './driver.mjs';
 import { douyinTopics, igExisting, xExisting, ytRows } from './checks.mjs';
@@ -130,7 +130,7 @@ export function createHub({ config = loadConfig(), db = openSidecarDB(), createD
       const baseId = pj.id || path.basename(proj.absDir);
       const existing = db.getEpisode(baseId);
       const ep = {
-        id: existing && existing.brand && existing.brand !== profile.brand ? `${baseId}@${profile.key}` : baseId,
+        id: existing && existing.brand && !sameBrowser(existing.brand, profile, config) ? `${baseId}@${profile.key}` : baseId,
         episode: pj.episode ?? pj.x_cutloom?.issueCode ?? null,
         name: pj.name || pj.id,
         brand: profile.brand,
@@ -302,6 +302,13 @@ export function createHub({ config = loadConfig(), db = openSidecarDB(), createD
   async function doctor({ brand, targetBrand = null, only = null, notify: shouldNotify = false } = {}) {
     const profile = resolveBrandProfile(brand, config);
     const scope = accountScope(profile, { targetBrand, only });
+    if (!scope.known) {
+      // Without 积微's accounts every platform would be checked, and the ones this brand doesn't use would raise
+      // login alerts for nothing.
+      const text = '没读到积微的账号列表，这次没有检查登录（打开积微后再试）。';
+      console.log(`[${profile.brand}:${profile.chromePort}]\n${text}`);
+      return { brand: profile.brand, profile, ok: false, bad: [], lines: [text], platforms: [], accountsUnknown: true };
+    }
     if (!scope.platforms.length) {
       const text = `${noAccountsText(scope)}，没有检查登录。`;
       console.log(`[${profile.brand}:${profile.chromePort}]\n${text}`);
@@ -387,8 +394,9 @@ async function main() {
     } else if (cmd === 'collect') {
       // The app stops a run that takes too long: quit the Chrome this run started on the way out.
       const { killLaunchedChrome } = await import('./chrome-shim.mjs');
+      const { runAbortCleanups } = await import('./abort.mjs');
       for (const signal of ['SIGTERM', 'SIGINT']) {
-        process.once(signal, () => { killLaunchedChrome(); process.exit(143); });
+        process.once(signal, () => { runAbortCleanups(); killLaunchedChrome(); process.exit(143); });
       }
       const { collectAll } = await import('./collectors.mjs').catch(() => ({ collectAll: null }));
       if (!collectAll) throw new Error('collectors 模块尚未初始化');
@@ -396,8 +404,9 @@ async function main() {
       console.log(JSON.stringify(res, null, 2));
     } else if (cmd === 'comments') {
       const { killLaunchedChrome } = await import('./chrome-shim.mjs');
+      const { runAbortCleanups } = await import('./abort.mjs');
       for (const signal of ['SIGTERM', 'SIGINT']) {
-        process.once(signal, () => { killLaunchedChrome(); process.exit(143); });
+        process.once(signal, () => { runAbortCleanups(); killLaunchedChrome(); process.exit(143); });
       }
       const { collectComments } = await import('./comments.mjs');
       const brands = opt('--brand') ? [opt('--brand')] : Object.keys(cfg.profiles);
@@ -409,6 +418,8 @@ async function main() {
         });
       }
       console.log(JSON.stringify(out, null, 2));
+      // Every work failed (nothing written): say so in the exit status too, not only in the JSON.
+      if (Object.values(out).every((r) => r.failed || r.noAccounts) && Object.values(out).some((r) => r.failed)) process.exitCode = 2;
     } else if (cmd === 'web' || cmd === 'widget-preview') {
       const { startWidgetServer, fetchCutLoomWidgetSummary } = await import('./widget-server.mjs').catch(() => ({}));
       if (cmd === 'widget-preview') {

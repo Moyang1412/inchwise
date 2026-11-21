@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { onAbort } from './abort.mjs';
 import path from 'node:path';
 import { SLUG_TO_CN, loadConfig, resolveBrandProfile } from './config.mjs';
 import { bilibiliPage, douyinPage, xhsPage, xhsTokensPage, youtubePage } from './comment-pages.mjs';
@@ -16,7 +17,10 @@ import { ChromeDriver } from './driver.mjs';
 /// The platforms whose comments the signed-in pages can read. 视频号, X and Instagram aren't read yet.
 export const COMMENT_PLATFORMS = ['bilibili', 'douyin', 'xhs', 'youtube'];
 
-export const DEFAULT_LIMITS = { maxPages: 25, maxReplyPages: 10, pause: 700, xhsRounds: 40, xhsPause: 1600 };
+export const DEFAULT_LIMITS = { maxPages: 25, maxReplyPages: 10, pause: 700, xhsRounds: 40, xhsPause: 1600, budgetMs: 150000 };
+
+/// How long the Chrome lease is taken for; each finished work renews it, so a long pull keeps it and a stuck one lets go.
+const LEASE_MS = 20 * 60000;
 
 const call = (fn, arg) => `(${fn.toString()})(${JSON.stringify(arg)})`;
 
@@ -53,12 +57,31 @@ function tidy(comment, slug, now) {
   return c;
 }
 
-const safeName = (s) => String(s || '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 120) || '_';
+/// A file name for an id: only letters, digits and `_.-`, and never `.` or `..` (which would leave the folder).
+/// WorkComments.safeName in the app does the same.
+export const safeName = (s) => {
+  const name = String(s || '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 120) || '_';
+  return /^\.+$/.test(name) ? name.replace(/\./g, '_') : name;
+};
+
+/// An error to show and log: the reason, without what the page sent back (a JSON error quotes the body, and a
+/// body can hold commenters' names).
+export function briefError(e) {
+  const text = String((e && e.message) || e || '').replace(/(["'“「])[^]*?(["'”」]|$)/g, '…').replace(/\s+/g, ' ').trim();
+  return (text || '没读到').slice(0, 60);
+}
 
 /// Where one work's comments live: inside 积微's own folder, readable by this macOS user only. Commenters' names
 /// stay here — nothing sends them to the widget or 飞书.
 export function commentFilePath(root, accountId, workId) {
-  return path.join(root, 'comments', safeName(accountId), `${safeName(workId)}.json`);
+  const base = path.resolve(root, 'comments');
+  const file = path.join(base, safeName(accountId), `${safeName(workId)}.json`);
+  if (path.dirname(path.dirname(file)) !== base) throw new Error('评论文件的位置不在 comments 文件夹里');
+  return file;
+}
+
+function readCommentFile(root, accountId, workId) {
+  try { return JSON.parse(fs.readFileSync(commentFilePath(root, accountId, workId), 'utf8')); } catch { return null; }
 }
 
 export function writeCommentFile(root, record) {
@@ -76,42 +99,52 @@ export function writeCommentFile(root, record) {
 
 /// Reads each listed work's comments through the platform's signed-in page, one work after another.
 export const commentReaders = {
-  async bilibili(drv, works, limits) {
+  // Each reader hands every work to `onRead` as soon as it's read, so a pull that is stopped keeps what it got.
+  async bilibili(drv, works, limits, onRead) {
     return drv.withTab('https://www.bilibili.com/', async (tab) => {
       const out = {};
-      for (const w of works) out[w.id] = await drv.evaluate(tab, call(bilibiliPage, { id: w.id, ...limits })).catch((e) => ({ error: e.message }));
+      for (const w of works) {
+        out[w.id] = await drv.evaluate(tab, call(bilibiliPage, { id: w.id, ...limits })).catch((e) => ({ error: briefError(e) }));
+        await onRead?.(w, out[w.id]);
+      }
       return out;
     }, { wait: 4000 });
   },
-  async douyin(drv, works, limits) {
+  async douyin(drv, works, limits, onRead) {
     return drv.withTab('https://creator.douyin.com/creator-micro/interactive/comment', async (tab) => {
       const out = {};
-      for (const w of works) out[w.id] = await drv.evaluate(tab, call(douyinPage, { id: w.id, ...limits })).catch((e) => ({ error: e.message }));
+      for (const w of works) {
+        out[w.id] = await drv.evaluate(tab, call(douyinPage, { id: w.id, ...limits })).catch((e) => ({ error: briefError(e) }));
+        await onRead?.(w, out[w.id]);
+      }
       return out;
     }, { wait: 7000 });
   },
-  async youtube(drv, works, limits) {
+  async youtube(drv, works, limits, onRead) {
     const out = {};
     for (const w of works) {
       out[w.id] = await drv.withTab(`https://www.youtube.com/watch?v=${encodeURIComponent(w.id)}`,
-        (tab) => drv.evaluate(tab, call(youtubePage, limits)), { wait: 6000 }).catch((e) => ({ error: e.message }));
+        (tab) => drv.evaluate(tab, call(youtubePage, limits)), { wait: 6000 }).catch((e) => ({ error: briefError(e) }));
+      await onRead?.(w, out[w.id]);
     }
     return out;
   },
-  async xhs(drv, works, limits) {
+  async xhs(drv, works, limits, onRead) {
     const found = await drv.withTab('https://creator.xiaohongshu.com/new/note-manager',
       (tab) => drv.evaluate(tab, call(xhsTokensPage, { ids: works.map((w) => w.id), maxPages: 30, pause: limits.pause })), { wait: 6000 })
-      .catch((e) => ({ error: e.message, tokens: {} }));
+      .catch((e) => ({ error: briefError(e), tokens: {} }));
     const out = {};
     for (const w of works) {
       const t = found.tokens && found.tokens[w.id];
       if (!t) {
         out[w.id] = { error: found.error ? `笔记列表没读到（${found.error}）` : '创作中心的笔记列表里没有这条' };
+        await onRead?.(w, out[w.id]);
         continue;
       }
       const url = `https://www.xiaohongshu.com/explore/${encodeURIComponent(w.id)}?xsec_token=${encodeURIComponent(t.token)}&xsec_source=${encodeURIComponent(t.source)}`;
       out[w.id] = await drv.withTab(url, (tab) => drv.evaluate(tab, call(xhsPage, { id: w.id, maxRounds: limits.xhsRounds, pause: limits.xhsPause })),
-        { wait: 6000 }).catch((e) => ({ error: e.message }));
+        { wait: 6000 }).catch((e) => ({ error: briefError(e) }));
+      await onRead?.(w, out[w.id]);
     }
     return out;
   },
@@ -139,38 +172,60 @@ export async function collectComments({
   const profile = resolveBrandProfile(brand, config);
   const accounts = givenAccounts || fetchCutLoomAccounts(config, { rootOverride });
   const accountBrand = targetBrand || resolveTargetBrand(accounts, profile.brand) || profile.brand;
-  const [workPlatform, ...rest] = work ? String(work).split(':') : [];
-  const workId = work ? rest.join(':') : null;
-  const workSlug = workPlatform ? (Object.keys(SLUG_TO_CN).find((s) => s === workPlatform || SLUG_TO_CN[s] === workPlatform) || workPlatform) : null;
+  let workSlug = null;
+  let workId = null;
+  if (work != null) {
+    // 「B站:BV1…」 or 「bilibili:BV1…」; anything else is refused before Chrome opens, not read as 「every work」.
+    const [workPlatform, ...rest] = String(work).split(':');
+    workId = rest.join(':').trim();
+    workSlug = Object.keys(SLUG_TO_CN).find((s) => s === workPlatform || SLUG_TO_CN[s] === workPlatform) || null;
+    if (!workSlug || !COMMENT_PLATFORMS.includes(workSlug) || !workId) throw new Error(`没认出要拉哪条作品的评论：${String(work).slice(0, 60)}`);
+  }
   const platforms = accountPlatforms(accounts, accountBrand)
     .filter((id) => COMMENT_PLATFORMS.includes(id) && (!only || only.includes(id)) && (!workSlug || id === workSlug));
   const result = { brand: profile.brand, accountBrand, platforms: {} };
   if (!platforms.length) return { ...result, noAccounts: true };
 
-  const leaseOwner = `comments:${process.pid}:${Date.now()}`;
-  if (db.acquireLease && !db.acquireLease(profile.key, leaseOwner, 60 * 60000)) {
-    throw new Error(`品牌「${profile.brand}」的专用 Chrome 正被另一个任务使用，这次没有拉评论`);
-  }
   const root = resolveCutLoomRoot(config, rootOverride);
   const allWorks = givenWorks || fetchCutLoomAccountWorks(config, { rootOverride });
-  const drv = (drvFactory || ((p) => new ChromeDriver(config, p)))({ ...profile, chromeBin: config.chromeBin });
+  const leaseOwner = `comments:${process.pid}:${Date.now()}`;
+  if (db.acquireLease && !db.acquireLease(profile.key, leaseOwner, LEASE_MS)) {
+    throw new Error(`品牌「${profile.brand}」的专用 Chrome 正被另一个任务使用，这次没有拉评论`);
+  }
+  const forget = onAbort(() => db.releaseLease?.(profile.key, leaseOwner));
+  let drv = null;
   try {
+    drv = (drvFactory || ((p) => new ChromeDriver(config, p)))({ ...profile, chromeBin: config.chromeBin });
     await drv.ensure();
     for (const slug of platforms) {
       const accountId = matchAccountId(accounts, accountBrand, slug);
       const summary = { accountId, works: 0, comments: 0, files: 0, truncated: 0, errors: [] };
       result.platforms[slug] = summary;
       if (!accountId) { summary.errors.push('积微里同平台有多个账号，分不清是哪个'); continue; }
-      // A count of 0 from the platform: nothing to read. An unknown count (YouTube's list has none): read it.
+      // A count of 0 from the platform: nothing to read, unless the work is under a week old (that 0 may be from
+      // before anyone commented). An unknown count (YouTube's list has none): read it.
+      const recent = (w) => w.publishedAt && now.getTime() - Date.parse(w.publishedAt) < 7 * 86400e3;
       const works = (allWorks.find((a) => a.accountId === accountId)?.works || [])
-        .filter((w) => (workId ? w.id === workId : w.comments !== 0));
+        .filter((w) => (workId ? w.id === workId : w.comments !== 0 || recent(w)));
       summary.works = works.length;
       if (!works.length) continue;
-      const read = await readers[slug](drv, works, limits).catch((e) => Object.fromEntries(works.map((w) => [w.id, { error: e.message }])));
-      for (const w of works) {
-        const got = read[w.id];
-        if (!got || got.error) { summary.errors.push(`${w.title || w.id}：${(got && got.error) || '没读到'}`.slice(0, 120)); continue; }
+      const done = new Set();
+      const save = (w, got) => {
+        if (done.has(w.id)) return;
+        done.add(w.id);
+        // Still ours? A run that outlives its lease stops rather than share Chrome with whoever took it.
+        if (db.acquireLease && !db.acquireLease(profile.key, leaseOwner, LEASE_MS)) {
+          throw new Error(`品牌「${profile.brand}」的专用 Chrome 被另一个任务接手了，评论拉到一半停下`);
+        }
+        const label = String(w.title || w.id).slice(0, 40);
+        if (!got || got.error) { summary.errors.push(`${label}：${(got && got.error) || '没读到'}`.slice(0, 120)); return; }
         const comments = (got.comments || []).map((c) => tidy(c, slug, now));
+        // Nothing came back but the platform didn't say there's nothing: keep the comments read last time.
+        const before = comments.length ? null : readCommentFile(root, accountId, w.id);
+        if (before && (before.comments || []).length && !got.closed && got.total !== 0) {
+          summary.errors.push(`${label}：这次一条也没读到，留着上次拉到的`);
+          return;
+        }
         writeCommentFile(root, {
           schemaVersion: 'inchwise-comments.v1',
           platform: SLUG_TO_CN[slug],
@@ -186,11 +241,22 @@ export async function collectComments({
         summary.files += 1;
         summary.comments += countAll(comments);
         if (got.truncated) summary.truncated += 1;
+      };
+      let read = {};
+      try {
+        read = await readers[slug](drv, works, limits, save) || {};
+      } catch (e) {
+        if (/接手了/.test(e.message)) throw e;
+        read = Object.fromEntries(works.map((w) => [w.id, { error: briefError(e) }]));
       }
+      for (const w of works) save(w, read[w.id]);
     }
+    const all = Object.values(result.platforms);
+    result.failed = all.length > 0 && all.every((p) => p.files === 0 && p.errors.length > 0);
     return result;
   } finally {
-    await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});
+    if (drv) await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});
     db.releaseLease?.(profile.key, leaseOwner);
+    forget();
   }
 }

@@ -5,7 +5,7 @@ extension AppDelegate {
     /// fractions), most-liked first, YouTube's 「约 2周前」, the run summary, and the section in 复盘.
     @MainActor
     static func checkWorkComments() -> String? {
-        guard WorkComments.safeName("a/b:c") == "a_b_c", WorkComments.safeName("") == "_",
+        guard WorkComments.safeName("a/b:c") == "a_b_c", WorkComments.safeName("") == "_", WorkComments.safeName("..") == "__", WorkComments.safeName("a..b") == "a..b",
               WorkComments.safeName("acct_6288cd52-f483") == "acct_6288cd52-f483",
               WorkComments.slug(for: "bilibili") == "bilibili", WorkComments.slug(for: "小红书") == "xhs", WorkComments.slug(for: "视频号") == nil else {
             return "work-comments: file names or platform slugs differ from the sidecar's"
@@ -98,7 +98,17 @@ extension AppDelegate {
         guard let replyText = field(view.commentsHost, "谢谢，下期多放几个"), replyText.frame.width > column - 80, replyText.frame.height > 10 else {
             return "work-comments: reply text has no room (\(String(describing: field(view.commentsHost, "谢谢")?.frame)))"
         }
-        print("work-comments: PASS (export, file, order, approximate time, summary, 复盘 section)")
+        // A thread with hundreds of 楼中楼 opened in full: the page builds at most `maxShownRows` rows, not every reply.
+        let replies = (0..<400).map { #"{"id":"r\#($0)","author":"回复者","text":"楼中楼\#($0)","time":null,"replyTotal":0}"# }
+        let busy = #"{"schemaVersion":"inchwise-comments.v1","platform":"B站","accountId":"a","workId":"BVcomments1","fetchedAt":"2026-11-21T05:00:00Z","total":401,"truncated":false,"comments":[{"id":"p","author":"楼主","text":"开头","time":null,"likes":1,"replyTotal":400,"replies":["# + replies.joined(separator: ",") + "]}]}"
+        do { try Data(busy.utf8).write(to: url) } catch { return "work-comments: write busy fixture \(error)" }
+        view.commentsExpandedWorkID = "B站:BVcomments1"
+        view.renderDetail()
+        let replyRows = texts(view.commentsHost).filter { $0.hasPrefix("楼中楼") }.count
+        guard replyRows > 0, replyRows < WorkReviewView.maxShownRows, texts(view.commentsHost).contains(where: { $0.contains("其余在本机评论文件里") }) else {
+            return "work-comments: an opened busy thread built \(replyRows) reply rows"
+        }
+        print("work-comments: PASS (export, file, order, approximate time, summary, 复盘 section, row budget)")
         return nil
     }
 }

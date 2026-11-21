@@ -3,11 +3,19 @@
 // account can see, page by page with a pause between requests, and never write anything.
 
 /// B站: the reply list of one video, newest first, and each comment's 楼中楼.
-export async function bilibiliPage({ id, maxPages, maxReplyPages, pause }) {
+export async function bilibiliPage({ id, maxPages, maxReplyPages, pause, budgetMs = 150000 }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms + Math.random() * ms * 0.5));
-  const j = (u) => fetch(u, { credentials: 'include' }).then((r) => r.json());
+  const j = (u) => fetch(u, { credentials: 'include' }).then((r) => {
+    if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  });
+  // One evaluation has to finish well inside the debugger's 180 s: past the budget, stop and say it's partial.
+  const started = Date.now();
+  const late = () => Date.now() - started > budgetMs;
+  // Reply ids pass 2^53: the string form keeps two neighbours apart (and is what 楼中楼 requests need).
+  const rid = (x) => String(x.rpid_str || x.rpid);
   const pick = (x) => ({
-    id: String(x.rpid),
+    id: rid(x),
     author: (x.member && x.member.uname) || '',
     authorId: String(x.mid || ''),
     text: (x.content && x.content.message) || '',
@@ -25,9 +33,10 @@ export async function bilibiliPage({ id, maxPages, maxReplyPages, pause }) {
   let total = null;
   let truncated = false;
   for (let pn = 1; pn <= maxPages; pn++) {
-    const r = await j(`https://api.bilibili.com/x/v2/reply?type=1&oid=${aid}&pn=${pn}&ps=20&sort=0`);
+    const r = await j(`https://api.bilibili.com/x/v2/reply?type=1&oid=${aid}&pn=${pn}&ps=20&sort=0`).catch((e) => ({ code: -1, message: e.message }));
     if (r.code !== 0 || !r.data) {
       if (pn === 1) return { error: r.message || `code ${r.code}` };
+      truncated = true;
       break;
     }
     if (r.data.page) total = r.data.page.acount != null ? r.data.page.acount : r.data.page.count;
@@ -35,25 +44,33 @@ export async function bilibiliPage({ id, maxPages, maxReplyPages, pause }) {
     const list = [...(pn === 1 && r.data.upper && r.data.upper.top ? [r.data.upper.top] : []), ...(r.data.replies || [])];
     let added = 0;
     for (const x of list) {
-      if (seen.has(x.rpid)) continue;
-      seen.add(x.rpid);
+      if (seen.has(rid(x))) continue;
+      seen.add(rid(x));
       comments.push(pick(x));
       added += 1;
     }
     // A page can come back short (B站 folds a comment out of it): only an empty page, or the count reached, is the end.
     if (!(r.data.replies || []).length || !added || (topCount != null && comments.length >= topCount)) break;
-    if (pn === maxPages) truncated = true;
+    if (pn === maxPages || late()) { truncated = true; break; }
     await wait(pause);
   }
   for (const c of comments) {
     if (!c.replyTotal) continue;
+    if (late()) { truncated = true; break; }
+    const replySeen = new Set();
     for (let pn = 1; pn <= maxReplyPages; pn++) {
       await wait(pause);
-      const r = await j(`https://api.bilibili.com/x/v2/reply/reply?type=1&oid=${aid}&root=${c.id}&pn=${pn}&ps=20`);
-      if (r.code !== 0 || !r.data) break;
+      const r = await j(`https://api.bilibili.com/x/v2/reply/reply?type=1&oid=${aid}&root=${c.id}&pn=${pn}&ps=20`).catch((e) => ({ code: -1, message: e.message }));
+      if (r.code !== 0 || !r.data) { truncated = true; break; }
       const list = r.data.replies || [];
-      for (const x of list) c.replies.push({ ...pick(x), replyTotal: 0, replies: undefined });
-      if (!list.length || c.replies.length >= c.replyTotal) break;
+      let added = 0;
+      for (const x of list) {
+        if (replySeen.has(rid(x))) continue;
+        replySeen.add(rid(x));
+        c.replies.push({ ...pick(x), replyTotal: 0, replies: undefined });
+        added += 1;
+      }
+      if (!list.length || !added || c.replies.length >= c.replyTotal) break;
       if (pn === maxReplyPages) truncated = true;
     }
   }
@@ -61,11 +78,16 @@ export async function bilibiliPage({ id, maxPages, maxReplyPages, pause }) {
 }
 
 /// 抖音: the 创作者中心 comment list of one video and each comment's replies. The page signs these requests itself.
-export async function douyinPage({ id, maxPages, maxReplyPages, pause }) {
+export async function douyinPage({ id, maxPages, maxReplyPages, pause, budgetMs = 150000 }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms + Math.random() * ms * 0.5));
+  const started = Date.now();
+  const late = () => Date.now() - started > budgetMs;
   const common = { comment_select_options: '0', sort_options: '0', channel_id: '618', app_id: '2906', aid: '2906', device_platform: 'webapp' };
   const base = '/web/api/third_party/aweme/api/comment/read/aweme/v1/web/comment/list/';
-  const j = (path, q) => fetch(`${base}${path}?${new URLSearchParams({ ...common, ...q })}`, { credentials: 'include' }).then((r) => r.json());
+  const j = (path, q) => fetch(`${base}${path}?${new URLSearchParams({ ...common, ...q })}`, { credentials: 'include' }).then((r) => {
+    if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }).catch((e) => ({ status_code: -1, status_msg: e.message }));
   const pick = (c) => ({
     id: String(c.cid),
     author: (c.user && c.user.nickname) || '',
@@ -81,29 +103,52 @@ export async function douyinPage({ id, maxPages, maxReplyPages, pause }) {
   let total = null;
   let truncated = false;
   let cursor = 0;
+  // A cursor that comes back again, or a page of nothing new, is a loop, not more comments.
+  const cursors = new Set([String(cursor)]);
+  const seen = new Set();
   for (let page = 1; page <= maxPages; page++) {
     const r = await j('select/', { aweme_id: id, cursor: String(cursor), count: '20' });
     if (r.status_code !== 0) {
       if (page === 1) return { error: r.status_msg || `status ${r.status_code}` };
+      truncated = true;
       break;
     }
     if (typeof r.total === 'number') total = r.total;
-    for (const c of r.comments || []) comments.push(pick(c));
-    if (!r.has_more || !(r.comments || []).length) break;
+    let added = 0;
+    for (const c of r.comments || []) {
+      if (seen.has(String(c.cid))) continue;
+      seen.add(String(c.cid));
+      comments.push(pick(c));
+      added += 1;
+    }
+    if (!r.has_more || !added) break;
+    if (cursors.has(String(r.cursor))) { truncated = true; break; }
     cursor = r.cursor;
-    if (page === maxPages) truncated = true;
+    cursors.add(String(cursor));
+    if (page === maxPages || late()) { truncated = true; break; }
     await wait(pause);
   }
   for (const c of comments) {
     if (!c.replyTotal) continue;
+    if (late()) { truncated = true; break; }
     let rc = 0;
+    const replyCursors = new Set([String(rc)]);
+    const replySeen = new Set();
     for (let page = 1; page <= maxReplyPages; page++) {
       await wait(pause);
       const r = await j('reply/', { item_id: id, comment_id: c.id, cursor: String(rc), count: '20' });
-      if (r.status_code !== 0) break;
-      for (const x of r.comments || []) c.replies.push({ ...pick(x), replyTotal: 0, replies: undefined });
-      if (!r.has_more || !(r.comments || []).length) break;
+      if (r.status_code !== 0) { truncated = true; break; }
+      let added = 0;
+      for (const x of r.comments || []) {
+        if (replySeen.has(String(x.cid))) continue;
+        replySeen.add(String(x.cid));
+        c.replies.push({ ...pick(x), replyTotal: 0, replies: undefined });
+        added += 1;
+      }
+      if (!r.has_more || !added) break;
+      if (replyCursors.has(String(r.cursor))) { truncated = true; break; }
       rc = r.cursor;
+      replyCursors.add(String(rc));
       if (page === maxReplyPages) truncated = true;
     }
   }
@@ -112,8 +157,10 @@ export async function douyinPage({ id, maxPages, maxReplyPages, pause }) {
 
 /// YouTube: the watch page's comment section through the page's own continuation requests. YouTube gives only
 /// 「3天前」-style times; the caller turns them into an approximate date.
-export async function youtubePage({ maxPages, maxReplyPages, pause }) {
+export async function youtubePage({ maxPages, maxReplyPages, pause, budgetMs = 150000 }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms + Math.random() * ms * 0.5));
+  const started = Date.now();
+  const late = () => Date.now() - started > budgetMs;
   const find = (o, k, acc = []) => {
     if (o && typeof o === 'object') for (const [kk, v] of Object.entries(o)) { if (kk === k) acc.push(v); find(v, k, acc); }
     return acc;
@@ -123,7 +170,13 @@ export async function youtubePage({ maxPages, maxReplyPages, pause }) {
   const next = (token) => fetch('/youtubei/v1/next?prettyPrint=false', {
     method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ context: ctx, continuation: token }),
-  }).then((r) => r.json());
+  }).then((r) => {
+    if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }).then((body) => {
+    if (body && body.error) throw new Error(`YouTube ${body.error.code || ''} ${body.error.status || ''}`.trim());
+    return body;
+  });
   const sections = find(window.ytInitialData, 'itemSectionRenderer').filter((s) => s.sectionIdentifier === 'comment-item-section');
   let token = (find(sections, 'continuationCommand')[0] || {}).token;
   if (!token) return { total: 0, comments: [], truncated: false, closed: true };
@@ -155,7 +208,12 @@ export async function youtubePage({ maxPages, maxReplyPages, pause }) {
   let total = null;
   let truncated = false;
   for (let page = 1; token && page <= maxPages; page++) {
-    const r = await next(token);
+    let r;
+    try { r = await next(token); } catch (e) {
+      if (page === 1) return { error: e.message };
+      truncated = true;
+      break;
+    }
     const ents = entitiesOf(r);
     token = null;
     for (const item of itemsOf(r)) {
@@ -172,15 +230,17 @@ export async function youtubePage({ maxPages, maxReplyPages, pause }) {
         token = (find(item.continuationItemRenderer, 'continuationCommand')[0] || {}).token || null;
       }
     }
-    if (token && page === maxPages) truncated = true;
+    if (token && (page === maxPages || late())) { truncated = true; break; }
     if (token) await wait(pause);
   }
   for (const c of comments) {
     let rt = c.replyToken;
     delete c.replyToken;
+    if (rt && late()) { truncated = true; rt = null; }
     for (let page = 1; rt && page <= maxReplyPages; page++) {
       await wait(pause);
-      const r = await next(rt);
+      let r;
+      try { r = await next(rt); } catch { truncated = true; break; }
       const ents = entitiesOf(r);
       rt = null;
       for (const item of itemsOf(r)) {
@@ -208,6 +268,7 @@ export async function xhsPage({ id, maxRounds, pause }) {
   };
   for (let i = 0; i < 20 && !(state() && state().firstRequestFinish); i++) await wait(500);
   if (!state()) return { error: '笔记页没有打开（可能需要重新登录，或这条笔记不可见）' };
+  if (!state().firstRequestFinish) return { error: '评论区没有加载出来' };
   for (let round = 0; round < maxRounds; round++) {
     let acted = false;
     const more = [...document.querySelectorAll('.show-more, .reply-container .show-more')]

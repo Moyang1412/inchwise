@@ -87,7 +87,7 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
   // second brand 「莫扬Moyang」); a second entry on the same port and folder would fight the first one.
   const builtIns = [['墨点实验室', 'modian', 9333], ['莫扬Moyang', 'moyang', 9334]];
   for (const [brand, key, chromePort] of builtIns) {
-    if (Object.values(profiles).some((p) => p.key === key)) continue;
+    if (profiles[brand] || Object.values(profiles).some((p) => p.key === key)) continue;
     profiles[brand] = {
       brand,
       key,
@@ -124,12 +124,24 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
   };
 }
 
+/// Names the browsers went by before: an episode or a command that still says 「莫扬」 means the 莫扬Moyang browser.
+const LEGACY_KEYS = { 莫扬: 'moyang' };
+
 export function resolveBrandProfile(brandOrKey, config) {
   const clean = (brandOrKey || '').trim() || config.defaultBrand || '墨点实验室';
   if (config.profiles[clean]) return config.profiles[clean];
-  const byKey = Object.values(config.profiles).find(
-    (p) => p.key === clean || p.brand.includes(clean)
-  );
+  const all = Object.values(config.profiles);
+  const byKey = all.find((p) => p.key === clean) || (LEGACY_KEYS[clean] && all.find((p) => p.key === LEGACY_KEYS[clean]));
   if (byKey) return byKey;
+  // Part of a name only when it points at one browser: 「莫扬」 shouldn't pick 「莫扬工作室」 because it's listed first.
+  const partial = all.filter((p) => p.brand.includes(clean));
+  if (partial.length === 1) return partial[0];
+  if (partial.length > 1) throw new Error(`「${clean}」能对上多个品牌 Chrome Profile：${partial.map((p) => p.brand).join(' / ')}，请写全名`);
   throw new Error(`未找到品牌 Chrome Profile 配置：${clean}（可选：${Object.keys(config.profiles).join(' / ')}）`);
+}
+
+/// Whether a stored brand name (an episode's, possibly from before a rename) is the same browser as `profile`.
+export function sameBrowser(brandName, profile, config) {
+  if (!brandName || brandName === profile.brand) return true;
+  try { return resolveBrandProfile(brandName, config).key === profile.key; } catch { return false; }
 }

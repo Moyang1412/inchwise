@@ -172,7 +172,9 @@ extension AccountsWorkspaceView {
             let summary = WorkComments.summary(from: res.output)
             self.sidecarStatusLabel.stringValue = res.ok
                 ? "「\(shown)」" + (summary ?? "评论拉取完成") + (summary?.hasPrefix("拉到") == true ? "到「复盘」里点开作品就能看。" : "")
-                : "「\(shown)」拉评论失败：\(res.errorText.isEmpty ? res.output : res.errorText)"
+                : "「\(shown)」拉评论失败：\(res.errorText.isEmpty ? (summary ?? res.output) : res.errorText)"
+            // 复盘 may already show one of these works: let it read the new files.
+            self.onMutated?()
         }
     }
 

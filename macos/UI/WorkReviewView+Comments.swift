@@ -5,8 +5,8 @@ import AppKit
 extension WorkReviewView {
     static let collapsedCommentCount = 8
     static let collapsedReplyCount = 3
-    /// More than this many rows makes the page slow to lay out; the rest stay in the file.
-    static let maxShownComments = 300
+    /// More than this many rows (comments and 楼中楼 together) makes the page slow to lay out; the rest stay in the file.
+    static let maxShownRows = 300
 
     func buildCommentsSection() {
         commentsHost.orientation = .vertical
@@ -65,12 +65,20 @@ extension WorkReviewView {
 
         let expanded = commentsExpandedWorkID == work.id
         let ordered = WorkComments.ordered(file.comments)
-        let shown = ordered.prefix(expanded ? Self.maxShownComments : Self.collapsedCommentCount)
-        for comment in shown {
-            PanelUI.addFullWidthRow(commentView(comment, expanded: expanded), to: commentsHost)
+        var budget = expanded ? Self.maxShownRows : Int.max
+        var shownCount = 0
+        var cutShort = false
+        for comment in ordered.prefix(expanded ? ordered.count : Self.collapsedCommentCount) {
+            guard budget > 0 else { cutShort = true; break }
+            let replies = comment.replies?.count ?? 0
+            let replyLimit = expanded ? min(replies, budget - 1) : Self.collapsedReplyCount
+            if expanded, replyLimit < replies { cutShort = true }
+            budget -= 1 + min(replies, replyLimit)
+            shownCount += 1
+            PanelUI.addFullWidthRow(commentView(comment, expanded: expanded, replyLimit: replyLimit), to: commentsHost)
         }
         var footer: [String] = []
-        if ordered.count > shown.count, expanded { footer.append("这里只显示前 \(shown.count) 条，其余在本机评论文件里") }
+        if expanded, cutShort { footer.append("这里只显示前 \(shownCount) 条（含楼中楼共 \(Self.maxShownRows) 行），其余在本机评论文件里") }
         if file.truncated { footer.append("评论太多，这次只拉了最新的一部分") }
         footer.append("评论和评论人的名字只存在这台 Mac 上，不会发到小组件或飞书")
         if ordered.count > Self.collapsedCommentCount || file.replyCount > 0 {
@@ -85,7 +93,7 @@ extension WorkReviewView {
         PanelUI.addFullWidthRow(note, to: commentsHost)
     }
 
-    private func commentView(_ comment: WorkComment, expanded: Bool, isReply: Bool = false) -> NSView {
+    private func commentView(_ comment: WorkComment, expanded: Bool, replyLimit: Int = 0, isReply: Bool = false) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -137,11 +145,12 @@ extension WorkReviewView {
                 thread.addArrangedSubview(view)
                 view.widthAnchor.constraint(equalTo: thread.widthAnchor, constant: -indent).isActive = true
             }
-            let shown = replies.prefix(expanded ? replies.count : Self.collapsedReplyCount)
+            let shown = replies.prefix(max(0, replyLimit))
             for reply in shown { addIndented(commentView(reply, expanded: expanded, isReply: true)) }
             let hidden = max(replies.count, comment.replyTotal ?? 0) - shown.count
             if hidden > 0 {
-                let rest = PanelUI.makeInlineCaption(expanded ? "还有 \(hidden) 条回复没拉到" : "还有 \(hidden) 条回复", size: 11)
+                let notPulled = expanded && shown.count == replies.count
+                let rest = PanelUI.makeInlineCaption(notPulled ? "还有 \(hidden) 条回复没拉到" : "还有 \(hidden) 条回复", size: 11)
                 rest.textColor = .tertiaryLabelColor
                 addIndented(rest)
             }

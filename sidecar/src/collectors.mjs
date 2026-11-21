@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { SLUG_TO_CN, loadConfig, resolveBrandProfile } from './config.mjs';
+import { onAbort } from './abort.mjs';
+import { SLUG_TO_CN, loadConfig, resolveBrandProfile, sameBrowser } from './config.mjs';
 import { openSidecarDB } from './db.mjs';
 import { ChromeDriver } from './driver.mjs';
 import { createNotifier } from './feishu.mjs';
@@ -44,6 +45,7 @@ export async function collectBrandTelemetry({
   if (db.acquireLease && !db.acquireLease(profile.key, leaseOwner)) {
     throw new Error(`品牌「${profile.brand}」的专用 Chrome 正被另一个任务使用，这次没有采集`);
   }
+  const forget = onAbort(() => db.releaseLease?.(profile.key, leaseOwner));
   const drv = (drvFactory || ((p) => new ChromeDriver(config, p)))({ ...profile, chromeBin: config.chromeBin });
   const bucketISO = now.toISOString().slice(0, 13);
 
@@ -81,7 +83,7 @@ export async function collectBrandTelemetry({
     }
 
     // 2. Scrape metrics for this brand's published/recent episodes & batch into handoff/inbox/
-    const brandEpisodes = db.episodes().filter((e) => (e.brand || config.defaultBrand) === profile.brand);
+    const brandEpisodes = db.episodes().filter((e) => sameBrowser(e.brand || config.defaultBrand, profile, config));
     const metricProposals = [];
     for (const ep of brandEpisodes) {
       let pj = null;
@@ -149,6 +151,7 @@ export async function collectBrandTelemetry({
     // Collecting runs unattended: don't leave a debugging port on the signed-in Chrome it opened.
     await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});
     db.releaseLease?.(profile.key, leaseOwner);
+    forget();
   }
 }
 
