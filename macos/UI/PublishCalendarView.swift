@@ -168,7 +168,10 @@ final class PublishCalendarView: NSView {
     /// 「这个月发了 12 条 · 共播放 8.6万 · 比上月多 3 条 · 9 天有更新」. Plays are what the platforms report today.
     private func monthSummary(_ inMonth: [CalendarPublishEntry]) -> String {
         let thisMonth = Self.firstOfMonth(Date())
-        if inMonth.isEmpty { return month > thisMonth ? "这个月还没有排期" : "这个月没有发布记录" }
+        if inMonth.isEmpty {
+            if month == thisMonth, case let undated = undatedWorks(), undated > 0 { return "这个月没有带日期的发布记录 · \(undated) 条日期未知，不在日历上" }
+            return month > thisMonth ? "这个月还没有排期" : "这个月没有发布记录"
+        }
         let published = inMonth.filter { $0.state == .published }
         let scheduled = inMonth.count - published.count
         var parts = [published.isEmpty ? "这个月还没发" : "这个月发了 \(published.count) 条"]
@@ -183,7 +186,13 @@ final class PublishCalendarView: NSView {
             if previous > 0 { parts.append(change == 0 ? "和上月一样多" : "比上月\(change > 0 ? "多" : "少") \(abs(change)) 条") }
         }
         parts.append("\(Set(inMonth.map(\.day)).count) 天有更新")
+        if month == thisMonth, case let undated = undatedWorks(), undated > 0 { parts.append("另有 \(undated) 条日期未知，不在日历上") }
         return parts.joined(separator: " · ")
+    }
+
+    /// Published works the platform sent no date for (and no release dates): they can't go on a day.
+    private func undatedWorks() -> Int {
+        (brandFilter.map(store.publishedWorks(brand:)) ?? store.allPublishedWorks()).filter { $0.publishedAt == nil }.count
     }
 
     private func filtered(_ list: [CalendarPublishEntry]) -> [CalendarPublishEntry] {

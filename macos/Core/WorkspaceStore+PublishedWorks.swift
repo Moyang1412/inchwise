@@ -111,12 +111,13 @@ extension WorkspaceStore {
             return cache
         }
         let worksState = rawState["followerWorks"] as? [String: Any] ?? [:]
+        let owns = followerWorksOwnership()
         let reviews = rawState["workReviews"] as? [String: Any] ?? [:]
         let releases = allReleases()
         let covers = workCoverFileURLs()
         var workIDsByPlatform: [String: Set<String>] = [:]
         let accountsAndWorks = accounts.compactMap { account -> (AccountRecord, [CachedFollowerWork])? in
-            guard let entries = worksState[account.id] as? [Any], !entries.isEmpty else { return nil }
+            guard let entries = worksState[account.id] as? [Any], !entries.isEmpty, owns(account) else { return nil }
             let works = entries.prefix(Self.followerWorksKept).compactMap(CachedFollowerWork.init)
             if !releases.isEmpty { workIDsByPlatform[account.platform, default: []].formUnion(works.map { $0.work.id }) }
             return (account, works)

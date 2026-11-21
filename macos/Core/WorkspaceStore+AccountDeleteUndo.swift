@@ -7,7 +7,8 @@ struct DeletedAccountTombstone {
     let displayName: String
     fileprivate let stateID: String
     fileprivate let rows: [String: [DeletedAccountRow]]
-    fileprivate let cacheEntries: [String: Any]
+    /// Per-account entries of keyed caches: cache key → (entry key → entry).
+    fileprivate let cacheEntries: [String: [String: Any]]
     fileprivate let avatar: CachedRemoteImage?
 }
 
@@ -61,10 +62,17 @@ extension WorkspaceStore {
                 }
             }
 
-            var cacheEntries: [String: Any] = [:]
-            for key in ["followerWorks", "followerAttemptDays", "platformBindings"] {
-                guard var cache = updated[key] as? [String: Any], let entry = cache.removeValue(forKey: id) else { continue }
-                cacheEntries[key] = entry
+            // Keyed by the account ID; a works list's history also under "ID#list" (YouTube's Shorts).
+            var cacheEntries: [String: [String: Any]] = [:]
+            for key in ["followerWorks", "followerWorksOwners", "followerWorksLists", "followerAttemptDays", "platformBindings"] {
+                guard var cache = updated[key] as? [String: Any] else { continue }
+                var taken: [String: Any] = [:]
+                for entryKey in cache.keys where entryKey == id || (key == "followerWorksLists" && entryKey.hasPrefix(id + "#")) {
+                    taken[entryKey] = cache[entryKey]
+                }
+                guard !taken.isEmpty else { continue }
+                for entryKey in taken.keys { cache[entryKey] = nil }
+                cacheEntries[key] = taken
                 updated[key] = cache
             }
 
@@ -109,10 +117,12 @@ extension WorkspaceStore {
                 }
                 restored[key] = rows
             }
-            for (key, entry) in tombstone.cacheEntries {
+            for (key, entries) in tombstone.cacheEntries {
                 var cache = restored[key] as? [String: Any] ?? [:]
-                guard cache[tombstone.id] == nil else { throw AccountUndoConflict.occupiedID }
-                cache[tombstone.id] = entry
+                for (entryKey, entry) in entries {
+                    guard cache[entryKey] == nil else { throw AccountUndoConflict.occupiedID }
+                    cache[entryKey] = entry
+                }
                 restored[key] = cache
             }
 

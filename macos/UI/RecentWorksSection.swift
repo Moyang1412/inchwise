@@ -67,9 +67,7 @@ final class RecentWorksSection: NSStackView {
         let works = store.allPublishedWorks()
         let weekAgo = now.addingTimeInterval(-7 * 86_400)
         let thisWeek = works.filter { ($0.publishedAt ?? .distantPast) >= weekAgo }
-        let plays = thisWeek.compactMap(\.views).reduce(0, +)
-        summary.stringValue = works.isEmpty ? "" : thisWeek.isEmpty ? "近 7 天没有新视频"
-            : "近 7 天发了 \(thisWeek.count) 条" + (plays > 0 ? " · \(PanelUI.formatMetricNumber(plays, compact: true)) 播放" : "")
+        summary.stringValue = Self.weekSummary(works, since: weekAgo)
 
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rows.removeAll()
@@ -96,6 +94,19 @@ final class RecentWorksSection: NSStackView {
             return tile
         }
         layoutTiles()
+    }
+
+    /// 「近 7 天发了 3 条 · 1.2万 播放」. Works the platform sent no date for can't be counted in or out, so they're
+    /// named instead of letting "no new videos" stand.
+    static func weekSummary(_ works: [PublishedWork], since weekAgo: Date) -> String {
+        guard !works.isEmpty else { return "" }
+        let thisWeek = works.filter { ($0.publishedAt ?? .distantPast) >= weekAgo }
+        let undated = works.filter { $0.publishedAt == nil }.count
+        let plays = thisWeek.compactMap(\.views).reduce(0, +)
+        var parts = [thisWeek.isEmpty ? (undated > 0 ? "近 7 天没有带日期的新视频" : "近 7 天没有新视频") : "近 7 天发了 \(thisWeek.count) 条"]
+        if plays > 0 { parts.append("\(PanelUI.formatMetricNumber(plays, compact: true)) 播放") }
+        if undated > 0 { parts.append("\(undated) 条日期未知") }
+        return parts.joined(separator: " · ")
     }
 
     override func viewDidMoveToWindow() {

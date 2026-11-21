@@ -10,8 +10,7 @@ struct FollowerWorksSyncReport: Equatable {
 
 extension WorkspaceStore {
     func followerWorks(accountID: String) -> [FollowerWork] {
-        let cache = rawState["followerWorks"] as? [String: Any] ?? [:]
-        let rows = cache[accountID] as? [Any] ?? []
+        let rows = ownedFollowerWorks(accountID: accountID)
         let page = rows.compactMap { entry -> (Int, Any)? in
             guard let row = entry as? [String: Any], let index = row["pageIndex"] as? Int else { return nil }
             return (index, entry)
@@ -22,6 +21,33 @@ extension WorkspaceStore {
 
     func linkedItemID(platform: String, workID: String) -> String? {
         followerRelease(platform: platform, workID: workID, accountID: nil)?["episodeId"] as? String
+    }
+
+    /// Cached works belong to the platform and binding they were fetched for. After the account's platform or
+    /// binding changes they're hidden (not deleted: changing it back shows them again), and its next fetch replaces them.
+    func followerWorksOwner(accountID: String, platform: String) -> String {
+        Self.worksOwner(platform: platform, bound: (rawState["platformBindings"] as? [String: [String: String]])?[accountID])
+    }
+
+    private static func worksOwner(platform: String, bound: [String: String]?) -> String {
+        platform + ":" + (bound?["platform"] == platform ? bound?["id"] ?? "" : "")
+    }
+
+    /// Whether an account's cached works are its own (read once for many accounts). Works cached before owners were
+    /// recorded count as its own.
+    func followerWorksOwnership() -> (AccountRecord) -> Bool {
+        let owners = rawState["followerWorksOwners"] as? [String: String] ?? [:]
+        let bindings = rawState["platformBindings"] as? [String: [String: String]] ?? [:]
+        return { account in
+            owners[account.id].map { $0 == Self.worksOwner(platform: account.platform, bound: bindings[account.id]) } ?? true
+        }
+    }
+
+    /// An account's cached works, or none when they came from a platform or binding it no longer has.
+    private func ownedFollowerWorks(accountID: String) -> [Any] {
+        let rows = (rawState["followerWorks"] as? [String: Any])?[accountID] as? [Any] ?? []
+        guard !rows.isEmpty, let account = account(byID: accountID) else { return rows }
+        return followerWorksOwnership()(account) ? rows : []
     }
 
     /// Works kept per account: enough for a full history fetched page by page (it was the 50 newest).
@@ -88,9 +114,16 @@ extension WorkspaceStore {
 
         let previousState = rawState
         var cache = rawState["followerWorks"] as? [String: Any] ?? [:]
-        let rows = mergeFollowerWorks(cache[accountID] as? [Any] ?? [], works: works, observedAt: observedAt)
+        let owner = followerWorksOwner(accountID: accountID, platform: platform)
+        var owners = rawState["followerWorksOwners"] as? [String: String] ?? [:]
+        // Works from another platform or binding are replaced, not merged in.
+        let sameOwner = owners[accountID].map { $0 == owner } ?? true
+        let existing = sameOwner ? cache[accountID] as? [Any] ?? [] : []
+        let rows = mergeFollowerWorks(existing, works: works, observedAt: observedAt)
         cache[accountID] = rows
+        owners[accountID] = owner
         rawState["followerWorks"] = cache
+        rawState["followerWorksOwners"] = owners
         rawState["metricSnapshots"] = snapshots
         if !lists.isEmpty { writeFollowerWorksLists(accountID: accountID, lists) }
         do {
