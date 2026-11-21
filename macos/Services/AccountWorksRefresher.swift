@@ -27,24 +27,30 @@ enum AccountWorksRefresher {
         var changed = false
         defer { if changed { store.notify() } }
         do {
-            let report = try await AccountRefreshReport<FollowerWorksSyncReport>.collect(ids) { accountID in
+            let report = try await AccountRefreshReport<FollowerWorksSyncReport>.collect(ids, budget: IntegrationLimits.worksBatch) { accountID in
                 guard let account = store.account(byID: accountID), account.enabled,
                       let binding = FollowerRefreshCoordinator.binding(for: account, in: store) else {
                     throw IntegrationError.message("账号绑定已变化，请重新刷新。")
                 }
-                let response = try await FollowerAPI.request(.works, platform: account.platform, value: binding, key: key, transport: transport)
-                let works = FollowerAPI.workStats(response, platform: account.platform, now: observedAt)
+                // An account whose history was never fetched to the end (or was rebound since) follows every page once.
+                let allPages = store.followerWorksComplete(accountID: accountID) != binding
+                let fetched = try await FollowerAPI.worksPages(platform: account.platform, value: binding, key: key,
+                                                              allPages: allPages, now: observedAt, transport: transport)
+                let response = fetched.first, works = fetched.works
                 try Task.checkCancellation()
                 guard store.snapshot.stateID == stateID, let current = store.account(byID: accountID),
                       current.enabled, current.platform == account.platform,
                       FollowerRefreshCoordinator.binding(for: current, in: store) == binding else {
                     throw IntegrationError.message("账号绑定已变化，请重新刷新。")
                 }
-                let report = try store.recordFollowerWorks(accountID: accountID, platform: account.platform, works: works, observedAt: observedAt)
+                let report = try store.recordFollowerWorks(accountID: accountID, platform: account.platform, works: works,
+                                                           observedAt: observedAt, completeFor: allPages && fetched.complete ? binding : nil)
                 // logs/works.jsonl: how many parsed and how many had a usable cover; the response's shape when either is 0.
                 let covered = works.filter { $0.coverURL != nil }.count
-                var entry: [String: Any] = ["platform": account.platform, "account": accountID, "parsed": works.count, "withCover": covered]
-                if works.isEmpty || covered == 0 { entry["structure"] = FollowerAPI.structureSample(response) }
+                var entry: [String: Any] = ["platform": account.platform, "account": accountID, "parsed": works.count, "withCover": covered,
+                                             "pages": fetched.pages, "complete": fetched.complete]
+                // …and when a full fetch found no next page, so the page cursor's name can be read off it.
+                if works.isEmpty || covered == 0 || (allPages && fetched.pages == 1) { entry["structure"] = FollowerAPI.structureSample(response) }
                 store.appendDiagnostic("works", entry)
                 // The works list names its author (抖音 author, 小红书 user): a free photo for an account without one.
                 if store.avatarFileURL(accountID: accountID) == nil, let avatar = FollowerAPI.authorAvatar(response) {
@@ -63,6 +69,14 @@ enum AccountWorksRefresher {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    /// Accounts whose whole works history is still to be fetched (their next refresh follows every page).
+    static func needsFullFetch(_ accountIDs: [String], store: WorkspaceStore) -> Int {
+        accountIDs.filter { id in
+            guard let account = store.account(byID: id) else { return false }
+            return store.followerWorksComplete(accountID: id) != FollowerRefreshCoordinator.binding(for: account, in: store)
+        }.count
     }
 
     private static func summary(_ report: AccountRefreshReport<FollowerWorksSyncReport>, alreadyRunning: Int) -> String {

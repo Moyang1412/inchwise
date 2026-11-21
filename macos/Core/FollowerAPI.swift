@@ -193,7 +193,8 @@ enum FollowerAPI {
     }
 
     typealias Row = [String: Any]
-    static func request(_ operation: Operation, platform: String, value: String, key: String,
+    /// `page` holds a later works page's cursor (see `nextWorksPage`); it replaces the first page's defaults.
+    static func request(_ operation: Operation, platform: String, value: String, key: String, page: [String: String] = [:],
                         transport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> Row {
         guard let routes = routes[platform] else { throw IntegrationError.message("此平台尚未接入。") }
         let index = operation == .search ? 0 : operation == .profile ? 1 : 2
@@ -217,10 +218,12 @@ enum FollowerAPI {
             params["count"] = "20"
         }
         if platform == "YouTube" { params["need_format"] = "true" }
+        params.merge(page) { $1 }
         let http = IntegrationHTTP(provider: .tikHub, key: key, transport: transport)
+        let timeout = operation == .works ? IntegrationLimits.worksRequest : IntegrationLimits.followerRequest
         let data: Data
-        if platform == "抖音" && operation == .search { data = try await http.post(path, json: ["keyword":value,"cursor":0], timeout: IntegrationLimits.followerRequest).0 }
-        else { data = try await http.request(path, method: "GET", query: params.map { URLQueryItem(name: $0.key, value: $0.value) }, timeout: IntegrationLimits.followerRequest).0 }
+        if platform == "抖音" && operation == .search { data = try await http.post(path, json: ["keyword":value,"cursor":0], timeout: timeout).0 }
+        else { data = try await http.request(path, method: "GET", query: params.map { URLQueryItem(name: $0.key, value: $0.value) }, timeout: timeout).0 }
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? Row, envelope["code"] as? Int == 200, let row = envelope["data"] as? Row else { throw IntegrationError.malformed(.tikHub) }
         if let code = row["code"] as? Int, code != 0 && code != 200 { throw IntegrationError.toolFailure(.tikHub) }
         return row

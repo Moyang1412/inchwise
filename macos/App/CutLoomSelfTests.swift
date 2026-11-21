@@ -295,6 +295,7 @@ extension AppDelegate {
 
         if let failure = checkFollowerHome(root: tmp.appendingPathComponent("follower-home")) { return fail(failure) }
         if let failure = verifyMotionDetails() { return fail(failure) }
+        if let failure = verifyWorksPaging(root: tmp.appendingPathComponent("works-paging")) { return fail(failure) }
         // Last: it opens a window and a player whose background work would skew the timing checks above.
         if let failure = verifySimplifiedPages(root: tmp.appendingPathComponent("simplified-pages")) { return fail(failure) }
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")

@@ -78,14 +78,15 @@ final class RecentWorksSection: NSStackView {
         empty.isHidden = !works.isEmpty
         let boundCount = boundAccountIDs.count
         refreshLink.isHidden = works.isEmpty || boundCount == 0
-        refreshLink.title = fetching ? "正在刷新…" : "刷新作品（\(boundCount) 次额度）"
+        let fullFetches = AccountWorksRefresher.needsFullFetch(boundAccountIDs, store: store)
+        refreshLink.title = fetching ? "正在刷新…" : fullFetches > 0 ? "刷新作品（首次翻页拉全，每页 1 次额度）" : "刷新作品（\(boundCount) 次额度）"
         refreshLink.isEnabled = !fetching
         guard !works.isEmpty else {
             let bound = boundCount
             emptyText.stringValue = bound == 0 ? "先在账号页连接平台账号，发过的视频会列在这里。"
                 : "还没取过作品。取一次，每个账号最近发的视频和播放、赞、评论就会出现在这里、排期和复盘里。"
             fetchButton.isHidden = bound == 0
-            fetchButton.title = fetching ? "正在取作品…" : "取一次作品（\(bound) 个账号，用 \(bound) 次额度）"
+            fetchButton.title = fetching ? "正在取作品…" : "取一次作品（\(bound) 个账号，翻页拉全，每页 1 次额度）"
             fetchButton.isEnabled = !fetching
             return
         }

@@ -24,8 +24,18 @@ extension WorkspaceStore {
         followerRelease(platform: platform, workID: workID, accountID: nil)?["episodeId"] as? String
     }
 
+    /// Works kept per account: enough for a full history fetched page by page (it was the 50 newest).
+    static let followerWorksKept = 500
+
+    /// The binding whose whole works history has been fetched once (later refreshes ask for the first page only).
+    func followerWorksComplete(accountID: String) -> String? {
+        (rawState["followerWorksComplete"] as? [String: String])?[accountID]
+    }
+
+    /// `completeFor`: the binding these works cover to the last page, saved in the same write.
     @discardableResult
-    func recordFollowerWorks(accountID: String, platform: String, works: [FollowerWork], observedAt: Date = Date()) throws -> FollowerWorksSyncReport {
+    func recordFollowerWorks(accountID: String, platform: String, works: [FollowerWork], observedAt: Date = Date(),
+                             completeFor binding: String? = nil) throws -> FollowerWorksSyncReport {
         guard !works.isEmpty else { throw IntegrationError.message("没有返回可显示的作品，保留上次结果。") }
         let timestamp = observedAt.ISO8601Format()
         let minute = floor(observedAt.timeIntervalSince1970 / 60)
@@ -73,6 +83,11 @@ extension WorkspaceStore {
         cache[accountID] = rows
         rawState["followerWorks"] = cache
         rawState["metricSnapshots"] = snapshots
+        if let binding {
+            var complete = rawState["followerWorksComplete"] as? [String: String] ?? [:]
+            complete[accountID] = binding
+            rawState["followerWorksComplete"] = complete
+        }
         do {
             try persist(reason: "record_follower_works")
         } catch {
@@ -124,7 +139,7 @@ extension WorkspaceStore {
             merged.append(entry)
         }
         merged += previous.filter { seen.insert($0.work.id).inserted }.map { $0.onPage(nil) }
-        return merged.sorted(by: CachedFollowerWork.recentFirst).prefix(50).map(\.stateRow)
+        return merged.sorted(by: CachedFollowerWork.recentFirst).prefix(Self.followerWorksKept).map(\.stateRow)
     }
 }
 

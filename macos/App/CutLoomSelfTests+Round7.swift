@@ -50,6 +50,10 @@ extension AppDelegate {
             guard let url = request.url, url.path == "/api/v1/bilibili/web/fetch_user_post_videos" else {
                 throw Round7Failure(message: "unexpected works refresh URL")
             }
+            // A works list gets more time than a follower count (B站's 50-video page used to time out at 15 s).
+            guard request.timeoutInterval == IntegrationLimits.worksRequest, IntegrationLimits.worksRequest > IntegrationLimits.followerRequest else {
+                throw Round7Failure(message: "works request timeout \(request.timeoutInterval) s")
+            }
             // Save while the refresh is suspended in transport and before it can write its response.
             try await MainActor.run {
                 try requireRound7(store.saveWorkReview(note, workID: id) && store.snapshot.revision == before + 1,

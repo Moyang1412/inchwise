@@ -22,7 +22,7 @@ enum IntegrationError: LocalizedError, Sendable {
             case 402: detail = "账户余额不足。"
             case 403: detail = "服务拒绝访问。请检查接口权限或输入内容。"
             case 404: detail = "未找到内容，或平台不允许读取。"
-            case 408, 504: detail = "请求超时。请尝试更短的内容。"
+            case 408, 504: detail = provider == .tikHub ? "平台接口这次响应太慢，没有取到，可以稍后再试。" : "请求超时。请尝试更短的内容。"
             case 413: detail = "输入超过服务大小限制。"
             case 429: detail = "达到调用频率或并发限制，请稍后再试。"
             case 500...599: detail = "服务或上游平台暂不可用，请稍后再试。"
@@ -41,6 +41,10 @@ enum IntegrationError: LocalizedError, Sendable {
 enum IntegrationLimits {
     static let followerBatch: TimeInterval = 60
     static let followerRequest: TimeInterval = 15
+    /// A works list is a heavier call than a count: B站's 50-video page and 小红书's notes often take 15–40 s at
+    /// TikHub, so 15 s gave up on them (logged as 408) on most refreshes. The batch gets room for a few slow ones.
+    static let worksRequest: TimeInterval = 45
+    static let worksBatch: TimeInterval = 300
     static let quick: TimeInterval = 30
     static let generation: TimeInterval = 90
     static let research: TimeInterval = 300
