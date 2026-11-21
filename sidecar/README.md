@@ -16,7 +16,7 @@
 将 `cutloomBin` 留空即可自动查找 `Inchwise.app/Contents/MacOS/Inchwise`，并兼容旧版 `CutLoom.app`。测试其他构建目录时，可通过 `CUTLOOM_BIN` 指定可执行文件路径。
 
 ```bash
-cd /Users/milo/Project/media-workbench/sidecar
+cd sidecar
 cp config.example.json config.json
 # 编辑 config.json：确认 pluginDir、feishuWebhook 与随机 web.widgetToken
 

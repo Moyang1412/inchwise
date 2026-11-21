@@ -1,13 +1,12 @@
-# CutLoom · 织帧（原生 macOS 视频创作工作台）
+# 积微 · Inchwise（原生 macOS 应用）
 
-`CutLoom.app` 是一个独立的原生 AppKit 应用（兼容 `MediaWorkbench` 既有数据目录）。运行时不启动 DeepSeek Harness，也不加载 `dsh-media-desk` 的 Client bundle。
+`Inchwise.app`（旧名 CutLoom）是一个独立的原生 AppKit 应用（兼容 `MediaWorkbench` 既有数据目录）。运行时不启动 DeepSeek Harness，也不加载 `dsh-media-desk` 的 Client bundle。
 
 ## 构建
 
 ```bash
-cd /Users/milo/Project/media-workbench
-macos/build-app.sh
-open dist-next/CutLoom.app
+bash macos/build-app.sh
+open dist-next/Inchwise.app
 ```
 
 当前构建目标是 macOS 13.0+ Universal（arm64 + x86_64），自动嵌入高清 `AppIcon.icns` 与侧栏品牌视觉资源。离线模板仍可使用；显式使用工作台中的 AI 生成时，优先使用已配置的 OpenAI-compatible provider（`MEDIA_WORKBENCH_LLM_ENDPOINT`、`MEDIA_WORKBENCH_LLM_API_KEY`、`MEDIA_WORKBENCH_LLM_MODEL`），其次使用已配置的 DeepSeek。
@@ -16,7 +15,7 @@ open dist-next/CutLoom.app
 
 复盘首页按平台显示账号。点「添加账号…」输入一次昵称，或在已有档案点「确认账号…」。搜索结果需要认领，不按昵称自动绑定。已核实的墨点实验室 B站预设复用 UID `602666692`。在首页、账号或作品下写一句话按回车即可保存；历史档案仍从「账号管理」访问。
 
-主工作区每天首次打开时仅查询已绑定的启用账号；「刷新全部」可手动重试。周变化只使用恰好七天前的有效快照。查询失败保留旧数据；作品列表仅按需查询。账号搜索、资料、作品预览与工具窗口的 TikHub 查询共用本机月预算：每次在发请求前保守预留 $0.01，本地自然月最多预留 $1。预留额不是账单；中断也不自动释放。预算与工作区备份分开存储，恢复备份不会恢复额度。独立测试工作区不会自动刷新。
+主工作区每天首次打开时仅查询已绑定的启用账号；「刷新全部」可手动重试。周变化只使用恰好七天前的有效快照。查询失败保留旧数据；作品列表仅按需查询。账号搜索、资料、作品预览与工具窗口的 TikHub 查询共用本机月预算：每次在发请求前保守预留 $0.01，本地自然月最多预留 $50。预留额不是账单；中断也不自动释放。预算与工作区备份分开存储，恢复备份不会恢复额度。独立测试工作区不会自动刷新。
 
 1. 在 `CutLoom → 服务设置…`（`⌘,`）分别填入 DeepSeek API 密钥和 TikHub API Token，不带 `Bearer` 前缀。密钥仅存本机登录钥匙串，不写入工作区或日志。也可通过启动进程的 `DEEPSEEK_API_KEY` 和 `TIKHUB_API_KEY` 环境变量配置，环境变量优先；`--root` 独立工作区不会读写钥匙串。
 2. 从 `创作工具 → AI 与数据工具…` 使用 DeepSeek `deepseek-flash`：关键词搜索、网页正文读取、联网问答（带可用引用）、深度搜索、以图找资料、OCR、文件问答、音视频转文字和文字配音。转写需要 FFmpeg，先在本机提取首条音轨、转单声道并分段；每次最多 30 分钟，只上传 WAV 音轨，不上传视频画面，也不生成时间码。配音可使用当前稿件并导出 WAV。

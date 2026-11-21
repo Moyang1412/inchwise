@@ -1,97 +1,112 @@
 <p align="center">
-  <img src="docs/assets/cutloom-icon.png" alt="CutLoom Logo" width="128" height="128">
+  <img src="docs/assets/inchwise-icon.png" alt="Inchwise icon" width="128" height="128">
 </p>
 
-<h1 align="center">CutLoom</h1>
+<h1 align="center">Inchwise · 积微</h1>
 
-<p align="center"><b>Native macOS video creation workbench — weave raw ideas, spoken pacing, cover art, and cross-platform analytics into finished episodes.</b></p>
+<p align="center"><b>A native macOS app for tracking follower growth across platforms, seeing how each post performed, and writing reviews for your posts.</b></p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#core-features">Core Features</a> ·
-  <a href="#data-ingestion--agent-handoff">Data Ingestion &amp; CLI</a> ·
+  <a href="#four-pages">Four pages</a> ·
+  <a href="#where-the-data-comes-from">Data sources</a> ·
+  <a href="#build-and-run">Build and run</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
 <p align="center">
-  <img alt="macOS 13.0+ Universal" src="https://img.shields.io/badge/macOS-13.0%2B%20Universal-111?style=flat-square">
-  <img alt="Native AppKit" src="https://img.shields.io/badge/AppKit-Native%20App-111?style=flat-square">
-  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/MIT-Open%20Source-111?style=flat-square"></a>
+  <img alt="macOS 13+ Universal" src="https://img.shields.io/badge/macOS-13%2B%20Universal-111?style=flat-square">
+  <img alt="Native AppKit" src="https://img.shields.io/badge/AppKit-Native-111?style=flat-square">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/License-MIT-111?style=flat-square"></a>
 </p>
-
-<br>
 
 <p align="center">
-  <img src="docs/assets/01-inbox.png" alt="CutLoom Today Dashboard and Episode Cover Wall" width="100%">
+  <img src="docs/assets/today.png" alt="The Today page: an all-platform follower curve, daily gain bars, one card per platform and recent posts" width="100%">
 </p>
 
----
+Inchwise is for creators who post on Bilibili, Xiaohongshu, Douyin and YouTube. It brings several accounts on several platforms into one window and records their numbers day by day. All data stays on your Mac. The interface is in Chinese.
 
-## Core Features
+> The accounts, posts and numbers in the screenshots are demo data.
 
-- **Today Overview &amp; Cover Wall**: Inspect pending agent handoff proposals, unresolved review blockers, cumulative views/engagement, and an interactive **Episode Cover Wall** supporting local uploads, video frame extraction, and one-click cover fetching from Bilibili, YouTube, and TikTok URLs.
-- **Studio &amp; Cover Safe-Zone Packaging**: Live pacing calculation (`5s hook word budget`, `30s retention anchor`, estimated duration), title &amp; thumbnail safe-zone canvas with A/B/C packaging options, storyboard shots, and 3-way draft diffs.
-- **Inline AVPlayer Review**: Preview local video/audio deliverables side-by-side with linked source assets, record clickable timecode review notes, capture video frames directly as episode covers, and run automated + human review gates.
-- **Calendar Schedule &amp; Insights**: Visual monthly schedule grid plus multi-platform performance ingestion (JSON/CSV), retention drop-off diagnostics, hypothesis tracking, and writing rule extraction.
+## Four pages
+
+| Page | What it does |
+| --- | --- |
+| **今天 (Today)** | Total followers across all platforms, with a 7, 30 or 90-day curve (gain or total) and daily gain bars under it. There is one card per platform with each account's count and today's change. The page also shows progress to the next round number and the posts from the last 7 days. |
+| **排期 (Schedule)** | A month calendar with each day's posts and plays, plus a comparison with the previous month. Select a day to see its posts and follower change in the side panel. |
+| **复盘 (Review)** | Posts are grouped by publish day. Each post is compared with the median for its account and marked above, at or below usual. You can pull its comments (including replies), link the local video file, and write notes on what fell short and what to change next time. |
+| **账号 (Accounts)** | Manage each brand's accounts on each platform: follower counts, 7-day change, last update and the list of posts. |
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/02-studio.png" alt="CutLoom Studio" width="100%"></td>
-    <td width="50%"><img src="docs/assets/03-review.png" alt="CutLoom Review Stage" width="100%"></td>
+    <td width="50%"><img src="docs/assets/review.png" alt="Review page: posts, comparison with usual, notes" width="100%"></td>
+    <td width="50%"><img src="docs/assets/schedule.png" alt="Schedule page: month calendar with plays and posts" width="100%"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/04-schedule.png" alt="CutLoom Schedule Calendar" width="100%"></td>
-    <td width="50%"><img src="docs/assets/05-insights.png" alt="CutLoom Performance Insights" width="100%"></td>
+    <td width="50%"><img src="docs/assets/accounts.png" alt="Accounts page: brands, platform accounts and posts" width="100%"></td>
+    <td width="50%"><img src="docs/assets/today-dark.png" alt="The Today page in dark mode" width="100%"></td>
   </tr>
 </table>
 
+## Where the data comes from
+
+- **TikHub API**: follower counts, posts and public post links, per account. The API token is stored only in the login Keychain. Each request reserves US$0.01 locally before it is sent, up to US$50 per calendar month. This is a local safety limit, not a bill.
+- **Browser helper** (`sidecar/`): reads follower counts and comments through a separate Chrome profile for each brand, where you have signed in yourself. It only reads data. It never clicks Publish for you.
+- **Manual entry and import**: type in a day's follower count, or import CSV / JSON reports. Data written by scripts or agents goes to a pending list and takes effect only after you accept it.
+- **Read-only widget**: an optional local gateway that serves accepted numbers to an iPhone widget. It requires a token.
+
+DeepSeek tools (web search, OCR, transcription, text-to-speech) are under 创作工具 → AI 与数据工具…. They call the API only when you click Run.
+
+## Build and run
+
+Requires the Xcode command line tools. From the repository root:
+
+```bash
+bash macos/build-app.sh
+open dist-next/Inchwise.app
+```
+
+The script builds for arm64 and x86_64 and runs the self-tests before packaging.
+
 <details>
-<summary>Studio workspace with Inspector pane open</summary>
-<p><img src="docs/assets/06-studio-inspector.png" alt="CutLoom Studio with Inspector" width="100%"></p>
+<summary>Asked for your Keychain password on every refresh?</summary>
+
+The Keychain remembers Always Allow for one code signature. Without a stable signature, every rebuild looks like a new app. Create a certificate in Certificate Assistant → Create a Certificate…, with the name `Inchwise Local Signing`, identity type Self-Signed Root and certificate type Code Signing. The build script uses that certificate when it finds it, so one Always Allow then lasts across builds. To sign with a different identity, set `CUTLOOM_SIGN_IDENTITY`.
 </details>
 
----
+App data lives in `~/Library/Application Support/MediaWorkbench/` by default. To try the app in a separate workspace, launch it with `--root <dir>`. That workspace does not touch the default data or the Keychain.
 
-## Quick Start
+## Command line
 
-```bash
-cd /Users/milo/Project/media-workbench
-bash macos/build-app.sh
-open dist/CutLoom.app
-```
-
-> Existing state under `~/Library/Application Support/MediaWorkbench/` is preserved automatically on launch.
-
----
-
-## Data Ingestion &amp; Agent Handoff
-
-`CutLoom` exposes a standalone CLI paired with the versioned state core (`canonical-json-v1`, cross-process file lock, and `handoff.v1 / handoff.v2` approval workflow):
+The app binary is also a command-line tool for scripts and agents:
 
 ```bash
-# Ingest analytics JSON bundles or CSV exports (supports Chinese & English headers + cover URLs)
-dist/CutLoom.app/Contents/MacOS/CutLoom --import-video-data ./analytics.csv --json
+APP=dist-next/Inchwise.app/Contents/MacOS/Inchwise
 
-# Bind published URL or assign a local cover image
-dist/CutLoom.app/Contents/MacOS/CutLoom --bind-release <itemId> YouTube "https://youtu.be/..."
-dist/CutLoom.app/Contents/MacOS/CutLoom --set-cover <itemId> ./cover.jpg
+# Import post performance (JSON or CSV, Chinese or English column names)
+$APP --import-video-data ./analytics.csv --json
 
-# Export schema template or agent handoff package
-dist/CutLoom.app/Contents/MacOS/CutLoom --export ingest-template
-dist/CutLoom.app/Contents/MacOS/CutLoom --export agent --id <itemId>
+# Record a follower count (goes to the pending list)
+$APP account snapshot add --account <account id> --date 2026-11-22 --followers 12345 --source agent:my-script
+
+# Export the ingest template or a handoff bundle
+$APP --export ingest-template
+$APP --export agent --id <itemId>
 ```
 
----
+The data formats are in [core/contracts/INGEST.md](core/contracts/INGEST.md), the account API in [docs/agent-account-api.md](docs/agent-account-api.md) and the browser helper in [sidecar/README.md](sidecar/README.md).
 
-## Verification
+## Tests
 
 ```bash
-npm test
-bash macos/test-native.sh
+npm test                                  # core/ state normalization and handoff contracts
+bash macos/test-native.sh                 # native app: self-tests, UI checks, import, isolated replay
+(cd sidecar && npm test)                  # browser helper
 ```
 
----
+Every API test uses mocked HTTP responses. No keys are needed and no quota is used.
 
-## Credits
+## Origin
 
-Evolved into the native macOS studio **CutLoom** from the open-source foundation of [dsh-media-desk](https://github.com/woniuniuniu/dsh-media-desk) by [蜗牛的科技笔记](https://www.xiaohongshu.com/user/profile/5faedce8000000000101c8a3). Licensed under the [MIT License](LICENSE).
+Inchwise grew out of [dsh-media-desk](https://github.com/woniuniuniu/dsh-media-desk) (by 蜗牛的科技笔记) and was later rewritten as a native macOS app. The original MIT license is kept in [LICENSE](LICENSE).
+
+<p align="center"><sub><a href="LICENSE">MIT License</a></sub></p>

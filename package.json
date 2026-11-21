@@ -1,7 +1,7 @@
 {
   "name": "dsh-media-desk",
   "version": "2.7.0",
-  "description": "CutLoom (织帧) — Native macOS video creation workbench with cover management, multi-platform data ingestion, and versioned Agent handoff.",
+  "description": "Inchwise (积微) — a native macOS app for tracking followers across platforms, seeing how each post performed, and writing reviews for your posts.",
   "type": "module",
   "main": "src/host.js",
   "bin": {

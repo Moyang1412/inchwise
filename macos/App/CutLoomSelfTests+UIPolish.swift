@@ -89,7 +89,7 @@ extension AppDelegate {
 
         let followers = FollowerDashboard(store: store)
         followers.reload()
-        guard buttons(in: followers).first(where: { $0.title == "刷新全部" })?.toolTip?.contains("$1") == true,
+        guard buttons(in: followers).first(where: { $0.title == "刷新全部" })?.toolTip?.contains(FollowerAPI.monthlyBudgetText) == true,
               !visibleViews(in: followers).compactMap({ ($0 as? NSTextField)?.stringValue }).contains(where: { $0.contains("每月共用") }) else {
             return "Focus: the monthly budget explanation must live in the refresh tooltip"
         }

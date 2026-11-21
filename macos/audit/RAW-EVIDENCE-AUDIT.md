@@ -1,7 +1,7 @@
 # MediaWorkbench 原始证据审计
 
 日期：2026-11-12（Asia/Shanghai）  
-审计对象：`/Users/milo/Project/media-workbench`、旧 DSH 状态、原始内容生产目录。  
+审计对象：`<仓库目录>`、旧 DSH 状态、原始内容生产目录。  
 审计阶段：只读取、登记和比较；未修改原始状态、旧 DSH 状态或内容素材。
 
 ## 审计结论
@@ -20,10 +20,10 @@
 
 清单生成范围：
 
-- `/Users/milo/Project/media-workbench`：源码、schema、文档、测试、构建产物；文件逐个登记并计算 SHA-256；
-- `/Users/milo/Library/Application Support/MediaWorkbench`：原生 state、events、backups；逐个登记并计算 SHA-256；
-- `/Users/milo/.dsh/media-desk`：旧 DSH state、events、backups、files；逐个登记并计算 SHA-256；
-- `/Users/milo/Project/AIContentPipeline`：目前按扩展名和路径做宽范围元数据盘点，未复制或改写其中的原始媒体。
+- `<仓库目录>`：源码、schema、文档、测试、构建产物；文件逐个登记并计算 SHA-256；
+- `~/Library/Application Support/MediaWorkbench`：原生 state、events、backups；逐个登记并计算 SHA-256；
+- `~/.dsh/media-desk`：旧 DSH state、events、backups、files；逐个登记并计算 SHA-256；
+- `~/Project/AIContentPipeline`：目前按扩展名和路径做宽范围元数据盘点，未复制或改写其中的原始媒体。
 
 ### 文件规模
 
@@ -56,9 +56,9 @@
 
 | 材料 | 路径 | 观察 | 可信度 |
 |---|---|---|---|
-| 旧 DSH state | `/Users/milo/.dsh/media-desk/state.json` | 41,160 bytes；20 items、2 accounts、12 metrics；schema 旧版； | 高，原始运行文件 |
-| 旧 DSH events | `/Users/milo/.dsh/media-desk/events.ndjson` | 1 条 `state.migrated` 事件； | 高，原始事件文件 |
-| 旧 DSH backup | `/Users/milo/.dsh/media-desk/backups/state-before-notion-2026-11-10T16-21-14-267Z.json` | 迁移前状态副本； | 高，原始备份 |
+| 旧 DSH state | `~/.dsh/media-desk/state.json` | 41,160 bytes；20 items、2 accounts、12 metrics；schema 旧版； | 高，原始运行文件 |
+| 旧 DSH events | `~/.dsh/media-desk/events.ndjson` | 1 条 `state.migrated` 事件； | 高，原始事件文件 |
+| 旧 DSH backup | `~/.dsh/media-desk/backups/state-before-notion-2026-11-10T16-21-14-267Z.json` | 迁移前状态副本； | 高，原始备份 |
 | 原生 state | `~/Library/Application Support/MediaWorkbench/state.json` | 72,081 bytes；schema 2；20 items、20 episodes、20 releases、2 accounts、12 metrics；assets/drafts/generationRuns/proposals/decisions 为 0； | 高，原生运行文件 |
 | 原生 events | `~/Library/Application Support/MediaWorkbench/events.ndjson` | 7 条事件，主要是 migration 相关； | 高，原始事件文件 |
 | 原生 backups | `~/Library/Application Support/MediaWorkbench/backups/` | 8 个备份，含 legacy backup 和多次迁移/保存快照； | 高，原始备份 |
@@ -152,7 +152,7 @@ JavaScript core 的 `CORE_SCHEMA_VERSION` 仍是 1，原生 state 和 native sch
 
 ### 5. Git 证据缺失
 
-`/Users/milo/Project`、`AIContentPipeline`、`media-workbench` 均没有 `.git` 目录。因此当前没有可读取的本地 Git 历史、分支、未追踪文件状态或提交级 provenance。项目文档里提到 Git 的规则，不能替代本地仓库证据。
+`~/Project`、`AIContentPipeline`、`media-workbench` 均没有 `.git` 目录。因此当前没有可读取的本地 Git 历史、分支、未追踪文件状态或提交级 provenance。项目文档里提到 Git 的规则，不能替代本地仓库证据。
 
 ### 6. 用户任务证据缺失
 

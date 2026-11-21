@@ -31,7 +31,7 @@ CUTLOOM_APP_BUNDLE="$PWD/dist-next/Inchwise.app" bash macos/test-native.sh
 ## 派活命令（Claude 用）
 
 ```bash
-codex exec -m gpt-6.2-sol -c model_reasoning_effort='"ultra"' -C /Users/milo/Project/media-workbench \
+codex exec -m gpt-6.2-sol -c model_reasoning_effort='"ultra"' -C <仓库目录> \
   "先读 docs/handoff/README.md 和 docs/handoff/<任务名>.md，按其中要求完成后端部分，最后在交接文件末尾写 Codex 报告。" < /dev/null
 ```
 

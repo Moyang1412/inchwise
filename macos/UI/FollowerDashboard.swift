@@ -137,7 +137,7 @@ final class FollowerDashboard: NSView, NSTextFieldDelegate {
         let platformToReveal = pendingPlatformFocus ?? (isAtLanding ? focusedPlatform : nil)
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         platformHeaders.removeAll(keepingCapacity: true)
-        refreshButton.toolTip = "每月共用 $1 上限 · 每次查询保守预留 $0.01，包含失败或中断的请求。"
+        refreshButton.toolTip = "每月共用 \(FollowerAPI.monthlyBudgetText)上限 · 每次查询保守预留 $0.01，包含失败或中断的请求。"
         refreshButton.isEnabled = !busy
         refreshButton.controlSize = .large
         refreshButton.bezelColor = .controlAccentColor

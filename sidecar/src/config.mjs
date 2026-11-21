@@ -68,7 +68,7 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
     }
   }
 
-  const pluginDir = expandHome(process.env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '/Users/milo/Project/mdldm-maitian-publisher');
+  const pluginDir = expandHome(process.env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '~/Project/mdldm-maitian-publisher');
   const cutloomBin = expandHome(process.env.CUTLOOM_BIN) || resolveCutLoomBin(raw.cutloomBin);
   const cutloomRoot = expandHome(process.env.CUTLOOM_ROOT || raw.cutloomRoot || '');
 

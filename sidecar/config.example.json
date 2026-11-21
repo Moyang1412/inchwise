@@ -1,6 +1,6 @@
 {
   "driver": "direct",
-  "pluginDir": "/Users/milo/Project/mdldm-maitian-publisher",
+  "pluginDir": "~/Project/mdldm-maitian-publisher",
   "cutloomBin": "",
   "cutloomRoot": "",
   "chromeBin": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

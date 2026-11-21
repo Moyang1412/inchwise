@@ -67,11 +67,11 @@ APP=dist-next/CutLoom.app/Contents/MacOS/CutLoom; R=$(mktemp -d); for t in 春�
 
 | 快照 | 绝对路径 |
 | --- | --- |
-| 阶段 A | `/Users/milo/Documents/Codex/CutLoom-visual-refinement.pZaxn7/stage-a/snapshots` |
-| 最终 | `/Users/milo/Documents/Codex/CutLoom-visual-refinement.pZaxn7/final/snapshots` |
+| 阶段 A | `~/Documents/Codex/CutLoom-visual-refinement.pZaxn7/stage-a/snapshots` |
+| 最终 | `~/Documents/Codex/CutLoom-visual-refinement.pZaxn7/final/snapshots` |
 
 - 最终主窗口快照 64 张，覆盖 0 条和 3 条内容、浅色、深色、1060 pt 窄窗和增强对比度。另有 20 张集成工具快照及 3 张粉色强调色快照。已核对窗口尺寸、检查器和强调色变化。
 - `bash macos/build-app.sh`、`bash macos/test-native.sh`、`(cd sidecar && npm test)`（9/9）、`bash test/quality/run-baseline.sh` 和快照命令均通过。两组 `--verify-ui` 各 44 项，均为 `ok: true, issueCount: 0`。三条内容下，有描边容器嵌套 0 层，粗体文案每屏最多 3 处，强调色主按钮最多 1 个。列表无占位缩略图，侧栏无品牌块，`UI/` 无 `ThemeTokens.brandBlue` 引用。
-- 5,000 条数据下，切换含布局最慢为复盘详情 43.70 ms，排期为 36.90 ms，各工作区均低于 50 ms。基准结果在 `/Users/milo/Documents/Codex/CutLoom-visual-refinement.pZaxn7/final/quality-baseline.json`。
+- 5,000 条数据下，切换含布局最慢为复盘详情 43.70 ms，排期为 36.90 ms，各工作区均低于 50 ms。基准结果在 `~/Documents/Codex/CutLoom-visual-refinement.pZaxn7/final/quality-baseline.json`。
 - HEAD 与开工时一致（`b0af369`），允许范围外的 211 个文件通过逐文件校验。
 

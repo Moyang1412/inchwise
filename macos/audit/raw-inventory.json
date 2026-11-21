@@ -3,17 +3,17 @@
   "roots": [
     {
       "label": "media-workbench",
-      "path": "/Users/milo/Project/media-workbench",
+      "path": "~/Project/media-workbench",
       "scope": "hashed"
     },
     {
       "label": "native-state",
-      "path": "/Users/milo/Library/Application Support/MediaWorkbench",
+      "path": "~/Library/Application Support/MediaWorkbench",
       "scope": "hashed"
     },
     {
       "label": "dsh-legacy-state",
-      "path": "/Users/milo/.dsh/media-desk",
+      "path": "~/.dsh/media-desk",
       "scope": "hashed"
     }
   ],
@@ -1156,7 +1156,7 @@
     }
   ],
   "widerWorkspace": {
-    "path": "/Users/milo/Project/AIContentPipeline",
+    "path": "~/Project/AIContentPipeline",
     "scope": "metadata-only",
     "extensionCounts": {
       "[no-extension]": 1270,
