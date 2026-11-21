@@ -179,6 +179,9 @@ export async function youtubePage({ maxPages, maxReplyPages, pause, budgetMs = 1
   });
   const sections = find(window.ytInitialData, 'itemSectionRenderer').filter((s) => s.sectionIdentifier === 'comment-item-section');
   let token = (find(sections, 'continuationCommand')[0] || {}).token;
+  // No comment section at all is a page we don't understand, not 「comments are off」 (which shows the section
+  // with a message and nothing to load).
+  if (!sections.length) return { error: '页面里没有评论区' };
   if (!token) return { total: 0, comments: [], truncated: false, closed: true };
   const entitiesOf = (r) => Object.fromEntries(find(r, 'mutations').flat()
     .filter((m) => m && m.payload && m.payload.commentEntityPayload)

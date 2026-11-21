@@ -20,6 +20,10 @@ enum SidecarCollectReport {
                 problems.append("\(brand)：积微里还没有这个品牌的平台账号，没有打开浏览器")
                 continue
             }
+            if let skipped = result["skipped"] as? String {
+                problems.append("\(brand)：\(skipped)")
+                continue
+            }
             let followers = result["followers"] as? [String: Any] ?? [:]
             for slug in followers.keys.sorted() {
                 let name = platformNames[slug] ?? slug
@@ -30,6 +34,9 @@ enum SidecarCollectReport {
                     waiting += statuses.filter { $0 == "pending" }.count
                     kept += statuses.filter { $0 == "kept" }.count
                     if days.isEmpty { problems.append("\(brand) · \(name)：读到了，但没有新的日期") }
+                    if let history = item["historyError"] as? String {
+                        problems.append("\(brand) · \(name)：今天的数读到了，历史曲线没取到（\(history.prefix(60))）")
+                    }
                 } else if let reason = item["skippedReason"] as? String {
                     problems.append("\(brand) · \(name)：" + (reason == "ambiguous_cutloom_account"
                         ? "积微里同平台有多个账号，分不清是哪个，没有写入"

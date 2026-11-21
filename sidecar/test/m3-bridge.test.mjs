@@ -147,7 +147,10 @@ test('collectBrandTelemetry puts browser-read followers into effect at once, and
 
     // Followers read from the platform's own back-end take effect at once (so 「今天」 follows); work metrics wait.
     assert.equal(result.followers.bilibili.total, 42000);
-    assert.equal(result.followers.bilibili.queued[0].status, 'active');
+    const newest = (q) => q.reduce((a, b) => (a.date > b.date ? a : b));
+    assert.equal(newest(result.followers.bilibili.queued).status, 'active');
+    const dates = result.followers.bilibili.queued.map((d) => d.date);
+    assert.deepEqual(dates, [...dates].sort(), 'written oldest first');
     assert.equal(result.metricProposals.length, 1);
 
     const propFile = result.metricProposals[0].filePath;
@@ -168,7 +171,8 @@ test('collectBrandTelemetry puts browser-read followers into effect at once, and
       config: cfg, db, brand: '墨点实验室', rootOverride: isolatedRoot, drvFactory: () => mockDriver,
       notify: async () => {}, only: ['bilibili'], now: new Date('2026-11-16T10:05:00Z'),
     });
-    assert.ok(again.followers.bilibili.queued.filter((d) => d.date !== again.followers.bilibili.queued[0].date).every((d) => d.status === 'kept'));
+    const today = newest(again.followers.bilibili.queued).date;
+    assert.ok(again.followers.bilibili.queued.filter((d) => d.date !== today).every((d) => d.status === 'kept'));
 
     // AFTER --approve on the handoff.v2 proposal: widget-summary now includes approved episode views,
     // while pending account snapshot STILL waits for Account pending review!

@@ -178,6 +178,9 @@ extension WorkspaceStore {
             // The time the sender says it read the number, when it gives a sane one; otherwise when it arrived here.
             let observed = Self.snapshotTime(item.submittedAt).flatMap { $0 <= Date().addingTimeInterval(300) ? $0 : nil }
             let capturedAt = observed.map { ISO8601DateFormatter().string(from: $0) } ?? nowISO
+            // A browser-helper count obeys the same rules here as through `snapshot add` (typed-in and past days stay).
+            if browserCaptureKeeps(source: item.source, accountId: item.accountId, date: item.date, followers: item.followers,
+                                   capturedAt: capturedAt, rows: rows, status: &status) != nil { continue }
             let record = AccountSnapshotRecord(
                 id: "acctsnap_" + UUID().uuidString.lowercased(),
                 accountId: item.accountId,

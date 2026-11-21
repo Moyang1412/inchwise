@@ -35,11 +35,31 @@ extension WorkspaceStore {
         // A past day stays as it is, except TikHub's YouTube count: it reads the public one, which YouTube rounds
         // (2,848 shows as 2,840), while Studio's are exact. Other platforms' public counts are exact, and a past day
         // rebuilt from daily changes is less sure than TikHub's reading of it.
-        let roundedPublicCount = live.source.hasPrefix("api:")
+        let roundedPublicCount = live.source == "api:TikHub"
             && accounts.first(where: { $0.id == accountId }).map { PanelUI.displayPlatformName($0.platform) == "YouTube" } == true
         if date < FollowerAPI.day(), !roundedPublicCount { return live }
         if let liveAt = Self.snapshotTime(live.capturedAt), let at = Self.snapshotTime(capturedAt), liveAt > at { return live }
         return nil
+    }
+
+    /// The browser now reads what was typed in: an earlier browser count for that day still waiting in 待审 is stale
+    /// (approving it would overwrite the typed-in count with a number the platform no longer shows).
+    func dropSettledBrowserPending(_ kept: AccountSnapshotRecord, persistReason: String) {
+        guard kept.source == "manual", var rows = rawState["accountSnapshots"] as? [[String: Any]] else { return }
+        let before = rows.count
+        rows.removeAll { row in
+            row["status"] as? String == AccountSnapshotStatus.pending.rawValue && row["accountId"] as? String == kept.accountId
+                && row["date"] as? String == kept.date && (row["source"] as? String ?? "").hasPrefix("browser:")
+        }
+        guard rows.count != before else { return }
+        rawState["accountSnapshots"] = rows
+        do {
+            try persist(reason: persistReason)
+            rebuildItems()
+            notify()
+        } catch {
+            reloadFromDiskAfterFailure()
+        }
     }
 
     /// Collecting twice on one day used to queue the same day twice. A new capture from the same source replaces the

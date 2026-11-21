@@ -157,7 +157,36 @@ extension AppDelegate {
               PanelUI.displayDataSource("browser:modian") == "浏览器助手" else {
             return "browser-captures: rules (today \(String(describing: active(today)?.followers)), past \(String(describing: active(past)?.followers)), typed \(String(describing: waiting?.status)))"
         }
-        print("browser-captures: PASS (today takes effect, gaps filled, YouTube's rounded TikHub count replaced, past and typed-in days kept, later count stays)")
+        // The browser agreeing with the typed-in count settles the day: its earlier, differing count leaves 待审.
+        guard !store.accountSnapshots.contains(where: { $0.accountId == account && $0.date == typed && $0.status == AccountSnapshotStatus.pending.rawValue }) else {
+            return "browser-captures: a stale browser count stayed in 待审 after the browser read the typed-in one"
+        }
+        // Only TikHub's YouTube reading is the rounded one; another source's past day stays.
+        let ytOther = FollowerAPI.day(Date().addingTimeInterval(-4 * 86_400))
+        _ = store.recordAccountSnapshot(accountId: youtube.id, date: ytOther, followers: 2_830, source: "api:Other", capturedAt: earlier)
+        _ = store.recordAccountSnapshot(accountId: youtube.id, date: ytOther, followers: 2_836, source: "browser:moyang", capturedAt: now)
+        guard store.accountSnapshots.first(where: { $0.accountId == youtube.id && $0.date == ytOther && $0.status == "active" })?.followers == 2_830 else {
+            return "browser-captures: a non-TikHub past YouTube day was rewritten"
+        }
+        // A browser count sent as an agent payload (inbox/accounts) obeys the same rules: the typed-in day stays.
+        _ = store.ingestAccountAgentItems([AccountAgentPayloadItem(accountId: account, date: typed, followers: 777, views: nil, likes: nil,
+                                                                   works: nil, source: "browser:modian", submittedAt: now),
+                                           AccountAgentPayloadItem(accountId: account, date: past, followers: 955, views: nil, likes: nil,
+                                                                   works: nil, source: "browser:modian", submittedAt: now)])
+        guard active(typed)?.followers == 800, active(typed)?.source == "manual", active(past)?.followers == 900,
+              store.accountSnapshots.contains(where: { $0.accountId == account && $0.date == typed && $0.followers == 777 && $0.status == "pending" }) else {
+            return "browser-captures: an ingested browser count went over a typed-in or past day (typed \(String(describing: active(typed)?.followers)), past \(String(describing: active(past)?.followers)))"
+        }
+        // The collect report names a missing history and a brand left out; 今天 shows those even when counts landed.
+        let partial = #"{"modian":{"brand":"modian","followers":{"youtube":{"queued":[{"date":"2026-11-20","followers":5,"status":"active"}],"historyError":"数据分析没有加载出来"}}},"moyang":{"brand":"moyang","skipped":"和另一个浏览器对上了"}}"#
+        let summary = SidecarCollectReport.summary(from: partial) ?? ""
+        guard summary.hasPrefix("采集完成：1 天"), summary.contains("modian · YouTube：今天的数读到了，历史曲线没取到（数据分析没有加载出来）"),
+              summary.contains("moyang：和另一个浏览器对上了"),
+              InboxFollowerDashboardView.refreshProblem(summary)?.hasPrefix("modian · YouTube") == true,
+              InboxFollowerDashboardView.refreshProblem("采集完成：3 天的粉丝数已更新") == nil else {
+            return "browser-captures: partial collect report (\(summary))"
+        }
+        print("browser-captures: PASS (today takes effect, gaps filled, YouTube's rounded TikHub count replaced, past and typed-in days kept, later count stays, stale 待审 dropped, ingest obeys the same rules, partial report)")
         return nil
     }
 }

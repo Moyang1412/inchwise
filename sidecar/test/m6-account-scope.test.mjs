@@ -145,3 +145,25 @@ test('a brand name finds its own browser: explicit entries stay, 「莫扬」 is
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('collecting every browser never lets two of them write to the same 积微 brand', async () => {
+  const { collectAll } = await import('../src/collectors.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m6d-'));
+  const file = path.join(tmp, 'c.json');
+  fs.writeFileSync(file, JSON.stringify({ profiles: { 莫扬Moyang: { key: 'moyang', chromePort: 9334 }, 莫扬工作室: { key: 'studio', chromePort: 9500 } } }));
+  const config = loadConfig(file);
+  const db = openSidecarDB(path.join(tmp, 'hub.db'));
+  const opened = [];
+  try {
+    const res = await collectAll({
+      config, db, accounts: [acc('y_b', '莫扬', 'B站')], notify: async () => {},
+      drvFactory: (p) => { opened.push(p.key); return { sleep: async () => {}, async ensure() {}, async withTab(_u, fn) { return fn(1); }, async evaluate() { return null; }, async close() {} }; },
+    });
+    assert.match(res['莫扬Moyang'].skipped, /同一个账号分组/);
+    assert.match(res['莫扬工作室'].skipped, /同一个账号分组/);
+    assert.ok(!opened.includes('moyang') && !opened.includes('studio'), `opened ${opened}`);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

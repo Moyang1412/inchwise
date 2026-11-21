@@ -29,12 +29,13 @@ export const followerCollectors = {
     const r = await drv.withTab('https://creator.douyin.com/creator-micro/home', async (t) => {
       await sleep(3000);
       const total = await drv.evaluate(t, `${get('/web/api/media/user/info/')}.then(x=>x.user&&x.user.follower_count)`);
+      const observedAt = new Date().toISOString();
       // The last 30 days' totals; without them today's count still counts.
       const past = total != null ? await drv.evaluate(t, call(douyinFansPage)).catch((e) => ({ error: String(e.message || e).slice(0, 80) })) : null;
-      return { total, past };
+      return { total, past, observedAt };
     });
     if (!r || r.total == null) return null;
-    return { total: r.total, history: (r.past && r.past.days) || [], ...(r.past && r.past.error ? { historyError: r.past.error } : {}) };
+    return { total: r.total, observedAt: r.observedAt, history: (r.past && r.past.days) || [], ...(r.past && r.past.error ? { historyError: r.past.error } : {}) };
   },
 
   async xhs(drv) {
@@ -78,17 +79,19 @@ export const followerCollectors = {
         const s = await drv.evaluate(t, `document.body.innerText`).catch(() => '');
         if (/当前订阅人数|Current subscribers/.test(s)) text = s;
       }
+      // When the count was read, not when the history after it finished (that can be past midnight).
+      const observedAt = new Date().toISOString();
       // Then 数据分析's daily changes, for the days before today.
       const read = () => drv.evaluate(t, call(youtubeSubscribersPage, { days: 90 })).catch((e) => ({ error: String(e.message || e).slice(0, 80) }));
       let past = text ? await read() : null;
       // Studio sometimes reloads the tab under the read: once more on the page it settled on.
       if (past && /navigated|closed/.test(past.error || '')) { await sleep(4000); past = await read(); }
-      return { text, past };
+      return { text, past, observedAt };
     }, { wait: 9000 });
     const total = parseMetricNumber(((r && r.text) || '').match(/(?:当前订阅人数|Current subscribers)\s*\n?\s*([\d,.]+\s*[万KM]?)/)?.[1]);
     if (total == null) return null;
     const past = r.past && !r.past.error && Array.isArray(r.past.days) ? youtubeTotals(r.past) : [];
-    return { total, history: past, ...(r.past && r.past.error ? { historyError: r.past.error } : {}) };
+    return { total, observedAt: r.observedAt, history: past, ...(r.past && r.past.error ? { historyError: r.past.error } : {}) };
   },
 
   async x(drv, profile) {
@@ -136,10 +139,15 @@ export function resolveFollowerSeries(rawResult, todayDay = localTodayDay()) {
     .sort((a, b) => (a.day < b.day ? 1 : -1));
 
   if (hist.length && hist[0].total == null) {
+    // Walking back by each day's change is right only across consecutive days: stop at the first missing one.
+    const dayBefore = (day) => new Date(Date.parse(`${day}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10);
     let running = Math.round(rawResult.total) - Number(rawResult.todayNet || 0);
+    let expected = dayBefore(todayDay);
     for (const h of hist) {
+      if (h.day !== expected) break;
       h.total = running;
       running -= Number(h.net || 0);
+      expected = dayBefore(h.day);
     }
   }
   for (const h of hist) {
@@ -158,8 +166,9 @@ export async function scrapeFollowersForProfile(drv, profile, { only = null, ski
     if (!fn) continue;
     try {
       const r = await fn(drv, profile);
-      // When this page was read: the platforms are read one after another and written only at the end.
-      out[slug] = r ? { ...r, series: resolveFollowerSeries(r), observedAt: new Date().toISOString() } : null;
+      // When the count was read (a reader that reads history after it says so itself), and that moment's local day.
+      const observedAt = (r && r.observedAt) || new Date().toISOString();
+      out[slug] = r ? { ...r, series: resolveFollowerSeries(r, dayOf(observedAt)), observedAt } : null;
     } catch (e) {
       out[slug] = { error: e.message };
     }

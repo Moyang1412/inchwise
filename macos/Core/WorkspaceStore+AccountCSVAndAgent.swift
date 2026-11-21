@@ -316,6 +316,10 @@ extension WorkspaceStore {
         let nowISO = ISO8601DateFormatter().string(from: Date())
         var rows = rawState["accountSnapshots"] as? [[String: Any]] ?? []
         for item in orderedRows {
+            // A browser-helper source obeys the same rules as through `snapshot add` (typed-in and past days stay).
+            var status = targetStatus
+            if browserCaptureKeeps(source: source, accountId: preview.accountId, date: item.date, followers: item.followers,
+                                   capturedAt: nowISO, rows: rows, status: &status) != nil { continue }
             let record = AccountSnapshotRecord(
                 id: "acctsnap_" + UUID().uuidString.lowercased(),
                 accountId: preview.accountId,
@@ -326,13 +330,13 @@ extension WorkspaceStore {
                 works: item.works,
                 source: source,
                 capturedAt: nowISO,
-                status: targetStatus.rawValue,
+                status: status.rawValue,
                 submittedBy: source.hasPrefix("agent:") ? source : "",
                 submittedAt: source.hasPrefix("agent:") ? nowISO : "",
-                decidedAt: targetStatus == .active && !source.hasPrefix("agent:") ? nowISO : "",
+                decidedAt: status == .active && !source.hasPrefix("agent:") ? nowISO : "",
                 previousValuesNote: ""
             )
-            if targetStatus == .active {
+            if status == .active {
                 _ = upsertActiveSnapshot(record, into: &rows)
             } else {
                 // Importing the same Agent file twice leaves one row waiting per day, not two.

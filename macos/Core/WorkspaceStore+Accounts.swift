@@ -278,6 +278,7 @@ extension WorkspaceStore {
                                           date: normalizedDate, rows: rows)
         if let kept = browserCaptureKeeps(source: source, accountId: accountId, date: normalizedDate, followers: followers,
                                           capturedAt: nowISO, rows: rows, status: &targetStatus) {
+            dropSettledBrowserPending(kept, persistReason: persistReason)
             return .success(kept)
         }
 

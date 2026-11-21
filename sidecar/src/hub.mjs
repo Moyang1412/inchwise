@@ -396,7 +396,7 @@ async function main() {
       const { killLaunchedChrome } = await import('./chrome-shim.mjs');
       const { runAbortCleanups } = await import('./abort.mjs');
       for (const signal of ['SIGTERM', 'SIGINT']) {
-        process.once(signal, () => { runAbortCleanups(); killLaunchedChrome(); process.exit(143); });
+        process.once(signal, () => { runAbortCleanups().finally(() => { killLaunchedChrome(); process.exit(143); }); });
       }
       const { collectAll } = await import('./collectors.mjs').catch(() => ({ collectAll: null }));
       if (!collectAll) throw new Error('collectors 模块尚未初始化');
@@ -406,7 +406,7 @@ async function main() {
       const { killLaunchedChrome } = await import('./chrome-shim.mjs');
       const { runAbortCleanups } = await import('./abort.mjs');
       for (const signal of ['SIGTERM', 'SIGINT']) {
-        process.once(signal, () => { runAbortCleanups(); killLaunchedChrome(); process.exit(143); });
+        process.once(signal, () => { runAbortCleanups().finally(() => { killLaunchedChrome(); process.exit(143); }); });
       }
       const { collectComments } = await import('./comments.mjs');
       const brands = opt('--brand') ? [opt('--brand')] : Object.keys(cfg.profiles);
@@ -418,8 +418,9 @@ async function main() {
         });
       }
       console.log(JSON.stringify(out, null, 2));
-      // Every work failed (nothing written): say so in the exit status too, not only in the JSON.
-      if (Object.values(out).every((r) => r.failed || r.noAccounts) && Object.values(out).some((r) => r.failed)) process.exitCode = 2;
+      // Nothing written anywhere and something failed: say so in the exit status too, not only in the JSON.
+      const platforms = Object.values(out).flatMap((r) => Object.values(r.platforms || {}));
+      if (platforms.every((p) => !p.files) && platforms.some((p) => p.errors?.length)) process.exitCode = 2;
     } else if (cmd === 'web' || cmd === 'widget-preview') {
       const { startWidgetServer, fetchCutLoomWidgetSummary } = await import('./widget-server.mjs').catch(() => ({}));
       if (cmd === 'widget-preview') {

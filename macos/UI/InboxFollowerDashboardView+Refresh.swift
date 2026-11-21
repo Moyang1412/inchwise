@@ -60,7 +60,7 @@ extension InboxFollowerDashboardView {
             let summary = SidecarCollectReport.summary(from: res.output)
             let problem: String? = !res.ok
                 ? "登录账号刷新失败：" + (res.errorText.isEmpty ? res.output : res.errorText)
-                : summary.flatMap { $0.hasPrefix("采集完成：") ? nil : $0 }
+                : summary.flatMap(Self.refreshProblem)
             self.refreshNote.stringValue = problem.map { $0.split(separator: "\n").joined(separator: "；") } ?? ""
             self.refreshNote.toolTip = problem
             self.refreshNote.isHidden = problem == nil
@@ -69,6 +69,14 @@ extension InboxFollowerDashboardView {
             if !self.endingOn.isEmpty { self.reload(endingOn: self.endingOn) }
             self.updateBrowserRefreshButton()
         }
+    }
+
+    /// What to leave beside the button after a collect: nothing when every count took effect; else everything but
+    /// the 「采集完成：…」 headline (a partial success still names the platforms that added nothing).
+    static func refreshProblem(_ summary: String) -> String? {
+        let lines = summary.split(separator: "\n").map(String.init)
+        let rest = lines.first?.hasPrefix("采集完成：") == true ? Array(lines.dropFirst()) : lines
+        return rest.isEmpty ? nil : rest.joined(separator: "\n")
     }
 
     /// The range's gain and how to say it: 「近 30 天 」 when both ends are complete, else 「自 9月3日 」 from the earliest

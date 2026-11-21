@@ -68,7 +68,8 @@ export async function collectBrandTelemetry({
       }
       // Each day read goes into 积微 at once (see submitFollowerSnapshot): 「今天」 and its curve follow.
       const queuedDays = [];
-      for (const point of res.series || []) {
+      // Oldest first, so a day is judged against the days before it (the zero guard looks back, not forward).
+      for (const point of [...(res.series || [])].sort((a, b) => (a.day < b.day ? -1 : 1))) {
         const out = submitFollowerSnapshot(config, {
           accountId,
           date: point.day,
@@ -158,7 +159,24 @@ export async function collectBrandTelemetry({
 export async function collectAll({ config = loadConfig(), db = openSidecarDB(), brand = null, ...rest } = {}) {
   const brands = brand ? [brand] : Object.keys(config.profiles);
   const results = {};
+  // Every browser at once: two of them pairing with the same 积微 brand would write two counts to one account.
+  // The one named exactly like the brand keeps it; otherwise none does (better unrecorded than mixed up).
+  let claimed = null;
+  if (!brand && !rest.targetBrand) {
+    try {
+      const accounts = rest.accounts || fetchCutLoomAccounts(config, { rootOverride: rest.rootOverride });
+      const target = Object.fromEntries(brands.map((b) => [b, resolveTargetBrand(accounts, resolveBrandProfile(b, config).brand)]));
+      claimed = Object.fromEntries(brands.map((b) => {
+        const rivals = brands.filter((o) => target[o] && target[o] === target[b]);
+        return [b, rivals.length <= 1 || resolveBrandProfile(b, config).brand === target[b]];
+      }));
+    } catch {}
+  }
   for (const b of brands) {
+    if (claimed && !claimed[b]) {
+      results[b] = { brand: b, skipped: '和另一个浏览器对上了积微里同一个账号分组，这次没有采集，免得写错账号', followers: {}, metricProposals: [] };
+      continue;
+    }
     results[b] = await collectBrandTelemetry({ config, db, brand: b, ...rest });
   }
   return results;

@@ -218,26 +218,34 @@ export async function collectComments({
           throw new Error(`品牌「${profile.brand}」的专用 Chrome 被另一个任务接手了，评论拉到一半停下`);
         }
         const label = String(w.title || w.id).slice(0, 40);
-        if (!got || got.error) { summary.errors.push(`${label}：${(got && got.error) || '没读到'}`.slice(0, 120)); return; }
+        // A page's own error text can quote its response (and commenters' names in it): only the gist goes out.
+        if (!got || got.error) { summary.errors.push(`${label}：${got && got.error ? briefError(got.error) : '没读到'}`.slice(0, 120)); return; }
         const comments = (got.comments || []).map((c) => tidy(c, slug, now));
-        // Nothing came back but the platform didn't say there's nothing: keep the comments read last time.
-        const before = comments.length ? null : readCommentFile(root, accountId, w.id);
-        if (before && (before.comments || []).length && !got.closed && got.total !== 0) {
-          summary.errors.push(`${label}：这次一条也没读到，留着上次拉到的`);
+        const before = readCommentFile(root, accountId, w.id);
+        const had = countAll((before && before.comments) || []);
+        // Nothing came back but the platform didn't say there's nothing, or a read that broke off found less than
+        // last time: keep the fuller file from before.
+        if (had && ((!comments.length && !got.closed && got.total !== 0) || (got.truncated && countAll(comments) < had))) {
+          summary.errors.push(`${label}：${comments.length ? '这次只读到一部分' : '这次一条也没读到'}，留着上次拉到的`);
           return;
         }
-        writeCommentFile(root, {
-          schemaVersion: 'inchwise-comments.v1',
-          platform: SLUG_TO_CN[slug],
-          accountId,
-          workId: w.id,
-          title: w.title || '',
-          fetchedAt: now.toISOString(),
-          total: got.total ?? null,
-          truncated: !!got.truncated,
-          closed: !!got.closed,
-          comments,
-        });
+        try {
+          writeCommentFile(root, {
+            schemaVersion: 'inchwise-comments.v1',
+            platform: SLUG_TO_CN[slug],
+            accountId,
+            workId: w.id,
+            title: w.title || '',
+            fetchedAt: now.toISOString(),
+            total: got.total ?? null,
+            truncated: !!got.truncated,
+            closed: !!got.closed,
+            comments,
+          });
+        } catch (e) {
+          summary.errors.push(`${label}：评论文件没写进去（${briefError(e)}）`.slice(0, 120));
+          return;
+        }
         summary.files += 1;
         summary.comments += countAll(comments);
         if (got.truncated) summary.truncated += 1;
@@ -251,8 +259,9 @@ export async function collectComments({
       }
       for (const w of works) save(w, read[w.id]);
     }
+    // Failed: nothing written on any platform, and something went wrong (a platform with nothing to read doesn't count).
     const all = Object.values(result.platforms);
-    result.failed = all.length > 0 && all.every((p) => p.files === 0 && p.errors.length > 0);
+    result.failed = all.every((p) => p.files === 0) && all.some((p) => p.errors.length > 0);
     return result;
   } finally {
     if (drv) await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});

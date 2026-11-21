@@ -9,7 +9,8 @@ export async function douyinFansPage() {
   const total = (r.metrics || []).find((m) => m.english_metric_name === 'total_fans_cnt');
   if (!total) return { error: '粉丝数据里没有总粉丝量' };
   const days = (total.trends || [])
-    .filter((t) => /^\d{8}$/.test(String(t.date_time)) && Number.isFinite(Number(t.value)))
+    // A day without a value is missing, not 0 (Number(null) is 0).
+    .filter((t) => /^\d{8}$/.test(String(t.date_time)) && t.value != null && t.value !== '' && Number.isFinite(Number(t.value)))
     .map((t) => {
       const d = String(t.date_time);
       return { day: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`, total: Number(t.value) };
@@ -23,24 +24,33 @@ export async function douyinFansPage() {
 export async function youtubeSubscribersPage({ days = 90 }) {
   let seen = null;
   const pageFetch = window.fetch;
-  const isJoin = (u) => /\/youtubei\/v1\/yta_web\/join/.test(String(u || ''));
-  window.fetch = function (input, init) {
-    const u = typeof input === 'string' ? input : input && input.url;
-    if (isJoin(u) && !seen && init && typeof init.body === 'string') seen = { url: u, headers: init.headers, body: init.body };
-    return pageFetch.apply(this, arguments);
-  };
   const open = XMLHttpRequest.prototype.open;
   const setHeader = XMLHttpRequest.prototype.setRequestHeader;
   const send = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function (m, u) { this.__inchwiseUrl = u; this.__inchwiseHeaders = {}; return open.apply(this, arguments); };
-  XMLHttpRequest.prototype.setRequestHeader = function (k, v) { if (this.__inchwiseHeaders) this.__inchwiseHeaders[k] = v; return setHeader.apply(this, arguments); };
-  XMLHttpRequest.prototype.send = function (b) {
-    if (isJoin(this.__inchwiseUrl) && !seen && typeof b === 'string') seen = { url: this.__inchwiseUrl, headers: this.__inchwiseHeaders, body: b };
-    return send.apply(this, arguments);
-  };
+  const isJoin = (u) => /\/youtubei\/v1\/yta_web\/join/.test(String(u || ''));
+  // Only the analytics request is noted, kept off the request objects, and the page's own functions come back the
+  // moment it is seen.
+  const notes = new WeakMap();
   const restore = () => {
     window.fetch = pageFetch;
     Object.assign(XMLHttpRequest.prototype, { open, setRequestHeader: setHeader, send });
+  };
+  const found = (request) => { if (!seen) { seen = request; restore(); } };
+  window.fetch = function (input, init) {
+    const isRequest = typeof Request !== 'undefined' && input instanceof Request;
+    const u = isRequest ? input.url : String(input && input.url ? input.url : input);
+    if (isJoin(u) && !seen) {
+      if (init && typeof init.body === 'string') found({ url: u, headers: init.headers, body: init.body });
+      else if (isRequest) input.clone().text().then((body) => found({ url: u, headers: input.headers, body })).catch(() => {});
+    }
+    return pageFetch.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.open = function (m, u) { if (isJoin(u)) notes.set(this, { url: u, headers: {} }); return open.apply(this, arguments); };
+  XMLHttpRequest.prototype.setRequestHeader = function (k, v) { const n = notes.get(this); if (n) n.headers[k] = v; return setHeader.apply(this, arguments); };
+  XMLHttpRequest.prototype.send = function (b) {
+    const n = notes.get(this);
+    if (n && typeof b === 'string') found({ ...n, body: b });
+    return send.apply(this, arguments);
   };
   try {
     // Studio's own links only (「/channel/…」): the public channel page would reload the tab and end this read.
@@ -63,9 +73,12 @@ export async function youtubeSubscribersPage({ days = 90 }) {
       currency: 'USD', returnDataInNewFormat: true, limitedToBatchedData: false,
     } });
     const body = JSON.parse(seen.body);
+    // Both tables end on the same day, so the lifetime count is the count on the daily table's last day (an
+    // unbounded total could already include days the daily table doesn't have yet).
+    const end = dayId(new Date());
     body.nodes = [
-      { key: 'daily', value: query({ dateIdRange: { inclusiveStart: dayId(new Date(Date.now() - (days + 2) * 86400e3)), exclusiveEnd: dayId(new Date()) } }, [{ type: 'DAY' }]) },
-      { key: 'lifetime', value: query({ unboundedRange: {} }, []) },
+      { key: 'daily', value: query({ dateIdRange: { inclusiveStart: dayId(new Date(Date.now() - (days + 2) * 86400e3)), exclusiveEnd: end } }, [{ type: 'DAY' }]) },
+      { key: 'lifetime', value: query({ dateIdRange: { inclusiveStart: 20050101, exclusiveEnd: end } }, []) },
     ];
     delete body.connectors;
     const headers = seen.headers instanceof Headers ? Object.fromEntries(seen.headers.entries()) : seen.headers;

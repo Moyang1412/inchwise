@@ -244,3 +244,47 @@ test('a pull keeps each work it read, keeps the last good file over an empty rea
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('a failed page, a partial read or a write that fails never costs the comments already saved', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m7c-'));
+  const db = openSidecarDB(path.join(tmp, 'hub.db'));
+  const root = path.join(tmp, 'root');
+  const accounts = [{ id: 'm_b', brand: '墨点实验室', platform: 'B站', enabled: true }, { id: 'm_y', brand: '墨点实验室', platform: 'YouTube', enabled: true }];
+  const works = [{ accountId: 'm_b', works: [{ id: 'BV1', title: '一', comments: 3 }] }, { accountId: 'm_y', works: [] }];
+  const drv = { async ensure() {}, async close() {} };
+  const three = { total: 3, comments: ['1', '2', '3'].map((id) => ({ id, author: 'a', text: 'x', time: null })) };
+  const base = { config: loadConfig(), db, brand: '墨点实验室', rootOverride: root, accounts, works, drvFactory: () => drv, work: 'B站:BV1' };
+  const pull = (got) => collectComments({ ...base, readers: { bilibili: async () => ({ BV1: got }) } });
+  try {
+    await pull(three);
+    const partial = await pull({ total: 3, truncated: true, comments: three.comments.slice(0, 1) });
+    assert.equal(JSON.parse(fs.readFileSync(commentFilePath(root, 'm_b', 'BV1'), 'utf8')).comments.length, 3);
+    assert.match(partial.platforms.bilibili.errors[0], /只读到一部分/);
+
+    const leaked = await pull({ error: 'Unexpected token \'<\', "<p>某位评论者</p>" is not valid JSON' });
+    assert.ok(!leaked.platforms.bilibili.errors[0].includes('评论者'), leaked.platforms.bilibili.errors[0]);
+
+    // The comments folder can't be written: an error, not a silent success.
+    const tmpFile = `${commentFilePath(root, 'm_b', 'BV1')}.${process.pid}.tmp`;
+    fs.mkdirSync(tmpFile);
+    const blocked = await pull({ total: 4, comments: [...three.comments, { id: '4', author: 'a', text: 'y', time: null }] });
+    fs.rmdirSync(tmpFile);
+    assert.match(blocked.platforms.bilibili.errors[0], /没写进去/);
+    assert.equal(blocked.failed, true);
+
+    // A platform with nothing to read doesn't make a failed pull look fine.
+    const both = await collectComments({ ...base, work: null, readers: { bilibili: async () => ({ BV1: { error: '412' } }), youtube: async () => ({}) } });
+    assert.equal(both.failed, true);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('YouTube without a comment section is an error; with one but nothing to load it is closed', async () => {
+  const page = (contents) => ({ ytcfg: { get: () => ({ client: {} }) }, ytInitialData: { contents } });
+  const none = await inPage(youtubePage, fast, { fetch: async () => ({}), window: page({}) });
+  assert.match(none.error, /没有评论区/);
+  const closed = await inPage(youtubePage, fast, { fetch: async () => ({}), window: page({ itemSectionRenderer: { sectionIdentifier: 'comment-item-section', contents: [{ messageRenderer: {} }] } }) });
+  assert.equal(closed.closed, true);
+});

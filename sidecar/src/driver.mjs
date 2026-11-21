@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { onAbort } from './abort.mjs';
 import { createChromeShim } from './chrome-shim.mjs';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,10 +45,13 @@ export class ChromeDriver {
   async withTab(url, fn, { wait = 8000 } = {}) {
     await this.ensure();
     const t = await this.shim.chrome.tabs.create({ url, active: false });
+    // Stopped mid-read: close this tab too, or it keeps reading in a Chrome someone else may take next.
+    const forget = onAbort(() => this.shim.chrome.tabs.remove(t.id));
     try {
       await sleep(wait);
       return await fn(t.id);
     } finally {
+      forget();
       await this.shim.chrome.tabs.remove(t.id).catch(() => {});
     }
   }
