@@ -3,14 +3,15 @@ import Foundation
 /// Rules for the two ways a day's follower count arrives — TikHub (straight in) and the 浏览器助手 (into review) — so
 /// they can't quietly undo each other or pile up.
 extension WorkspaceStore {
-    /// An automatic source reporting 0 followers for an account that had some: far more often a logged-out page or a
-    /// changed API than a real wipe-out. It waits in review instead of replacing the real number.
+    /// An automatic source reporting 0 followers for an account that had some by that day: far more often a logged-out
+    /// page or a changed API than a real wipe-out. It waits in review instead of replacing the real number. (A 0 before
+    /// the first real count — an account's early history — goes in as it is.)
     func statusGuardingZero(_ status: AccountSnapshotStatus, followers: Int, accountId: String, source: String,
-                            rows: [[String: Any]]) -> AccountSnapshotStatus {
+                            date: String? = nil, rows: [[String: Any]]) -> AccountSnapshotStatus {
         guard status == .active, followers == 0, source != "manual" else { return status }
         let hadFollowers = rows.contains { row in
             row["accountId"] as? String == accountId && (row["status"] as? String ?? "active") == "active"
-                && (row["followers"] as? Int ?? 0) > 0
+                && (row["followers"] as? Int ?? 0) > 0 && (date.map { (row["date"] as? String ?? "") <= $0 } ?? true)
         }
         return hadFollowers ? .pending : status
     }
@@ -25,22 +26,29 @@ extension WorkspaceStore {
     }
 
     /// The day's live count when it was observed after `pending` was — approving the older capture would replace a
-    /// newer number without anyone noticing. nil when approving is safe.
+    /// newer number (or, with the same count, wind its time and plays back) without anyone noticing. nil when safe.
     func newerActive(than pending: AccountSnapshotRecord, in rows: [[String: Any]]) -> AccountSnapshotRecord? {
         guard let row = rows.first(where: {
             $0["accountId"] as? String == pending.accountId && $0["date"] as? String == pending.date
                 && ($0["status"] as? String ?? "active") == AccountSnapshotStatus.active.rawValue
         }), let live = AccountSnapshotRecord(dict: row) else { return nil }
-        guard live.followers != pending.followers,
-              let liveAt = Self.snapshotTime(live.capturedAt), let pendingAt = Self.snapshotTime(pending.capturedAt),
+        guard let liveAt = Self.snapshotTime(live.capturedAt), let pendingAt = Self.snapshotTime(pending.capturedAt),
               liveAt > pendingAt else { return nil }
         return live
     }
 
-    static func snapshotTime(_ iso: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: iso) { return date }
-        formatter.formatOptions.insert(.withFractionalSeconds)
-        return formatter.date(from: iso)
+    /// ISO 8601 with or without fractional seconds (both appear in stored rows). Formatters are reused: this runs
+    /// over every metric row.
+    nonisolated static func snapshotTime(_ iso: String) -> Date? {
+        guard !iso.isEmpty else { return nil }
+        return plainISO.date(from: iso) ?? fractionalISO.date(from: iso)
     }
+
+    // ISO8601DateFormatter is safe to share across threads.
+    nonisolated(unsafe) private static let plainISO = ISO8601DateFormatter()
+    nonisolated(unsafe) private static let fractionalISO: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions.insert(.withFractionalSeconds)
+        return formatter
+    }()
 }

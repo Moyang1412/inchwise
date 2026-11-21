@@ -33,6 +33,8 @@ final class WorkReviewView: NSView {
         return control
     }()
     private let brandPopup = NSPopUpButton()
+    /// The filter the list shows now: put back when the open work's notes can't be saved before leaving it.
+    private var shownFilter = (segment: 0, brand: 0)
     private let listStack: NSStackView
     private let listScroll: NSScrollView
     private let listEmpty = NSStackView()
@@ -166,6 +168,7 @@ final class WorkReviewView: NSView {
         if let chosen, brands.contains(chosen) { brandPopup.selectItem(withTitle: chosen) } else { brandPopup.selectItem(at: 0) }
         brandPopup.isHidden = brands.count < 2
 
+        shownFilter = (filterControl.selectedSegment, brandPopup.indexOfSelectedItem)
         medians = ReviewPace.medians(all)
         updateProgress()
         works = filteredWorks
@@ -302,9 +305,18 @@ final class WorkReviewView: NSView {
     @objc private func filterChanged() {
         defaults.set(filterControl.selectedSegment, forKey: Self.filterKey)
         let visible = brandWorks.filter { filterControl.selectedSegment == 0 || !$0.hasReview }
-        if let first = visible.first, !visible.contains(where: { $0.id == selectedWorkID }), commitNotes() {
-            selectedWorkID = first.id
+        if !visible.contains(where: { $0.id == selectedWorkID }) {
+            guard commitNotes() else {
+                // Unsaved notes stay with the work they're about: the filter goes back rather than strand them.
+                filterControl.selectedSegment = shownFilter.segment
+                brandPopup.selectItem(at: shownFilter.brand)
+                defaults.set(shownFilter.segment, forKey: Self.filterKey)
+                return
+            }
+            // Nothing left under this filter: an empty detail, not the last brand's work still open for notes.
+            selectedWorkID = visible.first?.id
         }
+        shownFilter = (filterControl.selectedSegment, brandPopup.indexOfSelectedItem)
         works = filteredWorks
         updateProgress()
         renderList()

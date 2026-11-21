@@ -14,7 +14,11 @@ enum WorkTitle {
         guard platform == "抖音" else { return (raw, nil) }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard let first = lines.first else { return (text, nil) }
+        // The first line with words in it: a post can open with a line of nothing but topics.
+        guard let first = lines.first(where: { !withoutHashtags($0).isEmpty }) else {
+            // Only topics (「#摄影 #夜景」): they are the title, nothing is left for a caption.
+            return (lines.first ?? text, nil)
+        }
 
         let line = withoutHashtags(first)
         let chars = Array(line)
@@ -47,7 +51,7 @@ enum WorkTitle {
 
     /// 「…越排越长 #信息瀑布 #排队」 → 「…越排越长」.
     static func withoutHashtags(_ line: String) -> String {
-        line.split(separator: " ", omittingEmptySubsequences: false)
+        line.split(whereSeparator: { $0.isWhitespace })
             .filter { !$0.hasPrefix("#") && !$0.hasPrefix("＃") }
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)

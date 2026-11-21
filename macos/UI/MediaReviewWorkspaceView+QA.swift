@@ -152,9 +152,26 @@ extension MediaReviewWorkspaceView {
         qaEmptyOverlay.isHidden = !report.isEmpty
     }
 
-    @objc func runQATapped() {
+    @objc func runQATapped(_ sender: Any? = nil) {
         guard let item = store.selectedItem else { return }
-        var lines = store.runAutomatedQA(contentID: item.id).lines
+        // Hashing the originals reads every byte (GBs on a slow drive): off the main thread, then the rest here.
+        let files = store.qaLinkedFiles(contentID: item.id)
+        let button = sender as? NSButton
+        button?.isEnabled = false
+        qaReportText = "正在校验 \(files.count) 个原始文件…"
+        renderQAReport()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let mismatches = WorkspaceStore.qaHashMismatches(files)
+            DispatchQueue.main.async {
+                button?.isEnabled = true
+                guard let self, self.store.selectedItem?.id == item.id else { return }
+                self.finishQA(itemID: item.id, hashMismatches: mismatches)
+            }
+        }
+    }
+
+    private func finishQA(itemID: String, hashMismatches: Int) {
+        var lines = store.runAutomatedQA(contentID: itemID, hashMismatches: hashMismatches).lines
         if let report = latestProbeReport {
             lines.append("")
             lines.append("— 音视频参数实测 —")

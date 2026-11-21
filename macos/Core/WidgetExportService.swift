@@ -3,8 +3,11 @@ import Foundation
 extension WorkspaceStore {
     /// Exports a read-only multi-brand widget summary built strictly from ACTIVE/APPROVED records.
     /// Pending or rejected account snapshots and unapproved inbox proposals are never exposed.
-    func exportWidgetSummaryJSON() -> String {
+    /// 「今日」 is today against yesterday, 「周」 the newest count against one from a week before it — each only when
+    /// those days were actually recorded. (Any two last samples used to show as today's gain, for days on end.)
+    func exportWidgetSummaryJSON(today: String = FollowerAPI.day()) -> String {
         let nowISO = ISO8601DateFormatter().string(from: Date())
+        let yesterday = Self.shiftDateString(today, byDays: -1)
         let enabledAccounts = accounts.filter(\.enabled)
 
         var brandOrder: [String] = []
@@ -30,9 +33,9 @@ extension WorkspaceStore {
                 if let l = latest {
                     totalFollowers += l.followers
                 }
-                let prevSnap: AccountSnapshotRecord? = activeSnaps.count >= 2 ? activeSnaps[activeSnaps.count - 2] : nil
                 let todayDelta: Int? = {
-                    guard let l = latest, let prev = prevSnap else { return nil }
+                    guard let l = latest, l.date == today,
+                          let prev = activeSnaps.last(where: { $0.date == yesterday }) else { return nil }
                     return l.followers - prev.followers
                 }()
                 if let d = todayDelta {
@@ -43,7 +46,7 @@ extension WorkspaceStore {
                 let weekDelta: Int? = {
                     guard let l = latest,
                           let cutoffDate = Self.shiftDateString(l.date, byDays: -7),
-                          let baseline = activeSnaps.last(where: { $0.date <= cutoffDate }) ?? (activeSnaps.count >= 2 ? activeSnaps.first : nil),
+                          let baseline = activeSnaps.last(where: { $0.date <= cutoffDate }),
                           baseline.id != l.id else {
                         return nil
                     }

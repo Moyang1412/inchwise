@@ -404,7 +404,7 @@ final class InsightsRulesWorkspaceView: NSView, NSTextFieldDelegate {
                 summaryLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
                 let whenLbl = PanelUI.makeInlineCaption(when.isEmpty ? "快照" : when, size: 11)
                 let row = NSStackView(views: [
-                    StatusDotLabel(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat), dotSize: 6),
+                    StatusDotLabel.platform(plat),
                     whenLbl,
                     summaryLbl,
                 ])

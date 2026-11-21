@@ -199,7 +199,11 @@ final class CoverThumbnailView: NSView {
                 if let issue = issueCode, !issue.isEmpty {
                     badge = "#\(issue)"
                 } else if let plat = platformName, !plat.isEmpty {
-                    badge = String(PanelUI.displayPlatformName(plat).prefix(2))
+                    // No issue number: the platform's own tile says what this is better than two characters.
+                    let side = max(12, min(22, min(rect.width, rect.height) * 0.45)).rounded()
+                    PlatformLogo.image(for: plat, size: side).draw(in: NSRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side),
+                                                                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    badge = ""
                 } else {
                     badge = String(titleText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2))
                 }
@@ -226,8 +230,8 @@ final class CoverThumbnailView: NSView {
                     ]
                     let width = max(0, min(rect.width - 24, ceil((displayPlat as NSString).size(withAttributes: pAttr).width)))
                     let caption = NSRect(x: rect.maxX - width - 8, y: rect.maxY - 19, width: width, height: 14)
-                    accentColor.setFill()
-                    NSBezierPath(ovalIn: NSRect(x: caption.minX - 10, y: caption.midY - 3, width: 6, height: 6)).fill()
+                    PlatformLogo.image(for: plat, size: 12).draw(in: NSRect(x: caption.minX - 15, y: caption.midY - 6, width: 12, height: 12),
+                                                                 from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
                     (displayPlat as NSString).draw(in: caption, withAttributes: pAttr)
                 }
 

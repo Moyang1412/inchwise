@@ -40,9 +40,17 @@ extension WorkspaceStore {
         for id in attempted where account(byID: id) != nil {
             days[id] = day
             if let followers = report.succeeded[id] {
+                // Same rule as every other entry: a sudden 0 waits in review instead of replacing the real count.
+                let status = statusGuardingZero(.active, followers: followers, accountId: id, source: "api:TikHub", date: day, rows: rows)
                 let snapshot = AccountSnapshotRecord(id: "acctsnap_" + UUID().uuidString.lowercased(), accountId: id,
-                    date: day, followers: followers, source: "api:TikHub", capturedAt: now, status: "active", decidedAt: now)
-                _ = upsertActiveSnapshot(snapshot, into: &rows)
+                    date: day, followers: followers, source: "api:TikHub", capturedAt: now, status: status.rawValue,
+                    decidedAt: status == .active ? now : "")
+                if status == .active {
+                    _ = upsertActiveSnapshot(snapshot, into: &rows)
+                } else {
+                    dropPendingDuplicate(of: snapshot, from: &rows)
+                    rows.append(snapshot.toDict())
+                }
             }
         }
         rawState["followerAttemptDays"] = days
@@ -273,7 +281,8 @@ extension WorkspaceStore {
         } else {
             targetStatus = .active
         }
-        targetStatus = statusGuardingZero(targetStatus, followers: followers, accountId: accountId, source: source, rows: rows)
+        targetStatus = statusGuardingZero(targetStatus, followers: followers, accountId: accountId, source: source,
+                                          date: normalizedDate, rows: rows)
 
         let candidate = AccountSnapshotRecord(
             id: "acctsnap_" + UUID().uuidString.lowercased(),

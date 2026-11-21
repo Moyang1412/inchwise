@@ -140,6 +140,15 @@ enum AccountAgentCLI {
             return printFailure(errMsg)
         }
 
+        // When the page was read (the 浏览器助手 reads every platform before it writes any): what decides whether a
+        // TikHub count taken meanwhile is newer. A time in the future is a broken clock or a typo.
+        var observedAt: String?
+        if let raw = flagValue("--captured-at", in: args), !raw.isEmpty {
+            guard let date = WorkspaceStore.snapshotTime(raw), date <= Date().addingTimeInterval(300) else {
+                return printFailure("--captured-at 需要 ISO 8601 时间（如 2026-11-21T08:00:00Z），且不能晚于现在")
+            }
+            observedAt = ISO8601DateFormatter().string(from: date)
+        }
         let nowISO = ISO8601DateFormatter().string(from: Date())
         let item = AccountAgentPayloadItem(
             accountId: accountId,
@@ -152,7 +161,9 @@ enum AccountAgentCLI {
             submittedAt: nowISO
         )
         let preview = store.previewAgentPayloadItems([item], defaultSource: source)
-        let targetStatus = source.hasPrefix("agent:") ? AccountSnapshotStatus.pending.rawValue : AccountSnapshotStatus.active.rawValue
+        let rows = store.rawState["accountSnapshots"] as? [[String: Any]] ?? []
+        let targetStatus = store.statusGuardingZero(source.hasPrefix("agent:") ? .pending : .active, followers: followers,
+                                                    accountId: accountId, source: source, date: normalizedDate, rows: rows).rawValue
 
         if isDryRun {
             printJSON([
@@ -174,6 +185,7 @@ enum AccountAgentCLI {
             likes: likes,
             works: works,
             source: source,
+            capturedAt: observedAt,
             persistReason: "cli_account_snapshot_add"
         ) {
         case .failure(let err):
@@ -420,7 +432,7 @@ enum AccountAgentCLI {
     private static func positionalTokens(from args: [String]) -> [String] {
         let valueFlags: Set<String> = [
             "--root", "--account", "--date", "--followers", "--views", "--likes",
-            "--works", "--source", "--file", "--mapping", "--status",
+            "--works", "--source", "--file", "--mapping", "--status", "--captured-at",
         ]
         var tokens: [String] = []
         var i = 1

@@ -174,7 +174,7 @@ final class LatestEpisodeCard: NSView {
     }
 
     static func platformRow(_ stats: LatestEpisodeSummary.PlatformStats) -> NSView {
-        let name = StatusDotLabel(text: PanelUI.displayPlatformName(stats.platform), tint: PanelUI.platformColor(stats.platform), dotSize: 6)
+        let name = StatusDotLabel.platform(stats.platform)
         name.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
         let views = NSTextField(labelWithString: stats.views.map { PanelUI.formatMetricNumber($0) } ?? "—")
         views.font = ThemeTokens.Typography.secondaryDigits

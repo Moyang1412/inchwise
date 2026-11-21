@@ -65,7 +65,7 @@ final class ContentQuickLook: NSObject, NSPopoverDelegate {
         let meta = NSStackView(views: [StatusDotLabel(text: stage.title, tint: stage.dotColor)])
         meta.spacing = ThemeTokens.Spacing.sm
         for platform in look.platforms.prefix(3) {
-            meta.addArrangedSubview(StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 6))
+            meta.addArrangedSubview(StatusDotLabel.platform(platform))
         }
         let count = PanelUI.makeInlineCaption("\(look.wordCount) 字")
         count.font = ThemeTokens.Typography.secondaryDigits

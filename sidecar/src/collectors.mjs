@@ -10,6 +10,7 @@ import {
   fetchCutLoomAccounts,
   matchAccountId,
   matchingAccounts,
+  resolveTargetBrand,
   submitPendingFollowerSnapshot,
   writeIngestVideoDataProposal,
 } from './cutloom-bridge.mjs';
@@ -18,6 +19,7 @@ export async function collectBrandTelemetry({
   config = loadConfig(),
   db = openSidecarDB(),
   brand,
+  targetBrand = null,
   rootOverride,
   drvFactory,
   notify,
@@ -27,12 +29,19 @@ export async function collectBrandTelemetry({
 } = {}) {
   const profile = resolveBrandProfile(brand, config);
   const sendNote = notify || createNotifier(config);
+  // The same Chrome a 填表 run may be using: take it in turn, so collecting never closes it under that run.
+  const leaseOwner = `collect:${process.pid}:${Date.now()}`;
+  if (db.acquireLease && !db.acquireLease(profile.key, leaseOwner)) {
+    throw new Error(`品牌「${profile.brand}」的专用 Chrome 正被另一个任务使用，这次没有采集`);
+  }
   const drv = (drvFactory || ((p) => new ChromeDriver(config, p)))({ ...profile, chromeBin: config.chromeBin });
   const bucketISO = now.toISOString().slice(0, 13);
 
   try {
     await drv.ensure();
     const accounts = fetchCutLoomAccounts(config, { rootOverride });
+    // The 积微 brand these pages belong to (the 账号 page names it; else it's worked out from the profile's name).
+    const accountBrand = targetBrand || resolveTargetBrand(accounts, profile.brand) || profile.brand;
 
     // 1. Scrape brand followers & queue strictly as pending agent snapshots in CutLoom
     const scrapedFollowers = await scrapeFollowersForProfile(drv, profile, { only, skip });
@@ -42,9 +51,9 @@ export async function collectBrandTelemetry({
         followerResults[slug] = res || { status: 'missing' };
         continue;
       }
-      const accountId = matchAccountId(accounts, profile.brand, slug);
+      const accountId = matchAccountId(accounts, accountBrand, slug);
       if (!accountId) {
-        const ambiguous = matchingAccounts(accounts, profile.brand, slug).length > 1;
+        const ambiguous = matchingAccounts(accounts, accountBrand, slug).length > 1;
         followerResults[slug] = { total: res.total, skippedReason: ambiguous ? 'ambiguous_cutloom_account' : 'no_matching_cutloom_account' };
         continue;
       }
@@ -55,6 +64,7 @@ export async function collectBrandTelemetry({
           date: point.day,
           followers: point.total,
           source: 'agent:maitian-chrome',
+          capturedAt: res.observedAt,
           rootOverride,
         });
         queuedDays.push({ date: point.day, followers: point.total, status: out.status || 'pending' });
@@ -93,7 +103,7 @@ export async function collectBrandTelemetry({
         records.push({
           platform: t.platform,
           url: t.url || undefined,
-          accountId: p.accountId || matchAccountId(accounts, profile.brand, t.platform),
+          accountId: p.accountId || matchAccountId(accounts, accountBrand, t.platform),
           observedAt: now.toISOString(),
           metricKind: 'cumulative',
           metrics: collected,
@@ -127,6 +137,7 @@ export async function collectBrandTelemetry({
   } finally {
     // Collecting runs unattended: don't leave a debugging port on the signed-in Chrome it opened.
     await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});
+    db.releaseLease?.(profile.key, leaseOwner);
   }
 }
 

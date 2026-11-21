@@ -214,7 +214,7 @@ extension WorkspaceStore {
             if floor(dbl) != dbl {
                 return .failure(.message("\(fieldName)不能包含无效小数（\(dbl)）"))
             }
-            if dbl > Double(Int.max) {
+            if dbl > Double(MetricCeiling.value) {
                 return .failure(.message("\(fieldName)数值超出范围"))
             }
             return .success(Int(dbl))

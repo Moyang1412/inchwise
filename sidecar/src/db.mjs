@@ -18,13 +18,15 @@ export const STATE_CN = {
   skipped: '跳过',
 };
 
-export function openSidecarDB(dbPath = process.env.SIDECAR_DB || path.join(SIDECAR_ROOT, 'data', 'hub.db')) {
+const DEFAULT_DB = path.join(SIDECAR_ROOT, 'data', 'hub.db');
+
+export function openSidecarDB(dbPath = process.env.SIDECAR_DB || DEFAULT_DB) {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
   }
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
-  if (dbPath !== ':memory:') restrictToOwner(dbPath);
+  if (dbPath !== ':memory:') restrictToOwner(dbPath, { ownFolder: path.resolve(dbPath) === path.resolve(DEFAULT_DB) });
   db.exec(`
     CREATE TABLE IF NOT EXISTS episodes (
       id TEXT PRIMARY KEY,
@@ -107,21 +109,19 @@ export function openSidecarDB(dbPath = process.env.SIDECAR_DB || path.join(SIDEC
     recentLogs: (eid, n = 40) => db.prepare('SELECT * FROM logs WHERE episode_id=? ORDER BY id DESC LIMIT ?').all(eid, n).reverse(),
     getMeta: (k) => (db.prepare('SELECT value FROM meta WHERE key=?').get(k) || {}).value,
     setMeta: (k, v) => db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v)),
+    /// One statement, so two processes can't both see the brand's Chrome free and both take it.
     acquireLease(brandKey, owner, ttlMs = 15 * 60000) {
-      const existing = db.prepare('SELECT * FROM leases WHERE brand_key=?').get(brandKey);
-      const tNow = Date.now();
-      if (existing && Date.parse(existing.expires_at) > tNow && existing.owner !== owner) {
-        return false;
-      }
-      db.prepare(`
+      const tNow = new Date();
+      const result = db.prepare(`
         INSERT INTO leases (brand_key, owner, acquired_at, expires_at)
         VALUES (?, ?, ?, ?)
         ON CONFLICT(brand_key) DO UPDATE SET
           owner=excluded.owner,
           acquired_at=excluded.acquired_at,
           expires_at=excluded.expires_at
-      `).run(brandKey, owner, now(), new Date(tNow + ttlMs).toISOString());
-      return true;
+        WHERE leases.owner = excluded.owner OR leases.expires_at <= ?
+      `).run(brandKey, owner, tNow.toISOString(), new Date(tNow.getTime() + ttlMs).toISOString(), tNow.toISOString());
+      return Number(result.changes) > 0;
     },
     releaseLease(brandKey, owner) {
       db.prepare('DELETE FROM leases WHERE brand_key=? AND owner=?').run(brandKey, owner);
@@ -129,14 +129,15 @@ export function openSidecarDB(dbPath = process.env.SIDECAR_DB || path.join(SIDEC
   };
 }
 
-/// Run logs, titles, links and error text live here: only this user may read them (the folder and the database with
-/// its WAL files, fixed for files made before this rule too).
-function restrictToOwner(dbPath) {
+/// Run logs, titles, links and error text live here: only this user may read them (the database with its WAL files,
+/// fixed for files made before this rule too). The folder too, but only the sidecar's own data folder: a custom
+/// SIDECAR_DB may sit in a shared folder whose other files aren't ours to lock.
+function restrictToOwner(dbPath, { ownFolder }) {
   const dir = path.dirname(dbPath);
-  try { fs.chmodSync(dir, 0o700); } catch {}
+  if (ownFolder) try { fs.chmodSync(dir, 0o700); } catch {}
   for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     try { if (fs.existsSync(file)) fs.chmodSync(file, 0o600); } catch {}
   }
   const thumbs = path.join(dir, 'thumbs');
-  try { if (fs.existsSync(thumbs)) fs.chmodSync(thumbs, 0o700); } catch {}
+  if (ownFolder) try { if (fs.existsSync(thumbs)) fs.chmodSync(thumbs, 0o700); } catch {}
 }

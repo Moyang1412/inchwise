@@ -257,7 +257,7 @@ final class PlatformPeekView: NSView {
 
     /// Which card this is, at a glance: platform dot + name, how many accounts, their followers together.
     private func addPlatformHeader(_ platform: String, accounts: Int, store: WorkspaceStore) {
-        let dot = StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 7)
+        let dot = StatusDotLabel.platform(platform)
         let total = store.followerTrend(platform: platform, days: 7).currentFollowers
         var parts = ["\(accounts) 个账号"]
         if let total { parts.append("共 \(PanelUI.formatMetricNumber(total, compact: true)) 粉丝") }

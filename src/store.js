@@ -1,6 +1,6 @@
 // 持久化：$DSH_HOME/media-desk/state.json。桌面端和 Web 端读同一份数据。
 // 两个 Host 进程可能同时运行，所以每次写入前都按 mtime 判断是否需要重读。
-import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, open, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { appendJsonLine, ensureCoreMeta, stampState, stateHash, stateSnapshot } from '../core/handoff.js'
@@ -163,13 +163,25 @@ export class Store {
     ensureCoreMeta(this.state)
     const snapshot = changed ? stampState(this.state, { actor, source }) : stateSnapshot(this.state)
     const tmp = `${this.file}.${process.pid}.tmp`
-    await writeFile(tmp, JSON.stringify(this.state, null, 2), { encoding: 'utf8', mode: 0o600 })
-    await chmod(tmp, 0o600)
-    await rename(tmp, this.file)
+    try {
+      await writeFile(tmp, JSON.stringify(this.state, null, 2), { encoding: 'utf8', mode: 0o600 })
+      await chmod(tmp, 0o600)
+      await rename(tmp, this.file)
+    } catch (err) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw err
+    }
+    // From here the state is on disk: a failure to log the event must not make the caller undo a saved change.
     this.mtimeMs = (await stat(this.file)).mtimeMs
     this.loadedHash = stateHash(this.state)
     this.needsCorePersist = false
-    if (event) await appendJsonLine(this.eventsFile, { id: `event:${Date.now().toString(36)}:${process.pid}`, at: new Date().toISOString(), ...event, snapshot })
+    if (event) {
+      try {
+        await appendJsonLine(this.eventsFile, { id: `event:${Date.now().toString(36)}:${process.pid}`, at: new Date().toISOString(), ...event, snapshot })
+      } catch (err) {
+        console.warn(`[store] 状态已保存，但事件日志写入失败：${err.message}`)
+      }
+    }
     return snapshot
   }
 
@@ -224,17 +236,24 @@ export class Store {
           throw err
         }
         const after = JSON.stringify(this.state)
+        if (after !== JSON.stringify(beforeState)) {
+          try {
+            await this.persist({
+              expectedHash,
+              actor,
+              source,
+              event: { type: 'state.mutated', label },
+            })
+          } catch (err) {
+            // Not saved: the next write must not carry this edit to disk, and there is nothing to undo.
+            this.state = beforeState
+            this.mtimeMs = 0
+            throw err
+          }
+        }
         if (undoable && after !== before) {
           this.undo.push({ label, before, after })
           if (this.undo.length > MAX_UNDO) this.undo.shift()
-        }
-        if (after !== JSON.stringify(beforeState)) {
-          await this.persist({
-            expectedHash,
-            actor,
-            source,
-            event: { type: 'state.mutated', label },
-          })
         }
         return result
       } finally {
@@ -247,12 +266,21 @@ export class Store {
     return this.run(async () => {
       const release = await this.acquireLock()
       try {
-        const entry = this.undo.pop()
+        const entry = this.undo.at(-1)
         if (!entry) return null
         await this.refresh()
         const expectedHash = this.loadedHash
-        this.state = revertChange(JSON.parse(entry.before), JSON.parse(entry.after), this.state)
-        await this.persist({ expectedHash, event: { type: 'state.undo', label: entry.label } })
+        const current = this.state
+        this.state = revertChange(JSON.parse(entry.before), JSON.parse(entry.after), current)
+        try {
+          await this.persist({ expectedHash, event: { type: 'state.undo', label: entry.label } })
+        } catch (err) {
+          // The undo didn't land: keep it on the stack to try again.
+          this.state = current
+          this.mtimeMs = 0
+          throw err
+        }
+        this.undo.pop()
         return entry.label
       } finally {
         await release()

@@ -102,6 +102,7 @@ export const EN = {
   '生图服务返回 {status}：{detail}': 'The image service returned {status}: {detail}',
   '生图服务返回 {status}': 'The image service returned {status}',
   '下载图片失败（{status}）': 'Couldn\'t download the image ({status})',
+  '图片地址重定向次数过多': 'The image link redirected too many times',
   生图服务没有返回图片: 'The image service didn\'t return an image',
   图片太大: 'The image is too large',
   返回的内容不是图片: 'What came back isn\'t an image',

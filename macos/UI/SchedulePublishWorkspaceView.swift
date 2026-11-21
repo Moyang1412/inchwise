@@ -443,7 +443,7 @@ final class SchedulePublishWorkspaceView: NSView, NSTextFieldDelegate, NSTextVie
                 let plat = rel["platform"] as? String ?? ""
                 let when = CalendarMonthView.formatMonthDayMinute(rel["scheduledAt"] as? String ?? "")
                 let r = NSStackView(views: [
-                    StatusDotLabel(text: PanelUI.displayPlatformName(plat), tint: PanelUI.platformColor(plat), dotSize: 6),
+                    StatusDotLabel.platform(plat),
                     PanelUI.makeCaption(when),
                     NSView(),
                 ])

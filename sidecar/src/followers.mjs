@@ -144,7 +144,8 @@ export async function scrapeFollowersForProfile(drv, profile, { only = null, ski
     if (!fn) continue;
     try {
       const r = await fn(drv, profile);
-      out[slug] = r ? { ...r, series: resolveFollowerSeries(r) } : null;
+      // When this page was read: the platforms are read one after another and written only at the end.
+      out[slug] = r ? { ...r, series: resolveFollowerSeries(r), observedAt: new Date().toISOString() } : null;
     } catch (e) {
       out[slug] = { error: e.message };
     }

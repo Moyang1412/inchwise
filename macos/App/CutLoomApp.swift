@@ -394,7 +394,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ]
         guard args.contains(where: { cliFlags.contains($0) }) else { return nil }
 
-        let store = WorkspaceStore(rootOverride: rootURL)   // loads on init
+        // What the phone widget and the 浏览器助手 read on every refresh: a pure read must not scan the 投递 inbox,
+        // migrate or restore anything on this Mac.
+        let readOnlyExports: Set<String> = ["widget-summary", "cohort-review", "accounts"]
+        let pureExport = args.firstIndex(of: "--export").map { $0 + 1 < args.count && readOnlyExports.contains(args[$0 + 1]) } ?? false
+            && args.filter { cliFlags.contains($0) } == ["--export"]
+        let store = WorkspaceStore(rootOverride: rootURL, readOnly: pureExport)   // loads on init
 
         if args.contains("--list") {
             return NativeVerification.runListCLI(args: args, store: store)

@@ -407,7 +407,8 @@ extension FollowerAPI {
             plain.timeZone = .current
             plain.dateFormat = "yyyyMMdd"
             plain.isLenient = false
-            if let date = plain.date(from: raw) { return date }
+            // A 13th month or 32nd day is a bad date, not a count of seconds: nil, so the next field gets its turn.
+            return plain.date(from: raw)
         }
         if allowEpoch, let epoch = Double(raw), epoch.isFinite, epoch > 0 {
             return Date(timeIntervalSince1970: epoch >= 100_000_000_000 ? epoch / 1000 : epoch)

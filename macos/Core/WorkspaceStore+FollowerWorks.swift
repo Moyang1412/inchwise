@@ -45,7 +45,7 @@ extension WorkspaceStore {
                 continue
             }
             matched += 1
-            let values = followerMetricValues(work)
+            let values = followerMetricValues(work, platform: platform)
             guard !values.isEmpty else { continue }
             if snapshots.contains(where: { row in
                 guard row["releaseId"] as? String == releaseID, row["values"] as? [String: Int] == values,
@@ -94,9 +94,12 @@ extension WorkspaceStore {
         return matches.index(platform: platform, workID: workID, accountID: accountID).map { releases[$0] }
     }
 
-    private func followerMetricValues(_ work: FollowerWork) -> [String: Int] {
-        ["views": work.views, "likes": work.likes, "comments": work.comments,
-         "shares": work.shares, "saves": work.collects].compactMapValues { $0 }
+    /// 抖音 and 小红书 send 0 plays for every video whose count they hide: that 0 is "unknown", and stored as a real
+    /// count it would replace the last plays anyone actually saw.
+    private func followerMetricValues(_ work: FollowerWork, platform: String) -> [String: Int] {
+        let hiddenPlays = work.views == 0 && PublishedWork.platformsWithoutPublicPlays.contains(platform)
+        return ["views": hiddenPlays ? nil : work.views, "likes": work.likes, "comments": work.comments,
+                "shares": work.shares, "saves": work.collects].compactMapValues { $0 }
     }
 
     private func mergeFollowerWorks(_ existing: [Any], works: [FollowerWork], observedAt: Date) -> [[String: Any]] {
@@ -111,7 +114,7 @@ extension WorkspaceStore {
                 entry = old.onPage(index)
             } else {
                 let previousSample = old.flatMap { old in
-                    old.fetchedAt == observedAt ? old.previousValues : followerMetricValues(old.work)
+                    old.fetchedAt == observedAt ? old.previousValues : followerMetricValues(old.work, platform: "")
                 }
                 entry = CachedFollowerWork(work: FollowerWork(id: work.id, title: work.title, url: work.url ?? old?.work.url,
                         publishedAt: work.publishedAt ?? old?.work.publishedAt, views: work.views, likes: work.likes,

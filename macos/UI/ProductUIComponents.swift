@@ -9,7 +9,17 @@ final class FlippedView: NSView {
 final class StatusDotLabel: NSView {
     private let dotSize: CGFloat
     private var tint: NSColor
+    /// A platform's own tile in place of the dot (see `platform(_:text:)`).
+    private var logo: NSImage?
     let label: NSTextField
+
+    /// 「[logo] B站」: the platform's icon instead of a coloured dot. `text` defaults to the platform's name.
+    static func platform(_ platform: String?, text: String? = nil, logoSize: CGFloat = 14) -> StatusDotLabel {
+        let view = StatusDotLabel(text: text ?? PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: logoSize)
+        view.logo = PlatformLogo.image(for: platform, size: logoSize)
+        view.needsDisplay = true
+        return view
+    }
 
     init(text: String, tint: NSColor, dotSize: CGFloat = 7) {
         self.dotSize = dotSize
@@ -46,8 +56,13 @@ final class StatusDotLabel: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        let mark = NSRect(x: 0, y: (bounds.midY - dotSize / 2).rounded(), width: dotSize, height: dotSize)
+        if let logo {
+            logo.draw(in: mark)
+            return
+        }
         tint.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 0, y: bounds.midY - dotSize / 2, width: dotSize, height: dotSize)).fill()
+        NSBezierPath(ovalIn: mark).fill()
     }
 
     override func viewDidChangeEffectiveAppearance() {

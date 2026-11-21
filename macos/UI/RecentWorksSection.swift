@@ -187,7 +187,7 @@ final class RecentWorkTile: ThemedLayerView {
         }
 
         let plays = work.views.map { " · \(PanelUI.formatMetricNumber($0, compact: true)) 播放" } ?? ""
-        let platform = StatusDotLabel(text: PanelUI.displayPlatformName(work.platform) + plays, tint: PanelUI.platformColor(work.platform), dotSize: 6)
+        let platform = StatusDotLabel.platform(work.platform, text: PanelUI.displayPlatformName(work.platform) + plays)
         platform.label.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         platform.label.textColor = .secondaryLabelColor
         let account = store.account(byID: work.accountID)

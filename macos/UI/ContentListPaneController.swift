@@ -372,7 +372,7 @@ final class ContentListPaneController: NSViewController, NSTableViewDataSource, 
         meta.orientation = .horizontal
         meta.spacing = ThemeTokens.Spacing.xs
         if let platform = item.platform, !platform.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            meta.addArrangedSubview(StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 6))
+            meta.addArrangedSubview(StatusDotLabel.platform(platform))
         }
 
         let col = NSStackView(views: [thumb, title, meta])

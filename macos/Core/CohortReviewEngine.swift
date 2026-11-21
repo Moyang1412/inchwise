@@ -84,6 +84,27 @@ enum CohortReviewEngine {
         (row["observedAt"] as? String) ?? (row["capturedAt"] as? String) ?? ""
     }
 
+    // "…:00.250Z" sorts before "…:00Z" as text, and "+08:00" names the same instant as "Z" with another date.
+    /// `a` was observed no earlier than `b`. Plain UTC stamps of one shape (the common case, thousands of rows)
+    /// compare as text; anything else — fractional seconds, an offset — by time.
+    static func isAtLeastAsNew(_ a: [String: Any], than b: [String: Any]) -> Bool {
+        let ta = timestampKey(for: a), tb = timestampKey(for: b)
+        if ta.utf8.count == tb.utf8.count, ta.hasSuffix("Z"), tb.hasSuffix("Z"), !ta.contains("."), !tb.contains(".") { return ta >= tb }
+        if let da = WorkspaceStore.snapshotTime(ta), let db = WorkspaceStore.snapshotTime(tb) { return da >= db }
+        return ta >= tb
+    }
+
+    /// The UTC calendar day the row was observed on, whatever offset its stamp was written with.
+    static func dayKey(_ row: [String: Any]) -> String {
+        let ts = timestampKey(for: row)
+        if ts.hasSuffix("Z") || ts.count == 10 { return String(ts.prefix(10)) }
+        guard let date = WorkspaceStore.snapshotTime(ts) else { return String(ts.prefix(10)) }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let parts = utc.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     static func intMetric(_ values: [String: Any], key: String) -> Int {
         if let n = values[key] as? NSNumber { return n.intValue }
         return 0
@@ -106,16 +127,15 @@ extension WorkspaceStore {
         for row in all {
             let ep = (row["episodeId"] as? String) ?? "unassigned"
             let plat = (row["platform"] as? String) ?? "通用"
-            let ts = CohortReviewEngine.timestampKey(for: row)
             let kind = (row["metricKind"] as? String ?? "cumulative").lowercased()
             if kind != "cumulative" {
                 if !latestPerPlatform && kind == "delta" { passthroughRows.append(row) }
                 continue
             }
-            let day = String(ts.prefix(10))
+            let day = CohortReviewEngine.dayKey(row)
             let bucketKey = latestPerPlatform ? "\(ep)|\(plat)" : "\(ep)|\(plat)|\(day)"
             if let existing = latestByBucket[bucketKey] {
-                if ts >= CohortReviewEngine.timestampKey(for: existing) {
+                if CohortReviewEngine.isAtLeastAsNew(row, than: existing) {
                     latestByBucket[bucketKey] = row
                 }
             } else {

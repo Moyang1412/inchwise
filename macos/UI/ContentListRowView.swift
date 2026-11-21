@@ -95,7 +95,7 @@ final class ContentListCellView: NSTableCellView {
         }
         if let platform = item.platform, !platform.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             appendSeparator()
-            let mark = StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 6)
+            let mark = StatusDotLabel.platform(platform)
             metadata.addArrangedSubview(mark)
             labels.append(mark.label)
         }

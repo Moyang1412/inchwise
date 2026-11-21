@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import ImageIO
 import Foundation
 
 // MARK: - Video Cover Resolution, Frame Extraction & Poster Rendering
@@ -112,24 +113,46 @@ final class CoverService: @unchecked Sendable {
             return try extractFrame(itemID: itemID, videoURL: sourceURL, seconds: 0.5, appRoot: appRoot)
         }
 
-        let targetExt = ["jpg", "jpeg", "png", "webp", "heic"].contains(ext) ? ext : "png"
-        let dest = dir.appendingPathComponent("\(itemID).\(targetExt)")
-        removePreviousCovers(itemID: itemID, dir: dir, keeping: dest.lastPathComponent)
-        if sourceURL.standardizedFileURL != dest.standardizedFileURL {
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
-            }
-            try FileManager.default.copyItem(at: sourceURL, to: dest)
+        // Only a picture that decodes becomes a cover; any other kind of image is re-encoded as PNG rather than copied
+        // under a .png name it doesn't have.
+        guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil), CGImageSourceGetCount(source) > 0,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw NSError(domain: "MediaWorkbench.Cover", code: 415, userInfo: [NSLocalizedDescriptionKey: "这个文件不是能打开的图片"])
         }
+        let keepsFormat = ["jpg", "jpeg", "png", "webp", "heic"].contains(ext)
+        let dest = dir.appendingPathComponent("\(itemID).\(keepsFormat ? ext : "png")")
+        if sourceURL.standardizedFileURL != dest.standardizedFileURL {
+            let temp = dir.appendingPathComponent(".\(itemID)-\(UUID().uuidString).tmp")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            if keepsFormat {
+                try FileManager.default.copyItem(at: sourceURL, to: temp)
+            } else {
+                guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                    throw NSError(domain: "MediaWorkbench.Cover", code: 500, userInfo: [NSLocalizedDescriptionKey: "无法编码封面 PNG"])
+                }
+                try png.write(to: temp)
+            }
+            try installCover(temp, at: dest)
+        }
+        // The old cover goes only once the new one is in place: a failed copy (a missing source, a full disk) keeps it.
+        removePreviousCovers(itemID: itemID, dir: dir, keeping: dest.lastPathComponent)
         invalidateCache(for: itemID)
         return "covers/\(dest.lastPathComponent)"
+    }
+
+    /// Puts a finished file at `dest` in one step, replacing what's there.
+    private func installCover(_ temp: URL, at dest: URL) throws {
+        if FileManager.default.fileExists(atPath: dest.path) {
+            _ = try FileManager.default.replaceItemAt(dest, withItemAt: temp)
+        } else {
+            try FileManager.default.moveItem(at: temp, to: dest)
+        }
     }
 
     func extractFrame(itemID: String, videoURL: URL, seconds: Double = 0.5, appRoot: URL) throws -> String {
         let dir = coversDirectory(appRoot: appRoot)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dest = dir.appendingPathComponent("\(itemID).jpg")
-        removePreviousCovers(itemID: itemID, dir: dir, keeping: dest.lastPathComponent)
 
         let asset = AVURLAsset(url: videoURL)
         let generator = AVAssetImageGenerator(asset: asset)
@@ -150,6 +173,7 @@ final class CoverService: @unchecked Sendable {
                 throw NSError(domain: "MediaWorkbench.Cover", code: 500, userInfo: [NSLocalizedDescriptionKey: "无法编码封面 JPEG"])
             }
             try jpeg.write(to: dest, options: .atomic)
+            removePreviousCovers(itemID: itemID, dir: dir, keeping: dest.lastPathComponent)
             invalidateCache(for: itemID)
             return "covers/\(dest.lastPathComponent)"
         }
@@ -158,11 +182,15 @@ final class CoverService: @unchecked Sendable {
         if let ffmpeg = MediaToolchainService.shared.findBinary("ffmpeg") {
             let proc = Process()
             proc.executableURL = ffmpeg
-            proc.arguments = ["-nostdin", "-loglevel", "error", "-y", "-ss", String(format: "%.2f", max(0, seconds)), "-i", videoURL.path, "-frames:v", "1", "-q:v", "2", dest.path]
+            let temp = dir.appendingPathComponent(".\(itemID)-\(UUID().uuidString).jpg")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            proc.arguments = ["-nostdin", "-loglevel", "error", "-y", "-ss", String(format: "%.2f", max(0, seconds)), "-i", videoURL.path, "-frames:v", "1", "-q:v", "2", temp.path]
             proc.standardInput = FileHandle.nullDevice
             proc.standardOutput = FileHandle.nullDevice
             proc.standardError = FileHandle.nullDevice
-            if Self.runBounded(proc, timeout: 30), proc.terminationStatus == 0, FileManager.default.fileExists(atPath: dest.path) {
+            if Self.runBounded(proc, timeout: 30), proc.terminationStatus == 0, FileManager.default.fileExists(atPath: temp.path) {
+                try installCover(temp, at: dest)
+                removePreviousCovers(itemID: itemID, dir: dir, keeping: dest.lastPathComponent)
                 invalidateCache(for: itemID)
                 return "covers/\(dest.lastPathComponent)"
             }

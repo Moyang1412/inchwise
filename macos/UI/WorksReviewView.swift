@@ -277,11 +277,10 @@ final class WorksReviewView: NSView {
         let platformLine = NSMutableAttributedString()
         for (index, stats) in work.platforms.prefix(4).enumerated() {
             if index > 0 { platformLine.append(NSAttributedString(string: "   ")) }
-            platformLine.append(NSAttributedString(string: "● ", attributes: [
-                .font: NSFont.systemFont(ofSize: 8), .foregroundColor: PanelUI.platformColor(stats.platform), .baselineOffset: 1,
-            ]))
+            let lineFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            platformLine.append(PlatformLogo.attachment(for: stats.platform, font: lineFont))
             let views = stats.views.map { PanelUI.formatMetricNumber($0, compact: true) } ?? "—"
-            platformLine.append(NSAttributedString(string: "\(PanelUI.displayPlatformName(stats.platform)) \(views)", attributes: [
+            platformLine.append(NSAttributedString(string: " \(PanelUI.displayPlatformName(stats.platform)) \(views)", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor,
             ]))
         }

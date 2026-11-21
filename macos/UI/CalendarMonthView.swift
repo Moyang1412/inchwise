@@ -23,7 +23,7 @@ final class SchedulePlatformLegend: NSStackView {
         guard !platforms.isEmpty else { return }
         addArrangedSubview(PanelUI.makeInlineCaption("拖拽改期:", size: 11))
         for platform in platforms {
-            addArrangedSubview(StatusDotLabel(text: platform, tint: PanelUI.platformColor(platform), dotSize: 6))
+            addArrangedSubview(StatusDotLabel.platform(platform))
         }
         addArrangedSubview(NSView())
     }

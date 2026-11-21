@@ -178,13 +178,14 @@ extension SchedulePublishWorkspaceView {
         for release in releases {
             let platform = release["platform"] as? String ?? ""
             let status = PanelUI.statusPresentation(release["status"] as? String ?? "")
-            let metadata = [(PanelUI.displayPlatformName(platform), PanelUI.platformColor(platform)), (status.label, status.color)]
+            let metadata = [(status.label, status.color)]
             let scheduledAt = release["scheduledAt"] as? String ?? ""
             let when = scheduledAt.isEmpty ? "未排期" : CalendarMonthView.formatMonthDayMinute(scheduledAt)
             let itemID = release["episodeId"] as? String ?? ""
             let title = store.items.first(where: { $0.id == itemID })?.title ?? itemID
             let archive = (release["stagingPath"] as? String).flatMap { $0.isEmpty ? nil : " · 归档：\($0)" } ?? ""
-            let text = NSMutableAttributedString()
+            let text = NSMutableAttributedString(attributedString: PlatformLogo.attachment(for: platform, font: NSFont.systemFont(ofSize: 11)))
+            text.append(NSAttributedString(string: " \(PanelUI.displayPlatformName(platform))  ", attributes: metadataStyle))
             for (name, tint) in metadata {
                 text.append(NSAttributedString(string: "●", attributes: [.font: dotFont, .foregroundColor: tint]))
                 text.append(NSAttributedString(string: " \(name)  ", attributes: metadataStyle))

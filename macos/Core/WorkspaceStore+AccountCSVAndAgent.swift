@@ -335,6 +335,8 @@ extension WorkspaceStore {
             if targetStatus == .active {
                 _ = upsertActiveSnapshot(record, into: &rows)
             } else {
+                // Importing the same Agent file twice leaves one row waiting per day, not two.
+                dropPendingDuplicate(of: record, from: &rows)
                 rows.append(record.toDict())
             }
         }

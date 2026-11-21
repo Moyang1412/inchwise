@@ -82,7 +82,9 @@ extension WorkspaceStore {
             // A newer count for that day (TikHub fetched after this capture) stays; this one is kept as declined, with why.
             if let live = newerActive(than: pending, in: rows) {
                 pending.status = AccountSnapshotStatus.rejected.rawValue
-                pending.previousValuesNote = "没有采用：这一天已有更新的数据（\(live.followers)，\(live.source)）"
+                pending.previousValuesNote = live.followers == pending.followers
+                    ? "没有采用：这一天已有同样的数，而且更新（\(live.source)）"
+                    : "没有采用：这一天已有更新的数据（\(live.followers)，\(live.source)）"
                 rows.append(pending.toDict())
                 superseded += 1
                 continue
@@ -170,7 +172,12 @@ extension WorkspaceStore {
         var rows = rawState["accountSnapshots"] as? [[String: Any]] ?? []
 
         for item in items {
-            let status: AccountSnapshotStatus = forceStatus ?? (item.source.hasPrefix("agent:") ? .pending : .active)
+            var status: AccountSnapshotStatus = forceStatus ?? (item.source.hasPrefix("agent:") ? .pending : .active)
+            status = statusGuardingZero(status, followers: item.followers, accountId: item.accountId, source: item.source,
+                                        date: item.date, rows: rows)
+            // The time the sender says it read the number, when it gives a sane one; otherwise when it arrived here.
+            let observed = Self.snapshotTime(item.submittedAt).flatMap { $0 <= Date().addingTimeInterval(300) ? $0 : nil }
+            let capturedAt = observed.map { ISO8601DateFormatter().string(from: $0) } ?? nowISO
             let record = AccountSnapshotRecord(
                 id: "acctsnap_" + UUID().uuidString.lowercased(),
                 accountId: item.accountId,
@@ -180,7 +187,7 @@ extension WorkspaceStore {
                 likes: item.likes,
                 works: item.works,
                 source: item.source,
-                capturedAt: nowISO,
+                capturedAt: capturedAt,
                 status: status.rawValue,
                 submittedBy: item.source.hasPrefix("agent:") ? item.source : "",
                 submittedAt: item.source.hasPrefix("agent:") ? item.submittedAt : "",
@@ -190,6 +197,7 @@ extension WorkspaceStore {
             if status == .active {
                 _ = upsertActiveSnapshot(record, into: &rows)
             } else {
+                dropPendingDuplicate(of: record, from: &rows)
                 rows.append(record.toDict())
             }
         }

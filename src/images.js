@@ -111,7 +111,13 @@ async function downloadImage(entry, image, fetchImpl, signal) {
       last = permanent(err)
       continue
     }
-    const download = await fetchImpl(url, { signal, ...(trusted && image.apiKey ? { headers: { authorization: `Bearer ${image.apiKey}` } } : {}) })
+    let download
+    try {
+      download = await fetchFollowingCheckedRedirects(url, trusted, image, fetchImpl, signal)
+    } catch (err) {
+      last = permanent(err)
+      continue
+    }
     if (!download.ok) {
       last = new Error(tr('下载图片失败（{status}）', { status: download.status }))
       last.retryable = download.status >= 500
@@ -120,6 +126,25 @@ async function downloadImage(entry, image, fetchImpl, signal) {
     return { buffer: Buffer.from(await download.arrayBuffer()), revisedPrompt: entry.revised_prompt }
   }
   throw last
+}
+
+/** 每一跳重定向都重新检查：第一跳是公网，不代表跳转后的地址也是（可能跳到本机或内网）；密钥只发给接口自己的源。 */
+async function fetchFollowingCheckedRedirects(firstUrl, firstTrusted, image, fetchImpl, signal) {
+  let url = firstUrl
+  let trusted = firstTrusted
+  for (let hop = 0; hop <= 5; hop++) {
+    const res = await fetchImpl(url, {
+      signal,
+      redirect: 'manual',
+      ...(trusted && image.apiKey ? { headers: { authorization: `Bearer ${image.apiKey}` } } : {}),
+    })
+    const location = res.status >= 300 && res.status < 400 ? res.headers?.get?.('location') : null
+    if (!location) return res
+    const next = new URL(location, url)
+    trusted = sameOrigin(next.href, image.baseUrl)
+    url = trusted ? next : await assertPublicUrl(next.href)
+  }
+  throw new Error(tr('图片地址重定向次数过多'))
 }
 
 async function requestOnce(image, prompt, fetchImpl, signal) {

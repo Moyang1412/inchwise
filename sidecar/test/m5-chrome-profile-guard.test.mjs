@@ -14,25 +14,60 @@ test('a Chrome already on the port is used only when it runs this brand\'s own p
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   await shim(`${chrome} --user-data-dir=${profileDir} --remote-debugging-port=9333`).launchChrome();
   await shim(`${chrome} --remote-debugging-port=9333 --user-data-dir=${profileDir}`).launchChrome();
-  // Can't tell who owns the port (no lsof): carry on rather than block collecting.
-  await shim('').launchChrome();
+  // Can't tell who owns the port: stop rather than read someone else's sessions.
+  await assert.rejects(shim('').launchChrome(), /说不清端口 9333/);
   await assert.rejects(shim(`${chrome} --user-data-dir=/tmp/cutloom-profiles/moyang`).launchChrome(), /不是「墨点实验室」的专用 Chrome/);
   await assert.rejects(shim(`${chrome} --user-data-dir=${profileDir}-old --remote-debugging-port=9333`).launchChrome(), /专用 Chrome/);
   await assert.rejects(shim(`${chrome} --remote-debugging-port=9333`).launchChrome(), /专用 Chrome/);
 });
 
-test('a Chrome started here listens on 127.0.0.1 only, with a private profile folder', async () => {
+test('a Chrome started here listens on 127.0.0.1 only, with a private profile folder and no secrets', async () => {
   let calls = 0;
   let launched = null;
+  let childEnv = null;
   const modes = [];
-  const s = shim('', {
+  process.env.FEISHU_WEBHOOK_TEST_ONLY = 'https://example.invalid/hook';
+  const s = shim(`chrome --user-data-dir=${profileDir} --remote-debugging-port=9333`, {
     fetch: async (...a) => (calls++ === 0 ? Promise.reject(new Error('down')) : okFetch(...a)),
-    spawn: (bin, args) => { launched = args; return { unref() {} }; },
+    spawn: (bin, args, opts) => { launched = args; childEnv = opts.env; return { unref() {} }; },
     fs: { mkdirSync: (_p, o) => modes.push(o.mode), chmodSync: (_p, m) => modes.push(m) },
-    processCommand: () => { throw new Error('a Chrome we started needs no ownership check'); },
   });
   await s.launchChrome();
+  delete process.env.FEISHU_WEBHOOK_TEST_ONLY;
   assert.ok(launched.includes('--remote-debugging-address=127.0.0.1'));
   assert.ok(launched.includes(`--user-data-dir=${profileDir}`));
   assert.deepEqual(modes, [0o700, 0o700]);
+  assert.equal(childEnv.FEISHU_WEBHOOK_TEST_ONLY, undefined);
+  assert.equal(childEnv.HOME, process.env.HOME);
+});
+
+test('a port taken by another Chrome while ours starts is refused, and nothing is closed there', async () => {
+  let calls = 0;
+  const s = shim('chrome --user-data-dir=/somewhere/else', {
+    fetch: async (...a) => (calls++ === 0 ? Promise.reject(new Error('down')) : okFetch(...a)),
+    spawn: () => ({ unref() {} }),
+  });
+  await assert.rejects(s.launchChrome(), /不是「墨点实验室」的专用 Chrome/);
+  await s.shutdownIfLaunched();
+});
+
+test('two tasks can\'t both take one brand\'s Chrome', async () => {
+  const { openSidecarDB } = await import('../src/db.mjs');
+  const db = openSidecarDB(':memory:');
+  assert.equal(db.acquireLease('modian', 'a'), true);
+  assert.equal(db.acquireLease('modian', 'b'), false);
+  assert.equal(db.acquireLease('modian', 'a'), true, 'the holder may renew');
+  db.releaseLease('modian', 'a');
+  assert.equal(db.acquireLease('modian', 'b', -1), true, 'free again after release');
+  assert.equal(db.acquireLease('modian', 'c'), true, 'an expired lease can be taken');
+  db.close();
+});
+
+test('a browser profile writes to the one 积微 brand it names, never a guess between two', async () => {
+  const { resolveTargetBrand } = await import('../src/cutloom-bridge.mjs');
+  const acc = (brand) => ({ enabled: true, brand, platform: 'B站' });
+  assert.equal(resolveTargetBrand([acc('莫扬Moyang'), acc('墨点实验室')], '莫扬'), '莫扬Moyang');
+  assert.equal(resolveTargetBrand([acc('莫扬'), acc('莫扬Moyang')], '莫扬'), '莫扬');
+  assert.equal(resolveTargetBrand([acc('莫扬Moyang'), acc('莫扬工作室')], '莫扬'), null);
+  assert.equal(resolveTargetBrand([acc('墨点实验室')], '莫扬'), null);
 });

@@ -3,6 +3,16 @@ import fs from 'node:fs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/// Chrome processes this Node process started: quit on SIGTERM (the app's timeout) so no signed-in Chrome is left
+/// with its debugging port open after the run that opened it is gone.
+const launchedPids = new Set();
+export function killLaunchedChrome() {
+  for (const pid of launchedPids) {
+    try { process.kill(pid, 'SIGTERM'); } catch {}
+  }
+  launchedPids.clear();
+}
+
 export function createChromeShim(profileCfg, deps = {}) {
   const port = Number(profileCfg.chromePort);
   const profileDir = profileCfg.userDataDir;
@@ -26,8 +36,9 @@ export function createChromeShim(profileCfg, deps = {}) {
   const byTarget = new Map();
   // This run started the Chrome (rather than finding the one opened for 登录): it may close it when done.
   let launchedHere = false;
-  // The port's owner was checked (or started here): no lsof/ps on every tab.
+  // The port's owner was checked for this connection: no lsof/ps on every tab.
   let verified = false;
+  let childPid = null;
 
   async function version() {
     const r = await fetchImpl(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
@@ -40,11 +51,15 @@ export function createChromeShim(profileCfg, deps = {}) {
   function assertOwnProfile() {
     if (verified) return;
     const command = processCommand(port);
+    if (!command) {
+      // Nobody can say whose Chrome this is: stop rather than read (or later close) another session.
+      throw new Error(`说不清端口 ${port} 上运行的是谁的 Chrome，已停止，没有读取任何页面`);
+    }
     const flag = `--user-data-dir=${profileDir}`;
     const at = command ? command.indexOf(flag) : -1;
     // The whole folder, not a longer one that starts the same (…/profiles/modian vs …/profiles/modian-old).
     const own = at >= 0 && /^(\s|$)/.test(command.slice(at + flag.length, at + flag.length + 1));
-    if (command && !own) {
+    if (!own) {
       throw new Error(`端口 ${port} 上运行的不是「${profileCfg.brand}」的专用 Chrome，已停止，没有读取任何页面`);
     }
     verified = true;
@@ -73,10 +88,15 @@ export function createChromeShim(profileCfg, deps = {}) {
         '--disable-background-timer-throttling',
         '--window-size=1500,1000',
       ];
-      const child = spawnImpl(chromeBin, args, { detached: true, stdio: 'ignore' });
+      // Only what Chrome needs from the environment: no webhooks or keys for the pages it opens.
+      const env = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING']
+        .filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+      const child = spawnImpl(chromeBin, args, { detached: true, stdio: 'ignore', env });
       if (child && typeof child.unref === 'function') child.unref();
-      launchedHere = true;
-      verified = true;
+      if (child?.pid) {
+        childPid = child.pid;
+        launchedPids.add(child.pid);
+      }
       for (let i = 0; i < 30; i++) {
         await sleep(500);
         try {
@@ -86,6 +106,10 @@ export function createChromeShim(profileCfg, deps = {}) {
           if (i === 29) throw new Error(`品牌「${profileCfg.brand}」专用 Chrome（端口 ${port}）启动超时`);
         }
       }
+      // Something else may have taken the port while ours started: check who answers before using or closing it.
+      verified = false;
+      assertOwnProfile();
+      launchedHere = true;
     }
     try { fsImpl.chmodSync(profileDir, 0o700); } catch {}
     if (foreground) {
@@ -145,6 +169,8 @@ export function createChromeShim(profileCfg, deps = {}) {
     };
     ws.onclose = () => {
       ws = null;
+      // A new connection may reach a different Chrome on the same port: check its owner again.
+      verified = false;
       for (const w of waiting.values()) w.reject(new Error('专用 Chrome 连接已断开'));
       waiting.clear();
       tabs.clear();
@@ -268,7 +294,12 @@ export function createChromeShim(profileCfg, deps = {}) {
   async function shutdownIfLaunched() {
     if (launchedHere && ws && ws.readyState === 1) {
       await raw('Browser.close').catch(() => {});
+    } else if (launchedHere && childPid) {
+      // Started, but never connected (an early failure): quit the process we spawned.
+      try { process.kill(childPid, 'SIGTERM'); } catch {}
     }
+    if (childPid) launchedPids.delete(childPid);
+    childPid = null;
     launchedHere = false;
     verified = false;
     closeConnection();

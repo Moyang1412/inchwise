@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Security
 import Foundation
 
 struct SidecarCommandResult {
@@ -123,10 +124,13 @@ final class SidecarBridgeService {
         var modified = !fm.fileExists(atPath: configURL.path)
         var web = obj["web"] as? [String: Any] ?? [:]
         let currentToken = (web["widgetToken"] as? String) ?? ""
-        if currentToken.isEmpty || currentToken == "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN" {
-            let seed = Data("\(UUID().uuidString)-\(Date().timeIntervalSince1970)-\(UUID().uuidString)".utf8)
-            let hex = SHA256.hash(data: seed).map { String(format: "%02x", $0) }.joined()
-            web["widgetToken"] = String(hex.prefix(48))
+        // The gateway refuses a token under 24 characters: a short or placeholder one is replaced with 32 random bytes.
+        if currentToken.count < 24 || currentToken == "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN" {
+            var bytes = [UInt8](repeating: 0, count: 32)
+            if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
+                bytes = Array(SHA256.hash(data: Data("\(UUID().uuidString)-\(UUID().uuidString)".utf8)))
+            }
+            web["widgetToken"] = bytes.map { String(format: "%02x", $0) }.joined()
             obj["web"] = web
             modified = true
         }
@@ -143,9 +147,10 @@ final class SidecarBridgeService {
             guard let outData = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else {
                 return nil
             }
-            try? outData.write(to: configURL, options: .atomic)
-            try? fm.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: configURL.path)
+            do { try outData.write(to: configURL, options: .atomic) } catch { return nil }
         }
+        // It holds the widget token: only this user may read it, also when an older file was left readable.
+        try? fm.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: configURL.path)
         return configURL
     }
 
@@ -194,10 +199,15 @@ final class SidecarBridgeService {
         runHubCommand(args: ["doctor", "--brand", brand], appRoot: appRoot, timeoutSeconds: 180, completion: completion)
     }
 
-    func collectTelemetry(brand: String?, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
+    /// `targetBrand`: the 积微 brand the profile's pages belong to, when the 账号 page paired them by a similar name.
+    func collectTelemetry(brand: String?, targetBrand: String? = nil, appRoot: URL,
+                          completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
         var args = ["collect"]
         if let brand, !brand.isEmpty { args += ["--brand", brand] }
-        runHubCommand(args: args, appRoot: appRoot, timeoutSeconds: 180, completion: completion)
+        if let targetBrand, !targetBrand.isEmpty, brand != nil { args += ["--target-brand", targetBrand] }
+        // Every brand is read one after another: give them each the time one gets.
+        let brands = brand == nil ? max(1, profileNames().count) : 1
+        runHubCommand(args: args, appRoot: appRoot, timeoutSeconds: TimeInterval(180 * brands), completion: completion)
     }
 
     func runPublishBundle(bundleDir: URL, brand: String?, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
@@ -222,18 +232,22 @@ final class SidecarBridgeService {
                 completion((false, Self.problem(for: outcome)))
                 return
             }
-            completion(self.startWidgetServer(nodeURL: nodeURL, appRoot: appRoot))
+            self.startWidgetServer(nodeURL: nodeURL, appRoot: appRoot, completion: completion)
         }
     }
 
-    private func startWidgetServer(nodeURL: URL, appRoot: URL) -> (running: Bool, message: String) {
+    /// Reports 「运行中」 only once the gateway says it's listening; a refused token or a taken port comes back as the
+    /// gateway's own message instead.
+    private func startWidgetServer(nodeURL: URL, appRoot: URL, completion: @escaping @MainActor ((running: Bool, message: String)) -> Void) {
         guard let sidecarDir = resolveSidecarDirectory(),
               let cfgURL = ensureConfigFile(in: sidecarDir) else {
-            return (false, "没找到浏览器助手的程序目录 sidecar 或 config.example.json")
+            completion((false, "没找到浏览器助手的程序目录 sidecar 或 config.example.json"))
+            return
         }
         let widgetScript = sidecarDir.appendingPathComponent("src/widget-server.mjs")
         guard FileManager.default.fileExists(atPath: widgetScript.path) else {
-            return (false, "缺少 \(widgetScript.path)")
+            completion((false, "缺少 \(widgetScript.path)"))
+            return
         }
 
         let proc = Process()
@@ -246,12 +260,47 @@ final class SidecarBridgeService {
         proc.standardError = outPipe
         do {
             try proc.run()
-            widgetProcess = proc
-            let urlText = widgetInstallURLString() ?? "http://localhost:8787/widget"
-            lastLogSummary = "iPhone 只读小组件服务运行中：\(urlText)"
-            return (true, lastLogSummary)
         } catch {
-            return (false, "启动小组件服务失败：\(error.localizedDescription)")
+            completion((false, "启动小组件服务失败：\(error.localizedDescription)"))
+            return
+        }
+        widgetProcess = proc
+        let urlText = widgetInstallURLString() ?? "http://localhost:8787/widget"
+        let reader = outPipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            // Read until the ready line or the end; keep draining afterwards so the gateway never blocks on a full pipe.
+            let ready = DispatchSemaphore(value: 0)
+            var text = ""
+            var signalled = false
+            let lock = NSLock()
+            DispatchQueue.global(qos: .utility).async {
+                while case let data = reader.availableData, !data.isEmpty {
+                    lock.lock()
+                    if !signalled {
+                        text += String(data: data, encoding: .utf8) ?? ""
+                        if text.contains("小组件网关已启动") { signalled = true; ready.signal() }
+                    }
+                    lock.unlock()
+                }
+                lock.lock()
+                if !signalled { signalled = true; ready.signal() }
+                lock.unlock()
+            }
+            _ = ready.wait(timeout: .now() + 8)
+            lock.lock()
+            let output = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            lock.unlock()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if proc.isRunning {
+                    self.lastLogSummary = "iPhone 只读小组件服务运行中：\(urlText)"
+                    completion((true, self.lastLogSummary))
+                } else {
+                    if self.widgetProcess === proc { self.widgetProcess = nil }
+                    let reason = output.split(separator: "\n").last.map(String.init) ?? "网关没有启动"
+                    completion((false, "小组件网关没有启动：\(reason)"))
+                }
+            }
         }
     }
 

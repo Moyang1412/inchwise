@@ -37,7 +37,7 @@ extension AppDelegate {
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let web = obj["web"] as? [String: Any],
               let token = web["widgetToken"] as? String,
-              token.count == 48,
+              token.count == 64, token.allSatisfy(\.isHexDigit),
               token != "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN",
               (obj["cutloomBin"] as? String) == "/bin/ls" else {
             return "M4 ensureConfigFile did not generate valid config.json"

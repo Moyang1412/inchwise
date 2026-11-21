@@ -36,6 +36,19 @@ export function matchingAccounts(accounts, brand, platformSlugOrName) {
   );
 }
 
+/// Which 积微 brand a browser profile's captures belong to: the one named exactly like it, else the single brand whose
+/// name contains it or is contained in it (「莫扬」 ↔ 「莫扬Moyang」), as the 账号 page pairs them. Two such brands, or
+/// none: null — better unrecorded than written to the wrong group of accounts.
+export function resolveTargetBrand(accounts, profileBrand) {
+  const brands = [...new Set(accounts.filter((a) => a.enabled).map((a) => a.brand))];
+  if (brands.includes(profileBrand)) return profileBrand;
+  const fold = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
+  const target = fold(profileBrand);
+  if (!target) return null;
+  const near = brands.filter((b) => fold(b) && (fold(b).includes(target) || target.includes(fold(b))));
+  return near.length === 1 ? near[0] : null;
+}
+
 /// The one enabled account of this brand on this platform. Two of them (积微 allows it) and nothing here says which
 /// one the browser was signed in to, so null: better unrecorded than put on the wrong account.
 export function matchAccountId(accounts, brand, platformSlugOrName) {
@@ -49,6 +62,7 @@ export function submitPendingFollowerSnapshot(config, {
   date,
   followers,
   source = 'agent:maitian-chrome',
+  capturedAt = null,
   rootOverride,
 } = {}) {
   if (!accountId) throw new Error('submitPendingFollowerSnapshot 缺少 accountId');
@@ -61,6 +75,7 @@ export function submitPendingFollowerSnapshot(config, {
       '--date', date,
       '--followers', String(Math.round(followers)),
       '--source', safeSource,
+      ...(capturedAt ? ['--captured-at', capturedAt] : []),
     ],
     { rootOverride }
   );

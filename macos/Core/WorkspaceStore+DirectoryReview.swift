@@ -325,7 +325,25 @@ extension WorkspaceStore {
         }
     }
 
-    func runAutomatedQA(contentID: String) -> (passed: Bool, lines: [String]) {
+    /// The linked originals QA checks against their recorded SHA-256, for hashing off the main thread.
+    func qaLinkedFiles(contentID: String) -> [(path: String, expected: String?)] {
+        guard let record = (rawState["contentRecords"] as? [[String: Any]] ?? []).first(where: { ($0["id"] as? String) == contentID }) else { return [] }
+        let assetIDs = Set(record["assetIds"] as? [String] ?? [])
+        return (rawState["assets"] as? [[String: Any]] ?? []).filter { assetIDs.contains($0["id"] as? String ?? "") }
+            .map { ($0["sourcePath"] as? String ?? "", $0["sha256"] as? String) }
+    }
+
+    /// How many of `files` are missing or no longer match their hash. Reads every byte: call it off the main thread.
+    nonisolated static func qaHashMismatches(_ files: [(path: String, expected: String?)]) -> Int {
+        files.filter { file in
+            guard !file.path.isEmpty, FileManager.default.fileExists(atPath: file.path), let expected = file.expected,
+                  let actual = try? streamingFileDigest(at: URL(fileURLWithPath: file.path)) else { return true }
+            return actual != expected
+        }.count
+    }
+
+    /// `hashMismatches`: counted beforehand off the main thread (multi-GB originals); nil counts them here.
+    func runAutomatedQA(contentID: String, hashMismatches: Int? = nil) -> (passed: Bool, lines: [String]) {
         var checks: [String] = []
         var passed = true
 
@@ -361,14 +379,7 @@ extension WorkspaceStore {
             }
             let assetIDs = records[idx]["assetIds"] as? [String] ?? []
             let assets = (rawState["assets"] as? [[String: Any]] ?? []).filter { assetIDs.contains($0["id"] as? String ?? "") }
-            var hashErrors = 0
-            for asset in assets {
-                guard let path = asset["sourcePath"] as? String, fileManager.fileExists(atPath: path),
-                      let expected = asset["sha256"] as? String, let actual = try? fileDigest(at: URL(fileURLWithPath: path)), expected == actual else {
-                    hashErrors += 1
-                    continue
-                }
-            }
+            let hashErrors = hashMismatches ?? Self.qaHashMismatches(assets.map { ($0["sourcePath"] as? String ?? "", $0["sha256"] as? String) })
             if hashErrors > 0 {
                 checks.append("✗ \(hashErrors) 个已链接原始文件的 SHA-256 已过期或缺失")
                 passed = false
@@ -550,6 +561,11 @@ extension WorkspaceStore {
             // be re-hashed below and pass as good. Backups from before hashing (no stateHash) are taken as they are.
             if (restored["coreMeta"] as? [String: Any])?["stateHash"] != nil, validatedStoredHash(restored) == nil {
                 return "恢复备份失败：「\(backup.lastPathComponent)」的内容和它记录的校验值对不上，可能已损坏。当前工作区没有改动。"
+            }
+            // An empty library still lists its (empty) works; an object with neither the current nor the old list
+            // isn't a workspace backup, and restoring it would replace everything with nothing.
+            guard restored["episodes"] is [Any] || restored["items"] is [Any] else {
+                return "恢复备份失败：「\(backup.lastPathComponent)」里没有工作区数据，可能不是积微的备份或已损坏。当前工作区没有改动。"
             }
             let beforeRevision = snapshot.revision
             rawState = restored

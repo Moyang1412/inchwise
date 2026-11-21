@@ -186,7 +186,7 @@ final class FollowerDashboard: NSView, NSTextFieldDelegate {
             let accounts = enabled.filter { $0.platform == platform && (disconnected[$0.brand] == nil || platform == fallbackPlatform) }
             guard !accounts.isEmpty else { continue }
             if let last = group.arrangedSubviews.last { group.setCustomSpacing(ThemeTokens.Spacing.lg, after: last) }
-            let platformHeader = StatusDotLabel(text: platform, tint: PanelUI.platformColor(platform), dotSize: 6)
+            let platformHeader = StatusDotLabel.platform(platform)
             platformHeader.identifier = NSUserInterfaceItemIdentifier("review-followers-platform-\(platform)")
             platformHeaders[platform] = platformHeader
             group.addArrangedSubview(platformHeader)

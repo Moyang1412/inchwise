@@ -380,7 +380,7 @@ extension AccountsWorkspaceView {
     }
 }
 
-/// A 7 pt platform-colour dot; hollow for a disabled platform.
+/// The platform's 12 pt tile; faded for a disabled platform.
 final class PlatformDotView: NSView {
     let platform: String
     let hollow: Bool
@@ -390,24 +390,17 @@ final class PlatformDotView: NSView {
         self.hollow = hollow
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: 7).isActive = true
-        heightAnchor.constraint(equalToConstant: 7).isActive = true
+        widthAnchor.constraint(equalToConstant: 12).isActive = true
+        heightAnchor.constraint(equalToConstant: 12).isActive = true
         toolTip = PanelUI.displayPlatformName(platform) + (hollow ? "（已停用）" : "")
+        setAccessibilityElement(true)
+        setAccessibilityLabel(toolTip)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let colour = PanelUI.platformColor(platform)
-        let dot = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.75, dy: 0.75))
-        if hollow {
-            dot.lineWidth = 1.2
-            colour.setStroke()
-            dot.stroke()
-        } else {
-            colour.setFill()
-            dot.fill()
-        }
+        PlatformLogo.image(for: platform, size: 12).draw(in: bounds, from: .zero, operation: .sourceOver, fraction: hollow ? 0.35 : 1)
     }
 }

@@ -166,7 +166,7 @@ extension AccountsWorkspaceView {
         guard let profile = sender.identifier?.rawValue, !profile.isEmpty else { return }
         let shown = sender.toolTip ?? profile
         sidecarStatusLabel.stringValue = "正在从「\(shown)」的专用 Chrome 读取粉丝与播放，写入待审…"
-        SidecarBridgeService.shared.collectTelemetry(brand: profile, appRoot: store.appRoot) { [weak self] res in
+        SidecarBridgeService.shared.collectTelemetry(brand: profile, targetBrand: shown, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
             self.sidecarStatusLabel.stringValue = res.ok
                 ? "「\(shown)」" + (SidecarCollectReport.summary(from: res.output) ?? "采集完成，请在本页上方核对待审。")

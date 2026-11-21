@@ -57,6 +57,38 @@ extension AppDelegate {
             return "snapshot-conflicts: a newer capture could not be approved"
         }
 
+        // The day's TikHub refresh (the 今天 button, the daily refresh) follows the same 0 rule.
+        var report = AccountRefreshReport<Int>()
+        report.succeeded[id] = 0
+        do { try store.commitFollowerRefresh(report, day: "2026-11-22") } catch { return "snapshot-conflicts: refresh commit threw \(error)" }
+        guard day("2026-11-22").first?.status == "pending" else {
+            return "snapshot-conflicts: a 0 from the TikHub refresh went live (\(day("2026-11-22")))"
+        }
+        // A 0 before the account's first real count is its early history, not a logged-out page.
+        _ = store.recordAccountSnapshot(accountId: id, date: "2026-10-01", followers: 0, source: "api:TikHub")
+        guard day("2026-10-01").first?.status == "active" else { return "snapshot-conflicts: an early-history 0 was held back" }
+
+        // The same count captured earlier still doesn't wind the day back to the older capture.
+        _ = store.recordAccountSnapshot(accountId: id, date: "2026-11-23", followers: 5_200, source: "agent:maitian-chrome",
+                                        capturedAt: "2026-11-23T08:00:00Z")
+        _ = store.recordAccountSnapshot(accountId: id, date: "2026-11-23", followers: 5_200, views: 90, source: "api:TikHub",
+                                        capturedAt: "2026-11-23T12:00:00Z")
+        if let same = day("2026-11-23").first(where: { $0.status == "pending" }) {
+            guard case .success(0) = store.approvePendingAccountSnapshots(ids: [same.id]),
+                  day("2026-11-23").first(where: { $0.status == "active" })?.capturedAt == "2026-11-23T12:00:00Z" else {
+                return "snapshot-conflicts: an older capture with the same count replaced the newer one"
+            }
+        } else {
+            return "snapshot-conflicts: the same-count capture should be waiting"
+        }
+
+        // Metric rows compare by time, not text: 「…00.250Z」 is later than 「…00Z」.
+        guard CohortReviewEngine.isAtLeastAsNew(["observedAt": "2026-11-21T10:00:00.250Z"], than: ["observedAt": "2026-11-21T10:00:00Z"]),
+              !CohortReviewEngine.isAtLeastAsNew(["observedAt": "2026-11-21T17:00:00+08:00"], than: ["observedAt": "2026-11-21T10:00:00Z"]),
+              CohortReviewEngine.dayKey(["observedAt": "2026-11-22T07:00:00+08:00"]) == "2026-11-21" else {
+            return "snapshot-conflicts: metric times are compared as text"
+        }
+
         // The collect report says what was queued, and why a platform added nothing.
         let json = #"""
         {"modian":{"brand":"墨点实验室","followers":{"bilibili":{"accountId":"a","total":10,"queued":[{"date":"2026-11-20"},{"date":"2026-11-21"}]},

@@ -156,6 +156,7 @@ extension AppDelegate {
         if let failure = checkCrashGuards() { return failure }
         if let failure = checkDataGuards() { return failure }
         if let failure = checkSnapshotConflicts() { return failure }
+        if let failure = checkPlatformLogos() { return failure }
         if let failure = checkReviewRedesign() { return failure }
         // Two-line titles break near the middle and not through a common word.
         let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)

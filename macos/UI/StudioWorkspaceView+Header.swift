@@ -59,9 +59,8 @@ extension StudioWorkspaceView {
         let caption: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]
         var parts: [String] = []
         if let platform = item.platform, !platform.isEmpty {
-            text.append(NSAttributedString(string: "● ", attributes: [
-                .font: NSFont.systemFont(ofSize: 9), .foregroundColor: PanelUI.platformColor(platform), .baselineOffset: 1,
-            ]))
+            text.append(PlatformLogo.attachment(for: platform, font: NSFont.systemFont(ofSize: 12)))
+            text.append(NSAttributedString(string: " ", attributes: caption))
             parts.append(PanelUI.displayPlatformName(platform))
         } else {
             parts.append("还没定平台")

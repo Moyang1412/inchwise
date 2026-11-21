@@ -116,6 +116,8 @@ extension AppDelegate {
         }
         // YouTube's 「20261120」 is a day in 2026, not 20 million seconds after 1970.
         guard let day = FollowerAPI.workDate("20261120", allowEpoch: true), Calendar.current.component(.year, from: day) == 2026,
+              Calendar.current.component(.month, from: day) == 11, Calendar.current.component(.day, from: day) == 20,
+              FollowerAPI.workDate("20261320", allowEpoch: true) == nil,
               FollowerAPI.workDate("1763600000", allowEpoch: true).map({ Calendar.current.component(.year, from: $0) }) == 2025 else {
             return "review-redesign: an 8-digit upload date should parse as yyyyMMdd"
         }
@@ -133,6 +135,8 @@ extension AppDelegate {
             ("想停却停不下来？没人给你一个停下的点 想停却停不下来？没人给你一个停下的点", "想停却停不下来？没人给你一个停下的点", nil),
             ("打沙袋真的能消气吗？", "打沙袋真的能消气吗？", nil),
             ("短标题 #话题", "短标题", "#话题"),
+            ("#摄影 #夜景", "#摄影 #夜景", nil),
+            ("#摄影＃夜景\n城市晚上的样子", "城市晚上的样子", nil),
         ]
         for (raw, title, caption) in cases {
             let got = WorkTitle.split(raw, platform: "抖音")

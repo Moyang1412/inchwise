@@ -501,7 +501,9 @@ extension AppDelegate {
             accountId: targetID,
             date: "2026-11-10",
             followers: 10_000,
-            source: "manual"
+            source: "manual",
+            // Typed in before the agent's capture below (2026-11-14): approving that newer capture replaces it.
+            capturedAt: "2026-11-10T09:00:00Z"
         ) else {
             return "ACC-6 failed seeding baseline snapshot"
         }

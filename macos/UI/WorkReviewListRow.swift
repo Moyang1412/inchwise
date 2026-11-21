@@ -203,8 +203,8 @@ final class ReviewListRow: ThemedLayerView {
             line.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
         }
         if let time = PublishedWorkFormat.time(work) { add(time + "  ") }
-        add("● ", PanelUI.platformColor(work.platform))
-        add(PanelUI.displayPlatformName(work.platform) + " · " + work.brand)
+        line.append(PlatformLogo.attachment(for: work.platform, font: font))
+        add(" " + PanelUI.displayPlatformName(work.platform) + " · " + work.brand)
         return line
     }
 

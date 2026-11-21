@@ -23,11 +23,11 @@ export function makeThumbnailJPEG(srcPath, maxWidth = 480, cacheDir = path.join(
     const width = Math.max(120, Math.min(800, Number(maxWidth) || 480));
     const key = crypto.createHash('sha1').update(`${srcPath}|${st.mtimeMs}|${width}`).digest('hex');
     const outPath = path.join(cacheDir, `${key}.jpg`);
-    if (fs.existsSync(outPath)) return outPath;
+    if (fs.existsSync(outPath)) return fs.lstatSync(outPath).isFile() ? outPath : null;
     fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     if (fs.existsSync('/usr/bin/sips')) {
       execFileSync('/usr/bin/sips', ['-Z', String(width), '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', srcPath, '--out', outPath], { stdio: 'ignore', timeout: 20000 });
-      if (fs.existsSync(outPath)) return outPath;
+      if (fs.existsSync(outPath)) return fs.lstatSync(outPath).isFile() ? outPath : null;
     }
     return null;
   } catch {
@@ -61,6 +61,14 @@ export function servableCoverPath(coverPath) {
   } catch {
     return null;
   }
+}
+
+/// What the bytes are, not what the name says: a JPEG or PNG the phone can show, else null.
+export function imageMime(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  return null;
 }
 
 function renderWidgetScript(fileName, baseUrl, token) {
@@ -187,9 +195,11 @@ export function createWidgetRequestHandler({
       // A thumbnail, or the original only when it's already a JPEG/PNG the phone can show.
       const thumbPath = makeThumbnailJPEG(coverPath, url.searchParams.get('w') || 480, thumbCacheDir);
       const chosen = thumbPath || (/\.(jpe?g|png)$/i.test(coverPath) ? coverPath : null);
-      if (!chosen) return send(res, 404, { error: '封面无法转换' });
-      const mime = /\.jpe?g$/i.test(chosen) ? 'image/jpeg' : 'image/png';
-      return send(res, 200, fs.readFileSync(chosen), mime, { 'cache-control': 'max-age=1800' });
+      const bytes = chosen ? fs.readFileSync(chosen) : null;
+      // A file named .png that isn't one (a cover imported under the wrong name) is never sent as-is.
+      const mime = imageMime(bytes);
+      if (!mime) return send(res, 404, { error: '封面无法转换' });
+      return send(res, 200, bytes, mime, { 'cache-control': 'max-age=1800' });
     }
 
     return send(res, 404, { error: 'Not Found' });

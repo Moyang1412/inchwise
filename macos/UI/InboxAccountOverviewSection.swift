@@ -85,7 +85,7 @@ final class InboxAccountOverviewSection: NSView {
         let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: false)
         card.onActivate = { [weak self] in self?.onSelectAccount?(account.id) }
 
-        let platform = StatusDotLabel(text: PanelUI.displayPlatformName(account.platform), tint: PanelUI.platformColor(account.platform), dotSize: 6)
+        let platform = StatusDotLabel.platform(account.platform)
         let name = PanelUI.makeInlineCaption(account.displayName, size: 12, horizontalCompression: .defaultLow)
         name.font = ThemeTokens.Typography.listTitle
         name.textColor = .labelColor

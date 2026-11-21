@@ -352,9 +352,14 @@ async function main() {
       }
       if (!list.length) console.log('Sidecar 暂无运行记录');
     } else if (cmd === 'collect') {
+      // The app stops a run that takes too long: quit the Chrome this run started on the way out.
+      const { killLaunchedChrome } = await import('./chrome-shim.mjs');
+      for (const signal of ['SIGTERM', 'SIGINT']) {
+        process.once(signal, () => { killLaunchedChrome(); process.exit(143); });
+      }
       const { collectAll } = await import('./collectors.mjs').catch(() => ({ collectAll: null }));
       if (!collectAll) throw new Error('collectors 模块尚未初始化');
-      const res = await collectAll({ config: cfg, db, brand: opt('--brand') });
+      const res = await collectAll({ config: cfg, db, brand: opt('--brand'), targetBrand: opt('--target-brand') });
       console.log(JSON.stringify(res, null, 2));
     } else if (cmd === 'web' || cmd === 'widget-preview') {
       const { startWidgetServer, fetchCutLoomWidgetSummary } = await import('./widget-server.mjs').catch(() => ({}));

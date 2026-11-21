@@ -420,7 +420,7 @@ final class FollowerPlatformCard: ThemedLayerView {
         PanelUI.pin(stack, inside: self, insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
 
         let name = PanelUI.displayPlatformName(platform)
-        let dot = StatusDotLabel(text: name, tint: PanelUI.platformColor(platform), dotSize: 7)
+        let dot = StatusDotLabel.platform(platform, text: name, logoSize: 16)
         dot.label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         dot.label.textColor = .labelColor
         var headerViews: [NSView] = [dot, NSView()]

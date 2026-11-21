@@ -75,12 +75,13 @@ final class BrandAvatarView: NSView {
             text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
         }
         if let platform {
-            let badge = max(8, (diameter * 0.32).rounded())
-            let rect = NSRect(x: bounds.maxX - badge, y: bounds.minY, width: badge, height: badge)
+            // The platform's own tile, cut out of the photo by a thin ring of the page colour.
+            let badge = max(11, (diameter * 0.46).rounded())
+            let rect = NSRect(x: bounds.maxX - badge + 2, y: bounds.minY - 1, width: badge, height: badge)
             NSColor.windowBackgroundColor.setFill()
-            NSBezierPath(ovalIn: rect.insetBy(dx: -1.5, dy: -1.5)).fill()
-            PanelUI.platformColor(platform).setFill()
-            NSBezierPath(ovalIn: rect).fill()
+            let ring = rect.insetBy(dx: -1.5, dy: -1.5)
+            NSBezierPath(roundedRect: ring, xRadius: ring.width * 0.3, yRadius: ring.width * 0.3).fill()
+            PlatformLogo.image(for: platform, size: badge).draw(in: rect)
         }
     }
 

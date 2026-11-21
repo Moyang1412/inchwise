@@ -151,7 +151,7 @@ final class FollowerStatusItemController: NSObject {
         }
         for platform in ordered {
             let trend = store.followerTrend(platform: platform, days: 30, endingOn: day)
-            let name = StatusDotLabel(text: PanelUI.displayPlatformName(platform), tint: PanelUI.platformColor(platform), dotSize: 7)
+            let name = StatusDotLabel.platform(platform)
             let count = NSTextField(labelWithString: trend.currentFollowers?.formatted() ?? "—")
             count.font = ThemeTokens.Typography.bodyDigits
             let behind = trend.perAccount.contains { ($0.latestDate ?? "") < day }

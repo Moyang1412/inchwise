@@ -75,11 +75,19 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     const epItemId = JSON.parse(impRaw).itemId;
     assert.ok(epItemId, 'expected imported ep62 itemId');
 
-    // Add ACTIVE follower snapshots for both brands AND one PENDING snapshot that must NOT appear
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', '2026-11-15', '--followers', '12000', '--source', 'manual', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', '2026-11-16', '--followers', '12345', '--source', 'manual', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', '2026-11-16', '--followers', '4567', '--source', 'manual', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_youtube', '--date', '2026-11-16', '--followers', '999999', '--source', 'agent:maitian-chrome', '--root', isolatedRoot]);
+    // Add ACTIVE follower snapshots for both brands AND one PENDING snapshot that must NOT appear. 「今日」 compares
+    // today with yesterday, so the dates are this machine's real today and yesterday.
+    const localDay = (offset) => {
+      const d = new Date();
+      d.setDate(d.getDate() + offset);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const [yesterday, today] = [localDay(-1), localDay(0)];
+    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', yesterday, '--followers', '12000', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', today, '--followers', '12345', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', localDay(-3), '--followers', '4500', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', today, '--followers', '4567', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_youtube', '--date', today, '--followers', '999999', '--source', 'agent:maitian-chrome', '--root', isolatedRoot]);
 
     // Add active published metric so latestEpisode shows coverPath
     execFileSync(cfg.cutloomBin, ['--bind-release', epItemId, 'B站', 'https://www.bilibili.com/video/BV1w4', '--root', isolatedRoot]);
@@ -118,6 +126,9 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     assert.equal(modian.totalFollowers, 12345);
     assert.equal(modian.todayDelta, 345);
     assert.equal(moyang.totalFollowers, 4567);
+    // Three days since the last count is not 「今日」, and there's no count from a week back.
+    assert.equal(moyang.todayDelta, null);
+    assert.equal(moyang.weekDelta, null);
     assert.equal(data.latestEpisode.totalViews, 6500);
     assert.equal(data.latestEpisode.coverPath, undefined);
     assert.equal(data.latestEpisode.hasCover, true);
