@@ -179,11 +179,15 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             tint.withAlphaComponent(0.8).setStroke()
             dashed.stroke()
         }
-        var textX = rect.minX + 5
-        let avatar = NSRect(x: rect.minX + 3, y: rect.minY + 2, width: rect.height - 4, height: rect.height - 4)
-        // In a narrow cell the photo would leave two characters of title; the chip's tint already names the platform.
-        if rect.width < 104 {
-            textX = rect.minX + 5
+        // The platform's own tile leads every chip; a wide chip also shows whose account it is.
+        let side = rect.height - 4
+        let logo = NSRect(x: rect.minX + 3, y: rect.minY + 2, width: side, height: side)
+        PlatformLogo.image(for: entry.platform, size: side)
+            .draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        var textX = logo.maxX + 4
+        let avatar = NSRect(x: textX, y: rect.minY + 2, width: side, height: side)
+        if rect.width < 140 {
+            // Narrow: the photo would leave two characters of title.
         } else if let image = entry.accountID.flatMap(store.avatarFileURL(accountID:)).flatMap(BrandAvatarView.cachedImage) {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(ovalIn: avatar).addClip()

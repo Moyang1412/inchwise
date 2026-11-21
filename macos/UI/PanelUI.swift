@@ -72,6 +72,14 @@ enum PanelUI {
         dark: { NSColor(calibratedWhite: 0.88, alpha: 1) }
     )
 
+    /// 全平台 — every platform added up — in a colour no platform uses: a blue-violet, apart from B站's blue, the two
+    /// reds and 抖音's graphite (it used to be the label colour, the same near-black as 抖音).
+    static let allPlatformsColor = ThemeTokens.dynamic(
+        "platform.all",
+        light: { NSColor(srgbRed: 0.42, green: 0.33, blue: 0.86, alpha: 1) },
+        dark: { NSColor(srgbRed: 0.62, green: 0.55, blue: 1.00, alpha: 1) }
+    )
+
     static func platformColor(_ platform: String?) -> NSColor {
         switch displayPlatformName(platform) {
         // Four main platforms, each near its own mark: B站 blue, YouTube its red, 小红书 a lighter red, 抖音 graphite

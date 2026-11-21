@@ -44,7 +44,7 @@ final class FollowerGrowthChart: NSView {
         if let highlightedPlatform, let index = series.firstIndex(where: { $0.platform == highlightedPlatform }) {
             return (PanelUI.displayPlatformName(highlightedPlatform), PanelUI.platformColor(highlightedPlatform), totals[index])
         }
-        return ("全平台", .labelColor, allTotals)
+        return ("全平台", PanelUI.allPlatformsColor, allTotals)
     }
     /// What the lines draw in the current mode (总量: the one line).
     var plotted: [[Int?]] { mode == .gain ? gains : [totalLine.values] }
@@ -268,7 +268,7 @@ final class FollowerGrowthChart: NSView {
     }
 
     /// 总量's end label: 「● 全平台 17.34万 +1,991」 — the count now and how it moved across the range.
-    private func totalEndLabel(_ values: [Int?], name: String = "全平台", color: NSColor = .labelColor) -> NSAttributedString? {
+    private func totalEndLabel(_ values: [Int?], name: String = "全平台", color: NSColor = PanelUI.allPlatformsColor) -> NSAttributedString? {
         guard let first = values.first(where: { $0 != nil }) ?? nil, let last = values.last(where: { $0 != nil }) ?? nil else { return nil }
         let text = NSMutableAttributedString(attributedString: Self.text("● ", size: 8, color: color))
         text.append(Self.text(name + " ", size: 11, color: .secondaryLabelColor))
@@ -383,7 +383,9 @@ final class FollowerGrowthChart: NSView {
 
         var lines: [NSAttributedString] = [Self.text(Self.shortDay(dates[index]), size: 11, color: .secondaryLabelColor)]
         if mode == .total, highlightedPlatform == nil, let total = allTotals[index] {
-            lines.append(Self.text("全平台  \(PanelUI.formatMetricNumber(total))", size: 12, color: .labelColor, weight: .semibold))
+            let line = NSMutableAttributedString(attributedString: Self.text("● ", size: 9, color: PanelUI.allPlatformsColor))
+            line.append(Self.text("全平台  \(PanelUI.formatMetricNumber(total))", size: 12, color: .labelColor, weight: .semibold))
+            lines.append(line)
         }
         for (seriesIndex, item) in series.enumerated() where mode == .gain || highlightedPlatform == nil || item.platform == highlightedPlatform {
             guard let value = gains[seriesIndex][index] else { continue }
