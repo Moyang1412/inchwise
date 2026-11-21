@@ -120,6 +120,28 @@ extension WorkspaceStore {
         return json
     }
 
+    /// Each account's works as 复盘 lists them, for the browser helper's comment pull: which videos to open.
+    func exportAccountWorksJSON() -> String {
+        var byAccount: [String: [[String: Any]]] = [:]
+        var order: [String] = []
+        for work in allPublishedWorks() {
+            if byAccount[work.accountID] == nil { order.append(work.accountID) }
+            var row: [String: Any] = ["id": work.workID, "title": work.title, "platform": work.platform]
+            if let url = work.url { row["url"] = url }
+            if let comments = work.comments { row["comments"] = comments }
+            if let publishedAt = work.publishedAt { row["publishedAt"] = publishedAt.ISO8601Format() }
+            byAccount[work.accountID, default: []].append(row)
+        }
+        let payload: [String: Any] = [
+            "ok": true,
+            "schemaVersion": "inchwise-account-works.v1",
+            "accounts": order.map { ["accountId": $0, "works": byAccount[$0] ?? []] as [String: Any] },
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return "{}" }
+        return json
+    }
+
     private func buildWidgetLatestEpisode() -> [String: Any]? {
         let rows = rawState["items"] as? [[String: Any]] ?? []
         let publishedIDs = Set(allReleases().filter {

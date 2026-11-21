@@ -165,6 +165,18 @@ extension NativeVerification {
             prepareWorkspace(.insights, showPostReviewDetail: false, inspectorCollapsed: true, split: split, window: window, size: size)
             try writeSnapshot(window, named: "16-review-work", in: directory)
         }
+        // The 评论区 of a work whose comments were pulled (a copy of real data has them; the demo data doesn't).
+        let store = split.store
+        if let work = store.allPublishedWorks().first(where: {
+            WorkComments.load(root: store.appRoot, accountID: $0.accountID, workID: $0.workID)?.comments.isEmpty == false
+        }) {
+            split.detailController.openWorkReview(work.id)
+            prepareWorkspace(.insights, showPostReviewDetail: false, inspectorCollapsed: true, split: split, window: window, size: size)
+            let host = split.detailController.workReview.commentsHost
+            host.scrollToVisible(NSRect(x: 0, y: 0, width: host.bounds.width, height: min(host.bounds.height, size.height - 120)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            try writeSnapshot(window, named: "16b-review-comments", in: directory)
+        }
         prepareWorkspace(.inbox, showPostReviewDetail: false, inspectorCollapsed: true, split: split, window: window, size: size)
         let dashboard = split.detailController.inboxView.followerDashboard
         guard let card = visibleWorkspaceControls(dashboard).first(where: { $0 is FollowerPlatformCard }) else { return }

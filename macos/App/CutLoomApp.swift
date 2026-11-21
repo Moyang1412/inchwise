@@ -396,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         // What the phone widget and the 浏览器助手 read on every refresh: a pure read must not scan the 投递 inbox,
         // migrate or restore anything on this Mac.
-        let readOnlyExports: Set<String> = ["widget-summary", "cohort-review", "accounts"]
+        let readOnlyExports: Set<String> = ["widget-summary", "cohort-review", "accounts", "account-works"]
         let pureExport = args.firstIndex(of: "--export").map { $0 + 1 < args.count && readOnlyExports.contains(args[$0 + 1]) } ?? false
             && args.filter { cliFlags.contains($0) } == ["--export"]
         let store = WorkspaceStore(rootOverride: rootURL, readOnly: pureExport)   // loads on init

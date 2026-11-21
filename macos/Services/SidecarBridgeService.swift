@@ -216,6 +216,15 @@ final class SidecarBridgeService {
         runHubCommand(args: args, appRoot: appRoot, timeoutSeconds: TimeInterval(180 * brands), completion: completion)
     }
 
+    /// Reads comments through the signed-in browser and saves them in 积微's folder. `work`: 「bilibili:BV…」 for one
+    /// work; nil for every listed work of the brand (one after another, with pauses, so it can take a while).
+    func collectComments(brand: String, targetBrand: String?, work: String?, appRoot: URL,
+                         completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
+        var args = ["comments", "--brand", brand] + Self.targetArgs(targetBrand)
+        if let work, !work.isEmpty { args += ["--work", work] }
+        runHubCommand(args: args, appRoot: appRoot, timeoutSeconds: work == nil ? 1800 : 300, completion: completion)
+    }
+
     func runPublishBundle(bundleDir: URL, brand: String?, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
         var args = ["run", bundleDir.path]
         if let brand, !brand.isEmpty { args += ["--brand", brand] }

@@ -46,7 +46,8 @@ extension WorkReviewView {
 
         previousCallout.orientation = .vertical
         previousCallout.alignment = .leading
-        for view in [titleLabel, metaRow, captionLabel, stepsView, verdictHost, metricsRow, stage, notesHeader, previousCallout, notes] as [NSView] {
+        buildCommentsSection()
+        for view in [titleLabel, metaRow, captionLabel, stepsView, verdictHost, metricsRow, stage, commentsHost, notesHeader, previousCallout, notes] as [NSView] {
             PanelUI.addFullWidthRow(view, to: detailStack)
         }
         detailStack.setCustomSpacing(6, after: titleLabel)
@@ -54,6 +55,7 @@ extension WorkReviewView {
         detailStack.setCustomSpacing(16, after: captionLabel)
         detailStack.setCustomSpacing(10, after: verdictHost)
         detailStack.setCustomSpacing(24, after: stage)
+        detailStack.setCustomSpacing(24, after: commentsHost)
         detailStack.setCustomSpacing(8, after: notesHeader)
         detailStack.setCustomSpacing(12, after: previousCallout)
 
@@ -127,6 +129,7 @@ extension WorkReviewView {
             if let first = metricsRow.arrangedSubviews.first, first !== tile { tile.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
         }
         renderPreviousCallout(for: work)
+        renderComments(for: work)
 
         let note = store.workReview(workID: work.id)
         stage.show(path: note.localVideoPath, workID: work.id)

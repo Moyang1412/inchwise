@@ -64,6 +64,11 @@ final class WorkReviewView: NSView {
     var noteBaseline = (shortcomings: "", improvements: "")
     /// Whether the open work's linked cut is on disk — checked when the work opens or the link changes, not per keystroke.
     var linkedVideoExists = false
+    /// 评论区 (WorkReviewView+Comments): the section, which work shows all its comments, pulls running, their outcome.
+    let commentsHost = NSStackView()
+    var commentsExpandedWorkID: String?
+    var commentsFetchingWorkIDs: Set<String> = []
+    var commentsStatus: [String: String] = [:]
     private let detailEmpty = NSView()
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard) {

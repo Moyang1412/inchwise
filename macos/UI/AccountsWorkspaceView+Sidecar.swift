@@ -104,7 +104,7 @@ extension AccountsWorkspaceView {
         detail.toolTip = detail.stringValue
         var views: [NSView] = [avatar, name, detail, NSView()]
         for (title, action) in [("登录", #selector(sidecarLoginTapped(_:))), ("体检", #selector(sidecarDoctorTapped(_:))),
-                                ("采集", #selector(sidecarCollectTapped(_:)))] {
+                                ("采集", #selector(sidecarCollectTapped(_:))), ("拉评论", #selector(sidecarCommentsTapped(_:)))] {
             let button = PanelUI.makeActionButton(title, target: self, action: action)
             button.controlSize = .small
             button.identifier = NSUserInterfaceItemIdentifier(profile ?? "")
@@ -160,6 +160,20 @@ extension AccountsWorkspaceView {
     @objc private func sidecarDoctorTapped(_ sender: NSButton) {
         guard let profile = sender.identifier?.rawValue, !profile.isEmpty else { return }
         runDoctor(brand: profile, shownAs: sender.toolTip ?? profile)
+    }
+
+    /// Every listed work's comments for this account's brand, one after another — saved on this Mac for 复盘.
+    @objc private func sidecarCommentsTapped(_ sender: NSButton) {
+        guard let profile = sender.identifier?.rawValue, !profile.isEmpty else { return }
+        let shown = sender.toolTip ?? profile
+        sidecarStatusLabel.stringValue = "正在用「\(shown)」的专用 Chrome 逐条读作品评论，作品多时要几分钟…"
+        SidecarBridgeService.shared.collectComments(brand: profile, targetBrand: shown, work: nil, appRoot: store.appRoot) { [weak self] res in
+            guard let self else { return }
+            let summary = WorkComments.summary(from: res.output)
+            self.sidecarStatusLabel.stringValue = res.ok
+                ? "「\(shown)」" + (summary ?? "评论拉取完成") + (summary?.hasPrefix("拉到") == true ? "到「复盘」里点开作品就能看。" : "")
+                : "「\(shown)」拉评论失败：\(res.errorText.isEmpty ? res.output : res.errorText)"
+        }
     }
 
     @objc private func sidecarCollectTapped(_ sender: NSButton) {

@@ -45,6 +45,13 @@ export function platformSlug(name) {
   return Object.keys(aliases).find((slug) => aliases[slug].includes(key)) || null;
 }
 
+/// Each account's works as 复盘 lists them (`--export account-works`): ids, titles, links and the comment count the
+/// platform last reported.
+export function fetchCutLoomAccountWorks(config, opts = {}) {
+  const raw = runCutLoomCLI(config, ['--export', 'account-works'], opts);
+  return JSON.parse(raw).accounts || [];
+}
+
 export function matchingAccounts(accounts, brand, platformSlugOrName) {
   const slug = platformSlug(platformSlugOrName);
   return accounts.filter((a) => a.enabled && a.brand === brand && slug && platformSlug(a.platform) === slug);

@@ -394,6 +394,21 @@ async function main() {
       if (!collectAll) throw new Error('collectors 模块尚未初始化');
       const res = await collectAll({ config: cfg, db, brand: opt('--brand'), targetBrand: opt('--target-brand') });
       console.log(JSON.stringify(res, null, 2));
+    } else if (cmd === 'comments') {
+      const { killLaunchedChrome } = await import('./chrome-shim.mjs');
+      for (const signal of ['SIGTERM', 'SIGINT']) {
+        process.once(signal, () => { killLaunchedChrome(); process.exit(143); });
+      }
+      const { collectComments } = await import('./comments.mjs');
+      const brands = opt('--brand') ? [opt('--brand')] : Object.keys(cfg.profiles);
+      const out = {};
+      for (const b of brands) {
+        out[b] = await collectComments({
+          config: cfg, db, brand: b, targetBrand: opt('--brand') ? opt('--target-brand') : null,
+          work: opt('--work'), only: opt('--only') ? opt('--only').split(',') : null,
+        });
+      }
+      console.log(JSON.stringify(out, null, 2));
     } else if (cmd === 'web' || cmd === 'widget-preview') {
       const { startWidgetServer, fetchCutLoomWidgetSummary } = await import('./widget-server.mjs').catch(() => ({}));
       if (cmd === 'widget-preview') {
@@ -403,7 +418,7 @@ async function main() {
         await new Promise(() => {});
       }
     } else {
-      console.log('用法：hub doctor [--brand 品牌] [--target-brand 积微品牌] | login [--brand 品牌] [--target-brand 积微品牌] | run <dir> [--only a,b] [--force] | sync <epId> | collect [--brand 品牌] | web | widget-preview | status [epId]');
+      console.log('用法：hub doctor [--brand 品牌] [--target-brand 积微品牌] | login [--brand 品牌] [--target-brand 积微品牌] | run <dir> [--only a,b] [--force] | sync <epId> | collect [--brand 品牌] | comments [--brand 品牌] [--target-brand 积微品牌] [--work 平台:作品ID] | web | widget-preview | status [epId]');
     }
   } finally {
     db.close();

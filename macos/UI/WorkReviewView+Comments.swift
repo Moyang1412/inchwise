@@ -1,0 +1,217 @@
+import AppKit
+
+/// 评论区 in a work's 复盘: what the audience said, read through the brand's signed-in browser and kept on this Mac.
+/// Most-liked first; each comment's 楼中楼 under it. 「拉取评论」 reads just this work again.
+extension WorkReviewView {
+    static let collapsedCommentCount = 8
+    static let collapsedReplyCount = 3
+    /// More than this many rows makes the page slow to lay out; the rest stay in the file.
+    static let maxShownComments = 300
+
+    func buildCommentsSection() {
+        commentsHost.orientation = .vertical
+        commentsHost.alignment = .leading
+        commentsHost.spacing = 16
+        commentsHost.setHuggingPriority(.init(1), for: .horizontal)
+    }
+
+    func renderComments(for work: PublishedWork) {
+        commentsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let supported = WorkComments.slug(for: work.platform) != nil
+        let file = supported ? WorkComments.load(root: store.appRoot, accountID: work.accountID, workID: work.workID) : nil
+        let fetching = commentsFetchingWorkIDs.contains(work.id)
+
+        let title = PanelUI.makeSectionTitle("评论区", size: 15)
+        var captionText: String
+        if !supported {
+            captionText = "\(PanelUI.displayPlatformName(work.platform)) 的评论还拉不了，目前支持 B站、抖音、小红书、YouTube"
+        } else if let file {
+            let replies = file.replyCount
+            captionText = "\(file.comments.count) 条" + (replies > 0 ? " · 楼中楼 \(replies) 条" : "")
+                + " · \(AccountWorksSection.relative(file.fetchedAt))拉取"
+        } else {
+            captionText = "还没拉取，会用「\(work.brand)」在浏览器助手里登录的账号去读"
+        }
+        if fetching { captionText = "正在用浏览器助手读评论（约半分钟到几分钟）…" }
+        let caption = PanelUI.makeInlineCaption(captionText, size: 12, horizontalCompression: .defaultLow)
+        caption.textColor = .secondaryLabelColor
+        caption.toolTip = captionText
+        var headerViews: [NSView] = [title, caption, NSView()]
+        if supported {
+            let button = PanelUI.makeActionButton(fetching ? "正在拉取…" : (file == nil ? "拉取评论" : "重新拉取"),
+                                                  target: self, action: #selector(fetchCommentsTapped))
+            button.controlSize = .small
+            button.isEnabled = !fetching
+            button.setAccessibilityLabel("拉取这条作品的评论")
+            headerViews.append(button)
+        }
+        let header = NSStackView(views: headerViews)
+        header.alignment = .firstBaseline
+        header.spacing = 8
+        PanelUI.addFullWidthRow(header, to: commentsHost)
+
+        if let status = commentsStatus[work.id], !fetching {
+            let line = PanelUI.makeCaption(status, size: 12)
+            line.textColor = .secondaryLabelColor
+            PanelUI.addFullWidthRow(line, to: commentsHost)
+        }
+        guard let file else { return }
+        if file.comments.isEmpty {
+            let empty = PanelUI.makeCaption(file.closed == true ? "这条作品没有开放评论。" : "还没有人评论。", size: 12)
+            empty.textColor = .tertiaryLabelColor
+            PanelUI.addFullWidthRow(empty, to: commentsHost)
+            return
+        }
+
+        let expanded = commentsExpandedWorkID == work.id
+        let ordered = WorkComments.ordered(file.comments)
+        let shown = ordered.prefix(expanded ? Self.maxShownComments : Self.collapsedCommentCount)
+        for comment in shown {
+            PanelUI.addFullWidthRow(commentView(comment, expanded: expanded), to: commentsHost)
+        }
+        var footer: [String] = []
+        if ordered.count > shown.count, expanded { footer.append("这里只显示前 \(shown.count) 条，其余在本机评论文件里") }
+        if file.truncated { footer.append("评论太多，这次只拉了最新的一部分") }
+        footer.append("评论和评论人的名字只存在这台 Mac 上，不会发到小组件或飞书")
+        if ordered.count > Self.collapsedCommentCount || file.replyCount > 0 {
+            let more = PanelUI.makeInlineButton(expanded ? "收起" : "展开全部 \(ordered.count) 条和楼中楼",
+                                                target: self, action: #selector(toggleCommentsExpanded))
+            // Its own width, at the left: a button hugs its title at required priority, so a full-width row would
+            // make the whole page as narrow as the button.
+            commentsHost.addArrangedSubview(more)
+        }
+        let note = PanelUI.makeCaption(footer.joined(separator: "。") + "。", size: 11)
+        note.textColor = .tertiaryLabelColor
+        PanelUI.addFullWidthRow(note, to: commentsHost)
+    }
+
+    private func commentView(_ comment: WorkComment, expanded: Bool, isReply: Bool = false) -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 3
+        stack.setHuggingPriority(.init(1), for: .horizontal)
+
+        let name = NSTextField(labelWithString: comment.author.isEmpty ? "（未显示名字）" : comment.author)
+        name.font = NSFont.systemFont(ofSize: isReply ? 11 : 12, weight: .semibold)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        var metaParts: [String] = []
+        if let time = Self.commentTime(comment) { metaParts.append(time) }
+        if let ip = comment.ip, !ip.isEmpty { metaParts.append(ip) }
+        let meta = PanelUI.makeInlineCaption(metaParts.joined(separator: " · "), size: 11, horizontalCompression: .defaultLow)
+        meta.textColor = .tertiaryLabelColor
+        var lineViews: [NSView] = [name, meta, NSView()]
+        if let likes = comment.likes, likes > 0 {
+            let like = PanelUI.makeInlineCaption("赞 \(PanelUI.formatMetricNumber(likes, compact: true))", size: 11)
+            like.textColor = .secondaryLabelColor
+            lineViews.append(like)
+        }
+        let line = NSStackView(views: lineViews)
+        line.alignment = .firstBaseline
+        line.spacing = 6
+        line.setHuggingPriority(.init(1), for: .horizontal)
+        PanelUI.addFullWidthRow(line, to: stack)
+
+        let text = SelfSizingWrapLabel(wrappingLabelWithString: comment.text)
+        text.font = NSFont.systemFont(ofSize: isReply ? 12 : 13)
+        text.textColor = .labelColor
+        text.isSelectable = true
+        // Wrapping text takes the column's width, never sets it: otherwise the whole 复盘 page narrows to it.
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        text.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        PanelUI.addFullWidthRow(text, to: stack)
+
+        let replies = comment.replies ?? []
+        if !isReply, !replies.isEmpty {
+            // 楼中楼 sit under their comment, indented behind a thin rule, the way the platforms nest them.
+            let indent: CGFloat = 12
+            let thread = NSStackView()
+            thread.orientation = .vertical
+            thread.alignment = .leading
+            thread.spacing = 8
+            thread.edgeInsets = NSEdgeInsets(top: 4, left: indent, bottom: 0, right: 0)
+            thread.setHuggingPriority(.init(1), for: .horizontal)
+            func addIndented(_ view: NSView) {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                thread.addArrangedSubview(view)
+                view.widthAnchor.constraint(equalTo: thread.widthAnchor, constant: -indent).isActive = true
+            }
+            let shown = replies.prefix(expanded ? replies.count : Self.collapsedReplyCount)
+            for reply in shown { addIndented(commentView(reply, expanded: expanded, isReply: true)) }
+            let hidden = max(replies.count, comment.replyTotal ?? 0) - shown.count
+            if hidden > 0 {
+                let rest = PanelUI.makeInlineCaption(expanded ? "还有 \(hidden) 条回复没拉到" : "还有 \(hidden) 条回复", size: 11)
+                rest.textColor = .tertiaryLabelColor
+                addIndented(rest)
+            }
+            let rule = NSBox()
+            rule.boxType = .separator
+            rule.translatesAutoresizingMaskIntoConstraints = false
+            // A separator box wants to be 1 pt tall; left at that, it squashes the replies down to their name lines.
+            rule.setContentHuggingPriority(.init(1), for: .vertical)
+            rule.setContentCompressionResistancePriority(.init(1), for: .vertical)
+            thread.addSubview(rule)
+            NSLayoutConstraint.activate([
+                rule.widthAnchor.constraint(equalToConstant: 1),
+                rule.leadingAnchor.constraint(equalTo: thread.leadingAnchor, constant: 2),
+                rule.topAnchor.constraint(equalTo: thread.topAnchor, constant: 6),
+                rule.bottomAnchor.constraint(equalTo: thread.bottomAnchor, constant: -2),
+            ])
+            PanelUI.addFullWidthRow(thread, to: stack)
+        }
+        return stack
+    }
+
+    /// 「11月18日 14:20」 (with the year when it isn't this year); YouTube's 「约 2周前」 as it said it.
+    static func commentTime(_ comment: WorkComment) -> String? {
+        if comment.timeApproximate == true, let text = comment.timeText, !text.isEmpty { return "约 " + text }
+        guard let time = comment.time else { return nil }
+        let sameYear = Calendar.current.component(.year, from: time) == Calendar.current.component(.year, from: Date())
+        return (sameYear ? commentDayFormatter : commentYearFormatter).string(from: time)
+    }
+
+    private static let commentDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 HH:mm"
+        return f
+    }()
+    private static let commentYearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy年M月d日 HH:mm"
+        return f
+    }()
+
+    @objc func toggleCommentsExpanded() {
+        guard let work = selectedWork else { return }
+        commentsExpandedWorkID = commentsExpandedWorkID == work.id ? nil : work.id
+        renderComments(for: work)
+    }
+
+    @objc func fetchCommentsTapped() {
+        guard let work = selectedWork, let slug = WorkComments.slug(for: work.platform) else { return }
+        guard let profile = SidecarBridgeService.profile(for: work.brand, in: SidecarBridgeService.shared.profileNames()) else {
+            commentsStatus[work.id] = "浏览器助手里还没有「\(work.brand)」的专用浏览器：先到「账号」页的浏览器助手里设置并登录。"
+            renderComments(for: work)
+            return
+        }
+        commentsFetchingWorkIDs.insert(work.id)
+        commentsStatus[work.id] = nil
+        renderComments(for: work)
+        SidecarBridgeService.shared.collectComments(brand: profile, targetBrand: work.brand, work: "\(slug):\(work.workID)",
+                                                    appRoot: store.appRoot) { [weak self] res in
+            guard let self else { return }
+            self.commentsFetchingWorkIDs.remove(work.id)
+            let summary = WorkComments.summary(from: res.output)
+            if res.ok {
+                // The work's own file says how many; only a problem needs words here.
+                self.commentsStatus[work.id] = summary.flatMap { $0.hasPrefix("拉到") && !$0.contains("\n") ? nil : $0 }
+            } else {
+                self.commentsStatus[work.id] = "拉取失败：" + (res.errorText.isEmpty ? (summary ?? res.output) : res.errorText).prefix(200)
+            }
+            if self.selectedWork?.id == work.id { self.renderComments(for: work) }
+        }
+    }
+}

@@ -477,6 +477,9 @@ extension WorkspaceStore {
         if target == "accounts" {
             return exportAccountsJSON()
         }
+        if target == "account-works" {
+            return exportAccountWorksJSON()
+        }
         let item = itemID.flatMap { wanted in items.first(where: { $0.id == wanted }) } ?? selectedItem
         guard let item else { return "" }
         if target == "obsidian" { return obsidianMarkdown(for: item) }
