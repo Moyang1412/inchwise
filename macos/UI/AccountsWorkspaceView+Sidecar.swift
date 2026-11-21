@@ -19,8 +19,8 @@ extension AccountsWorkspaceView {
         hdr.alignment = .centerY
         hdr.spacing = 8
 
-        let explain = PanelUI.makeCaption("浏览器助手是积微旁边的一个小程序（用 Node.js 运行），会为每个账号开一个单独的 Chrome。你在里面登录一次各平台，之后它从登录后的页面读粉丝和播放，"
-                                          + "结果先进「待审」，你采纳后才算数。和 TikHub 两种方式可以同时用。发布时它只帮你填好，不会替你点最终发布。", size: 11)
+        let explain = PanelUI.makeCaption("浏览器助手是积微旁边的一个小程序（用 Node.js 运行），会为每个账号开一个单独的 Chrome。你在里面登录一次各平台，之后它从登录后的页面读粉丝和播放。"
+                                          + "粉丝数直接生效，「今天」和曲线跟着更新（不会改你手填的数）；作品数据先进「待审」。和 TikHub 两种方式可以同时用。发布时它只帮你填好，不会替你点最终发布。", size: 11)
 
         // Rows (and the config read) only while expanded: this section is rebuilt on every 账号 reload.
         var brandRows: [NSView] = []
@@ -179,11 +179,11 @@ extension AccountsWorkspaceView {
     @objc private func sidecarCollectTapped(_ sender: NSButton) {
         guard let profile = sender.identifier?.rawValue, !profile.isEmpty else { return }
         let shown = sender.toolTip ?? profile
-        sidecarStatusLabel.stringValue = "正在从「\(shown)」的专用 Chrome 读取粉丝与播放，写入待审…"
+        sidecarStatusLabel.stringValue = "正在从「\(shown)」的专用 Chrome 读取粉丝与播放…"
         SidecarBridgeService.shared.collectTelemetry(brand: profile, targetBrand: shown, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
             self.sidecarStatusLabel.stringValue = res.ok
-                ? "「\(shown)」" + (SidecarCollectReport.summary(from: res.output) ?? "采集完成，请在本页上方核对待审。")
+                ? "「\(shown)」" + (SidecarCollectReport.summary(from: res.output) ?? "采集完成。")
                 : "「\(shown)」采集异常：\(res.errorText.isEmpty ? res.output : res.errorText)"
             self.store.load()
             self.reload()
@@ -192,7 +192,7 @@ extension AccountsWorkspaceView {
     }
 
     @objc func collectSidecarTapped() {
-        sidecarStatusLabel.stringValue = "正在从所有账号的专用 Chrome 读取粉丝与播放，写入待审…"
+        sidecarStatusLabel.stringValue = "正在从所有账号的专用 Chrome 读取粉丝与播放…"
         let root = store.appRoot
         SidecarBridgeService.shared.collectTelemetry(brand: nil, appRoot: root) { [weak self] res in
             guard let self else { return }
@@ -200,7 +200,7 @@ extension AccountsWorkspaceView {
             self.reload()
             self.onMutated?()
             if res.ok {
-                self.sidecarStatusLabel.stringValue = SidecarCollectReport.summary(from: res.output) ?? "采集完成，请在本页上方核对待审。"
+                self.sidecarStatusLabel.stringValue = SidecarCollectReport.summary(from: res.output) ?? "采集完成。"
             } else {
                 self.sidecarStatusLabel.stringValue = "采集异常：\(res.errorText.isEmpty ? res.output : res.errorText)"
             }

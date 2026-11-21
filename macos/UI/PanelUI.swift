@@ -55,6 +55,7 @@ enum PanelUI {
         if trimmed == "manual" { return "手动录入" }
         if trimmed.hasPrefix("csv:") { return "CSV 导入" }
         if trimmed.hasPrefix("agent:") { return "AI 投递" }
+        if trimmed.hasPrefix("browser:") { return "浏览器助手" }
         return trimmed
     }
 

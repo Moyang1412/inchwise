@@ -16,6 +16,27 @@ extension WorkspaceStore {
         return hadFollowers ? .pending : status
     }
 
+    /// The 浏览器助手 (`browser:` sources) reads the platform's own creator back-end in the brand's signed-in browser, so
+    /// its counts take effect at once, like TikHub's — with three limits. A day you typed in keeps your number (a
+    /// different capture waits in 待审 instead). A day before today that already has a count keeps it: the platform's
+    /// 30-day history fills gaps in the curve, it doesn't rewrite it. And a count observed later than this one stays.
+    /// Returns the row left as it was when the capture changes nothing; may turn `status` into pending.
+    func browserCaptureKeeps(source: String, accountId: String, date: String, followers: Int, capturedAt: String,
+                             rows: [[String: Any]], status: inout AccountSnapshotStatus) -> AccountSnapshotRecord? {
+        guard source.hasPrefix("browser:"), status == .active, let row = rows.first(where: {
+            $0["accountId"] as? String == accountId && $0["date"] as? String == date
+                && ($0["status"] as? String ?? "active") == AccountSnapshotStatus.active.rawValue
+        }), let live = AccountSnapshotRecord(dict: row) else { return nil }
+        if live.source == "manual" {
+            if live.followers == followers { return live }
+            status = .pending
+            return nil
+        }
+        if date < FollowerAPI.day() { return live }
+        if let liveAt = Self.snapshotTime(live.capturedAt), let at = Self.snapshotTime(capturedAt), liveAt > at { return live }
+        return nil
+    }
+
     /// Collecting twice on one day used to queue the same day twice. A new capture from the same source replaces the
     /// one still waiting for that account and day.
     func dropPendingDuplicate(of candidate: AccountSnapshotRecord, from rows: inout [[String: Any]]) {

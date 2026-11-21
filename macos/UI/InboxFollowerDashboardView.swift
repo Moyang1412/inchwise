@@ -282,9 +282,10 @@ final class InboxFollowerDashboardView: NSView {
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 2
-        let titleRow = Self.row([title, NSView(), refreshNote, refreshButton], spacing: 6)
+        let titleRow = Self.row([title, NSView(), refreshNote, browserRefreshButton, refreshButton], spacing: 10)
         titleRow.alignment = .firstBaseline
         updateRefreshButton()
+        updateBrowserRefreshButton()
         // Always 90 days, whatever range the chart shows: a 12-day run must not read 「7 天」 on the 7-day chart.
         let longRun = days >= 90 ? trend : store.followerTrend(days: 90, endingOn: endingOn)
         let goal = FollowerMilestone.make(current: count, points: longRun.points, dailyDeltas: longRun.dailyDeltas).map(FollowerMilestoneView.init)
@@ -310,13 +311,10 @@ final class InboxFollowerDashboardView: NSView {
         return note
     }()
     var refreshing = false
+    /// 「用登录账号刷新」: the same counts read through each brand's signed-in browser (InboxFollowerDashboardView+Refresh).
+    private(set) lazy var browserRefreshButton = PanelUI.makeInlineButton("用登录账号刷新", target: self, action: #selector(refreshThroughBrowserTapped))
+    var browserRefreshing = false
 
-    /// The range's gain and how to say it: 「近 30 天 」 when both ends are complete, else 「自 9月3日 」 from the earliest
-    /// record (tracking began midway, or today isn't refreshed yet) — a gain the chart already shows, never a bare 「—」.
-    static func rangeDelta(_ trend: FollowerTrend, days: Int) -> (Int, String)? {
-        if let period = trend.periodDelta { return (period, "近 \(days) 天 ") }
-        return FollowerGrowthChart.rangeGain(trend.points).map { ($0.gain, $0.since.map { "自 \($0) " } ?? "近 \(days) 天 ") }
-    }
 
     /// 「涨得最多：小红书 · 墨点实验室 +640 · 播放最高：「一分钟讲清复利」2.7 万」, or what's missing to say it.
     static func insight(_ trend: FollowerTrend, works: [PublishedWork]) -> String {

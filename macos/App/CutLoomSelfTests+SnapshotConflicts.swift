@@ -89,19 +89,63 @@ extension AppDelegate {
             return "snapshot-conflicts: metric times are compared as text"
         }
 
-        // The collect report says what was queued, and why a platform added nothing.
+        // The collect report says what took effect, what waits, and why a platform added nothing.
         let json = #"""
-        {"modian":{"brand":"墨点实验室","followers":{"bilibili":{"accountId":"a","total":10,"queued":[{"date":"2026-11-20"},{"date":"2026-11-21"}]},
+        {"modian":{"brand":"墨点实验室","followers":{"bilibili":{"accountId":"a","total":10,"queued":[{"date":"2026-11-20","status":"active"},{"date":"2026-11-21","status":"active"},{"date":"2026-11-19","status":"pending"},{"date":"2026-11-18","status":"kept"}]},
         "douyin":{"total":5,"skippedReason":"ambiguous_cutloom_account"},"xhs":{"status":"missing"},"youtube":{"error":"timeout"}},"metricProposals":[]}}
         """#
         guard let report = SidecarCollectReport.summary(from: "log line\n" + json),
-              report.contains("2 天的粉丝数"), report.contains("抖音：积微里同平台有多个账号"),
+              report.contains("2 天的粉丝数已更新，「今天」和曲线已同步"), report.contains("1 天和你手填的数不同"),
+              report.contains("抖音：积微里同平台有多个账号"),
               report.contains("小红书：没取到，可能没登录"), report.contains("YouTube：没取到（timeout）"),
               SidecarCollectReport.summary(from: #"{"m":{"brand":"莫扬","followers":{"xhs":{"status":"missing"}},"metricProposals":[]}}"#)?
-                .hasPrefix("采集完成，但没有新数据进待审") == true,
+                .hasPrefix("采集完成，但没有读到新数据") == true,
+              SidecarCollectReport.summary(from: #"{"m":{"brand":"b","followers":{"bilibili":{"queued":[{"status":"kept"}]}}}}"#)?
+                .hasPrefix("采集完成，粉丝数和已有的一样") == true,
               SidecarCollectReport.summary(from: "not json") == nil else {
             return "snapshot-conflicts: collect report misread the sidecar output"
         }
+        if let failure = checkBrowserCaptures() { return failure }
+        return nil
+    }
+
+    /// 浏览器助手 counts take effect at once, but never over a typed-in day, never rewrite a past day, and never undo
+    /// a later count.
+    @MainActor
+    private static func checkBrowserCaptures() -> String? {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-browser-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WorkspaceStore(rootOverride: root)
+        store.createItem(title: "浏览器采集")
+        guard let account = store.accounts.first?.id else { return "browser-captures: no account" }
+        let today = FollowerAPI.day()
+        let past = FollowerAPI.day(Date().addingTimeInterval(-3 * 86_400))
+        let typed = FollowerAPI.day(Date().addingTimeInterval(-5 * 86_400))
+        let now = ISO8601DateFormatter().string(from: Date())
+        let earlier = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3_600))
+        func add(_ day: String, _ followers: Int, _ source: String, at: String = now) -> AccountSnapshotRecord? {
+            if case .success(let row) = store.recordAccountSnapshot(accountId: account, date: day, followers: followers, source: source, capturedAt: at) { return row }
+            return nil
+        }
+        func active(_ day: String) -> AccountSnapshotRecord? {
+            store.accountSnapshots.first { $0.accountId == account && $0.date == day && $0.status == AccountSnapshotStatus.active.rawValue }
+        }
+        _ = add(past, 900, "api:TikHub", at: earlier)
+        _ = add(typed, 800, "manual", at: earlier)
+        let fresh = add(today, 1_000, "browser:modian")
+        _ = add(past, 950, "browser:modian")
+        let waiting = add(typed, 810, "browser:modian")
+        let same = add(typed, 800, "browser:modian")
+        let gap = add(FollowerAPI.day(Date().addingTimeInterval(-9 * 86_400)), 700, "browser:modian")
+        _ = add(today, 990, "browser:modian", at: earlier)
+        guard fresh?.status == "active", active(today)?.followers == 1_000,
+              active(past)?.followers == 900, active(past)?.source == "api:TikHub",
+              waiting?.status == "pending", active(typed)?.followers == 800, same?.source == "manual",
+              gap?.status == "active",
+              PanelUI.displayDataSource("browser:modian") == "浏览器助手" else {
+            return "browser-captures: rules (today \(String(describing: active(today)?.followers)), past \(String(describing: active(past)?.followers)), typed \(String(describing: waiting?.status)))"
+        }
+        print("browser-captures: PASS (today takes effect, gaps filled, past and typed-in days kept, later count stays)")
         return nil
     }
 }

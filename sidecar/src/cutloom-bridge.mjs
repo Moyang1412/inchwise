@@ -109,6 +109,23 @@ export function submitPendingFollowerSnapshot(config, {
   return JSON.parse(stdout);
 }
 
+/// A follower count read from the platform's own creator back-end in the brand's signed-in browser
+/// (`--source browser:<profile>`): 积微 takes it at once — except over a day you typed in (that one waits in 待审), or
+/// over a past day that already has a count. `unchanged` says the day was left as it was.
+export function submitFollowerSnapshot(config, { accountId, date, followers, profileKey, capturedAt = null, rootOverride } = {}) {
+  if (!accountId) throw new Error('submitFollowerSnapshot 缺少 accountId');
+  const key = String(profileKey || 'chrome').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40) || 'chrome';
+  const stdout = runCutLoomCLI(config, [
+    'account', 'snapshot', 'add',
+    '--account', accountId,
+    '--date', date,
+    '--followers', String(Math.round(followers)),
+    '--source', `browser:${key}`,
+    ...(capturedAt ? ['--captured-at', capturedAt] : []),
+  ], { rootOverride });
+  return JSON.parse(stdout);
+}
+
 export function fetchEpisodeAgentManifest(config, episodeId, opts = {}) {
   const stdout = runCutLoomCLI(config, ['--export', 'agent', '--id', episodeId], opts);
   return JSON.parse(stdout);

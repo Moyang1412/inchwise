@@ -1,7 +1,7 @@
 import Foundation
 
-/// What `hub collect` actually did, in words: how many days went into 待审, and for each platform that added nothing,
-/// why. "采集完成，已进待审" used to show even when every page was logged out and nothing was queued.
+/// What `hub collect` actually did, in words: how many days of followers took effect (and so reached 今天), how many
+/// wait in 待审 because they differ from a number typed in, and for each platform that added nothing, why.
 enum SidecarCollectReport {
     static let platformNames = ["bilibili": "B站", "xhs": "小红书", "douyin": "抖音", "channels": "视频号",
                                 "youtube": "YouTube", "x": "X", "instagram": "Instagram"]
@@ -11,7 +11,7 @@ enum SidecarCollectReport {
         guard let start = output.range(of: "{")?.lowerBound,
               let data = String(output[start...]).data(using: .utf8),
               let byBrand = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-        var queued = 0, proposals = 0
+        var updated = 0, waiting = 0, kept = 0, proposals = 0
         var problems: [String] = []
         for key in byBrand.keys.sorted() {
             guard let result = byBrand[key] as? [String: Any] else { continue }
@@ -24,8 +24,11 @@ enum SidecarCollectReport {
             for slug in followers.keys.sorted() {
                 let name = platformNames[slug] ?? slug
                 guard let item = followers[slug] as? [String: Any] else { continue }
-                if let days = item["queued"] as? [Any] {
-                    queued += days.count
+                if let days = item["queued"] as? [[String: Any]] {
+                    let statuses = days.map { $0["status"] as? String ?? "pending" }
+                    updated += statuses.filter { $0 == "active" }.count
+                    waiting += statuses.filter { $0 == "pending" }.count
+                    kept += statuses.filter { $0 == "kept" }.count
                     if days.isEmpty { problems.append("\(brand) · \(name)：读到了，但没有新的日期") }
                 } else if let reason = item["skippedReason"] as? String {
                     problems.append("\(brand) · \(name)：" + (reason == "ambiguous_cutloom_account"
@@ -39,15 +42,11 @@ enum SidecarCollectReport {
             }
             proposals += (result["metricProposals"] as? [Any])?.count ?? 0
         }
-        var lines: [String]
-        if queued == 0 && proposals == 0 {
-            lines = ["采集完成，但没有新数据进待审。"]
-        } else {
-            var parts: [String] = []
-            if queued > 0 { parts.append("\(queued) 天的粉丝数") }
-            if proposals > 0 { parts.append("\(proposals) 份作品数据") }
-            lines = ["采集完成：\(parts.joined(separator: "、"))进了待审，请在本页上方核对采纳。"]
-        }
+        var lines: [String] = []
+        if updated > 0 { lines.append("采集完成：\(updated) 天的粉丝数已更新，「今天」和曲线已同步。") }
+        if waiting > 0 { lines.append("\(waiting) 天和你手填的数不同，放进了待审，请在本页上方决定用哪个。") }
+        if proposals > 0 { lines.append("\(proposals) 份作品数据进了待审，请在本页上方核对采纳。") }
+        if lines.isEmpty { lines.append(kept > 0 ? "采集完成，粉丝数和已有的一样，没有要改的。" : "采集完成，但没有读到新数据。") }
         lines += problems.prefix(8)
         if problems.count > 8 { lines.append("另有 \(problems.count - 8) 个平台没有写入") }
         return lines.joined(separator: "\n")

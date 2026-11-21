@@ -35,6 +35,49 @@ extension InboxFollowerDashboardView {
         }
     }
 
+    /// Shown when some enabled account's brand has a browser in the 浏览器助手: reading there costs no TikHub quota.
+    func updateBrowserRefreshButton() {
+        let profiles = SidecarBridgeService.shared.profileNames()
+        let brands = Set(store.accounts.filter(\.enabled).map(\.brand))
+        browserRefreshButton.isHidden = !brands.contains { SidecarBridgeService.profile(for: $0, in: profiles) != nil }
+        browserRefreshButton.isEnabled = !browserRefreshing
+        browserRefreshButton.title = browserRefreshing ? "正在用登录账号读…" : "用登录账号刷新"
+        browserRefreshButton.identifier = .init("cutloom.today.follower-browser-refresh")
+        browserRefreshButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        browserRefreshButton.toolTip = "用浏览器助手里登录的账号，直接从各平台后台读粉丝数和近 30 天曲线。不花 TikHub 额度，要一两分钟。"
+    }
+
+    /// Every brand's browser reads its platforms (one after another); the counts take effect at once, so the
+    /// numbers and the curve here update when it's done. Only a problem leaves words beside the button.
+    @objc func refreshThroughBrowserTapped() {
+        guard !browserRefreshing else { return }
+        browserRefreshing = true
+        refreshNote.isHidden = true
+        updateBrowserRefreshButton()
+        SidecarBridgeService.shared.collectTelemetry(brand: nil, appRoot: store.appRoot) { [weak self] res in
+            guard let self else { return }
+            self.browserRefreshing = false
+            let summary = SidecarCollectReport.summary(from: res.output)
+            let problem: String? = !res.ok
+                ? "登录账号刷新失败：" + (res.errorText.isEmpty ? res.output : res.errorText)
+                : summary.flatMap { $0.hasPrefix("采集完成：") ? nil : $0 }
+            self.refreshNote.stringValue = problem.map { $0.split(separator: "\n").joined(separator: "；") } ?? ""
+            self.refreshNote.toolTip = problem
+            self.refreshNote.isHidden = problem == nil
+            self.store.load()
+            self.rendered = nil
+            if !self.endingOn.isEmpty { self.reload(endingOn: self.endingOn) }
+            self.updateBrowserRefreshButton()
+        }
+    }
+
+    /// The range's gain and how to say it: 「近 30 天 」 when both ends are complete, else 「自 9月3日 」 from the earliest
+    /// record (tracking began midway, or today isn't refreshed yet) — a gain the chart already shows, never a bare 「—」.
+    static func rangeDelta(_ trend: FollowerTrend, days: Int) -> (Int, String)? {
+        if let period = trend.periodDelta { return (period, "近 \(days) 天 ") }
+        return FollowerGrowthChart.rangeGain(trend.points).map { ($0.gain, $0.since.map { "自 \($0) " } ?? "近 \(days) 天 ") }
+    }
+
     @objc func changeChartMode() {
         let mode: FollowerGrowthChart.Mode = chartModeControl.selectedSegment == 1 ? .total : .gain
         defaults.set(mode.rawValue, forKey: Self.chartModeKey)

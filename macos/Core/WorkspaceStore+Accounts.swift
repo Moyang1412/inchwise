@@ -273,16 +273,13 @@ extension WorkspaceStore {
 
         let nowISO = capturedAt ?? ISO8601DateFormatter().string(from: Date())
         var rows = rawState["accountSnapshots"] as? [[String: Any]] ?? []
-        var targetStatus: AccountSnapshotStatus
-        if let statusOverride, let parsed = AccountSnapshotStatus(rawValue: statusOverride) {
-            targetStatus = parsed
-        } else if source.hasPrefix("agent:") {
-            targetStatus = .pending
-        } else {
-            targetStatus = .active
-        }
+        var targetStatus = statusOverride.flatMap(AccountSnapshotStatus.init(rawValue:)) ?? (source.hasPrefix("agent:") ? .pending : .active)
         targetStatus = statusGuardingZero(targetStatus, followers: followers, accountId: accountId, source: source,
                                           date: normalizedDate, rows: rows)
+        if let kept = browserCaptureKeeps(source: source, accountId: accountId, date: normalizedDate, followers: followers,
+                                          capturedAt: nowISO, rows: rows, status: &targetStatus) {
+            return .success(kept)
+        }
 
         let candidate = AccountSnapshotRecord(
             id: "acctsnap_" + UUID().uuidString.lowercased(),

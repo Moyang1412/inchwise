@@ -136,6 +136,9 @@ enum AccountAgentCLI {
               !source.isEmpty else {
             return printFailure("缺少必填参数 --source agent:<名字>")
         }
+        if source.hasPrefix("browser:"), source.range(of: "^browser:[a-z0-9-]{1,40}$", options: .regularExpression) == nil {
+            return printFailure("--source browser:<名字> 只能用小写字母、数字和 -")
+        }
         if source.hasPrefix("agent:"), let errMsg = store.validateAgentSource(source) {
             return printFailure(errMsg)
         }
@@ -162,14 +165,19 @@ enum AccountAgentCLI {
         )
         let preview = store.previewAgentPayloadItems([item], defaultSource: source)
         let rows = store.rawState["accountSnapshots"] as? [[String: Any]] ?? []
-        let targetStatus = store.statusGuardingZero(source.hasPrefix("agent:") ? .pending : .active, followers: followers,
-                                                    accountId: accountId, source: source, date: normalizedDate, rows: rows).rawValue
+        var guarded = store.statusGuardingZero(source.hasPrefix("agent:") ? .pending : .active, followers: followers,
+                                               accountId: accountId, source: source, date: normalizedDate, rows: rows)
+        // A 浏览器助手 capture that leaves the day as it was (see browserCaptureKeeps): reported, not written.
+        let unchanged = store.browserCaptureKeeps(source: source, accountId: accountId, date: normalizedDate, followers: followers,
+                                                  capturedAt: observedAt ?? nowISO, rows: rows, status: &guarded) != nil
+        let targetStatus = guarded.rawValue
 
         if isDryRun {
             printJSON([
                 "ok": true,
                 "dryRun": true,
                 "status": targetStatus,
+                "unchanged": unchanged,
                 "source": source,
                 "willInsert": preview.willInsert.map { $0.toDict() },
                 "willOverwrite": preview.willOverwrite.map { $0.toDict() },
@@ -195,6 +203,7 @@ enum AccountAgentCLI {
                 "ok": true,
                 "dryRun": false,
                 "status": stored.status,
+                "unchanged": unchanged,
                 "willInsert": preview.willInsert.map { $0.toDict() },
                 "willOverwrite": preview.willOverwrite.map { $0.toDict() },
                 "snapshot": stored.toDict(),

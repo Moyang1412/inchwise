@@ -71,7 +71,7 @@ test('the native bridge prefers Inchwise and falls back to the executable legacy
   assert.throws(() => runCutLoomCLI({ cutloomBin: customBin }, []), /找不到积微可执行文件/);
 });
 
-test('collectBrandTelemetry strictly queues pending records in the native CLI and excludes them from widget-summary until approved', async (t) => {
+test('collectBrandTelemetry puts browser-read followers into effect at once, and keeps work metrics pending until approved', async (t) => {
   const cfg = loadConfig();
   if (!isExecutableFile(cfg.cutloomBin)) {
     t.skip('Build Inchwise or set CUTLOOM_BIN to run the native bridge integration');
@@ -145,9 +145,9 @@ test('collectBrandTelemetry strictly queues pending records in the native CLI an
       now: new Date('2026-11-16T10:00:00Z'),
     });
 
-    // Verify follower snapshot went strictly to PENDING (active widget-summary MUST remain 0)
+    // Followers read from the platform's own back-end take effect at once (so 「今天」 follows); work metrics wait.
     assert.equal(result.followers.bilibili.total, 42000);
-    assert.equal(result.followers.bilibili.queued[0].status, 'pending');
+    assert.equal(result.followers.bilibili.queued[0].status, 'active');
     assert.equal(result.metricProposals.length, 1);
 
     const propFile = result.metricProposals[0].filePath;
@@ -157,17 +157,24 @@ test('collectBrandTelemetry strictly queues pending records in the native CLI an
     assert.equal(propJson.action, 'ingest_video_data');
     assert.deepEqual(propJson.base.touchedFields, ['metrics', 'releases']);
 
-    // BEFORE APPROVE: widget-summary MUST NOT show 42000 followers OR 77777 views!
+    // BEFORE APPROVE: the followers already count; the 77777 views must not.
     const widgetBefore = fetchWidgetSummary(cfg, { rootOverride: isolatedRoot });
-    assert.equal(widgetBefore.totalFollowers, 0, 'Pending follower snapshot leaked into widget-summary!');
+    assert.equal(widgetBefore.totalFollowers, 42000, 'Browser-read followers should be in effect');
     assert.ok(!JSON.stringify(widgetBefore).includes('77777'), 'Unapproved metrics leaked into widget-summary!');
-    assert.ok(notifications.some((m) => m.includes('待审队列')));
+    assert.ok(notifications.some((m) => m.includes('积微「今天」已同步') && m.includes('作品数据提案')));
+
+    // Collecting again changes nothing: today's count is the same capture time or older, past days keep theirs.
+    const again = await collectBrandTelemetry({
+      config: cfg, db, brand: '墨点实验室', rootOverride: isolatedRoot, drvFactory: () => mockDriver,
+      notify: async () => {}, only: ['bilibili'], now: new Date('2026-11-16T10:05:00Z'),
+    });
+    assert.ok(again.followers.bilibili.queued.filter((d) => d.date !== again.followers.bilibili.queued[0].date).every((d) => d.status === 'kept'));
 
     // AFTER --approve on the handoff.v2 proposal: widget-summary now includes approved episode views,
     // while pending account snapshot STILL waits for Account pending review!
     execFileSync(cfg.cutloomBin, ['--approve', propFile, '--root', isolatedRoot], { encoding: 'utf8' });
     const widgetAfter = fetchWidgetSummary(cfg, { rootOverride: isolatedRoot });
-    assert.equal(widgetAfter.totalFollowers, 0, 'Pending account snapshot still awaits approval in Account view');
+    assert.equal(widgetAfter.totalFollowers, 42000);
     assert.equal(widgetAfter.latestEpisode?.totalViews, 77777, 'Approved handoff metrics should appear in widget-summary');
     db.close();
   } finally {

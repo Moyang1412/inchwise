@@ -12,7 +12,7 @@ import {
   matchAccountId,
   matchingAccounts,
   resolveTargetBrand,
-  submitPendingFollowerSnapshot,
+  submitFollowerSnapshot,
   writeIngestVideoDataProposal,
 } from './cutloom-bridge.mjs';
 
@@ -64,17 +64,18 @@ export async function collectBrandTelemetry({
         followerResults[slug] = { total: res.total, skippedReason: ambiguous ? 'ambiguous_cutloom_account' : 'no_matching_cutloom_account' };
         continue;
       }
+      // Each day read goes into 积微 at once (see submitFollowerSnapshot): 「今天」 and its curve follow.
       const queuedDays = [];
       for (const point of res.series || []) {
-        const out = submitPendingFollowerSnapshot(config, {
+        const out = submitFollowerSnapshot(config, {
           accountId,
           date: point.day,
           followers: point.total,
-          source: 'agent:maitian-chrome',
+          profileKey: profile.key,
           capturedAt: res.observedAt,
           rootOverride,
         });
-        queuedDays.push({ date: point.day, followers: point.total, status: out.status || 'pending' });
+        queuedDays.push({ date: point.day, followers: point.total, status: out.unchanged ? 'kept' : (out.status || 'pending') });
       }
       followerResults[slug] = { accountId, total: res.total, queued: queuedDays };
     }
@@ -131,13 +132,16 @@ export async function collectBrandTelemetry({
       }
     }
 
-    const totalQueuedFollowers = Object.values(followerResults).reduce((n, x) => n + (x.queued?.length || 0), 0);
+    const days = Object.values(followerResults).flatMap((x) => x.queued || []);
+    const updated = days.filter((d) => d.status === 'active').length;
+    const waiting = days.filter((d) => d.status === 'pending').length;
     const totalMetricRecords = metricProposals.reduce((n, x) => n + x.count, 0);
-    if (totalQueuedFollowers > 0 || totalMetricRecords > 0) {
-      await sendNote(
-        `📥 数据采集已入积微待审队列\n粉丝快照待审：${totalQueuedFollowers} 条｜作品数据提案：${metricProposals.length} 份（${totalMetricRecords} 条平台记录）\n请打开积微「今天」与「账号」页面确认采纳后正式生效。`,
-        { brand: profile.brand }
-      );
+    if (updated > 0 || waiting > 0 || totalMetricRecords > 0) {
+      const lines = ['📥 浏览器助手采集完成'];
+      if (updated) lines.push(`粉丝数：更新了 ${updated} 天，积微「今天」已同步`);
+      if (waiting) lines.push(`粉丝数：${waiting} 天和手填的数不同，在「账号」页待审`);
+      if (totalMetricRecords) lines.push(`作品数据提案：${metricProposals.length} 份（${totalMetricRecords} 条平台记录），在「今天」与「账号」页确认采纳`);
+      await sendNote(lines.join('\n'), { brand: profile.brand });
     }
 
     return { brand: profile.brand, accountBrand, platforms, followers: followerResults, metricProposals };
