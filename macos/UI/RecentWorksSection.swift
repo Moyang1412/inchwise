@@ -79,7 +79,7 @@ final class RecentWorksSection: NSStackView {
         let boundCount = boundAccountIDs.count
         refreshLink.isHidden = works.isEmpty || boundCount == 0
         let fullFetches = AccountWorksRefresher.needsFullFetch(boundAccountIDs, store: store)
-        refreshLink.title = fetching ? "正在刷新…" : fullFetches > 0 ? "刷新作品（首次翻页拉全，每页 1 次额度）" : "刷新作品（\(boundCount) 次额度）"
+        refreshLink.title = fetching ? "正在刷新…" : fullFetches > 0 ? "刷新作品（首次翻页拉全，每页 1 次额度）" : "刷新作品（\(AccountWorksRefresher.requestsPerRefresh(boundAccountIDs, store: store)) 次额度）"
         refreshLink.isEnabled = !fetching
         guard !works.isEmpty else {
             let bound = boundCount

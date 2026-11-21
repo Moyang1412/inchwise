@@ -23,10 +23,10 @@ extension FollowerAPI {
     /// `allPages`: follow every page (an account's first fetch), starting again at `resume` after the newest page
     /// when an earlier fetch stopped partway. Otherwise it reads on only while every work on a page is new to
     /// `known` — more posts went up since the last refresh than one page holds.
-    static func worksPages(platform: String, value: String, key: String, allPages: Bool, known: Set<String> = [],
+    static func worksPages(_ operation: Operation = .works, platform: String, value: String, key: String, allPages: Bool, known: Set<String> = [],
                            resume: [String: String]? = nil, keep: Int = 500, now: Date = Date(),
                            transport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> WorksPages {
-        let first = try await request(.works, platform: platform, value: value, key: key, transport: transport)
+        let first = try await request(operation, platform: platform, value: value, key: key, transport: transport)
         var works = workStats(first, platform: platform, now: now)
         var seen = Set(works.map(\.id))
         var pages = 1
@@ -38,7 +38,7 @@ extension FollowerAPI {
             guard pages < worksPageLimit, works.count < keep else { complete = true; break }
             let row: Row
             do {
-                row = try await request(.works, platform: platform, value: value, key: key, page: cursor, transport: transport)
+                row = try await request(operation, platform: platform, value: value, key: key, page: cursor, transport: transport)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

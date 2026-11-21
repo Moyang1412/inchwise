@@ -28,13 +28,14 @@ extension WorkspaceStore {
     static let followerWorksKept = 500
 
     /// The binding whose whole works history has been fetched once (later refreshes ask for the first page only).
-    func followerWorksComplete(accountID: String) -> String? {
-        (rawState["followerWorksComplete"] as? [String: String])?[accountID]
+    /// `list` names a second list of the same account (YouTube's "#shorts"), tracked apart from its videos.
+    func followerWorksComplete(accountID: String, list: String = "") -> String? {
+        (rawState["followerWorksComplete"] as? [String: String])?[accountID + list]
     }
 
     /// Where an unfinished history fetch stopped for this binding (the next page's cursor), if it did.
-    func followerWorksResume(accountID: String, binding: String) -> [String: String]? {
-        guard let entry = (rawState["followerWorksResume"] as? [String: Any])?[accountID] as? [String: Any],
+    func followerWorksResume(accountID: String, binding: String, list: String = "") -> [String: String]? {
+        guard let entry = (rawState["followerWorksResume"] as? [String: Any])?[accountID + list] as? [String: Any],
               entry["binding"] as? String == binding else { return nil }
         return entry["cursor"] as? [String: String]
     }
@@ -45,11 +46,12 @@ extension WorkspaceStore {
         let binding: String
         let complete: Bool
         let resume: [String: String]?
+        var list = ""
     }
 
     @discardableResult
     func recordFollowerWorks(accountID: String, platform: String, works: [FollowerWork], observedAt: Date = Date(),
-                             history: FollowerWorksHistory? = nil) throws -> FollowerWorksSyncReport {
+                             history: [FollowerWorksHistory] = []) throws -> FollowerWorksSyncReport {
         guard !works.isEmpty else { throw IntegrationError.message("没有返回可显示的作品，保留上次结果。") }
         let timestamp = observedAt.ISO8601Format()
         let minute = floor(observedAt.timeIntervalSince1970 / 60)
@@ -101,11 +103,14 @@ extension WorkspaceStore {
         cache[accountID] = rows
         rawState["followerWorks"] = cache
         rawState["metricSnapshots"] = snapshots
-        if let history {
+        if !history.isEmpty {
             var complete = rawState["followerWorksComplete"] as? [String: String] ?? [:]
             var resume = rawState["followerWorksResume"] as? [String: Any] ?? [:]
-            if history.complete { complete[accountID] = history.binding; resume[accountID] = nil }
-            else if let cursor = history.resume { resume[accountID] = ["binding": history.binding, "cursor": cursor] }
+            for entry in history {
+                let key = accountID + entry.list
+                if entry.complete { complete[key] = entry.binding; resume[key] = nil }
+                else if let cursor = entry.resume { resume[key] = ["binding": entry.binding, "cursor": cursor] }
+            }
             rawState["followerWorksComplete"] = complete
             rawState["followerWorksResume"] = resume
         }

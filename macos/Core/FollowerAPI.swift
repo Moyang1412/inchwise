@@ -38,7 +38,10 @@ struct FollowerWork: Equatable {
 }
 
 enum FollowerAPI {
-    enum Operation { case search, profile, works }
+    /// `shorts`: YouTube keeps Shorts in their own list, apart from the channel's videos.
+    enum Operation { case search, profile, works, shorts }
+    /// YouTube's Shorts list (channel_id, continuation_token); the videos route lists long-form videos only.
+    static let youtubeShorts = "youtube/web/get_channel_short_videos"
     static let platforms = ["B站", "小红书", "抖音", "YouTube"]
     static let douyinSearch = "douyin/search/fetch_user_search_v2"
     static let routes = [
@@ -53,7 +56,7 @@ enum FollowerAPI {
     /// B站's refresh route (relation_stat) carries counts only, so its photo comes from the user card — fetched only
     /// for an account that has no photo yet.
     static let bilibiliUserProfile = "bilibili/web/fetch_user_profile"
-    static let knownPaths = Set((routes.values.flatMap { $0 } + ["youtube/web_v2/get_channel_id", douyinResolveHomepage, douyinProfileByUniqueID, douyinSearchFallback, bilibiliUserProfile, "bilibili/web/fetch_one_video_v3", "douyin/web/fetch_one_video_by_share_url", "xiaohongshu/app_v2/get_image_note_detail", "wechat_channels/v2/fetch_video_detail", "tiktok/app/v3/fetch_one_video_by_share_url"]).map { "/api/v1/" + $0 })
+    static let knownPaths = Set((routes.values.flatMap { $0 } + ["youtube/web_v2/get_channel_id", youtubeShorts, douyinResolveHomepage, douyinProfileByUniqueID, douyinSearchFallback, bilibiliUserProfile, "bilibili/web/fetch_one_video_v3", "douyin/web/fetch_one_video_by_share_url", "xiaohongshu/app_v2/get_image_note_detail", "wechat_channels/v2/fetch_video_detail", "tiktok/app/v3/fetch_one_video_by_share_url"]).map { "/api/v1/" + $0 })
 
     static func resolve(_ platform: String, url: URL, key: String) async throws -> (String,String) {
         let path: String, field: String
@@ -196,9 +199,9 @@ enum FollowerAPI {
     /// `page` holds a later works page's cursor (see `nextWorksPage`); it replaces the first page's defaults.
     static func request(_ operation: Operation, platform: String, value: String, key: String, page: [String: String] = [:],
                         transport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> Row {
-        guard let routes = routes[platform] else { throw IntegrationError.message("此平台尚未接入。") }
+        guard let routes = routes[platform], operation != .shorts || platform == "YouTube" else { throw IntegrationError.message("此平台尚未接入。") }
         let index = operation == .search ? 0 : operation == .profile ? 1 : 2
-        let path = "/api/v1/" + routes[index]
+        let path = "/api/v1/" + (operation == .shorts ? youtubeShorts : routes[index])
         var params = [String: String]()
         if operation == .search {
             params["keyword"] = value
@@ -217,10 +220,10 @@ enum FollowerAPI {
             params["max_cursor"] = "0"
             params["count"] = "20"
         }
-        if platform == "YouTube" { params["need_format"] = "true" }
+        if platform == "YouTube" && operation != .shorts { params["need_format"] = "true" }
         params.merge(page) { $1 }
         let http = IntegrationHTTP(provider: .tikHub, key: key, transport: transport)
-        let timeout = operation == .works ? IntegrationLimits.worksRequest : IntegrationLimits.followerRequest
+        let timeout = operation == .works || operation == .shorts ? IntegrationLimits.worksRequest : IntegrationLimits.followerRequest
         let data: Data
         if platform == "抖音" && operation == .search { data = try await http.post(path, json: ["keyword":value,"cursor":0], timeout: timeout).0 }
         else { data = try await http.request(path, method: "GET", query: params.map { URLQueryItem(name: $0.key, value: $0.value) }, timeout: timeout).0 }
@@ -327,7 +330,7 @@ extension FollowerAPI {
         case "B站": (idKeys, titleKeys, dateKeys) = (["bvid"], ["title"], ["created", "pubdate", "ctime"])
         case "抖音": (idKeys, titleKeys, dateKeys) = (["aweme_id"], ["desc", "title"], ["create_time"])
         case "小红书": (idKeys, titleKeys, dateKeys) = (["note_id", "noteId"], ["display_title", "displayTitle", "title", "desc"], ["time", "create_time", "createTime"])
-        case "YouTube": (idKeys, titleKeys, dateKeys) = (["video_id", "videoId"], ["title"],
+        case "YouTube": (idKeys, titleKeys, dateKeys) = (["video_id", "videoId"], ["title", "headline"],
                                                      ["published_at", "published_time", "publishedTimeText", "published_time_text", "publish_time", "upload_date", "date"])
         default: return []
         }

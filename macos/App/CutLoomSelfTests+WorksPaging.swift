@@ -9,7 +9,7 @@ extension AppDelegate {
         let task = Task { @MainActor in outcome = .some(await worksPagingFailure(root: root)) }
         guard waitUntil({ outcome != nil }), let outcome else { task.cancel(); return "works-paging: mocked pages did not finish" }
         if let failure = outcome { return "works-paging: \(failure)" }
-        print("works-paging: PASS (B站 pn, 抖音 max_cursor, 小红书 cursor, YouTube token, repeat and refused pages, resume after 402, catch-up, one page after)")
+        print("works-paging: PASS (B站 pn, 抖音 max_cursor, 小红书 cursor, YouTube token, Shorts list, repeat and refused pages, resume after 402, catch-up, one page after)")
         return nil
     }
 
@@ -19,6 +19,7 @@ extension AppDelegate {
             case "B站": return ["bvid": "BV\(n)", "title": "视频 \(n)", "created": base - n * 3_600, "play": 100 + n]
             case "抖音": return ["aweme_id": "dy\(n)", "desc": "抖音 \(n)", "create_time": base - n * 3_600, "statistics": ["digg_count": n]]
             case "小红书": return ["note_id": "xhs\(n)", "display_title": "笔记 \(n)", "create_time": (base - n * 3_600) * 1_000, "cursor": "c\(n)"]
+            case "Shorts": return ["video_id": "short\(n)", "headline": "Short \(n)", "view_count": "1.2K views"]
             default: return ["video_id": "yt\(n)", "title": "YouTube \(n)"]
             }
         }
@@ -67,6 +68,12 @@ extension AppDelegate {
                 if token == "next-1" { data = ["videos": items("YouTube", 30..<60), "continuation_token": "next-2"] }
                 else if token == "next-2" { status = 422; data = [:] }
                 else { data = ["videos": items("YouTube", 0..<30), "continuation_token": "next-1"] }
+            case "/api/v1/youtube/web/get_channel_short_videos":
+                let token = query["continuation_token"] ?? ""
+                log.add("Shorts token=\(token)")
+                if query["channel_id"] == "UC-no-shorts" { status = 404; data = [:] }
+                else if token == "s-next" { data = ["videos": items("Shorts", 10..<15)] }
+                else { data = ["videos": items("Shorts", 0..<10), "continuation_token": "s-next"] }
             default:
                 throw URLError(.unsupportedURL)
             }
@@ -78,7 +85,8 @@ extension AppDelegate {
             ("B站", "11", ["B站 pn=1", "B站 pn=2", "B站 pn=3"], 120, ["B站 pn=1"]),
             ("抖音", "sec", ["抖音 max_cursor=0", "抖音 max_cursor=1700"], 25, ["抖音 max_cursor=0"]),
             ("小红书", "xhs-user", ["小红书 cursor=", "小红书 cursor=c19"], 20, ["小红书 cursor="]),
-            ("YouTube", "UCx", ["YouTube token=", "YouTube token=next-1", "YouTube token=next-2"], 60, ["YouTube token="]),
+            ("YouTube", "UCx", ["YouTube token=", "YouTube token=next-1", "YouTube token=next-2", "Shorts token=", "Shorts token=s-next"], 75,
+             ["YouTube token=", "Shorts token="]),
         ]
         let observed = Date(timeIntervalSince1970: TimeInterval(base + 60))
         for case let (platform, binding, first, count, later) in expected {
@@ -103,6 +111,20 @@ extension AppDelegate {
             guard reopened.publishedWorks(accountID: account.id).count == count else {
                 return "\(platform): pages see \(reopened.publishedWorks(accountID: account.id).count) of \(count) works"
             }
+        }
+        // A channel whose Shorts list is refused still gets its videos, and the refresh says Shorts were missed.
+        guard case .success(let noShorts) = store.createAccount(brand: "Paging 4", platform: "YouTube", displayName: "无 Shorts",
+                                                                 followerBindingID: "UC-no-shorts") else { return "no-shorts account not created" }
+        let noShortsSummary = await AccountWorksRefresher.refresh(store: store, accountIDs: [noShorts.id], key: "fixture-key",
+                                                                  transport: transport, observedAt: observed)
+        _ = log.take()
+        guard store.publishedWorks(accountID: noShorts.id).count == 60, noShortsSummary.contains("Shorts 这次没取到"),
+              store.followerWorksComplete(accountID: noShorts.id) == "UC-no-shorts",
+              store.followerWorksComplete(accountID: noShorts.id, list: AccountWorksRefresher.shortsList) == nil else {
+            return "refused Shorts: \(noShortsSummary), works \(store.publishedWorks(accountID: noShorts.id).count)"
+        }
+        guard AccountWorksRefresher.requestsPerRefresh([noShorts.id], store: store) == 2 else {
+            return "a YouTube account should count two requests per refresh"
         }
         // Budget or payment trouble mid-history: keep what came in, remember the cursor, say so, and resume there.
         var declined = true

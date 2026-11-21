@@ -41,16 +41,45 @@ enum AccountWorksRefresher {
                 let fetched = try await FollowerAPI.worksPages(platform: account.platform, value: binding, key: key, allPages: allPages,
                                                               known: known, resume: store.followerWorksResume(accountID: accountID, binding: binding),
                                                               keep: WorkspaceStore.followerWorksKept, now: observedAt, transport: transport)
-                let response = fetched.first, works = fetched.works
+                let response = fetched.first
+                // YouTube lists Shorts apart from videos: one more list, tracked on its own. Its failing (or the
+                // route being refused) keeps the videos and says so; it does not fail the account.
+                var shorts: FollowerAPI.WorksPages?
+                var shortsAllPages = false
+                if account.platform == "YouTube" {
+                    shortsAllPages = store.followerWorksComplete(accountID: accountID, list: Self.shortsList) != binding
+                    do {
+                        shorts = try await FollowerAPI.worksPages(.shorts, platform: account.platform, value: binding, key: key,
+                                                                  allPages: shortsAllPages, known: known,
+                                                                  resume: store.followerWorksResume(accountID: accountID, binding: binding, list: Self.shortsList),
+                                                                  keep: WorkspaceStore.followerWorksKept, now: observedAt, transport: transport)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try Task.checkCancellation()
+                        partial.append("YouTube Shorts 这次没取到（\(error.localizedDescription)），视频已更新")
+                        store.appendDiagnostic("works", ["platform": "YouTube", "account": accountID, "list": "shorts",
+                                                         "failure": error.localizedDescription])
+                    }
+                }
+                var seenIDs = Set<String>()
+                let works = (fetched.works + (shorts?.works ?? [])).filter { seenIDs.insert($0.id).inserted }
                 try Task.checkCancellation()
                 guard store.snapshot.stateID == stateID, let current = store.account(byID: accountID),
                       current.enabled, current.platform == account.platform,
                       FollowerRefreshCoordinator.binding(for: current, in: store) == binding else {
                     throw IntegrationError.message("账号绑定已变化，请重新刷新。")
                 }
+                var history: [WorkspaceStore.FollowerWorksHistory] = []
+                if allPages { history.append(.init(binding: binding, complete: fetched.complete, resume: fetched.resumeAt)) }
+                if let shorts, shortsAllPages {
+                    history.append(.init(binding: binding, complete: shorts.complete, resume: shorts.resumeAt, list: Self.shortsList))
+                }
                 let report = try store.recordFollowerWorks(accountID: accountID, platform: account.platform, works: works,
-                                                           observedAt: observedAt,
-                                                           history: allPages ? .init(binding: binding, complete: fetched.complete, resume: fetched.resumeAt) : nil)
+                                                           observedAt: observedAt, history: history)
+                if let stopped = shorts?.stopped {
+                    partial.append("YouTube Shorts 取到第 \(shorts?.pages ?? 1) 页停下（\(stopped)），下次刷新接着取")
+                }
                 if let stopped = fetched.stopped {
                     partial.append("\(account.platform)作品取到第 \(fetched.pages) 页停下（\(stopped)），下次刷新接着取")
                 }
@@ -60,6 +89,11 @@ enum AccountWorksRefresher {
                                              "pages": fetched.pages, "complete": fetched.complete]
                 // …and when a full fetch found no next page, so the page cursor's name can be read off it.
                 if works.isEmpty || covered == 0 || (allPages && fetched.pages == 1) { entry["structure"] = FollowerAPI.structureSample(response) }
+                if let shorts {
+                    entry["shorts"] = shorts.works.count
+                    entry["shortsPages"] = shorts.pages
+                    if shorts.works.isEmpty || (shortsAllPages && shorts.pages == 1) { entry["shortsStructure"] = FollowerAPI.structureSample(shorts.first) }
+                }
                 store.appendDiagnostic("works", entry)
                 // The works list names its author (抖音 author, 小红书 user): a free photo for an account without one.
                 if store.avatarFileURL(accountID: accountID) == nil, let avatar = FollowerAPI.authorAvatar(response) {
@@ -80,12 +114,22 @@ enum AccountWorksRefresher {
         }
     }
 
+    /// YouTube's Shorts list is tracked under this suffix of the account's ID.
+    static let shortsList = "#shorts"
+
     /// Accounts whose whole works history is still to be fetched (their next refresh follows every page).
     static func needsFullFetch(_ accountIDs: [String], store: WorkspaceStore) -> Int {
         accountIDs.filter { id in
             guard let account = store.account(byID: id) else { return false }
-            return store.followerWorksComplete(accountID: id) != FollowerRefreshCoordinator.binding(for: account, in: store)
+            let binding = FollowerRefreshCoordinator.binding(for: account, in: store)
+            return store.followerWorksComplete(accountID: id) != binding
+                || (account.platform == "YouTube" && store.followerWorksComplete(accountID: id, list: shortsList) != binding)
         }.count
+    }
+
+    /// Requests one ordinary refresh of these accounts takes: one page each, two for YouTube (videos and Shorts).
+    static func requestsPerRefresh(_ accountIDs: [String], store: WorkspaceStore) -> Int {
+        accountIDs.reduce(0) { $0 + (store.account(byID: $1)?.platform == "YouTube" ? 2 : 1) }
     }
 
     private static func summary(_ report: AccountRefreshReport<FollowerWorksSyncReport>, alreadyRunning: Int) -> String {
