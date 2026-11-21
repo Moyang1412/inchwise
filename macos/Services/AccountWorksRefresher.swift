@@ -28,75 +28,85 @@ enum AccountWorksRefresher {
         var partial: [String] = []
         defer { if changed { store.notify() } }
         do {
-            let report = try await AccountRefreshReport<FollowerWorksSyncReport>.collect(ids, budget: IntegrationLimits.worksBatch) { accountID in
+            let report = try await AccountRefreshReport<FollowerWorksSyncReport>.collect(ids, budget: IntegrationLimits.worksBatch,
+                                                                                       acceptLate: true) { accountID in
                 guard let account = store.account(byID: accountID), account.enabled,
                       let binding = FollowerRefreshCoordinator.binding(for: account, in: store) else {
                     throw IntegrationError.message("账号绑定已变化，请重新刷新。")
                 }
-                // An account whose history was never fetched to the end (or was rebound since) follows every page,
-                // picking up where an earlier fetch stopped; after that a refresh reads on only past a page of new posts.
-                let allPages = store.followerWorksComplete(accountID: accountID) != binding
-                let known = Set(((store.rawState["followerWorks"] as? [String: Any])?[accountID] as? [Any] ?? [])
-                    .compactMap { ($0 as? [String: Any])?["id"] as? String })
-                let fetched = try await FollowerAPI.worksPages(platform: account.platform, value: binding, key: key, allPages: allPages,
-                                                              known: known, resume: store.followerWorksResume(accountID: accountID, binding: binding),
-                                                              keep: WorkspaceStore.followerWorksKept, now: observedAt, transport: transport)
-                let response = fetched.first
-                // YouTube lists Shorts apart from videos: one more list, tracked on its own. Its failing (or the
-                // route being refused) keeps the videos and says so; it does not fail the account.
-                var shorts: FollowerAPI.WorksPages?
-                var shortsAllPages = false
-                if account.platform == "YouTube" {
-                    shortsAllPages = store.followerWorksComplete(accountID: accountID, list: Self.shortsList) != binding
-                    do {
-                        shorts = try await FollowerAPI.worksPages(.shorts, platform: account.platform, value: binding, key: key,
-                                                                  allPages: shortsAllPages, known: known,
-                                                                  resume: store.followerWorksResume(accountID: accountID, binding: binding, list: Self.shortsList),
+                @MainActor func stillCurrent() -> Bool {
+                    guard store.snapshot.stateID == stateID, let current = store.account(byID: accountID) else { return false }
+                    return current.enabled && current.platform == account.platform
+                        && FollowerRefreshCoordinator.binding(for: current, in: store) == binding
+                }
+                // Each list catches up from its newest page and fills in older pages until its history is complete
+                // (see FollowerAPI.fetchWorksList).
+                let videos = try await FollowerAPI.fetchWorksList(platform: account.platform, value: binding, key: key,
+                                                                  state: store.followerWorksList(accountID: accountID, binding: binding),
                                                                   keep: WorkspaceStore.followerWorksKept, now: observedAt, transport: transport)
+                // YouTube keeps Shorts in their own list. It failing keeps the videos and says so; a list that failed
+                // or came back unreadable waits a day before the next try.
+                var shorts: FollowerAPI.WorksListFetch?
+                var shortsState = store.followerWorksList(accountID: accountID, list: Self.shortsList, binding: binding)
+                if account.platform == "YouTube", shortsState.retryAfter.map({ $0 <= observedAt }) ?? true {
+                    do {
+                        shorts = try await FollowerAPI.fetchWorksList(.shorts, platform: account.platform, value: binding, key: key,
+                                                                      state: shortsState, keep: WorkspaceStore.followerWorksKept,
+                                                                      now: observedAt, transport: transport)
+                        if let fetched = shorts { shortsState = fetched.state }
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
                         try Task.checkCancellation()
-                        partial.append("YouTube Shorts 这次没取到（\(error.localizedDescription)），视频已更新")
+                        shortsState.retryAfter = observedAt.addingTimeInterval(86_400)
+                        partial.append("YouTube Shorts 这次没取到（\(error.localizedDescription)），视频已更新，明天再试")
                         store.appendDiagnostic("works", ["platform": "YouTube", "account": accountID, "list": "shorts",
                                                          "failure": error.localizedDescription])
                     }
                 }
-                var seenIDs = Set<String>()
-                let works = (fetched.works + (shorts?.works ?? [])).filter { seenIDs.insert($0.id).inserted }
                 try Task.checkCancellation()
-                guard store.snapshot.stateID == stateID, let current = store.account(byID: accountID),
-                      current.enabled, current.platform == account.platform,
-                      FollowerRefreshCoordinator.binding(for: current, in: store) == binding else {
-                    throw IntegrationError.message("账号绑定已变化，请重新刷新。")
+                guard stillCurrent() else { throw IntegrationError.message("账号绑定已变化，请重新刷新。") }
+                // Videos and Shorts in one newest-first list (undated works after the dated ones).
+                var taken = Set<String>()
+                let works = (videos.works + (shorts?.works ?? [])).filter { taken.insert($0.id).inserted }
+                    .enumerated().sorted { a, b in
+                        switch (a.element.publishedAt, b.element.publishedAt) {
+                        case let (x?, y?) where x != y: return x > y
+                        case (.some, nil): return true
+                        case (nil, .some): return false
+                        default: return a.offset < b.offset
+                        }
+                    }.map(\.element)
+                var lists = ["": videos.state]
+                if account.platform == "YouTube" { lists[Self.shortsList] = shortsState }
+                let report: FollowerWorksSyncReport
+                if works.isEmpty {
+                    store.recordFollowerWorksLists(accountID: accountID, lists)
+                    throw IntegrationError.message("没有返回可显示的作品，保留上次结果。")
+                } else {
+                    report = try store.recordFollowerWorks(accountID: accountID, platform: account.platform, works: works,
+                                                           observedAt: observedAt, lists: lists)
                 }
-                var history: [WorkspaceStore.FollowerWorksHistory] = []
-                if allPages { history.append(.init(binding: binding, complete: fetched.complete, resume: fetched.resumeAt)) }
-                if let shorts, shortsAllPages {
-                    history.append(.init(binding: binding, complete: shorts.complete, resume: shorts.resumeAt, list: Self.shortsList))
+                for (label, fetched) in [(account.platform + "作品", Optional(videos)), ("YouTube Shorts", shorts)] {
+                    guard let fetched, let stopped = fetched.stopped else { continue }
+                    partial.append("\(label)取到第 \(fetched.pages) 页停下（\(stopped)），下次刷新接着取")
                 }
-                let report = try store.recordFollowerWorks(accountID: accountID, platform: account.platform, works: works,
-                                                           observedAt: observedAt, history: history)
-                if let stopped = shorts?.stopped {
-                    partial.append("YouTube Shorts 取到第 \(shorts?.pages ?? 1) 页停下（\(stopped)），下次刷新接着取")
-                }
-                if let stopped = fetched.stopped {
-                    partial.append("\(account.platform)作品取到第 \(fetched.pages) 页停下（\(stopped)），下次刷新接着取")
-                }
-                // logs/works.jsonl: how many parsed and how many had a usable cover; the response's shape when either is 0.
+                // logs/works.jsonl: how many came in per list and with a cover; a list's first page shape when it
+                // gave nothing, had no covers, or a first read found no next page (to read the cursor's name off it).
                 let covered = works.filter { $0.coverURL != nil }.count
-                var entry: [String: Any] = ["platform": account.platform, "account": accountID, "parsed": works.count, "withCover": covered,
-                                             "pages": fetched.pages, "complete": fetched.complete]
-                // …and when a full fetch found no next page, so the page cursor's name can be read off it.
-                if works.isEmpty || covered == 0 || (allPages && fetched.pages == 1) { entry["structure"] = FollowerAPI.structureSample(response) }
+                var entry: [String: Any] = ["platform": account.platform, "account": accountID, "parsed": videos.works.count,
+                                             "withCover": covered, "pages": videos.pages, "complete": videos.state.complete]
+                if videos.works.isEmpty || covered == 0 || (videos.pages == 1 && !videos.state.complete) {
+                    entry["structure"] = FollowerAPI.structureSample(videos.first)
+                }
                 if let shorts {
                     entry["shorts"] = shorts.works.count
                     entry["shortsPages"] = shorts.pages
-                    if shorts.works.isEmpty || (shortsAllPages && shorts.pages == 1) { entry["shortsStructure"] = FollowerAPI.structureSample(shorts.first) }
+                    if shorts.works.isEmpty || shorts.pages == 1 { entry["shortsStructure"] = FollowerAPI.structureSample(shorts.first) }
                 }
                 store.appendDiagnostic("works", entry)
                 // The works list names its author (抖音 author, 小红书 user): a free photo for an account without one.
-                if store.avatarFileURL(accountID: accountID) == nil, let avatar = FollowerAPI.authorAvatar(response) {
+                if store.avatarFileURL(accountID: accountID) == nil, let avatar = FollowerAPI.authorAvatar(videos.first) {
                     store.recordAvatar(accountID: accountID, remoteURL: avatar)
                 }
                 changed = true
@@ -117,13 +127,15 @@ enum AccountWorksRefresher {
     /// YouTube's Shorts list is tracked under this suffix of the account's ID.
     static let shortsList = "#shorts"
 
-    /// Accounts whose whole works history is still to be fetched (their next refresh follows every page).
-    static func needsFullFetch(_ accountIDs: [String], store: WorkspaceStore) -> Int {
+    /// Accounts with a list whose history is still to be filled in (their next refresh reads older pages).
+    static func needsFullFetch(_ accountIDs: [String], store: WorkspaceStore, now: Date = Date()) -> Int {
         accountIDs.filter { id in
-            guard let account = store.account(byID: id) else { return false }
-            let binding = FollowerRefreshCoordinator.binding(for: account, in: store)
-            return store.followerWorksComplete(accountID: id) != binding
-                || (account.platform == "YouTube" && store.followerWorksComplete(accountID: id, list: shortsList) != binding)
+            guard let account = store.account(byID: id), let binding = FollowerRefreshCoordinator.binding(for: account, in: store) else { return false }
+            let lists = account.platform == "YouTube" ? ["", shortsList] : [""]
+            return lists.contains { list in
+                let state = store.followerWorksList(accountID: id, list: list, binding: binding)
+                return !state.complete && (state.retryAfter.map { $0 <= now } ?? true)
+            }
         }.count
     }
 

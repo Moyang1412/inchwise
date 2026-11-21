@@ -27,31 +27,20 @@ extension WorkspaceStore {
     /// Works kept per account: enough for a full history fetched page by page (it was the 50 newest).
     static let followerWorksKept = 500
 
-    /// The binding whose whole works history has been fetched once (later refreshes ask for the first page only).
-    /// `list` names a second list of the same account (YouTube's "#shorts"), tracked apart from its videos.
-    func followerWorksComplete(accountID: String, list: String = "") -> String? {
-        (rawState["followerWorksComplete"] as? [String: String])?[accountID + list]
-    }
-
-    /// Where an unfinished history fetch stopped for this binding (the next page's cursor), if it did.
-    func followerWorksResume(accountID: String, binding: String, list: String = "") -> [String: String]? {
-        guard let entry = (rawState["followerWorksResume"] as? [String: Any])?[accountID + list] as? [String: Any],
-              entry["binding"] as? String == binding else { return nil }
-        return entry["cursor"] as? [String: String]
-    }
-
-    /// History bookkeeping saved in the same write as the works: `complete` marks the binding's history fetched
-    /// (and drops any resume point); `resume` records where an unfinished fetch stopped.
-    struct FollowerWorksHistory {
-        let binding: String
-        let complete: Bool
-        let resume: [String: String]?
-        var list = ""
+    /// A works list's paging state (`list` "" for an account's works, "#shorts" for YouTube's Shorts). A list
+    /// recorded for another binding (the account was rebound) starts over.
+    func followerWorksList(accountID: String, list: String = "", binding: String) -> FollowerAPI.WorksListState {
+        guard let row = (rawState["followerWorksLists"] as? [String: Any])?[accountID + list] as? [String: Any],
+              row["binding"] as? String == binding else { return FollowerAPI.WorksListState(binding: binding) }
+        return FollowerAPI.WorksListState(binding: binding, seen: row["seen"] as? [String] ?? [],
+                                          complete: row["complete"] as? Bool ?? false,
+                                          resume: row["resume"] as? [String: String],
+                                          retryAfter: CachedFollowerWork.date(row["retryAfter"]))
     }
 
     @discardableResult
     func recordFollowerWorks(accountID: String, platform: String, works: [FollowerWork], observedAt: Date = Date(),
-                             history: [FollowerWorksHistory] = []) throws -> FollowerWorksSyncReport {
+                             lists: [String: FollowerAPI.WorksListState] = [:]) throws -> FollowerWorksSyncReport {
         guard !works.isEmpty else { throw IntegrationError.message("没有返回可显示的作品，保留上次结果。") }
         let timestamp = observedAt.ISO8601Format()
         let minute = floor(observedAt.timeIntervalSince1970 / 60)
@@ -103,17 +92,7 @@ extension WorkspaceStore {
         cache[accountID] = rows
         rawState["followerWorks"] = cache
         rawState["metricSnapshots"] = snapshots
-        if !history.isEmpty {
-            var complete = rawState["followerWorksComplete"] as? [String: String] ?? [:]
-            var resume = rawState["followerWorksResume"] as? [String: Any] ?? [:]
-            for entry in history {
-                let key = accountID + entry.list
-                if entry.complete { complete[key] = entry.binding; resume[key] = nil }
-                else if let cursor = entry.resume { resume[key] = ["binding": entry.binding, "cursor": cursor] }
-            }
-            rawState["followerWorksComplete"] = complete
-            rawState["followerWorksResume"] = resume
-        }
+        if !lists.isEmpty { writeFollowerWorksLists(accountID: accountID, lists) }
         do {
             try persist(reason: "record_follower_works")
         } catch {
@@ -127,6 +106,28 @@ extension WorkspaceStore {
         }
         return FollowerWorksSyncReport(fetched: works.count, matched: matched, snapshotsWritten: snapshots.count - initialCount,
                                        duplicates: duplicates, unmatchedWorkIDs: unmatchedWorkIDs)
+    }
+
+    /// Saves list states (keyed by list suffix) into the state about to be persisted; drops the stand-ins the
+    /// first paging version kept.
+    private func writeFollowerWorksLists(accountID: String, _ lists: [String: FollowerAPI.WorksListState]) {
+        var all = rawState["followerWorksLists"] as? [String: Any] ?? [:]
+        for (list, state) in lists {
+            var row: [String: Any] = ["binding": state.binding, "seen": state.seen, "complete": state.complete]
+            if let resume = state.resume { row["resume"] = resume }
+            if let retry = state.retryAfter { row["retryAfter"] = retry.ISO8601Format() }
+            all[accountID + list] = row
+        }
+        rawState["followerWorksLists"] = all
+        rawState["followerWorksComplete"] = nil
+        rawState["followerWorksResume"] = nil
+    }
+
+    /// Saves list states on their own (a list that failed or was skipped, with no works to record).
+    func recordFollowerWorksLists(accountID: String, _ lists: [String: FollowerAPI.WorksListState]) {
+        let previous = rawState
+        writeFollowerWorksLists(accountID: accountID, lists)
+        do { try persist(reason: "record_follower_works_lists") } catch { rawState = previous; reloadFromDiskAfterFailure() }
     }
 
     private func followerRelease(platform: String, workID: String, accountID: String?) -> [String: Any]? {

@@ -9,7 +9,7 @@ extension AppDelegate {
         let task = Task { @MainActor in outcome = .some(await worksPagingFailure(root: root)) }
         guard waitUntil({ outcome != nil }), let outcome else { task.cancel(); return "works-paging: mocked pages did not finish" }
         if let failure = outcome { return "works-paging: \(failure)" }
-        print("works-paging: PASS (B站 pn, 抖音 max_cursor, 小红书 cursor, YouTube token, Shorts list, repeat and refused pages, resume after 402, catch-up, one page after)")
+        print("works-paging: PASS (B站 pn, 抖音 max_cursor, 小红书 cursor, YouTube token, Shorts list and its retry day, repeat and refused pages, resume after 402 past new posts, expired token, catch-up and a cut-short one)")
         return nil
     }
 
@@ -65,7 +65,8 @@ extension AppDelegate {
             case "/api/v1/youtube/web_v2/get_channel_videos":
                 let token = query["continuation_token"] ?? ""
                 log.add("YouTube token=\(token)")
-                if token == "next-1" { data = ["videos": items("YouTube", 30..<60), "continuation_token": "next-2"] }
+                if token == "expired" { status = 410; data = [:] }
+                else if token == "next-1" { data = ["videos": items("YouTube", 30..<60), "continuation_token": "next-2"] }
                 else if token == "next-2" { status = 422; data = [:] }
                 else { data = ["videos": items("YouTube", 0..<30), "continuation_token": "next-1"] }
             case "/api/v1/youtube/web/get_channel_short_videos":
@@ -89,6 +90,9 @@ extension AppDelegate {
              ["YouTube token=", "Shorts token="]),
         ]
         let observed = Date(timeIntervalSince1970: TimeInterval(base + 60))
+        func state(_ id: String, _ binding: String, list: String = "") -> FollowerAPI.WorksListState {
+            store.followerWorksList(accountID: id, list: list, binding: binding)
+        }
         for case let (platform, binding, first, count, later) in expected {
             guard case .success(let account) = store.createAccount(brand: "Paging", platform: platform, displayName: platform,
                                                                     followerBindingID: binding) else { return "\(platform): account not created" }
@@ -99,14 +103,15 @@ extension AppDelegate {
             guard sent == first else { return "\(platform): first fetch sent \(sent) (\(summary))" }
             let kept = (store.rawState["followerWorks"] as? [String: Any])?[account.id] as? [Any] ?? []
             guard kept.count == count else { return "\(platform): kept \(kept.count) works, expected \(count) (\(summary))" }
-            guard store.followerWorksComplete(accountID: account.id) == binding,
+            guard state(account.id, binding).complete, platform != "YouTube" || state(account.id, binding, list: "#shorts").complete,
                   AccountWorksRefresher.needsFullFetch([account.id], store: store) == 0 else { return "\(platform): history not marked fetched" }
             _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [account.id], key: "fixture-key",
                                                     transport: transport, observedAt: observed.addingTimeInterval(3_600))
             let again = log.take()
             guard again == later else { return "\(platform): later refresh sent \(again)" }
             let reopened = WorkspaceStore(rootOverride: root)
-            guard reopened.followerWorksComplete(accountID: account.id) == binding else { return "\(platform): marker not saved" }
+            guard reopened.followerWorksList(accountID: account.id, binding: binding).complete,
+                  reopened.followerWorksList(accountID: account.id, binding: "other").seen.isEmpty else { return "\(platform): list state not saved per binding" }
             // Every kept work reaches the pages (今天, 排期, 复盘, 账号), not only the newest 50.
             guard reopened.publishedWorks(accountID: account.id).count == count else {
                 return "\(platform): pages see \(reopened.publishedWorks(accountID: account.id).count) of \(count) works"
@@ -119,9 +124,23 @@ extension AppDelegate {
                                                                   transport: transport, observedAt: observed)
         _ = log.take()
         guard store.publishedWorks(accountID: noShorts.id).count == 60, noShortsSummary.contains("Shorts 这次没取到"),
-              store.followerWorksComplete(accountID: noShorts.id) == "UC-no-shorts",
-              store.followerWorksComplete(accountID: noShorts.id, list: AccountWorksRefresher.shortsList) == nil else {
+              state(noShorts.id, "UC-no-shorts").complete, !state(noShorts.id, "UC-no-shorts", list: "#shorts").complete,
+              state(noShorts.id, "UC-no-shorts", list: "#shorts").retryAfter != nil else {
             return "refused Shorts: \(noShortsSummary), works \(store.publishedWorks(accountID: noShorts.id).count)"
+        }
+        // …and its Shorts are left alone until tomorrow rather than asked for on every refresh.
+        _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [noShorts.id], key: "fixture-key",
+                                                transport: transport, observedAt: observed.addingTimeInterval(600))
+        let sameDay = log.take()
+        guard sameDay == ["YouTube token="] else { return "refused Shorts retried the same day: \(sameDay)" }
+        // A saved YouTube token that has expired (410) falls back to the page after the boundary.
+        let expired = try? await FollowerAPI.fetchWorksList(platform: "YouTube", value: "UCe", key: "fixture-key",
+                                                            state: .init(binding: "UCe", seen: ["yt0"], resume: ["continuation_token": "expired"]),
+                                                            transport: transport)
+        let expiredSent = log.take()
+        guard expiredSent == ["YouTube token=", "YouTube token=expired", "YouTube token=next-1", "YouTube token=next-2"],
+              expired?.state.complete == true, expired?.state.resume == nil else {
+            return "expired token: sent \(expiredSent)"
         }
         guard AccountWorksRefresher.requestsPerRefresh([noShorts.id], store: store) == 2 else {
             return "a YouTube account should count two requests per refresh"
@@ -136,9 +155,12 @@ extension AppDelegate {
             if cursor == "1700", declineNow {
                 return (Data(#"{"code":402}"#.utf8), HTTPURLResponse(url: url, statusCode: 402, httpVersion: nil, headerFields: nil)!)
             }
-            let range = cursor == "0" ? 0..<20 : cursor == "1700" ? 20..<40 : 40..<45
-            let more: [String: Any] = cursor == "0" ? ["has_more": 1, "max_cursor": 1_700] : cursor == "1700" ? ["has_more": 1, "max_cursor": 1_500] : ["has_more": 0, "max_cursor": 1_400]
-            var data: [String: Any] = ["aweme_list": items("抖音", range)]
+            // Once it works again, five posts went up meanwhile: the newest page now points at 1750, not the saved 1700.
+            let fresh = cursor == "0" && !declineNow
+            let range = cursor == "0" ? 0..<20 : cursor == "1700" ? 20..<40 : cursor == "1750" ? 15..<35 : 40..<45
+            let more: [String: Any] = cursor == "0" ? ["has_more": 1, "max_cursor": fresh ? 1_750 : 1_700]
+                : cursor == "1700" || cursor == "1750" ? ["has_more": 1, "max_cursor": 1_500] : ["has_more": 0, "max_cursor": 1_400]
+            var data: [String: Any] = ["aweme_list": (fresh ? items("抖音", 200..<205) : []) + items("抖音", range)]
             data.merge(more) { $1 }
             let body = try JSONSerialization.data(withJSONObject: ["code": 200, "data": data] as [String: Any])
             return (body, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -146,18 +168,17 @@ extension AppDelegate {
         guard case .success(let paid) = store.createAccount(brand: "Paging 3", platform: "抖音", displayName: "额度",
                                                              followerBindingID: "paid") else { return "paid account not created" }
         let paidSummary = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: flaky, observedAt: observed)
-        guard log.take() == ["抖音 max_cursor=0", "抖音 max_cursor=1700"], store.followerWorksComplete(accountID: paid.id) == nil,
-              store.followerWorksResume(accountID: paid.id, binding: "paid") == ["max_cursor": "1700"],
-              paidSummary.contains("第 1 页停下") else {
-            return "402 mid-history: \(paidSummary), resume \(String(describing: store.followerWorksResume(accountID: paid.id, binding: "paid")))"
+        guard log.take() == ["抖音 max_cursor=0", "抖音 max_cursor=1700"], !state(paid.id, "paid").complete,
+              state(paid.id, "paid").resume == ["max_cursor": "1700"], paidSummary.contains("第 1 页停下") else {
+            return "402 mid-history: \(paidSummary), resume \(String(describing: state(paid.id, "paid").resume))"
         }
         declined = false
         _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: flaky,
                                                 observedAt: observed.addingTimeInterval(60))
         let resumed = log.take()
         guard resumed == ["抖音 max_cursor=0", "抖音 max_cursor=1700", "抖音 max_cursor=1500"],
-              store.followerWorksComplete(accountID: paid.id) == "paid", store.followerWorksResume(accountID: paid.id, binding: "paid") == nil,
-              store.publishedWorks(accountID: paid.id).count == 45 else {
+              state(paid.id, "paid").complete, state(paid.id, "paid").resume == nil,
+              store.publishedWorks(accountID: paid.id).count == 50 else {
             return "resume after 402: sent \(resumed), works \(store.publishedWorks(accountID: paid.id).count)"
         }
         // More new posts than a page since the last refresh: it reads on until it meets a work it already has.
@@ -175,8 +196,33 @@ extension AppDelegate {
         _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: burst,
                                                 observedAt: observed.addingTimeInterval(7_200))
         let caughtUp = log.take()
-        guard caughtUp == ["抖音 max_cursor=0", "抖音 max_cursor=1800"], store.publishedWorks(accountID: paid.id).count == 70 else {
+        guard caughtUp == ["抖音 max_cursor=0", "抖音 max_cursor=1800"], store.publishedWorks(accountID: paid.id).count == 75 else {
             return "catch-up after a burst: sent \(caughtUp), works \(store.publishedWorks(accountID: paid.id).count)"
+        }
+        // A catch-up cut short (45 new posts, the second page times out) is redone in full next time, not lost.
+        var timeOut = true
+        let burst2: IntegrationHTTP.Transport = { (request: URLRequest) async throws -> (Data, URLResponse) in
+            guard let url = request.url else { throw URLError(.badURL) }
+            let cursor = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "max_cursor" }?.value ?? ""
+            log.add("抖音 max_cursor=\(cursor)")
+            if cursor == "1900", await MainActor.run(body: { timeOut }) { throw URLError(.timedOut) }
+            let all = items("抖音", 300..<345) + items("抖音", 100..<125)
+            let start = cursor == "0" ? 0 : cursor == "1900" ? 20 : 40
+            let data: [String: Any] = ["aweme_list": Array(all[start..<start + 20]), "has_more": 1,
+                                       "max_cursor": cursor == "0" ? 1_900 : cursor == "1900" ? 1_850 : 1_800]
+            let body = try JSONSerialization.data(withJSONObject: ["code": 200, "data": data] as [String: Any])
+            return (body, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: burst2,
+                                                observedAt: observed.addingTimeInterval(10_800))
+        let cut = log.take()
+        timeOut = false
+        _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: burst2,
+                                                observedAt: observed.addingTimeInterval(14_400))
+        let redone = log.take()
+        guard cut == ["抖音 max_cursor=0", "抖音 max_cursor=1900"], redone == ["抖音 max_cursor=0", "抖音 max_cursor=1900", "抖音 max_cursor=1850"],
+              store.publishedWorks(accountID: paid.id).count == 120 else {
+            return "cut-short catch-up: \(cut) then \(redone), works \(store.publishedWorks(accountID: paid.id).count)"
         }
         // A timeout mid-history keeps the pages that came in and tries the whole history again next time.
         let slow: IntegrationHTTP.Transport = { (request: URLRequest) async throws -> (Data, URLResponse) in
@@ -193,8 +239,8 @@ extension AppDelegate {
         let timedSent = log.take()
         let timedKept = (store.rawState["followerWorks"] as? [String: Any])?[timed.id] as? [Any] ?? []
         guard timedSent == ["抖音 max_cursor=0", "抖音 max_cursor=1700"], timedKept.count == 20,
-              store.followerWorksComplete(accountID: timed.id) == nil else {
-            return "timed-out page: sent \(timedSent), kept \(timedKept.count), marked \(store.followerWorksComplete(accountID: timed.id) ?? "nil")"
+              !state(timed.id, "slow").complete, state(timed.id, "slow").resume == ["max_cursor": "1700"] else {
+            return "timed-out page: sent \(timedSent), kept \(timedKept.count)"
         }
         guard FollowerAPI.nextWorksPage(["has_more": 0, "max_cursor": 5], platform: "抖音") == nil,
               FollowerAPI.nextWorksPage(["page": ["pn": 3, "ps": 50, "count": 150]], platform: "B站") == nil,

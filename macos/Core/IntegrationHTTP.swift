@@ -80,7 +80,10 @@ struct AccountRefreshReport<Value> {
     var stoppedMessage: String?
 
     @MainActor
-    static func collect(_ ids: [String], budget: TimeInterval = IntegrationLimits.followerBatch,
+    /// `acceptLate`: a fetch that finished just past the deadline still counts (works refresh saves inside its
+    /// fetch, so dropping it would report saved work as skipped). Follower counts are committed afterwards and
+    /// keep the stricter rule.
+    static func collect(_ ids: [String], budget: TimeInterval = IntegrationLimits.followerBatch, acceptLate: Bool = false,
                         fetch: (String) async throws -> Value) async throws -> Self {
         let localEnd = ContinuousClock.now + .seconds(budget)
         let end = min(IntegrationLimits.deadline ?? localEnd, localEnd)
@@ -90,9 +93,9 @@ struct AccountRefreshReport<Value> {
                 try Task.checkCancellation()
                 guard ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[index...]); break }
                 do {
-                    // A fetch that finished (and may have saved) just past the deadline still counts; the deadline
-                    // only stops the accounts after it.
-                    result.succeeded[id] = try await fetch(id)
+                    let value = try await fetch(id)
+                    guard acceptLate || ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[index...]); break }
+                    result.succeeded[id] = value
                     guard ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[(index + 1)...]); break }
                 }
                 catch {
