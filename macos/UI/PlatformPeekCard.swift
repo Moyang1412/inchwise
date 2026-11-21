@@ -352,7 +352,7 @@ final class PlatformPeekView: NSView {
 
         if works.isEmpty, FollowerRefreshCoordinator.binding(for: account, in: store) != nil {
             let note = PanelUI.makeInlineCaption("还没取过这个账号的作品", size: 11, horizontalCompression: .defaultLow)
-            let fetch = PanelUI.makeInlineButton("取作品（1 次额度）", target: self, action: #selector(fetchWorksTapped(_:)))
+            let fetch = PanelUI.makeInlineButton("取作品（翻页拉全，每页 1 次额度）", target: self, action: #selector(fetchWorksTapped(_:)))
             fetch.identifier = NSUserInterfaceItemIdentifier(account.id)
             let row = NSStackView(views: [note, NSView(), fetch])
             row.distribution = .fill

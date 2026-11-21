@@ -38,7 +38,7 @@ final class AccountWorksSection: NSView {
         stack.spacing = 6
         PanelUI.pinFill(stack, inside: self)
         refreshButton.controlSize = .small
-        refreshButton.toolTip = "从平台取最新的作品和数据（每个平台 1 次接口额度）"
+        refreshButton.toolTip = "从平台取最新的作品和数据（每页 1 次接口额度；第一次会往前翻页拉全）"
         let header = NSStackView(views: [titleLabel, metaLabel, NSView(), sortControl, refreshButton])
         header.alignment = .firstBaseline
         header.spacing = ThemeTokens.Spacing.sm

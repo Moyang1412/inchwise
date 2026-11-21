@@ -448,11 +448,13 @@ extension AppDelegate {
         }
         _ = try reopened.recordFollowerWorks(accountID: account.id, platform: account.platform, works: nextPage, observedAt: observed.addingTimeInterval(30))
         let retained = reopened.publishedWorks(accountID: account.id)
-        try requireRound7(retained.count == 50 && retained.first?.workID == "recent-54" && retained.last?.workID == "recent-5"
-                          && reopened.followerWorks(accountID: account.id).count == 20, "published keeps the 50 latest works")
+        let stored = ((reopened.rawState["followerWorks"] as? [String: Any])?[account.id] as? [Any])?.count ?? 0
+        try requireRound7(stored > 55 && retained.count == stored && retained.first?.workID == "recent-54"
+                          && retained.contains { $0.workID == "recent-0" }
+                          && reopened.followerWorks(accountID: account.id).count == 20, "published shows every kept work, not only 50")
         try checkRound7WorkStats()
         try checkRound7PublishedPerformance(root: root.appendingPathComponent("performance"))
-        print("round7-published: PASS (legacy rows, 50 works, two samples, calendar, four platform shapes)")
+        print("round7-published: PASS (legacy rows, every kept work, two samples, calendar, four platform shapes)")
     }
 
     private static func checkRound7WorkStats() throws {

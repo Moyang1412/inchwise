@@ -117,7 +117,7 @@ extension WorkspaceStore {
         var workIDsByPlatform: [String: Set<String>] = [:]
         let accountsAndWorks = accounts.compactMap { account -> (AccountRecord, [CachedFollowerWork])? in
             guard let entries = worksState[account.id] as? [Any], !entries.isEmpty else { return nil }
-            let works = entries.prefix(50).compactMap(CachedFollowerWork.init)
+            let works = entries.prefix(Self.followerWorksKept).compactMap(CachedFollowerWork.init)
             if !releases.isEmpty { workIDsByPlatform[account.platform, default: []].formUnion(works.map { $0.work.id }) }
             return (account, works)
         }

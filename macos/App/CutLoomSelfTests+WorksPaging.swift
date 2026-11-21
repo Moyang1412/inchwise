@@ -9,7 +9,7 @@ extension AppDelegate {
         let task = Task { @MainActor in outcome = .some(await worksPagingFailure(root: root)) }
         guard waitUntil({ outcome != nil }), let outcome else { task.cancel(); return "works-paging: mocked pages did not finish" }
         if let failure = outcome { return "works-paging: \(failure)" }
-        print("works-paging: PASS (B站 pn, 抖音 max_cursor, 小红书 cursor, YouTube token, repeat and refused pages, one page after)")
+        print("works-paging: PASS (B站 pn, 抖音 max_cursor, 小红书 cursor, YouTube token, repeat and refused pages, resume after 402, catch-up, one page after)")
         return nil
     }
 
@@ -99,6 +99,62 @@ extension AppDelegate {
             guard again == later else { return "\(platform): later refresh sent \(again)" }
             let reopened = WorkspaceStore(rootOverride: root)
             guard reopened.followerWorksComplete(accountID: account.id) == binding else { return "\(platform): marker not saved" }
+            // Every kept work reaches the pages (今天, 排期, 复盘, 账号), not only the newest 50.
+            guard reopened.publishedWorks(accountID: account.id).count == count else {
+                return "\(platform): pages see \(reopened.publishedWorks(accountID: account.id).count) of \(count) works"
+            }
+        }
+        // Budget or payment trouble mid-history: keep what came in, remember the cursor, say so, and resume there.
+        var declined = true
+        let flaky: IntegrationHTTP.Transport = { (request: URLRequest) async throws -> (Data, URLResponse) in
+            guard let url = request.url else { throw URLError(.badURL) }
+            let cursor = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "max_cursor" }?.value ?? ""
+            log.add("抖音 max_cursor=\(cursor)")
+            let declineNow = await MainActor.run { declined }
+            if cursor == "1700", declineNow {
+                return (Data(#"{"code":402}"#.utf8), HTTPURLResponse(url: url, statusCode: 402, httpVersion: nil, headerFields: nil)!)
+            }
+            let range = cursor == "0" ? 0..<20 : cursor == "1700" ? 20..<40 : 40..<45
+            let more: [String: Any] = cursor == "0" ? ["has_more": 1, "max_cursor": 1_700] : cursor == "1700" ? ["has_more": 1, "max_cursor": 1_500] : ["has_more": 0, "max_cursor": 1_400]
+            var data: [String: Any] = ["aweme_list": items("抖音", range)]
+            data.merge(more) { $1 }
+            let body = try JSONSerialization.data(withJSONObject: ["code": 200, "data": data] as [String: Any])
+            return (body, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        guard case .success(let paid) = store.createAccount(brand: "Paging 3", platform: "抖音", displayName: "额度",
+                                                             followerBindingID: "paid") else { return "paid account not created" }
+        let paidSummary = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: flaky, observedAt: observed)
+        guard log.take() == ["抖音 max_cursor=0", "抖音 max_cursor=1700"], store.followerWorksComplete(accountID: paid.id) == nil,
+              store.followerWorksResume(accountID: paid.id, binding: "paid") == ["max_cursor": "1700"],
+              paidSummary.contains("第 1 页停下") else {
+            return "402 mid-history: \(paidSummary), resume \(String(describing: store.followerWorksResume(accountID: paid.id, binding: "paid")))"
+        }
+        declined = false
+        _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: flaky,
+                                                observedAt: observed.addingTimeInterval(60))
+        let resumed = log.take()
+        guard resumed == ["抖音 max_cursor=0", "抖音 max_cursor=1700", "抖音 max_cursor=1500"],
+              store.followerWorksComplete(accountID: paid.id) == "paid", store.followerWorksResume(accountID: paid.id, binding: "paid") == nil,
+              store.publishedWorks(accountID: paid.id).count == 45 else {
+            return "resume after 402: sent \(resumed), works \(store.publishedWorks(accountID: paid.id).count)"
+        }
+        // More new posts than a page since the last refresh: it reads on until it meets a work it already has.
+        let burst: IntegrationHTTP.Transport = { (request: URLRequest) async throws -> (Data, URLResponse) in
+            guard let url = request.url else { throw URLError(.badURL) }
+            let cursor = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "max_cursor" }?.value ?? ""
+            log.add("抖音 max_cursor=\(cursor)")
+            // 25 new posts (ids 100…124) on top of the 45 already kept.
+            let all = items("抖音", 100..<125) + items("抖音", 0..<45)
+            let start = cursor == "0" ? 0 : 20
+            let data: [String: Any] = ["aweme_list": Array(all[start..<start + 20]), "has_more": 1, "max_cursor": cursor == "0" ? 1_800 : 1_750]
+            let body = try JSONSerialization.data(withJSONObject: ["code": 200, "data": data] as [String: Any])
+            return (body, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [paid.id], key: "fixture-key", transport: burst,
+                                                observedAt: observed.addingTimeInterval(7_200))
+        let caughtUp = log.take()
+        guard caughtUp == ["抖音 max_cursor=0", "抖音 max_cursor=1800"], store.publishedWorks(accountID: paid.id).count == 70 else {
+            return "catch-up after a burst: sent \(caughtUp), works \(store.publishedWorks(accountID: paid.id).count)"
         }
         // A timeout mid-history keeps the pages that came in and tries the whole history again next time.
         let slow: IntegrationHTTP.Transport = { (request: URLRequest) async throws -> (Data, URLResponse) in

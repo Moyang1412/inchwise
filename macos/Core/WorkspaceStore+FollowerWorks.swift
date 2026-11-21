@@ -32,10 +32,24 @@ extension WorkspaceStore {
         (rawState["followerWorksComplete"] as? [String: String])?[accountID]
     }
 
-    /// `completeFor`: the binding these works cover to the last page, saved in the same write.
+    /// Where an unfinished history fetch stopped for this binding (the next page's cursor), if it did.
+    func followerWorksResume(accountID: String, binding: String) -> [String: String]? {
+        guard let entry = (rawState["followerWorksResume"] as? [String: Any])?[accountID] as? [String: Any],
+              entry["binding"] as? String == binding else { return nil }
+        return entry["cursor"] as? [String: String]
+    }
+
+    /// History bookkeeping saved in the same write as the works: `complete` marks the binding's history fetched
+    /// (and drops any resume point); `resume` records where an unfinished fetch stopped.
+    struct FollowerWorksHistory {
+        let binding: String
+        let complete: Bool
+        let resume: [String: String]?
+    }
+
     @discardableResult
     func recordFollowerWorks(accountID: String, platform: String, works: [FollowerWork], observedAt: Date = Date(),
-                             completeFor binding: String? = nil) throws -> FollowerWorksSyncReport {
+                             history: FollowerWorksHistory? = nil) throws -> FollowerWorksSyncReport {
         guard !works.isEmpty else { throw IntegrationError.message("没有返回可显示的作品，保留上次结果。") }
         let timestamp = observedAt.ISO8601Format()
         let minute = floor(observedAt.timeIntervalSince1970 / 60)
@@ -47,6 +61,13 @@ extension WorkspaceStore {
 
         let releases = allReleases()
         let releaseMatches = FollowerReleaseMatches(releases: releases, workIDsByPlatform: [platform: Set(works.map(\.id))])
+        // This minute's samples by release, read once (a page-by-page history can bring hundreds of works).
+        var thisMinute: [String: [[String: Int]]] = [:]
+        for row in snapshots {
+            guard let releaseID = row["releaseId"] as? String, let values = row["values"] as? [String: Int],
+                  let date = CachedFollowerWork.date(row["observedAt"]), floor(date.timeIntervalSince1970 / 60) == minute else { continue }
+            thisMinute[releaseID, default: []].append(values)
+        }
         for work in works {
             guard let index = releaseMatches.index(platform: platform, workID: work.id, accountID: accountID),
                   case let release = releases[index],
@@ -57,14 +78,11 @@ extension WorkspaceStore {
             matched += 1
             let values = followerMetricValues(work, platform: platform)
             guard !values.isEmpty else { continue }
-            if snapshots.contains(where: { row in
-                guard row["releaseId"] as? String == releaseID, row["values"] as? [String: Int] == values,
-                      let date = CachedFollowerWork.date(row["observedAt"]) else { return false }
-                return floor(date.timeIntervalSince1970 / 60) == minute
-            }) {
+            if thisMinute[releaseID]?.contains(values) == true {
                 duplicates += 1
                 continue
             }
+            thisMinute[releaseID, default: []].append(values)
             // accountId follows the release: a release without one would otherwise hide this snapshot from post-review.
             var snapshot: [String: Any] = [
                 "id": "metric:\(UUID().uuidString.lowercased())",
@@ -83,10 +101,13 @@ extension WorkspaceStore {
         cache[accountID] = rows
         rawState["followerWorks"] = cache
         rawState["metricSnapshots"] = snapshots
-        if let binding {
+        if let history {
             var complete = rawState["followerWorksComplete"] as? [String: String] ?? [:]
-            complete[accountID] = binding
+            var resume = rawState["followerWorksResume"] as? [String: Any] ?? [:]
+            if history.complete { complete[accountID] = history.binding; resume[accountID] = nil }
+            else if let cursor = history.resume { resume[accountID] = ["binding": history.binding, "cursor": cursor] }
             rawState["followerWorksComplete"] = complete
+            rawState["followerWorksResume"] = resume
         }
         do {
             try persist(reason: "record_follower_works")

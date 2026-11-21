@@ -23,7 +23,7 @@
   <img src="docs/assets/today.png" alt="The Today page: an all-platform follower curve, daily gain bars, one card per platform and recent posts" width="100%">
 </p>
 
-Inchwise is for creators who post on Bilibili, Xiaohongshu, Douyin and YouTube. It brings several accounts on several platforms into one window and records their numbers day by day. All data stays on your Mac. The interface is in Chinese.
+Inchwise is for creators who post on Bilibili, Xiaohongshu, Douyin and YouTube. It brings several accounts on several platforms into one window and records their numbers day by day. Data stays on your Mac. When you use TikHub or DeepSeek, what you query (an account ID, a file you pick) goes to that service. The interface is in Chinese.
 
 > The accounts, posts and numbers in the screenshots are demo data.
 
@@ -49,12 +49,12 @@ Inchwise is for creators who post on Bilibili, Xiaohongshu, Douyin and YouTube. 
 
 ## Where the data comes from
 
-- **TikHub API**: follower counts, posts and public post links, per account. The API token is stored only in the login Keychain. Each request reserves US$0.01 locally before it is sent, up to US$50 per calendar month. This is a local safety limit, not a bill.
-- **Browser helper** (`sidecar/`): reads follower counts and comments through a separate Chrome profile for each brand, where you have signed in yourself. It only reads data. It never clicks Publish for you.
-- **Manual entry and import**: type in a day's follower count, or import CSV / JSON reports. Data written by scripts or agents goes to a pending list and takes effect only after you accept it.
+- **TikHub API**: follower counts, posts and public post links, per account. The API token is stored only in the login Keychain. Each request reserves US$0.01 locally before it is sent, up to US$50 per calendar month. This is a local safety limit, not a bill. An account's first works fetch pages back through its whole history, one request per page. Later fetches read only the newest page.
+- **Browser helper** (`sidecar/`): reads follower counts and comments through a separate Chrome profile for each brand, where you have signed in yourself. It can also fill in publishing forms. It stops before the last step, so you click Publish yourself.
+- **Manual entry and import**: type in a day's follower count, or import CSV / JSON reports. Imported post data takes effect right away. Follower counts written with `account snapshot add`, and data handed back by the browser helper, go to a pending list and take effect only after you accept them.
 - **Read-only widget**: an optional local gateway that serves accepted numbers to an iPhone widget. It requires a token.
 
-DeepSeek tools (web search, OCR, transcription, text-to-speech) are under 创作工具 → AI 与数据工具…. They call the API only when you click Run.
+DeepSeek tools (web search, OCR, transcription, text-to-speech) are under 创作工具 → AI 与数据工具…. They call the API only when you click Run, and they send the text, image, file or audio you picked to DeepSeek.
 
 ## Build and run
 
@@ -65,12 +65,12 @@ bash macos/build-app.sh
 open dist-next/Inchwise.app
 ```
 
-The script builds for arm64 and x86_64 and runs the self-tests before packaging.
+The script builds for arm64 and x86_64 (arm64 only when this Mac cannot build x86_64), and runs the self-tests before packaging.
 
 <details>
 <summary>Asked for your Keychain password on every refresh?</summary>
 
-The Keychain remembers Always Allow for one code signature. Without a stable signature, every rebuild looks like a new app. Create a certificate in Certificate Assistant → Create a Certificate…, with the name `Inchwise Local Signing`, identity type Self-Signed Root and certificate type Code Signing. The build script uses that certificate when it finds it, so one Always Allow then lasts across builds. To sign with a different identity, set `CUTLOOM_SIGN_IDENTITY`.
+The Keychain remembers Always Allow for one code signature. Without a stable signature, every rebuild looks like a new app. Create a certificate in Certificate Assistant → Create a Certificate…, with the name `Inchwise Local Signing`, identity type Self-Signed Root and certificate type Code Signing. The build script uses that certificate when it finds it, so one Always Allow then lasts across builds. If signing with it fails (for example because codesign was not allowed to use the key), the script warns and signs ad hoc, and the prompts come back. To sign with a different identity, set `CUTLOOM_SIGN_IDENTITY`.
 </details>
 
 App data lives in `~/Library/Application Support/MediaWorkbench/` by default. To try the app in a separate workspace, launch it with `--root <dir>`. That workspace does not touch the default data or the Keychain.

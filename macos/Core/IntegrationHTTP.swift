@@ -90,9 +90,10 @@ struct AccountRefreshReport<Value> {
                 try Task.checkCancellation()
                 guard ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[index...]); break }
                 do {
-                    let value = try await fetch(id)
-                    guard ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[index...]); break }
-                    result.succeeded[id] = value
+                    // A fetch that finished (and may have saved) just past the deadline still counts; the deadline
+                    // only stops the accounts after it.
+                    result.succeeded[id] = try await fetch(id)
+                    guard ContinuousClock.now < end else { result.skippedByDeadline = Array(ids[(index + 1)...]); break }
                 }
                 catch {
                     try Task.checkCancellation()

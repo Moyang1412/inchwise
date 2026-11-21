@@ -9,23 +9,33 @@ extension FollowerAPI {
         /// The first page, for diagnostics and the author's photo.
         let first: Row
         let pages: Int
-        /// The pages were followed to their end (or a page added nothing new, or the cap was reached).
+        /// The history is fetched: the last page, a page with nothing new, a refused cursor, or enough to keep.
         let complete: Bool
+        /// Where an unfinished history stopped (the cursor of the next page), for the next refresh to resume.
+        let resumeAt: [String: String]?
+        /// Why it stopped early, when that's worth telling (budget used up, a timeout, a failed page).
+        let stopped: String?
     }
 
-    /// At most this many pages per account in one fetch (1,500 B站 videos; 600 notes or 抖音 videos).
+    /// At most this many pages per account in one fetch; it also stops once it holds as many works as are kept.
     static let worksPageLimit = 30
 
-    static func worksPages(platform: String, value: String, key: String, allPages: Bool, now: Date = Date(),
+    /// `allPages`: follow every page (an account's first fetch), starting again at `resume` after the newest page
+    /// when an earlier fetch stopped partway. Otherwise it reads on only while every work on a page is new to
+    /// `known` — more posts went up since the last refresh than one page holds.
+    static func worksPages(platform: String, value: String, key: String, allPages: Bool, known: Set<String> = [],
+                           resume: [String: String]? = nil, keep: Int = 500, now: Date = Date(),
                            transport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> WorksPages {
         let first = try await request(.works, platform: platform, value: value, key: key, transport: transport)
         var works = workStats(first, platform: platform, now: now)
         var seen = Set(works.map(\.id))
         var pages = 1
-        var next = allPages ? nextWorksPage(first, platform: platform) : nil
+        func readOn(_ page: [FollowerWork]) -> Bool { allPages || (!page.isEmpty && !page.contains { known.contains($0.id) }) }
+        var next = readOn(works) ? nextWorksPage(first, platform: platform) : nil
+        if allPages, next != nil, let resume { next = resume }
         var complete = next == nil
         while let cursor = next {
-            guard pages < worksPageLimit else { complete = true; break }
+            guard pages < worksPageLimit, works.count < keep else { complete = true; break }
             let row: Row
             do {
                 row = try await request(.works, platform: platform, value: value, key: key, page: cursor, transport: transport)
@@ -33,22 +43,24 @@ extension FollowerAPI {
                 throw CancellationError()
             } catch {
                 try Task.checkCancellation()
-                // Keep the pages that came in. A request the platform refuses (a 4xx other than a timeout or rate
-                // limit) will be refused next time too, so the history counts as fetched; anything else retries then.
-                if case IntegrationError.http(_, let status) = error, (400..<500).contains(status), ![408, 429].contains(status) {
-                    complete = true
+                // Keep the pages that came in. A cursor the platform rejects outright (400, 404, 422) will be
+                // rejected next time too, so the history counts as fetched; anything else (budget, payment, auth,
+                // timeouts, rate limits, outages) resumes here next time.
+                if case IntegrationError.http(_, let status) = error, [400, 404, 422].contains(status) {
+                    return WorksPages(works: works, first: first, pages: pages, complete: true, resumeAt: nil, stopped: nil)
                 }
-                break
+                return WorksPages(works: works, first: first, pages: pages, complete: false, resumeAt: cursor,
+                                  stopped: error.localizedDescription)
             }
             pages += 1
             let fresh = workStats(row, platform: platform, now: now).filter { seen.insert($0.id).inserted }
-            // A page with nothing new (the cursor was ignored and the first page came back) ends it.
+            // A page with nothing new (the cursor was ignored and an earlier page came back) ends it.
             guard !fresh.isEmpty else { complete = true; break }
             works += fresh
-            next = nextWorksPage(row, platform: platform)
+            next = readOn(fresh) ? nextWorksPage(row, platform: platform) : nil
             complete = next == nil
         }
-        return WorksPages(works: works, first: first, pages: pages, complete: complete)
+        return WorksPages(works: works, first: first, pages: pages, complete: complete, resumeAt: nil, stopped: nil)
     }
 
     /// What to send for the page after `row`, or nil when it was the last one.
