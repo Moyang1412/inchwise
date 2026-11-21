@@ -250,11 +250,9 @@ final class InboxFollowerDashboardView: NSView {
         }.joined(separator: "、")
         let available = trend.perAccount.compactMap(\.latestFollowers)
         let count = trend.currentFollowers
-        let formattedCount = count.map { value in
-            value >= 10_000 ? String(format: "%.2f 万", Double(value) / 10_000) : PanelUI.formatMetricNumber(value)
-        } ?? "—"
-        let total = Self.number(formattedCount, font: ThemeTokens.Typography.followerTotal)
+        let total = Self.number(count.map(Self.totalText) ?? "—", font: ThemeTokens.Typography.followerTotal)
         if let count {
+            CountRoll.run(total, key: "today.total.\(ObjectIdentifier(store))." + trend.perAccount.map(\.account.id).joined(separator: ","), to: count, format: Self.totalText)
             let scope = lagging.isEmpty && available.count == trend.perAccount.count
                 ? (trend.perAccount.compactMap(\.latestDate).max().map { "数据日期 \($0)" } ?? "")
                 : "\(available.count) 个账号各自最近一次的数加起来，其中 \(lagging.count) 个不是今天的"
@@ -285,7 +283,7 @@ final class InboxFollowerDashboardView: NSView {
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 2
-        let titleRow = Self.row([title, NSView(), refreshNote, browserRefreshButton, refreshButton], spacing: 10)
+        let titleRow = Self.row([title, NSView(), refreshNote, refreshGlyph, browserRefreshButton, refreshButton], spacing: 10)
         titleRow.alignment = .firstBaseline
         updateRefreshButton()
         updateBrowserRefreshButton()
@@ -313,7 +311,7 @@ final class InboxFollowerDashboardView: NSView {
         note.isHidden = true
         return note
     }()
-    var refreshing = false
+    var refreshing = false; let refreshGlyph = MotionGlyphView()   // turning, then ✓ or ! (+Refresh)
     /// 「用登录账号刷新」: the same counts read through each brand's signed-in browser (InboxFollowerDashboardView+Refresh).
     private(set) lazy var browserRefreshButton = PanelUI.makeInlineButton("用登录账号刷新", target: self, action: #selector(refreshThroughBrowserTapped))
     var browserRefreshing = false
@@ -435,8 +433,8 @@ final class FollowerPlatformCard: ThemedLayerView {
         PanelUI.addFullWidthRow(InboxFollowerDashboardView.row(headerViews), to: stack)
 
         // The sum of the rows below it, so the card never disagrees with its own accounts.
-        let amount = trend.currentFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—"
-        let total = InboxFollowerDashboardView.number(amount, font: ThemeTokens.Typography.followerPlatformTotal)
+        let total = InboxFollowerDashboardView.number(trend.currentFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—", font: ThemeTokens.Typography.followerPlatformTotal)
+        if let now = trend.currentFollowers { CountRoll.run(total, key: "today.card.\(ObjectIdentifier(store))." + trend.perAccount.map(\.account.id).joined(separator: ","), to: now) { PanelUI.formatMetricNumber($0) } }
         total.toolTip = trend.latestDate.map { "数据日期 \($0)" } ?? "缺少同一天的完整快照"
         PanelUI.addFullWidthRow(InboxFollowerDashboardView.row([total, NSView()]), to: stack)
 
@@ -462,7 +460,7 @@ final class FollowerPlatformCard: ThemedLayerView {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("\(name)，\(trend.perAccount.count) 个账号，粉丝 \(amount)，\(deltaText)")
+        setAccessibilityLabel("\(name)，\(trend.perAccount.count) 个账号，粉丝 \(trend.currentFollowers.map { PanelUI.formatMetricNumber($0) } ?? "—")，\(deltaText)")
         setAccessibilityHelp("按回车查看这个平台的账号和最近作品")
     }
 

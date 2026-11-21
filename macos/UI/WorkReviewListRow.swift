@@ -35,9 +35,58 @@ struct ReviewPace: Equatable {
     }
 }
 
-/// Reviewed: a filled check. Not yet: an empty ring — the list reads as what's left to do.
+/// Reviewed: a filled check. Not yet: an empty ring — the list reads as what's left to do. Marked done just now, the
+/// disc pops in and the check draws itself.
 final class ReviewStatusMark: NSView {
     var reviewed: Bool { didSet { needsDisplay = true } }
+    /// The check stroke while it draws in (the disc under it is drawn as usual).
+    private var drawingCheck: CAShapeLayer?
+    var isDrawingCheckForTest: Bool { drawingCheck != nil }
+
+    func celebrate() {
+        guard reviewed, !Motion.reduced, let window else { return }
+        if bounds.isEmpty { window.contentView?.layoutSubtreeIfNeeded() }   // a row the save has only just made
+        guard !bounds.isEmpty else { return }
+        wantsLayer = true
+        drawingCheck?.removeFromSuperlayer()
+        let stroke = CAShapeLayer()
+        stroke.frame = bounds
+        let points = Self.checkPoints(in: bounds), path = CGMutablePath()
+        path.addLines(between: points)
+        stroke.path = path
+        stroke.fillColor = nil
+        stroke.strokeColor = NSColor.white.cgColor
+        stroke.lineWidth = 1.7
+        stroke.lineCap = .round
+        stroke.lineJoin = .round
+        layer?.addSublayer(stroke)
+        drawingCheck = stroke
+        needsDisplay = true
+        Motion.pop(self, from: 0.55)
+        let draw = CABasicAnimation(keyPath: "strokeEnd")
+        draw.fromValue = 0
+        draw.toValue = 1
+        draw.duration = 0.28
+        draw.beginTime = stroke.convertTime(CACurrentMediaTime(), from: nil) + 0.12
+        draw.fillMode = .backwards
+        draw.timingFunction = Motion.easeOut
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak stroke] in
+            MainActor.assumeIsolated {
+                guard let self, let stroke, self.drawingCheck === stroke else { return }
+                stroke.removeFromSuperlayer()
+                self.drawingCheck = nil
+                self.needsDisplay = true
+            }
+        }
+        stroke.add(draw, forKey: "review.check")
+        CATransaction.commit()
+    }
+
+    private static func checkPoints(in bounds: NSRect) -> [NSPoint] {
+        [NSPoint(x: bounds.minX + 4.6, y: bounds.midY + 0.2), NSPoint(x: bounds.minX + 7.1, y: bounds.midY - 2.4),
+         NSPoint(x: bounds.maxX - 4.2, y: bounds.midY + 2.8)]
+    }
 
     init(reviewed: Bool) {
         self.reviewed = reviewed
@@ -61,10 +110,10 @@ final class ReviewStatusMark: NSView {
         }
         NSColor.controlAccentColor.setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
-        let check = NSBezierPath()
-        check.move(to: NSPoint(x: bounds.minX + 4.6, y: bounds.midY + 0.2))
-        check.line(to: NSPoint(x: bounds.minX + 7.1, y: bounds.midY - 2.4))
-        check.line(to: NSPoint(x: bounds.maxX - 4.2, y: bounds.midY + 2.8))
+        guard drawingCheck == nil else { return }
+        let check = NSBezierPath(), points = Self.checkPoints(in: bounds)
+        check.move(to: points[0])
+        points.dropFirst().forEach { check.line(to: $0) }
         check.lineWidth = 1.7
         check.lineCapStyle = .round
         check.lineJoinStyle = .round
@@ -184,13 +233,16 @@ final class ReviewListRow: ThemedLayerView {
     required init?(coder: NSCoder) { fatalError() }
 
     var isReviewedMarkForTest: Bool { mark.reviewed }
+    var isCelebratingForTest: Bool { mark.isDrawingCheckForTest }
 
     /// A kept row shows its work's stored state again (a check set as notes saved may since have been undone by a
     /// restored backup).
     func reconcileReviewed() { if mark.reviewed != work.hasReview { setReviewed(work.hasReview) } }
 
-    func setReviewed(_ reviewed: Bool) {
+    /// `celebrate`: the user just finished this review (the check draws itself); a reload only shows the state.
+    func setReviewed(_ reviewed: Bool, celebrate: Bool = false) {
         mark.reviewed = reviewed
+        if reviewed, celebrate { mark.celebrate() }
         updateAccessibilityLabel()
     }
 

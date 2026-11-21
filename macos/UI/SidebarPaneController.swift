@@ -4,6 +4,8 @@ import Foundation
 // MARK: - Sidebar Pane
 
 final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+    /// The page whose tile popped last (by page, not row: the table's rows are rebuilt as counts change).
+    private var poppedMode: WorkspaceMode?
     private enum NavigationRow: Equatable {
         case mode(WorkspaceMode)
         case section(String)
@@ -231,8 +233,20 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
             let cell = sourceList.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarNavigationCell
             cell?.updateCountColor(isSelected: selectedRow == row)
         }
+        popSelectedTile(selectedRow)
         guard !updatingSelection, navigation.indices.contains(selectedRow), case .mode(let mode) = navigation[selectedRow] else { return }
         onSelectMode?(mode)
+    }
+
+    /// The page you move to: its tile gives a small spring pop (not at launch, and not again for the same page).
+    private func popSelectedTile(_ row: Int) {
+        // A reload can leave no row selected (-1); asking the table for that row's view would raise.
+        guard navigation.indices.contains(row), row < sourceList.numberOfRows, case .mode(let mode) = navigation[row] else { return }
+        let previous = poppedMode
+        poppedMode = mode
+        guard let previous, previous != mode, view.window?.isVisible == true,
+              let icon = (sourceList.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView)?.imageView else { return }
+        Motion.pop(icon, from: 0.78)
     }
 }
 

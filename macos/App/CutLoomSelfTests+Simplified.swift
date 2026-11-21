@@ -253,6 +253,11 @@ extension AppDelegate {
               review.stepsView.states == [.done, .todo, .done], review.verdictForTest?.badge == "样本还少" else {
             return "simplified: 复盘 row mark, steps or verdict after saving (\(review.stepsView.states))"
         }
+        // That save made it reviewed: the check draws itself, on whichever row the following reload leaves.
+        review.reload()
+        guard Motion.reduced || review.listRows.first(where: { $0.work.id == workID })?.isCelebratingForTest == true else {
+            return "simplified: the just-reviewed row should draw its check, also after the reload"
+        }
         // The earlier video's 下次怎么改 shows above this one's notes.
         guard review.previousCallout.isHidden else { return "simplified: no earlier review, so no callout" }
         store.saveWorkReview(WorkReviewNote(improvements: "先压低背景音乐"), workID: "B站:BV1old")

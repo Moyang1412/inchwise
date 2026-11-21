@@ -187,10 +187,11 @@ extension WorkReviewView {
         }
         note.shortcomings = shortcomings
         note.improvements = improvements
+        let wasReviewed = store.publishedWork(id: workID)?.hasReview ?? true
         if store.saveWorkReview(note, workID: workID) {
             noteBaseline = (shortcomings, improvements)
             savedLabel.stringValue = "已保存"
-            refreshRowBadge(workID)
+            refreshRowBadge(workID, justReviewed: !wasReviewed)
             updateSteps()
             return true
         }
@@ -220,17 +221,21 @@ extension WorkReviewView {
         commitNotes()
         var note = store.workReview(workID: workID)
         note.localVideoPath = url?.path
+        let wasReviewed = store.publishedWork(id: workID)?.hasReview ?? true
         if store.saveWorkReview(note, workID: workID) {
             stage.show(path: note.localVideoPath, workID: workID, force: true)
-            refreshRowBadge(workID)
+            refreshRowBadge(workID, justReviewed: !wasReviewed)
         }
         updateSteps(checkingVideo: true)
     }
 
     /// The row's ring turns into a check (or back) and the column's 「已复盘」 count follows, without rebuilding the list.
-    private func refreshRowBadge(_ workID: String) {
+    /// `justReviewed`: this save is what made it reviewed, so the check draws itself (whichever row shows it now — the
+    /// save may already have rebuilt the list).
+    private func refreshRowBadge(_ workID: String, justReviewed: Bool = false) {
         guard let row = listRows.first(where: { $0.work.id == workID }), let work = store.publishedWork(id: workID) else { return }
-        row.setReviewed(work.hasReview)
+        row.setReviewed(work.hasReview, celebrate: justReviewed)
+        if justReviewed, work.hasReview { celebrating = (workID, Date().addingTimeInterval(1)) }
         updateProgress()
     }
 }

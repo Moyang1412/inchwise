@@ -63,7 +63,7 @@ extension InboxFollowerDashboardView {
     func emptyStateControls() -> [NSView] {
         updateChartBrandPopup()
         updateBrowserRefreshButton()
-        return [refreshNote, browserRefreshButton, chartBrandPopup]
+        return [refreshNote, refreshGlyph, browserRefreshButton, chartBrandPopup]
     }
 
     @objc private func chartBrandPicked() {

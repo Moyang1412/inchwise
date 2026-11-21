@@ -13,26 +13,40 @@ extension InboxFollowerDashboardView {
     @objc func refreshFollowersTapped() {
         guard !refreshing else { return }
         refreshing = true
-        refreshNote.isHidden = true
+        refreshGlyph.begin("tikhub")
+        showRefreshProblems()
         updateRefreshButton()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let outcome = await FollowerRefreshCoordinator.shared.refresh(store: self.store, manual: true)
+            var partial: String?
+            let outcome = await FollowerRefreshCoordinator.shared.refresh(store: self.store, manual: true) { report in
+                // Some accounts came in and some didn't: say which, not just the success.
+                if !report.succeeded.isEmpty, !report.failed.isEmpty || !report.skippedByDeadline.isEmpty || !report.skippedOffline.isEmpty {
+                    partial = FollowerRefreshCoordinator.summary(for: report)
+                }
+            }
             self.refreshing = false
             switch outcome {
-            case .updated, .nothingToRefresh, .alreadyRunning: self.refreshNote.isHidden = true
+            case .updated: self.refreshGlyph.finish("tikhub", .done, problem: partial)
+            case .nothingToRefresh, .alreadyRunning: self.refreshGlyph.finish("tikhub", .nothing)
             case .missingCredentials:
-                self.refreshNote.stringValue = IntegrationError.missingKey(.tikHub).localizedDescription
-                self.refreshNote.isHidden = false
-            case .failed(let message):
-                self.refreshNote.stringValue = message
-                self.refreshNote.isHidden = false
+                self.refreshGlyph.finish("tikhub", .problem, problem: IntegrationError.missingKey(.tikHub).localizedDescription)
+            case .failed(let message): self.refreshGlyph.finish("tikhub", .problem, problem: message)
             }
-            self.refreshNote.toolTip = self.refreshNote.stringValue
+            self.showRefreshProblems()
             self.rendered = nil
             if !self.endingOn.isEmpty { self.reload(endingOn: self.endingOn) }
             self.updateRefreshButton()
         }
+    }
+
+    /// The note beside the buttons: every problem from the refreshes since the glyph last went quiet (a browser read
+    /// finishing well doesn't wipe out a TikHub failure), hidden while there are none.
+    func showRefreshProblems() {
+        let text = refreshGlyph.problemText
+        refreshNote.stringValue = text.map { $0.split(separator: "\n").joined(separator: "；") } ?? ""
+        refreshNote.toolTip = text
+        refreshNote.isHidden = text == nil
     }
 
     /// Shown when some enabled account's brand has a browser in the 浏览器助手: reading there costs no TikHub quota.
@@ -52,7 +66,8 @@ extension InboxFollowerDashboardView {
     @objc func refreshThroughBrowserTapped() {
         guard !browserRefreshing else { return }
         browserRefreshing = true
-        refreshNote.isHidden = true
+        refreshGlyph.begin("browser")
+        showRefreshProblems()
         updateBrowserRefreshButton()
         SidecarBridgeService.shared.collectTelemetry(brand: nil, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
@@ -61,9 +76,9 @@ extension InboxFollowerDashboardView {
             let problem: String? = !res.ok
                 ? "登录账号刷新失败：" + (res.errorText.isEmpty ? res.output : res.errorText)
                 : summary.flatMap(Self.refreshProblem)
-            self.refreshNote.stringValue = problem.map { $0.split(separator: "\n").joined(separator: "；") } ?? ""
-            self.refreshNote.toolTip = problem
-            self.refreshNote.isHidden = problem == nil
+            // A report that can't be read says nothing either way: no check for it.
+            self.refreshGlyph.finish("browser", problem != nil ? .problem : summary == nil ? .nothing : .done, problem: problem)
+            self.showRefreshProblems()
             self.store.load()
             self.rendered = nil
             if !self.endingOn.isEmpty { self.reload(endingOn: self.endingOn) }
@@ -75,7 +90,9 @@ extension InboxFollowerDashboardView {
     /// the 「采集完成：…」 headline (a partial success still names the platforms that added nothing).
     static func refreshProblem(_ summary: String) -> String? {
         let lines = summary.split(separator: "\n").map(String.init)
-        let rest = lines.first?.hasPrefix("采集完成：") == true ? Array(lines.dropFirst()) : lines
+        // 「采集完成：…已更新」 and 「…粉丝数和已有的一样，没有要改的」 are the good news, not a problem.
+        let good = lines.first.map { $0.hasPrefix("采集完成：") || $0.hasPrefix("采集完成，粉丝数和已有的一样") } ?? false
+        let rest = good ? Array(lines.dropFirst()) : lines
         return rest.isEmpty ? nil : rest.joined(separator: "\n")
     }
 
@@ -90,6 +107,11 @@ extension InboxFollowerDashboardView {
         let mode: FollowerGrowthChart.Mode = chartModeControl.selectedSegment == 1 ? .total : .gain
         defaults.set(mode.rawValue, forKey: Self.chartModeKey)
         growthChart.mode = mode
+    }
+
+    /// 今天's big number: 「7.21 万」 from 10,000 up, plain digits below.
+    static func totalText(_ value: Int) -> String {
+        value >= 10_000 ? String(format: "%.2f 万", Double(value) / 10_000) : PanelUI.formatMetricNumber(value)
     }
 
     /// 「昨天」 / 「11月19日」 for a yyyy-MM-dd day.

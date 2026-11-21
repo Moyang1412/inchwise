@@ -71,6 +71,8 @@ final class WorkReviewView: NSView {
     var commentsExpandedWorkID: String?
     /// What the comments section last showed (renderComments skips a redraw that would show the same).
     var renderedCommentsKey: String?
+    /// A work just marked reviewed: if the reload that follows the save replaces its row, the new row draws the check.
+    var celebrating: (workID: String, until: Date)?
     var commentsFetchingWorkIDs: Set<String> = []
     var commentsStatus: [String: String] = [:]
     private let detailEmpty = NSView()
@@ -234,6 +236,10 @@ final class WorkReviewView: NSView {
             row.reconcileReviewed()
             listRows.append(row)
             PanelUI.addFullWidthRow(row, to: listStack)
+            if kept == nil, let celebrating, celebrating.workID == work.id {
+                self.celebrating = nil
+                if Date() < celebrating.until { row.setReviewed(work.hasReview, celebrate: true) }
+            }
         }
         return true
     }

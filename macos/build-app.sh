@@ -90,7 +90,30 @@ if ! command -v codesign >/dev/null 2>&1; then
   echo "error: codesign is required to build the macOS app" >&2
   exit 1
 fi
-codesign --force --deep --sign - "$STAGE_APP" >/dev/null
+# macOS remembers a Keychain 「始终允许」 for the app's signature. Ad hoc, that is the exact build, so every new build
+# asks again; a local code-signing certificate named 「Inchwise Local Signing」 (made once in 钥匙串访问) keeps the
+# same identity across builds. Without one (or with CUTLOOM_SIGN_IDENTITY=-) the build is signed ad hoc as before.
+# CUTLOOM_SIGN_IDENTITY names another identity (signing fails rather than quietly going ad hoc), or "-" for ad hoc.
+SIGN_IDENTITY="${CUTLOOM_SIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+  # The certificate's fingerprint, so two certificates with the same name can't make codesign refuse.
+  SIGN_IDENTITY="$( { security find-identity -p codesigning 2>/dev/null || true; } | awk '/"Inchwise Local Signing"/ && !/CSSMERR_TP_CERT_(EXPIRED|REVOKED)/ { print $2; exit }')"
+  SIGN_REQUIRED=0
+else
+  SIGN_REQUIRED=1
+fi
+if [ -n "$SIGN_IDENTITY" ] && [ "$SIGN_IDENTITY" != "-" ]; then
+  if ! SIGN_ERROR="$(codesign --force --deep --sign "$SIGN_IDENTITY" "$STAGE_APP" 2>&1 >/dev/null)"; then
+    if [ "$SIGN_REQUIRED" -eq 1 ]; then
+      echo "error: could not sign with \"$SIGN_IDENTITY\": $SIGN_ERROR" >&2
+      exit 1
+    fi
+    echo "warning: could not sign with Inchwise Local Signing ($SIGN_ERROR); signing ad hoc, so the Keychain will ask again for this build" >&2
+    codesign --force --deep --sign - "$STAGE_APP" >/dev/null
+  fi
+else
+  codesign --force --deep --sign - "$STAGE_APP" >/dev/null
+fi
 codesign --verify --deep --strict "$STAGE_APP"
 "$STAGE_EXECUTABLE" --self-test
 "$STAGE_EXECUTABLE" --self-test-integrations

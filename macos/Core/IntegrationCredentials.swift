@@ -46,25 +46,43 @@ struct IntegrationCredentials {
     func configurationSource(for provider: IntegrationProvider) -> Source {
         if environmentValue(for: provider) != nil { return .environment }
         guard usesKeychain else { return .isolated }
+        // Asks only whether the item exists (no secret is read, so macOS doesn't ask to allow access). An item gone
+        // from the Keychain — deleted in 钥匙串访问, say — also stops the remembered key from being used.
         switch SecItemCopyMatching(item(for: provider) as CFDictionary, nil) {
         case errSecSuccess: return .keychain
-        case errSecItemNotFound: return .unconfigured
+        case errSecItemNotFound:
+            Self.withKeys { $0[provider] = nil }
+            return .unconfigured
         default: return .keychainUnreadable
         }
+    }
+
+    /// Keys read from (or saved to) the Keychain this launch. macOS asks before an app reads a Keychain item; asking
+    /// once per launch is enough, not once per refresh. Saving or removing a key in 设置 updates it. Each read, save
+    /// and removal holds the lock from the Keychain call to the update, so two at once can't leave an older key.
+    nonisolated(unsafe) private static var readKeys: [IntegrationProvider: String] = [:]
+    private static let readKeysLock = NSLock()
+    private static func withKeys<T>(_ body: (inout [IntegrationProvider: String]) throws -> T) rethrows -> T {
+        readKeysLock.lock(); defer { readKeysLock.unlock() }
+        return try body(&readKeys)
     }
 
     func credential(for provider: IntegrationProvider) throws -> String {
         if let value = environmentValue(for: provider) { return value }
         guard usesKeychain else { throw IntegrationError.missingKey(provider) }
-        var query = item(for: provider)
-        query[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status != errSecItemNotFound else { throw IntegrationError.missingKey(provider) }
-        try check(status)
-        guard let data = result as? Data, let value = String(data: data, encoding: .utf8),
-              let key = Self.normalizedKey(value) else { throw IntegrationError.missingKey(provider) }
-        return key
+        return try Self.withKeys { keys in
+            if let key = keys[provider] { return key }
+            var query = item(for: provider)
+            query[kSecReturnData as String] = true
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            guard status != errSecItemNotFound else { throw IntegrationError.missingKey(provider) }
+            try check(status)
+            guard let data = result as? Data, let value = String(data: data, encoding: .utf8),
+                  let key = Self.normalizedKey(value) else { throw IntegrationError.missingKey(provider) }
+            keys[provider] = key
+            return key
+        }
     }
 
     func save(_ value: String, for provider: IntegrationProvider) throws {
@@ -74,21 +92,27 @@ struct IntegrationCredentials {
         }
         let query = item(for: provider)
         let data = Data(key.utf8)
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var attributes = query
-            attributes[kSecValueData as String] = data
-            attributes[kSecAttrLabel as String] = "CutLoom — \(provider.rawValue)"
-            try check(SecItemAdd(attributes as CFDictionary, nil))
-        } else {
-            try check(status)
+        try Self.withKeys { keys in
+            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if status == errSecItemNotFound {
+                var attributes = query
+                attributes[kSecValueData as String] = data
+                attributes[kSecAttrLabel as String] = "CutLoom — \(provider.rawValue)"
+                try check(SecItemAdd(attributes as CFDictionary, nil))
+            } else {
+                try check(status)
+            }
+            keys[provider] = key
         }
     }
 
     func remove(for provider: IntegrationProvider) throws {
         guard usesKeychain else { return }
-        let status = SecItemDelete(item(for: provider) as CFDictionary)
-        if status != errSecItemNotFound { try check(status) }
+        try Self.withKeys { keys in
+            let status = SecItemDelete(item(for: provider) as CFDictionary)
+            if status != errSecItemNotFound { try check(status) }
+            keys[provider] = nil
+        }
     }
 
     static func normalizedKey(_ value: String) -> String? {
