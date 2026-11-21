@@ -69,7 +69,6 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             if let views = entry.workID.flatMap(store.publishedWork(id:))?.views { plays[entry.day, default: 0] += views }
         }
         playsByDay = plays
-        dayKeys = days.map { FollowerAPI.day($0) }
         // Photos looked up once per render, not once per chip per draw.
         avatarImages = Dictionary(entries.compactMap { entry in
             entry.accountID.flatMap { id in store.avatarFileURL(accountID: id).flatMap(BrandAvatarView.cachedImage).map { (id, $0) } }
@@ -92,8 +91,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         let more: (text: String, origin: NSPoint)?
     }
     private var cells: [Cell] = []
-    private var dayKeys: [String] = []
-    private var layoutFor: (size: NSSize, today: String)?
+    private var layoutFor: (size: NSSize, today: String, timeZone: String)?
     private var avatarImages: [String: NSImage] = [:]
     private static let headerAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
     private static let playFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
@@ -101,10 +99,13 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
 
     private func numberFont(today: Bool) -> NSFont { NSFont.monospacedDigitSystemFont(ofSize: 12, weight: today ? .bold : .medium) }
 
+    /// Also runs again when the day turns over or the time zone changes; the whole grid is then repainted, since a
+    /// pointer move or click that noticed it would otherwise repaint only the cells it touched.
     private func layoutCells() {
-        let todayKey = FollowerAPI.day(Date())
-        if let layoutFor, layoutFor.size == bounds.size, layoutFor.today == todayKey { return }
-        layoutFor = (bounds.size, todayKey)
+        let todayKey = FollowerAPI.day(Date()), zone = TimeZone.current.identifier
+        if let layoutFor, layoutFor.size == bounds.size, layoutFor.today == todayKey, layoutFor.timeZone == zone { return }
+        if layoutFor != nil { needsDisplay = true }   // (a render or resize has already asked for the whole grid)
+        layoutFor = (bounds.size, todayKey, zone)
         cells.removeAll()
         cellRects.removeAll()
         chipRects.removeAll()
@@ -117,7 +118,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         let cellW = (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
         let cellH = max(44, (bounds.height - Self.headerHeight - gap * CGFloat(rows - 1)) / CGFloat(rows))
         for (index, date) in days.enumerated() {
-            let key = dayKeys.indices.contains(index) ? dayKeys[index] : FollowerAPI.day(date)
+            let key = FollowerAPI.day(date)
             let column = index % 7, row = index / 7
             let rect = NSRect(x: CGFloat(column) * (cellW + gap), y: Self.headerHeight + CGFloat(row) * (cellH + gap), width: cellW, height: cellH)
             cellRects.append((key, rect))

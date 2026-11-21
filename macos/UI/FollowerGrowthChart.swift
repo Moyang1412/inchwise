@@ -126,13 +126,13 @@ final class FollowerGrowthChart: NSView {
     /// and each point drawn asks for both: worked out once per data, size, mode and highlighted platform, so moving
     /// the pointer across the chart only redraws.
     private struct GeometryKey: Equatable {
-        let size: NSSize, mode: Mode, highlighted: String?, data: Int
+        let bounds: NSRect, mode: Mode, highlighted: String?, data: Int
     }
     private var dataGeneration = 0
     private var geometry: (key: GeometryKey, plot: NSRect, range: (low: Int, high: Int), hasLines: Bool)?
 
     private var cachedGeometry: (plot: NSRect, range: (low: Int, high: Int), hasLines: Bool) {
-        let key = GeometryKey(size: bounds.size, mode: mode, highlighted: highlightedPlatform, data: dataGeneration)
+        let key = GeometryKey(bounds: bounds, mode: mode, highlighted: highlightedPlatform, data: dataGeneration)
         if let geometry, geometry.key == key { return (geometry.plot, geometry.range, geometry.hasLines) }
         let fresh = (plot: computedPlot, range: computedRange, hasLines: computedHasLines)
         geometry = (key, fresh.plot, fresh.range, fresh.hasLines)

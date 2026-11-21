@@ -185,6 +185,10 @@ final class ReviewListRow: ThemedLayerView {
 
     var isReviewedMarkForTest: Bool { mark.reviewed }
 
+    /// A kept row shows its work's stored state again (a check set as notes saved may since have been undone by a
+    /// restored backup).
+    func reconcileReviewed() { if mark.reviewed != work.hasReview { setReviewed(work.hasReview) } }
+
     func setReviewed(_ reviewed: Bool) {
         mark.reviewed = reviewed
         updateAccessibilityLabel()

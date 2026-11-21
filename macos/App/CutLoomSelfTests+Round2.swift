@@ -296,6 +296,26 @@ extension AppDelegate {
               restoredRows.count == originalRows.count, restoredRows[3] === originalRows[3] else {
             return "round2-accounts: inserting a snapshot must preserve neighboring history rows"
         }
+        // Folded back to two weeks, rows still change in place and the 「显示全部」 line recounts.
+        accountView.toggleAllSnapshotsTapped()
+        let folded = accountView.snapshotsHost.arrangedSubviews
+        let toggleTitle = { (accountView.snapshotsHost.arrangedSubviews.last as? NSButton)?.title }
+        guard folded.count == 2 + AccountsWorkspaceView.recentSnapshotRows + 1, toggleTitle() == "显示全部 90 条",
+              let newest = store.accountSnapshots.firstIndex(where: { $0.id == latest.id }) else {
+            return "round2-accounts: folding the history should list two weeks again"
+        }
+        store.accountSnapshots.remove(at: newest)
+        accountView.reload()
+        let shifted = accountView.snapshotsHost.arrangedSubviews
+        guard shifted.count == folded.count, shifted[2] === folded[3], shifted[2 + 12] === folded[2 + 13],
+              shifted[0] === folded[0], toggleTitle() == "显示全部 89 条" else {
+            return "round2-accounts: a folded history should keep its rows when one is removed (\(toggleTitle() ?? "-"))"
+        }
+        store.accountSnapshots.append(latest)
+        accountView.reload()
+        guard accountView.snapshotsHost.arrangedSubviews[3] === folded[3], toggleTitle() == "显示全部 90 条" else {
+            return "round2-accounts: a folded history should keep its rows when one is added"
+        }
 
         let sorted = durations.sorted()
         let median = sorted[sorted.count / 2]

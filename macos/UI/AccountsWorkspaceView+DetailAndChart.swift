@@ -300,6 +300,7 @@ extension AccountsWorkspaceView {
               let acc = store.account(byID: selectedID) else {
             guard previous != nil else { return }
             renderedAccountHistory = nil
+            showsAllSnapshots = false
             chartHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
             snapshotsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
             return
@@ -326,12 +327,14 @@ extension AccountsWorkspaceView {
         let tableTitle = "历史快照（\(activeAsc.count) 条生效记录）"
         if let previous, previous.account.id == acc.id {
             if previous.snapshots == activeAsc { return }
-            // Rows change in place while every row is listed and the 「显示全部」 line stays as it was.
+            // The listed rows change in place while the 「显示全部」 line is there (or not) as before; it only recounts.
             let recent = Self.recentSnapshotRows
-            if !previous.snapshots.isEmpty && !activeAsc.isEmpty, max(previous.snapshots.count, activeAsc.count) <= limit,
-               (previous.snapshots.count > recent) == (activeAsc.count > recent) {
+            if !previous.snapshots.isEmpty && !activeAsc.isEmpty, (previous.snapshots.count > recent) == (activeAsc.count > recent) {
                 (snapshotsHost.arrangedSubviews.first as? NSTextField)?.stringValue = tableTitle
-                applySnapshotRowChanges(shown.difference(from: Array(previous.snapshots.reversed())))
+                applySnapshotRowChanges(shown.difference(from: Array(previous.snapshots.reversed().prefix(limit))))
+                if let toggle = snapshotsHost.arrangedSubviews.last as? NSButton, toggle.identifier?.rawValue == "accounts.snapshots.show-all" {
+                    toggle.title = snapshotToggleTitle(activeAsc.count)
+                }
                 return
             }
         }
@@ -390,14 +393,16 @@ extension AccountsWorkspaceView {
             PanelUI.addFullWidthRow(makeSnapshotTableRow(snap), to: snapshotsHost)
         }
         if activeAsc.count > Self.recentSnapshotRows {
-            let title = showsAllSnapshots ? "只看最近 \(Self.recentSnapshotRows) 条" : "显示全部 \(activeAsc.count) 条"
-            let toggle = PanelUI.makeInlineButton(title, target: self, action: #selector(toggleAllSnapshotsTapped))
+            let toggle = PanelUI.makeInlineButton(snapshotToggleTitle(activeAsc.count), target: self, action: #selector(toggleAllSnapshotsTapped))
             toggle.identifier = .init("accounts.snapshots.show-all")
             snapshotsHost.addArrangedSubview(toggle)
         }
     }
 
     static let recentSnapshotRows = 14
+    private func snapshotToggleTitle(_ total: Int) -> String {
+        showsAllSnapshots ? "只看最近 \(Self.recentSnapshotRows) 条" : "显示全部 \(total) 条"
+    }
 
     @objc func toggleAllSnapshotsTapped() {
         showsAllSnapshots.toggle()

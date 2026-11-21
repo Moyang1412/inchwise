@@ -358,7 +358,10 @@ final class WorkspaceDetailController: NSViewController {
         case .insights:
             if showsPostReviewDetail { insightsView.reload() } else if comparingWorks { postReviewOverview.reload() }
             else if legacy { worksView.reload() } else { workReview.reload() }
-        case .accounts: if pageJustReloaded != .accounts { accountsView.reload() }
+        case .accounts:
+            // Skipped only when 账号 asked for this pass right after redrawing itself, with nothing changed since
+            // (a failed save reloads the workspace from disk without 账号 redrawing).
+            if pageJustReloaded != .accounts || accountsView.reloadedAtNotice != store.notifyCount { accountsView.reload() }
         }
     }
 

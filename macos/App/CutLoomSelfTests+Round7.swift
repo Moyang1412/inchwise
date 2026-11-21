@@ -167,6 +167,21 @@ extension AppDelegate {
         try requireRound7(store.workCoverFileURLs()[coverName]?.path == root.appendingPathComponent("covers/works/抖音-fixture.png").path
                           && observation.count == 2, "work cover was not cached or did not notify")
 
+        // A burst of downloads: one notice at once, then exactly one more when the hold ends — not one per picture.
+        let burst = Round7ImageObservation()
+        let burstToken = notes.addObserver(forName: .accountAvatarsDidChange, object: reopened, queue: nil) { _ in
+            MainActor.assumeIsolated { burst.count += 1 }
+        }
+        defer { notes.removeObserver(burstToken) }
+        for _ in 0..<5 { reopened.notifyImageDownloaded() }
+        try requireRound7(burst.count == 1, "a burst of downloads did not show its first photo at once")
+        try await Task.sleep(nanoseconds: 150_000_000)
+        try requireRound7(burst.count == 1, "a burst of downloads was announced before its hold ended")
+        for _ in 0..<30 where burst.count < 2 { try await Task.sleep(nanoseconds: 50_000_000) }
+        try await Task.sleep(nanoseconds: 600_000_000)
+        try requireRound7(burst.count == 2 && reopened.imageNoticeHold == nil,
+                          "a burst of downloads should end in exactly one more notice (\(burst.count))")
+
         guard let tombstone = store.deleteAccountForUndo(id: account.id) else {
             throw CocoaError(.fileWriteUnknown)
         }

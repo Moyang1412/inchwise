@@ -4,37 +4,38 @@ import Foundation
 extension WorkspaceStore {
     // MARK: - Multi-Agent Coordination (Inbox, Field-Level Concurrency, Proposal v1/v2, 3-Way Undo)
 
-    /// 今天 and its health line both ask on every visit. The files are read again only when one is added, removed or
-    /// rewritten, or the workspace changed (a proposal's status depends on it); otherwise the last reading stands.
+    /// 今天 and its health line both ask on every visit. The files are small and are read each time; checking each
+    /// proposal against the workspace (the slow part) is redone only when a file's bytes or the workspace changed.
     func listInboxProposals() -> [PendingInboxProposal] {
         (try? readInboxProposals()) ?? []
     }
 
     /// The count only needs the files to parse; checking each proposal against the workspace is left to the list.
     func pendingInboxProposalCount() throws -> Int {
-        let (urls, key) = try inboxProposalFiles()
-        if let cached = inboxProposalReading, cached.key == key { return cached.proposals.count }
-        return urls.reduce(into: 0) { count, url in if (try? readObject(from: url)) != nil { count += 1 } }
+        let files = try inboxProposalFiles()
+        if let cached = inboxProposalReading, cached.key == readingKey(files) { return cached.proposals.count }
+        return files.reduce(into: 0) { count, file in if file.data.flatMap({ try? decodeStateObject($0) }) != nil { count += 1 } }
     }
 
-    private func inboxProposalFiles() throws -> ([URL], InboxProposalReading.Key) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
-        let urls = try fileManager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+    private func inboxProposalFiles() throws -> [(url: URL, data: Data?)] {
+        try fileManager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
             .filter { $0.pathExtension.lowercased() == "json" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        let files = urls.map { url -> String in
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            return "\(url.lastPathComponent)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? -1)"
-        }
-        return (urls, InboxProposalReading.Key(files: files, revision: snapshot.revision, hash: snapshot.hash, items: itemsGeneration))
+            .map { ($0, try? Data(contentsOf: $0)) }
+    }
+
+    private func readingKey(_ files: [(url: URL, data: Data?)]) -> InboxProposalReading.Key {
+        InboxProposalReading.Key(files: files.map { $0.url.lastPathComponent }, contents: files.map(\.data),
+                                 revision: snapshot.revision, hash: snapshot.hash, items: itemsGeneration)
     }
 
     private func readInboxProposals() throws -> [PendingInboxProposal] {
-        let (urls, key) = try inboxProposalFiles()
+        let files = try inboxProposalFiles()
+        let key = readingKey(files)
         if let cached = inboxProposalReading, cached.key == key { return cached.proposals }
-        let proposals = urls.compactMap { url -> PendingInboxProposal? in
-            guard let raw = try? readObject(from: url) else { return nil }
-            return inspectProposal(raw: raw, url: url)
+        let proposals = files.compactMap { file -> PendingInboxProposal? in
+            guard let data = file.data, let raw = try? decodeStateObject(data) else { return nil }
+            return inspectProposal(raw: raw, url: file.url)
         }
         inboxProposalReading = InboxProposalReading(key: key, proposals: proposals)
         return proposals
@@ -210,9 +211,15 @@ extension WorkspaceStore {
         return false
     }
 
-    func acceptProposal(at url: URL) -> String {
+    static let proposalChangedMessage = "这条提议在你查看之后被改过了，请重新看一遍再批准"
+
+    /// `shown`: the proposal as the person saw it. A file rewritten since is not applied in its place.
+    func acceptProposal(at url: URL, shown: [String: Any]? = nil) -> String {
         do {
             let proposal = try readObject(from: url)
+            if let shown, !NSDictionary(dictionary: proposal).isEqual(to: shown) {
+                return Self.proposalChangedMessage
+            }
             guard let key = proposal["idempotencyKey"] as? String, !key.isEmpty else { return "proposal 缺少幂等键" }
             var meta = rawState["coreMeta"] as? [String: Any] ?? [:]
             var accepted = meta["acceptedIdempotencyKeys"] as? [String] ?? []

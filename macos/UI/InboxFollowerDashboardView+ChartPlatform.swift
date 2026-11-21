@@ -8,11 +8,13 @@ extension InboxFollowerDashboardView {
     static let chartPlatformKey = "CutLoom.followerTrends.chartPlatform"
     static let chartBrandKey = "CutLoom.followerTrends.brand"
 
-    /// Everything besides the trend that this section draws from. A save elsewhere (a 复盘 note) changes the
-    /// workspace's revision but none of these, so it no longer rebuilds the section.
+    /// Everything besides the trend that this section draws from: the counts themselves (a capture time, the 90-day
+    /// streak behind the milestone), works, accounts, photos, how many accounts a refresh would query. A save
+    /// elsewhere (a 复盘 note) changes the workspace's revision but none of these, so it no longer rebuilds the section.
     var pageInputs: FollowerPageInputs {
-        FollowerPageInputs(works: store.allPublishedWorks(), accounts: store.accounts, images: store.remoteImageRevision,
-                           brand: chartBrand, profiles: SidecarBridgeService.shared.profileNames())
+        FollowerPageInputs(snapshots: store.accountSnapshots, works: store.allPublishedWorks(), accounts: store.accounts,
+                           images: store.remoteImageRevision, brand: chartBrand, profiles: SidecarBridgeService.shared.profileNames(),
+                           refreshCount: FollowerRefreshCoordinator.shared.refreshCount(store: store, manual: true))
     }
 
     /// The brands with an enabled account, in the order 账号 lists them.
@@ -131,9 +133,11 @@ extension InboxFollowerDashboardView {
 }
 
 struct FollowerPageInputs: Equatable {
+    let snapshots: [AccountSnapshotRecord]
     let works: [PublishedWork]
     let accounts: [AccountRecord]
     let images: Int
     let brand: String?
     let profiles: [String]
+    let refreshCount: Int
 }

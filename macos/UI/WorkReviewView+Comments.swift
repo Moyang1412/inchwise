@@ -36,7 +36,7 @@ extension WorkReviewView {
         }
         if fetching { captionText = "正在用浏览器助手读评论（约半分钟到几分钟）…" }
         let caption = PanelUI.makeInlineCaption(captionText, size: 12, horizontalCompression: .defaultLow)
-        let key = [work.id, stamped?.stamp ?? "-", captionText, commentsStatus[work.id] ?? "",
+        let key = [work.id, work.accountID, stamped?.stamp ?? "-", captionText, commentsStatus[work.id] ?? "",
                    commentsExpandedWorkID == work.id ? "open" : ""].joined(separator: "\u{1}")
         if ifChanged, key == renderedCommentsKey, !commentsHost.arrangedSubviews.isEmpty { return }
         renderedCommentsKey = key

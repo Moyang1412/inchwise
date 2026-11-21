@@ -54,6 +54,8 @@ final class AccountsWorkspaceView: NSView {
     /// 历史快照 lists the newest two weeks unless 「显示全部」 was clicked (90 days of rows made 账号 the heaviest page
     /// in the window, even while another page showed). Back to two weeks for another account.
     var showsAllSnapshots = false
+    /// The store's change count when this page last redrew (the window skips redrawing it again for the same).
+    private(set) var reloadedAtNotice = -1
     var renderedBrandSummaries: [BrandAccountSummary]?
     let sidecarHost = NSStackView()
     let sidecarStatusLabel = PanelUI.makeCaption("", size: 11)
@@ -246,6 +248,7 @@ final class AccountsWorkspaceView: NSView {
     }
 
     func reload() {
+        reloadedAtNotice = store.notifyCount
         if let id = store.selectedAccountID, store.account(byID: id) == nil { store.selectedAccountID = nil }
         if store.selectedAccountID == nil, let first = store.accounts.first(where: \.enabled) ?? store.accounts.first {
             store.selectedAccountID = first.id

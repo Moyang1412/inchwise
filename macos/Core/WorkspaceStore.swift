@@ -462,7 +462,7 @@ final class WorkspaceStore {
 
 /// The handoff inbox as last read (WorkspaceStore+Handoff), and what it was read against.
 struct InboxProposalReading {
-    struct Key: Equatable { let files: [String]; let revision: Int; let hash: String; let items: Int }
+    struct Key: Equatable { let files: [String]; let contents: [Data?]; let revision: Int; let hash: String; let items: Int }
     let key: Key
     let proposals: [PendingInboxProposal]
 }

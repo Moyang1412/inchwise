@@ -505,7 +505,10 @@ final class InboxDashboardView: NSView {
 
     @objc private func approveProposalTapped(_ sender: NSButton) {
         guard sender.tag < proposals.count else { return }
-        _ = store.acceptProposal(at: proposals[sender.tag].url)
+        // Applied only as shown: a file rewritten since says so, and the reload shows its new content.
+        let shown = proposals[sender.tag]
+        let message = store.acceptProposal(at: shown.url, shown: shown.raw)
+        if message == WorkspaceStore.proposalChangedMessage { store.errorMessage = message }
         onMutated?()
         reload()
     }

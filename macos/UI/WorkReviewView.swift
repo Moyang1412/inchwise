@@ -186,20 +186,23 @@ final class WorkReviewView: NSView {
         let rebuilt = renderList()
         renderDetail()
         // Scrolling there lays the whole list out: only when the list or the open work changed.
-        if rebuilt || revealed != selectedWorkID { revealSelectedRow() }
+        if rebuilt || revealed != selectedWorkID || !selectedRowVisible { revealSelectedRow() }
     }
 
     /// Rebuilds the list only when what it shows changed (works, their pace, the day the headings count from);
     /// rows whose work is unchanged are kept rather than made and measured again. Returns whether it rebuilt.
     @discardableResult
     private func renderList() -> Bool {
-        let shown = ListContent(works: works, medians: works.map { medians[$0.id] }, day: FollowerAPI.day())
+        let shown = ListContent(works: works, medians: works.map { medians[$0.id] }, day: FollowerAPI.day(),
+                                timeZone: TimeZone.current.identifier)
         if !works.isEmpty, shown == renderedList {
-            listRows.forEach { $0.isSelectedRow = $0.work.id == selectedWorkID }
+            listRows.forEach { $0.isSelectedRow = $0.work.id == selectedWorkID; $0.reconcileReviewed() }
             return false
         }
+        // Rows give a local time: kept only while the time zone is the one they were made in.
+        let sameZone = renderedList?.timeZone == shown.timeZone
         renderedList = shown
-        let reusable = Dictionary(listRows.map { ($0.work.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let reusable = sameZone ? Dictionary(listRows.map { ($0.work.id, $0) }, uniquingKeysWith: { first, _ in first }) : [:]
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         listRows.removeAll()
         listEmpty.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -228,12 +231,19 @@ final class WorkReviewView: NSView {
             let kept = reusable[work.id].flatMap { $0.work == work && $0.median == medians[work.id] ? $0 : nil }
             let row = kept ?? makeListRow(work)
             row.isSelectedRow = work.id == selectedWorkID
+            row.reconcileReviewed()
             listRows.append(row)
             PanelUI.addFullWidthRow(row, to: listStack)
         }
         return true
     }
-    private struct ListContent: Equatable { let works: [PublishedWork]; let medians: [Double?]; let day: String }
+    private struct ListContent: Equatable { let works: [PublishedWork]; let medians: [Double?]; let day: String; let timeZone: String }
+
+    /// The open work's row is at least partly on screen (returning to 复盘 brings it back into view otherwise).
+    private var selectedRowVisible: Bool {
+        guard let row = listRows.first(where: { $0.work.id == selectedWorkID }), row.window != nil else { return false }
+        return listScroll.contentView.bounds.intersects(row.convert(row.bounds, to: listScroll.contentView))
+    }
 
     /// 「已复盘 3 / 30」, the bar, 「还剩 27 条」 and the filter's 「待复盘 27」.
     func updateProgress() {

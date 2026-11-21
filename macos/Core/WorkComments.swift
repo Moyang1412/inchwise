@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One comment as the browser helper read it from the platform: who, when, what, and its 楼中楼.
@@ -54,25 +55,24 @@ enum WorkComments {
         loadStamped(root: root, accountID: accountID, workID: workID)?.file
     }
 
-    /// The file and when it last changed. 复盘 redraws a work's page often (a note saved, a cover landed): the same file
-    /// is decoded once, until it is pulled again.
+    /// The file and a stamp of its contents. 复盘 redraws a work's page often (a note saved, a cover landed): the bytes
+    /// are read each time (small), and decoded again only when they differ from the last read.
     static func loadStamped(root: URL, accountID: String, workID: String) -> (file: WorkCommentFile, stamp: String)? {
         let url = fileURL(root: root, accountID: accountID, workID: workID)
-        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-              let modified = values.contentModificationDate else { return nil }
-        let stamp = "\(modified.timeIntervalSince1970)|\(values.fileSize ?? -1)"
+        guard let data = try? Data(contentsOf: url) else { return nil }
         loadLock.lock()
         let hit = loaded[url.path]
         loadLock.unlock()
-        if let hit, hit.stamp == stamp { return (hit.file, stamp) }
-        guard let data = try? Data(contentsOf: url), let file = decode(data) else { return nil }
+        if let hit, hit.data == data { return (hit.file, hit.stamp) }
+        guard let file = decode(data) else { return nil }
+        let stamp = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
         loadLock.lock()
         if loaded.count > 24 { loaded.removeAll() }
-        loaded[url.path] = (stamp, file)
+        loaded[url.path] = (data, stamp, file)
         loadLock.unlock()
         return (file, stamp)
     }
-    nonisolated(unsafe) private static var loaded: [String: (stamp: String, file: WorkCommentFile)] = [:]
+    nonisolated(unsafe) private static var loaded: [String: (data: Data, stamp: String, file: WorkCommentFile)] = [:]
     private static let loadLock = NSLock()
 
     static func decode(_ data: Data) -> WorkCommentFile? {
