@@ -79,7 +79,7 @@ export async function collectBrandTelemetry({
         });
         queuedDays.push({ date: point.day, followers: point.total, status: out.unchanged ? 'kept' : (out.status || 'pending') });
       }
-      followerResults[slug] = { accountId, total: res.total, queued: queuedDays };
+      followerResults[slug] = { accountId, total: res.total, queued: queuedDays, ...(res.historyError ? { historyError: res.historyError } : {}) };
     }
 
     // 2. Scrape metrics for this brand's published/recent episodes & batch into handoff/inbox/

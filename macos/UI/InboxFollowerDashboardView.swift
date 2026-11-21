@@ -18,7 +18,7 @@ final class InboxFollowerDashboardView: NSView {
         peek.onHidePlatform = { [weak self] platform in self?.setPlatform(platform, hidden: true) }
         peek.onActiveChange = { [weak self] platform in
             self?.cards.forEach { $0.isPeekActive = $0.platform == platform }
-            self?.growthChart.highlightedPlatform = platform
+            self?.growthChart.highlightedPlatform = platform ?? self?.pinnedChartPlatform
         }
         return peek
     }()
@@ -43,6 +43,7 @@ final class InboxFollowerDashboardView: NSView {
         return control
     }()
     static let chartModeKey = "CutLoom.followerTrends.chartMode"
+    private(set) lazy var chartPlatformPopup = makeChartPlatformPopup()
     private var cards: [FollowerPlatformCard] = []
     /// One chart for all platforms: followers gained since the range's first day, with a dot per published video.
     private(set) lazy var growthChart: FollowerGrowthChart = {
@@ -135,6 +136,7 @@ final class InboxFollowerDashboardView: NSView {
                            dots: works.compactMap { work in
             work.publishedAt.map { .init(platform: work.platform, day: FollowerAPI.day($0), workID: work.id, title: work.title) }
         }, all: all.points)
+        updateChartPlatformPopup(ordered)
         PanelUI.addFullWidthRow(growthChart, to: stack)
         stack.setCustomSpacing(ThemeTokens.Spacing.lg, after: growthChart)
         PanelUI.addFullWidthRow(grid, to: stack)
@@ -144,12 +146,13 @@ final class InboxFollowerDashboardView: NSView {
                                             manageButton: trend.hasData ? nil : manageButton("录入或连接账号"))
             card.onActivate = { [weak self, weak card] in
                 guard let self, let card else { return }
+                self.pinnedChartPlatform = platform
                 self.peek.toggle(platform: platform, anchor: card)
             }
             card.isPeekActive = peek.isShown && peek.platform == platform
             card.onHoverChange = { [weak self] inside in
                 guard let self else { return }
-                self.growthChart.highlightedPlatform = inside ? platform : (self.peek.isShown ? self.peek.platform : nil)
+                self.growthChart.highlightedPlatform = inside ? platform : self.restingChartPlatform
             }
             card.onHide = { [weak self] in self?.setPlatform(platform, hidden: true) }
             return card
@@ -270,7 +273,7 @@ final class InboxFollowerDashboardView: NSView {
             label.textColor = .secondaryLabelColor
             figures.append(label)
         }
-        let numbers = Self.row(figures + [NSView(), chartModeControl, periodControl], spacing: ThemeTokens.Spacing.md)
+        let numbers = Self.row(figures + [NSView(), chartPlatformPopup, chartModeControl, periodControl], spacing: ThemeTokens.Spacing.md)
         numbers.setCustomSpacing(ThemeTokens.Spacing.sm, after: chartModeControl)
         numbers.alignment = .firstBaseline
 

@@ -109,8 +109,8 @@ extension AppDelegate {
         return nil
     }
 
-    /// 浏览器助手 counts take effect at once, but never over a typed-in day, never rewrite a past day, and never undo
-    /// a later count.
+    /// 浏览器助手 counts take effect at once, but never go over a typed-in day, never rewrite a past day (except
+    /// TikHub's rounded YouTube count), and never undo a later count.
     @MainActor
     private static func checkBrowserCaptures() -> String? {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-browser-\(UUID().uuidString)", isDirectory: true)
@@ -137,15 +137,27 @@ extension AppDelegate {
         let waiting = add(typed, 810, "browser:modian")
         let same = add(typed, 800, "browser:modian")
         let gap = add(FollowerAPI.day(Date().addingTimeInterval(-9 * 86_400)), 700, "browser:modian")
+        let read = FollowerAPI.day(Date().addingTimeInterval(-7 * 86_400))
+        _ = add(read, 600, "browser:modian", at: earlier)
+        _ = add(read, 610, "browser:modian")
         _ = add(today, 990, "browser:modian", at: earlier)
+        // YouTube's public count is rounded: Studio's exact one replaces TikHub's on a past day.
+        guard case .success(let youtube) = store.createAccount(brand: "浏览器采集", platform: "YouTube", displayName: "频道") else {
+            return "browser-captures: no YouTube account"
+        }
+        let ytDay = FollowerAPI.day(Date().addingTimeInterval(-2 * 86_400))
+        _ = store.recordAccountSnapshot(accountId: youtube.id, date: ytDay, followers: 2_840, source: "api:TikHub", capturedAt: earlier)
+        _ = store.recordAccountSnapshot(accountId: youtube.id, date: ytDay, followers: 2_848, source: "browser:moyang", capturedAt: now)
+        let ytActive = store.accountSnapshots.first { $0.accountId == youtube.id && $0.date == ytDay && $0.status == AccountSnapshotStatus.active.rawValue }
+        guard ytActive?.followers == 2_848 else { return "browser-captures: YouTube's rounded TikHub count stayed (\(String(describing: ytActive?.followers)))" }
         guard fresh?.status == "active", active(today)?.followers == 1_000,
-              active(past)?.followers == 900, active(past)?.source == "api:TikHub",
+              active(past)?.followers == 900, active(past)?.source == "api:TikHub", active(read)?.followers == 600,
               waiting?.status == "pending", active(typed)?.followers == 800, same?.source == "manual",
               gap?.status == "active",
               PanelUI.displayDataSource("browser:modian") == "浏览器助手" else {
             return "browser-captures: rules (today \(String(describing: active(today)?.followers)), past \(String(describing: active(past)?.followers)), typed \(String(describing: waiting?.status)))"
         }
-        print("browser-captures: PASS (today takes effect, gaps filled, past and typed-in days kept, later count stays)")
+        print("browser-captures: PASS (today takes effect, gaps filled, YouTube's rounded TikHub count replaced, past and typed-in days kept, later count stays)")
         return nil
     }
 }

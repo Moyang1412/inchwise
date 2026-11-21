@@ -203,6 +203,7 @@ final class FollowerGrowthChart: NSView {
             if let label = totalEndLabel(line.values, name: line.name, color: line.color), let last = line.values.last(where: { $0 != nil }) ?? nil {
                 label.draw(at: NSPoint(x: plot.maxX + 10, y: min(plot.maxY - 15, y(last) - 7)))
             }
+            drawLateStartNote()
             if let hoverIndex { drawHover(hoverIndex) }
             return
         }
@@ -215,6 +216,30 @@ final class FollowerGrowthChart: NSView {
         drawDots()
         drawEndLabels()
         if let hoverIndex { drawHover(hoverIndex) }
+    }
+
+    /// 全平台 is a sum only on days every platform has a count, so it can start well inside the range: say why the
+    /// left is empty (「10月21日前小红书没有数据」) instead of leaving a line that looks like two days of history.
+    var lateStartNote: String? {
+        guard mode == .total, highlightedPlatform == nil,
+              let first = allTotals.firstIndex(where: { $0 != nil }), first > 0, dates.indices.contains(first) else { return nil }
+        let missing = series.indices.filter { totals[$0].prefix(first).contains { $0 == nil } }
+            .map { PanelUI.displayPlatformName(series[$0].platform) }
+        guard !missing.isEmpty else { return nil }
+        let names = missing.count > 3 ? missing.prefix(3).joined(separator: "、") + "等" : missing.joined(separator: "、")
+        return "\(Self.shortDay(dates[first]))前\(names)没有数据，全平台从这天画起"
+    }
+
+    private func drawLateStartNote() {
+        guard let note = lateStartNote, let first = allTotals.firstIndex(where: { $0 != nil }) else { return }
+        let text = Self.text(note, size: 11, color: .tertiaryLabelColor)
+        let room = x(first) - plot.minX - 16
+        guard room > 0 else { return }
+        if text.size().width <= room {
+            text.draw(at: NSPoint(x: plot.minX + (room - text.size().width) / 2, y: plot.midY - 7))
+        } else {
+            text.draw(with: NSRect(x: plot.minX, y: plot.midY - 16, width: room, height: 34), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
     }
 
     private func drawGrid() {

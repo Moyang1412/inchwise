@@ -101,6 +101,30 @@ extension AppDelegate {
               store.accounts.count == 2 else {
             return "simplified: hiding a platform on 今天 (got \(shownBefore) → \(shownHidden))"
         }
+        // A platform picked for the chart stays after the pointer leaves its card, and across a rebuild.
+        hideDashboard.pinnedChartPlatform = "B站"
+        let rebuilt = InboxFollowerDashboardView(store: store, defaults: defaults)
+        rebuilt.reload(endingOn: day)
+        guard hideDashboard.growthChart.highlightedPlatform == "B站", rebuilt.growthChart.highlightedPlatform == "B站",
+              rebuilt.chartPlatformPopup.titleOfSelectedItem == "B站" else {
+            return "simplified: the chart's picked platform didn't stay (\(String(describing: rebuilt.growthChart.highlightedPlatform)))"
+        }
+        rebuilt.pinnedChartPlatform = nil
+        guard rebuilt.growthChart.highlightedPlatform == nil, rebuilt.chartPlatformPopup.titleOfSelectedItem == "全平台" else {
+            return "simplified: picking 全平台 again didn't clear the chart's platform"
+        }
+        // 全平台 starting inside the range says which platform had no data before.
+        let chart = FollowerGrowthChart(defaults: defaults)
+        let p = { (date: String, n: Int?) in FollowerTrendPoint(date: date, followers: n, missingAccountNames: []) }
+        chart.update(series: [.init(platform: "B站", points: [p("2026-11-01", 10), p("2026-11-02", 11), p("2026-11-03", 12)]),
+                              .init(platform: "抖音", points: [p("2026-11-01", nil), p("2026-11-02", 5), p("2026-11-03", 6)])],
+                     dots: [], all: [p("2026-11-01", nil), p("2026-11-02", 16), p("2026-11-03", 18)])
+        chart.mode = .total
+        guard chart.lateStartNote == "11月2日前抖音没有数据，全平台从这天画起" else {
+            return "simplified: late 全平台 note (\(chart.lateStartNote ?? "nil"))"
+        }
+        chart.highlightedPlatform = "B站"
+        guard chart.lateStartNote == nil else { return "simplified: a single platform's line needs no 全平台 note" }
 
         // 今天: no creation pieces; 最近发布 lists the newest videos across accounts.
         split.switchMode(.inbox)

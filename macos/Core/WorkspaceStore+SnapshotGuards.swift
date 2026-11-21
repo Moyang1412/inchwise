@@ -32,7 +32,12 @@ extension WorkspaceStore {
             status = .pending
             return nil
         }
-        if date < FollowerAPI.day() { return live }
+        // A past day stays as it is, except TikHub's YouTube count: it reads the public one, which YouTube rounds
+        // (2,848 shows as 2,840), while Studio's are exact. Other platforms' public counts are exact, and a past day
+        // rebuilt from daily changes is less sure than TikHub's reading of it.
+        let roundedPublicCount = live.source.hasPrefix("api:")
+            && accounts.first(where: { $0.id == accountId }).map { PanelUI.displayPlatformName($0.platform) == "YouTube" } == true
+        if date < FollowerAPI.day(), !roundedPublicCount { return live }
         if let liveAt = Self.snapshotTime(live.capturedAt), let at = Self.snapshotTime(capturedAt), liveAt > at { return live }
         return nil
     }
