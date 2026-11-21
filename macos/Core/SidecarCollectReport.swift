@@ -15,7 +15,11 @@ enum SidecarCollectReport {
         var problems: [String] = []
         for key in byBrand.keys.sorted() {
             guard let result = byBrand[key] as? [String: Any] else { continue }
-            let brand = result["brand"] as? String ?? key
+            let brand = result["accountBrand"] as? String ?? result["brand"] as? String ?? key
+            if result["noAccounts"] as? Bool == true {
+                problems.append("\(brand)：积微里还没有这个品牌的平台账号，没有打开浏览器")
+                continue
+            }
             let followers = result["followers"] as? [String: Any] ?? [:]
             for slug in followers.keys.sorted() {
                 let name = platformNames[slug] ?? slug

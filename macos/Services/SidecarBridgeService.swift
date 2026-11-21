@@ -191,12 +191,18 @@ final class SidecarBridgeService {
         return "http://\(host):\(port)/widget?t=\(encoded)"
     }
 
-    func openBrandLogin(brand: String, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
-        runHubCommand(args: ["login", "--brand", brand], appRoot: appRoot, timeoutSeconds: 45, completion: completion)
+    /// Opens only the login pages of the platforms `targetBrand` (the 积微 brand) has accounts on.
+    func openBrandLogin(brand: String, targetBrand: String? = nil, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
+        runHubCommand(args: ["login", "--brand", brand] + Self.targetArgs(targetBrand), appRoot: appRoot, timeoutSeconds: 45, completion: completion)
     }
 
-    func runDoctor(brand: String, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
-        runHubCommand(args: ["doctor", "--brand", brand], appRoot: appRoot, timeoutSeconds: 180, completion: completion)
+    func runDoctor(brand: String, targetBrand: String? = nil, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
+        runHubCommand(args: ["doctor", "--brand", brand] + Self.targetArgs(targetBrand), appRoot: appRoot, timeoutSeconds: 180, completion: completion)
+    }
+
+    private static func targetArgs(_ targetBrand: String?) -> [String] {
+        guard let targetBrand, !targetBrand.isEmpty else { return [] }
+        return ["--target-brand", targetBrand]
     }
 
     /// `targetBrand`: the 积微 brand the profile's pages belong to, when the 账号 page paired them by a similar name.

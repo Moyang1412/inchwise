@@ -8,6 +8,7 @@ import { LOCKED_STATES, STATE_CN, openSidecarDB } from './db.mjs';
 import { ChromeDriver, sleep } from './driver.mjs';
 import { douyinTopics, igExisting, xExisting, ytRows } from './checks.mjs';
 import { createNotifier } from './feishu.mjs';
+import { accountPlatforms, fetchCutLoomAccounts, resolveTargetBrand } from './cutloom-bridge.mjs';
 
 const stripPct = (s) => String(s || '').replace(/ *\d+%/, '');
 const mapPluginStatus = (s) => (
@@ -45,9 +46,28 @@ export async function validateBundleWithPlugin(bundleDir, pluginDir, overrideFn)
   return { ok: true, skippedPluginValidator: true };
 }
 
-export function createHub({ config = loadConfig(), db = openSidecarDB(), createDriver, notify, validateFn } = {}) {
+export function createHub({ config = loadConfig(), db = openSidecarDB(), createDriver, notify, validateFn, fetchAccounts } = {}) {
   const sendNote = notify || createNotifier(config);
   const drvFactory = createDriver || ((profileCfg) => new ChromeDriver(config, profileCfg));
+  const loadAccounts = fetchAccounts || (() => fetchCutLoomAccounts(config));
+
+  /// The platforms a brand's browser is for: the ones it has accounts on in 积微 (`only` narrows it further). When
+  /// 积微 can't be read at all, every platform, as before, so logging in never waits on it.
+  function accountScope(profile, { targetBrand = null, only = null } = {}) {
+    let platforms = ALL_PLATFORMS;
+    let accountBrand = targetBrand || profile.brand;
+    let known = false;
+    try {
+      const accounts = loadAccounts();
+      accountBrand = targetBrand || resolveTargetBrand(accounts, profile.brand) || profile.brand;
+      platforms = accountPlatforms(accounts, accountBrand);
+      known = true;
+    } catch {}
+    if (only) platforms = platforms.filter((id) => only.includes(id));
+    return { platforms, accountBrand, known };
+  }
+
+  const noAccountsText = (scope) => `积微里「${scope.accountBrand}」还没有添加浏览器助手能打开的平台账号（${ALL_PLATFORMS.map((id) => SLUG_TO_CN[id]).join('、')}），先在「账号」页添加`;
 
   function statusTable(eid) {
     return db.getTasks(eid)
@@ -279,31 +299,44 @@ export function createHub({ config = loadConfig(), db = openSidecarDB(), createD
     }
   }
 
-  async function doctor({ brand, notify: shouldNotify = false } = {}) {
+  async function doctor({ brand, targetBrand = null, only = null, notify: shouldNotify = false } = {}) {
     const profile = resolveBrandProfile(brand, config);
+    const scope = accountScope(profile, { targetBrand, only });
+    if (!scope.platforms.length) {
+      const text = `${noAccountsText(scope)}，没有检查登录。`;
+      console.log(`[${profile.brand}:${profile.chromePort}]\n${text}`);
+      return { brand: profile.brand, profile, ok: true, bad: [], lines: [text], platforms: [] };
+    }
     const drv = drvFactory({ ...profile, chromeBin: config.chromeBin });
     try {
       await drv.ensure();
-      const res = await drv.checkLogin(ALL_PLATFORMS);
-      const lines = ALL_PLATFORMS.map((id) => `${SLUG_TO_CN[id]}：${res[id]?.ok ? '✅ 已登录' : `❌ ${res[id]?.reason || '未登录'}`}`);
-      const bad = ALL_PLATFORMS.filter((id) => !res[id]?.ok);
+      const res = await drv.checkLogin(scope.platforms);
+      const lines = scope.platforms.map((id) => `${SLUG_TO_CN[id]}：${res[id]?.ok ? '✅ 已登录' : `❌ ${res[id]?.reason || '未登录'}`}`);
+      const bad = scope.platforms.filter((id) => !res[id]?.ok);
       console.log(`[${profile.brand}:${profile.chromePort}]\n${lines.join('\n')}`);
       if (shouldNotify || bad.length) {
         await sendNote(`🩺 登录体检（${profile.brand} · 端口 ${profile.chromePort}）\n${lines.join('\n')}`, { brand: profile.brand });
       }
-      return { brand: profile.brand, profile, ok: bad.length === 0, bad, lines };
+      return { brand: profile.brand, profile, ok: bad.length === 0, bad, lines, platforms: scope.platforms };
     } finally {
       await drv.close().catch(() => {});
     }
   }
 
-  async function login({ brand } = {}) {
+  async function login({ brand, targetBrand = null, only = null } = {}) {
     const profile = resolveBrandProfile(brand, config);
+    const scope = accountScope(profile, { targetBrand, only });
+    const result = { brand: profile.brand, chromePort: profile.chromePort, userDataDir: profile.userDataDir, platforms: scope.platforms };
+    if (!scope.platforms.length) {
+      console.log(`${noAccountsText(scope)}，没有打开登录页。`);
+      return result;
+    }
     const drv = drvFactory({ ...profile, chromeBin: config.chromeBin });
-    await drv.openForLogin(Object.values(LOGIN_PAGES));
-    console.log(`已在品牌「${profile.brand}」专用 Chrome（端口 ${profile.chromePort}，目录 ${profile.userDataDir}）打开 ${ALL_PLATFORMS.length} 个登录页`);
+    await drv.openForLogin(scope.platforms.map((id) => LOGIN_PAGES[id]));
+    const names = scope.platforms.map((id) => SLUG_TO_CN[id]).join('、');
+    console.log(`已在品牌「${profile.brand}」专用 Chrome（端口 ${profile.chromePort}）打开 ${names} 的登录页，只开积微里录入了账号的平台`);
     await drv.close();
-    return { brand: profile.brand, chromePort: profile.chromePort, userDataDir: profile.userDataDir };
+    return result;
   }
 
   return { run, sync, doctor, login, db, config, sleep };
@@ -320,9 +353,9 @@ async function main() {
 
   try {
     if (cmd === 'doctor') {
-      await hub.doctor({ brand: opt('--brand'), notify: args.includes('--notify') });
+      await hub.doctor({ brand: opt('--brand'), targetBrand: opt('--target-brand'), only: opt('--only') ? opt('--only').split(',') : null, notify: args.includes('--notify') });
     } else if (cmd === 'login') {
-      await hub.login({ brand: opt('--brand') });
+      await hub.login({ brand: opt('--brand'), targetBrand: opt('--target-brand'), only: opt('--only') ? opt('--only').split(',') : null });
     } else if (cmd === 'run') {
       const dir = args[1];
       if (!dir) throw new Error('用法：hub run <publishBundleDir> [--brand 品牌] [--only a,b] [--force]');
@@ -370,7 +403,7 @@ async function main() {
         await new Promise(() => {});
       }
     } else {
-      console.log('用法：hub doctor [--brand 品牌] | login [--brand 品牌] | run <dir> [--only a,b] [--force] | sync <epId> | collect [--brand 品牌] | web | widget-preview | status [epId]');
+      console.log('用法：hub doctor [--brand 品牌] [--target-brand 积微品牌] | login [--brand 品牌] [--target-brand 积微品牌] | run <dir> [--only a,b] [--force] | sync <epId> | collect [--brand 品牌] | web | widget-preview | status [epId]');
     }
   } finally {
     db.close();

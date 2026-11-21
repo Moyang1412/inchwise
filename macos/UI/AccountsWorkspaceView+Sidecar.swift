@@ -216,8 +216,8 @@ extension AccountsWorkspaceView {
     }
 
     private func runLogin(brand: String, shownAs shown: String) {
-        sidecarStatusLabel.stringValue = "正在打开「\(shown)」的专用 Chrome 和各平台登录页…"
-        SidecarBridgeService.shared.openBrandLogin(brand: brand, appRoot: store.appRoot) { [weak self] res in
+        sidecarStatusLabel.stringValue = "正在打开「\(shown)」的专用 Chrome 和已添加平台的登录页…"
+        SidecarBridgeService.shared.openBrandLogin(brand: brand, targetBrand: shown, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
             if res.ok {
                 self.sidecarStatusLabel.stringValue = res.output
@@ -229,7 +229,7 @@ extension AccountsWorkspaceView {
 
     private func runDoctor(brand: String, shownAs shown: String) {
         sidecarStatusLabel.stringValue = "正在检查「\(shown)」的专用 Chrome 里各平台是否还登录着（约 15–60 秒）…"
-        SidecarBridgeService.shared.runDoctor(brand: brand, appRoot: store.appRoot) { [weak self] res in
+        SidecarBridgeService.shared.runDoctor(brand: brand, targetBrand: shown, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
             if !res.output.isEmpty {
                 self.sidecarStatusLabel.stringValue = res.output

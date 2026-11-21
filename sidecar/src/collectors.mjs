@@ -7,6 +7,7 @@ import { createNotifier } from './feishu.mjs';
 import { scrapeFollowersForProfile } from './followers.mjs';
 import { platformMetricCollectors } from './metrics.mjs';
 import {
+  accountPlatforms,
   fetchCutLoomAccounts,
   matchAccountId,
   matchingAccounts,
@@ -26,9 +27,18 @@ export async function collectBrandTelemetry({
   only = null,
   skip = [],
   now = new Date(),
+  accounts: givenAccounts = null,
 } = {}) {
   const profile = resolveBrandProfile(brand, config);
   const sendNote = notify || createNotifier(config);
+  const accounts = givenAccounts || fetchCutLoomAccounts(config, { rootOverride });
+  // The 积微 brand these pages belong to (the 账号 page names it; else it's worked out from the profile's name).
+  const accountBrand = targetBrand || resolveTargetBrand(accounts, profile.brand) || profile.brand;
+  // Only the platforms this brand has accounts on: the others have nowhere to go, so their pages aren't opened.
+  const platforms = accountPlatforms(accounts, accountBrand).filter((id) => (!only || only.includes(id)) && !skip.includes(id));
+  if (!platforms.length) {
+    return { brand: profile.brand, accountBrand, platforms, noAccounts: true, followers: {}, metricProposals: [] };
+  }
   // The same Chrome a 填表 run may be using: take it in turn, so collecting never closes it under that run.
   const leaseOwner = `collect:${process.pid}:${Date.now()}`;
   if (db.acquireLease && !db.acquireLease(profile.key, leaseOwner)) {
@@ -39,12 +49,9 @@ export async function collectBrandTelemetry({
 
   try {
     await drv.ensure();
-    const accounts = fetchCutLoomAccounts(config, { rootOverride });
-    // The 积微 brand these pages belong to (the 账号 page names it; else it's worked out from the profile's name).
-    const accountBrand = targetBrand || resolveTargetBrand(accounts, profile.brand) || profile.brand;
 
     // 1. Scrape brand followers & queue strictly as pending agent snapshots in CutLoom
-    const scrapedFollowers = await scrapeFollowersForProfile(drv, profile, { only, skip });
+    const scrapedFollowers = await scrapeFollowersForProfile(drv, profile, { only: platforms });
     const followerResults = {};
     for (const [slug, res] of Object.entries(scrapedFollowers)) {
       if (!res || res.error) {
@@ -87,7 +94,7 @@ export async function collectBrandTelemetry({
       const records = [];
 
       for (const t of tasks) {
-        if ((only && !only.includes(t.platform)) || skip.includes(t.platform)) continue;
+        if (!platforms.includes(t.platform)) continue;
         if (t.state !== 'published') continue;
         const fn = platformMetricCollectors[t.platform];
         if (!fn) continue;
@@ -133,7 +140,7 @@ export async function collectBrandTelemetry({
       );
     }
 
-    return { brand: profile.brand, followers: followerResults, metricProposals };
+    return { brand: profile.brand, accountBrand, platforms, followers: followerResults, metricProposals };
   } finally {
     // Collecting runs unattended: don't leave a debugging port on the signed-in Chrome it opened.
     await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});

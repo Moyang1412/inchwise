@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CN_TO_SLUG, SLUG_TO_CN, isExecutableFile, resolveCutLoomBin } from './config.mjs';
+import { ALL_PLATFORMS, SLUG_TO_CN, isExecutableFile, resolveCutLoomBin } from './config.mjs';
 
 export function resolveCutLoomRoot(config, rootOverride) {
   return rootOverride || config.cutloomRoot || path.join(os.homedir(), 'Library', 'Application Support', 'MediaWorkbench');
@@ -29,11 +29,31 @@ export function fetchCutLoomAccounts(config, opts = {}) {
   return parsed.accounts || [];
 }
 
+/// The sidecar's slug for a platform as 积微 spells it, with the same aliases the app accepts (PanelUI
+/// displayPlatformName): 「B站」「bilibili」 → bilibili, 「twitter」 → x. null for one the sidecar has no pages for.
+export function platformSlug(name) {
+  const key = String(name || '').trim().toLowerCase();
+  const aliases = {
+    bilibili: ['bilibili', 'b站'],
+    youtube: ['youtube', 'yt'],
+    douyin: ['douyin', '抖音'],
+    xhs: ['xiaohongshu', 'xhs', '小红书'],
+    channels: ['shipinhao', 'channels', '视频号'],
+    x: ['x', 'twitter'],
+    instagram: ['instagram', 'ig'],
+  };
+  return Object.keys(aliases).find((slug) => aliases[slug].includes(key)) || null;
+}
+
 export function matchingAccounts(accounts, brand, platformSlugOrName) {
-  const cnName = SLUG_TO_CN[platformSlugOrName] || platformSlugOrName;
-  return accounts.filter(
-    (a) => a.enabled && a.brand === brand && (a.platform === cnName || CN_TO_SLUG[a.platform] === platformSlugOrName)
-  );
+  const slug = platformSlug(platformSlugOrName);
+  return accounts.filter((a) => a.enabled && a.brand === brand && slug && platformSlug(a.platform) === slug);
+}
+
+/// The platforms this brand has enabled accounts for in 积微, in the sidecar's order: the only pages logging in,
+/// the 登录体检 and collecting open. A platform the brand never added stays closed.
+export function accountPlatforms(accounts, brand) {
+  return ALL_PLATFORMS.filter((slug) => matchingAccounts(accounts, brand, slug).length > 0);
 }
 
 /// Which 积微 brand a browser profile's captures belong to: the one named exactly like it, else the single brand whose
