@@ -17,6 +17,14 @@ extension NativeVerification {
         }
     }
 
+    /// Numbers set in monospaced digits are statistics, which the visual language counts apart from bold labels.
+    static func isMonospacedDigits(_ font: NSFont) -> Bool {
+        let settings = font.fontDescriptor.object(forKey: .featureSettings) as? [[NSFontDescriptor.FeatureKey: Any]] ?? []
+        return settings.contains {
+            ($0[.typeIdentifier] as? Int) == kNumberSpacingType && ($0[.selectorIdentifier] as? Int) == kMonospacedNumbersSelector
+        }
+    }
+
     static func auditVisualLanguage(_ root: NSView, split: MainSplitViewController, mode: String,
                                     issues: inout [UIIssue]) -> WorkspaceVisualMetrics {
         var nesting = 0
@@ -39,7 +47,7 @@ extension NativeVerification {
                 pillGroups.insert(ObjectIdentifier(group.map { $0 as NSView } ?? pill))
             }
             if let field = view as? NSTextField, !field.isEditable, !rowSelected,
-               let font = field.font, !statisticFonts.contains(font),
+               let font = field.font, !statisticFonts.contains(font), !isMonospacedDigits(font),
                !field.stringValue.isEmpty, NSFontManager.shared.weight(of: font) >= 8 {
                 bold.append(field.stringValue)
             }

@@ -123,6 +123,22 @@ python3 - "$UI_JSON" <<'PY'
 import json, sys
 ui = json.loads(sys.argv[1])
 assert ui.get('ok') is True and ui.get('issueCount') == 0 and ui.get('viewCount', 0) > 50, ui
-print(f"native-verification-and-lint: PASS ({len(ui.get('visualAdvisories', []))} bold-label advisories, see --verify-ui)")
+print('native-verification-and-lint: PASS')
+PY
+
+# The same layout and visual-language checks on a workspace full of works (the snapshot demo data), where 复盘
+# and 今天 show every label they have.
+SEEDED_ROOT="$(mktemp -d /tmp/cutloom-verify-seeded.XXXXXX)"
+SEEDED_SHOTS="$(mktemp -d /tmp/cutloom-verify-shots.XXXXXX)"
+CUTLOOM_SNAPSHOT_SEED_WORKS=1 "$APP" --dump-snapshots "$SEEDED_SHOTS" --root "$SEEDED_ROOT" >/dev/null 2>&1
+SEEDED_JSON=$("$APP" --verify-ui --root "$SEEDED_ROOT")
+rm -rf "${SEEDED_ROOT:?}" "${SEEDED_SHOTS:?}"
+python3 - "$SEEDED_JSON" <<'PY'
+import json, sys
+ui = json.loads(sys.argv[1])
+assert ui.get('ok') is True and ui.get('issueCount') == 0, ui.get('issues')
+metrics = {m['mode']: m for m in ui['workspaceVisualMetrics']}
+assert metrics['light:insights']['boldLabels'] >= 3, 'the seeded 复盘 should show a work'
+print('native-verification-with-works: PASS')
 PY
 echo 'native-suite: PASS'

@@ -17,9 +17,6 @@ enum NativeVerification {
         let viewCount: Int
         let issueCount: Int
         let issues: [UIIssue]
-        /// Bold-label counts over the visual-language limit. Reported, not failing: 今天's platform cards and 账号's
-        /// headers are over it and wait on their own design pass (this audit never ran before 3.0).
-        let visualAdvisories: [UIIssue]
         let workspaceVisualMetrics: [WorkspaceVisualMetrics]
     }
 
@@ -79,7 +76,6 @@ enum NativeVerification {
         var totalViews = 0
         var modesChecked: [String] = []
         var visualMetrics: [WorkspaceVisualMetrics] = []
-        var advisories: [UIIssue] = []
         guard let contentView = win.contentView else {
             win.close()
             return 1
@@ -107,10 +103,7 @@ enum NativeVerification {
                 }
                 totalViews += auditHierarchy(view: contentView, mode: modeTag, windowRoot: contentView, issues: &issues)
                 do {
-                    var visualIssues: [UIIssue] = []
-                    visualMetrics.append(auditVisualLanguage(contentView, split: split, mode: modeTag, issues: &visualIssues))
-                    advisories += visualIssues.filter { $0.kind == "excess-bold-labels" }
-                    issues += visualIssues.filter { $0.kind != "excess-bold-labels" }
+                    visualMetrics.append(auditVisualLanguage(contentView, split: split, mode: modeTag, issues: &issues))
                     let sidebarLabels = visibleWorkspaceControls(split.sidebarController.view).compactMap { ($0 as? NSTextField)?.stringValue }
                     if sidebarLabels.contains(where: { $0 == "织帧" || $0 == "积微" || $0.contains("视频创作台") || $0.hasPrefix("织帧 ·") }) {
                         issues.append(UIIssue(mode: modeTag, kind: "sidebar-brand-block", detail: sidebarLabels.joined(separator: "、")))
@@ -164,7 +157,6 @@ enum NativeVerification {
             viewCount: totalViews,
             issueCount: issues.count,
             issues: issues,
-            visualAdvisories: advisories,
             workspaceVisualMetrics: visualMetrics
         )
         let encoder = JSONEncoder()
