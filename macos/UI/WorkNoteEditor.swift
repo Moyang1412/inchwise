@@ -21,13 +21,15 @@ final class WorkNoteEditor: NSView, NSTextViewDelegate {
         placeholder = PanelUI.makeCaption(text, size: 13)
         super.init(frame: .zero)
         let label = PanelUI.makeSectionTitle(title, size: 12.5)
+        label.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)   // under 「复盘笔记」, not a heading of its own
         let chips = NSStackView()
-        chips.spacing = 6
+        chips.spacing = 14
         chips.distribution = .gravityAreas
         chips.alignment = .centerY
         chips.detachesHiddenViews = true
         for (index, starter) in starters.enumerated() {
-            let chip = PillBadgeView(text: starter, tint: .controlAccentColor, textColor: .controlAccentColor, attention: true)
+            // Words to tap, in accent colour and unfilled: the verdict's badge is the page's one filled group.
+            let chip = PillBadgeView(text: starter, tint: .controlAccentColor, textColor: .controlAccentColor)
             chip.onActivate = { [weak self] in self?.insertStarter(starter) }
             chip.toolTip = "写进笔记：「\(starter)」"
             chip.setAccessibilityLabel("插入「\(starter)」")
@@ -130,7 +132,7 @@ final class ReviewStepsView: NSStackView {
         let titles = ["对照数据", "回看成片（可选）", "写下不足和改法"]
         for (index, title) in titles.enumerated() {
             let mark = NSTextField(labelWithString: "")
-            mark.font = NSFont.systemFont(ofSize: 11, weight: .bold)
+            mark.font = NSFont.systemFont(ofSize: 11, weight: .medium)
             mark.alignment = .center
             mark.widthAnchor.constraint(equalToConstant: 16).isActive = true
             let label = NSTextField(labelWithString: title)

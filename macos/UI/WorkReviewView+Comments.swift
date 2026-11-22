@@ -108,7 +108,7 @@ extension WorkReviewView {
         stack.setHuggingPriority(.init(1), for: .horizontal)
 
         let name = NSTextField(labelWithString: comment.author.isEmpty ? "（未显示名字）" : comment.author)
-        name.font = NSFont.systemFont(ofSize: isReply ? 11 : 12, weight: .semibold)
+        name.font = NSFont.systemFont(ofSize: isReply ? 11 : 12, weight: .medium)
         name.lineBreakMode = .byTruncatingTail
         name.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         var metaParts: [String] = []

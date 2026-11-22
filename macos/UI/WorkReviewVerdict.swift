@@ -72,7 +72,7 @@ extension WorkReviewView {
 
         let badge = PillBadgeView(text: verdict.badge, tint: tint, textColor: tint, attention: true)
         let headline = NSTextField(labelWithString: verdict.headline)
-        headline.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        headline.font = NSFont.systemFont(ofSize: 15, weight: .medium)   // the badge beside it carries the emphasis
         headline.lineBreakMode = .byTruncatingTail
         headline.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         headline.toolTip = verdict.headline

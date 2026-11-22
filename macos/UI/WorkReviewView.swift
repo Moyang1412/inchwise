@@ -100,7 +100,7 @@ final class WorkReviewView: NSView {
         brandPopup.target = self
         brandPopup.action = #selector(filterChanged)
         brandPopup.setAccessibilityLabel("按账号筛选")
-        progressTitle.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        progressTitle.font = NSFont.systemFont(ofSize: 15, weight: .medium)   // the work's own title is the bold one
         listMeta.textColor = .secondaryLabelColor
         let titleRow = NSStackView(views: [progressTitle, NSView(), listMeta])
         titleRow.alignment = .firstBaseline
@@ -231,7 +231,7 @@ final class WorkReviewView: NSView {
             let day = work.publishedAt.map(FollowerAPI.day) ?? ""
             if day != lastDay {
                 let header = PanelUI.makeInlineCaption(Self.dayHeading(work.publishedAt), size: 11)
-                header.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+                header.font = NSFont.systemFont(ofSize: 11, weight: .medium)
                 header.textColor = .tertiaryLabelColor
                 let wrap = NSStackView(views: [header])
                 wrap.edgeInsets = NSEdgeInsets(top: lastDay == nil ? 4 : 14, left: 8, bottom: 3, right: 8)

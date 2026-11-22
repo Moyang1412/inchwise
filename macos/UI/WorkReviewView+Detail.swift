@@ -282,7 +282,7 @@ final class WorkVideoStage: NSView {
         playerView.layer?.cornerRadius = ThemeTokens.Radius.lg
         playerView.layer?.masksToBounds = true
 
-        hintTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        hintTitle.font = ThemeTokens.Typography.listTitle
         let glyph = NSImageView(image: NSImage(systemSymbolName: "play.rectangle.on.rectangle", accessibilityDescription: nil) ?? NSImage())
         glyph.symbolConfiguration = .init(pointSize: 18, weight: .regular)
         glyph.contentTintColor = .secondaryLabelColor
