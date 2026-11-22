@@ -19,12 +19,14 @@ final class DailyRefreshScheduler {
         var lastAttempt: Date
         var followersDone: Bool
         var worksDone: Bool
+        /// The last try left something undone (offline, no key, TikHub error): the next one waits an hour.
+        var failed: Bool
         var note: String
     }
 
     enum Decision: Equatable { case wait, refresh(followers: Bool, works: Bool) }
 
-    /// Tries a day may take: a failure (offline, TikHub down) retries an hour later, at most this many times.
+    /// Tries a day may take: a failure (offline, no key yet, TikHub down) retries an hour later, at most this many times.
     static let maxAttempts = 3
     static let retryInterval: TimeInterval = 3600
 
@@ -52,12 +54,12 @@ final class DailyRefreshScheduler {
               let lastAttempt = row["lastAttempt"] as? Date else { return nil }
         return DayRecord(day: day, attempts: row["attempts"] as? Int ?? 0, lastAttempt: lastAttempt,
                          followersDone: row["followersDone"] as? Bool ?? false, worksDone: row["worksDone"] as? Bool ?? false,
-                         note: row["note"] as? String ?? "")
+                         failed: row["failed"] as? Bool ?? false, note: row["note"] as? String ?? "")
     }
 
     private static func store(_ record: DayRecord, in defaults: UserDefaults) {
         defaults.set(["day": record.day, "attempts": record.attempts, "lastAttempt": record.lastAttempt,
-                      "followersDone": record.followersDone, "worksDone": record.worksDone, "note": record.note],
+                      "followersDone": record.followersDone, "worksDone": record.worksDone, "failed": record.failed, "note": record.note],
                      forKey: recordKey)
     }
 
@@ -66,26 +68,34 @@ final class DailyRefreshScheduler {
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
     }
 
+    /// That wall-clock time on the given day (midnight plus minutes would be an hour off on a DST day).
+    static func date(atMinute minuteOfDay: Int, on day: Date, calendar: Calendar = .current) -> Date {
+        calendar.date(bySettingHour: minuteOfDay / 60, minute: minuteOfDay % 60, second: 0, of: day) ?? day
+    }
+
     static func timeText(_ minuteOfDay: Int) -> String {
         String(format: "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60)
     }
 
     /// The whole rule, without a clock or a network: refresh once the day's time has come, whatever is still undone
-    /// today, until it's done or the day's tries are used up.
-    static func decide(settings: Settings, now: Date, today: String, record: DayRecord?) -> Decision {
+    /// today, until it's done or the day's tries are used up. `followersPending`: an account not yet tried today
+    /// (added or bound after the day's run). Something newly asked for (works turned on, a new account) goes right
+    /// away; only a failure waits an hour.
+    static func decide(settings: Settings, now: Date, today: String, record: DayRecord?, followersPending: Bool) -> Decision {
         guard settings.enabled, minuteOfDay(now) >= settings.minuteOfDay else { return .wait }
         guard let record, record.day == today else { return .refresh(followers: true, works: settings.includeWorks) }
-        let followers = !record.followersDone
+        let followers = !record.followersDone || followersPending
         let works = settings.includeWorks && !record.worksDone
         guard followers || works, record.attempts < maxAttempts,
-              now.timeIntervalSince(record.lastAttempt) >= retryInterval else { return .wait }
+              !record.failed || now.timeIntervalSince(record.lastAttempt) >= retryInterval else { return .wait }
         return .refresh(followers: followers, works: works)
     }
 
     private let store: WorkspaceStore
     private let defaults: UserDefaults
     private let refreshFollowers: () async -> FollowerRefreshCoordinator.Outcome
-    private let refreshWorks: ([String]) async -> String
+    private let refreshWorks: ([String]) async -> AccountWorksRefresher.Outcome
+    private let followersPending: () -> Bool
     private let isEligible: () -> Bool
     private var activity: NSBackgroundActivityScheduler?
     private var observers: [NSObjectProtocol] = []
@@ -94,13 +104,15 @@ final class DailyRefreshScheduler {
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard,
          refreshFollowers: (() async -> FollowerRefreshCoordinator.Outcome)? = nil,
-         refreshWorks: (([String]) async -> String)? = nil, isEligible: (() -> Bool)? = nil) {
+         refreshWorks: (([String]) async -> AccountWorksRefresher.Outcome)? = nil,
+         followersPending: (() -> Bool)? = nil, isEligible: (() -> Bool)? = nil) {
         self.store = store
         self.defaults = defaults
         // Only the main workspace (its key lives in the Keychain) refreshes on its own; a `--root` copy never spends quota.
         self.isEligible = isEligible ?? { store.integrationCredentials.usesKeychain }
         self.refreshFollowers = refreshFollowers ?? { await FollowerRefreshCoordinator.shared.refresh(store: store, manual: false) }
-        self.refreshWorks = refreshWorks ?? { await AccountWorksRefresher.refresh(store: store, accountIDs: $0) }
+        self.refreshWorks = refreshWorks ?? { await AccountWorksRefresher.run(store: store, accountIDs: $0) }
+        self.followersPending = followersPending ?? { FollowerRefreshCoordinator.shared.hasAccountsToRefresh(store: store, manual: false) }
     }
 
     /// Starts the checks: one shortly after launch, one after each wake from sleep, and one every quarter hour (the
@@ -146,13 +158,16 @@ final class DailyRefreshScheduler {
         guard isEligible(), !isRunning else { return .wait }
         let today = FollowerAPI.day(now)
         let previous = Self.record(in: defaults).flatMap { $0.day == today ? $0 : nil }
-        let decision = Self.decide(settings: Self.settings(in: defaults), now: now, today: today, record: previous)
+        let decision = Self.decide(settings: Self.settings(in: defaults), now: now, today: today, record: previous,
+                                   followersPending: previous != nil && followersPending())
         guard case .refresh(let followers, let works) = decision else { return decision }
         isRunning = true
         defer { isRunning = false }
-        var record = previous ?? DayRecord(day: today, attempts: 0, lastAttempt: now, followersDone: false, worksDone: false, note: "")
+        var record = previous ?? DayRecord(day: today, attempts: 0, lastAttempt: now, followersDone: false, worksDone: false,
+                                           failed: false, note: "")
         record.attempts += 1
         record.lastAttempt = now
+        record.failed = false
         Self.store(record, in: defaults)
 
         var notes: [String] = []
@@ -164,17 +179,20 @@ final class DailyRefreshScheduler {
                 notes.append("粉丝：已更新 \(accounts) 个账号")
             case .nothingToRefresh:
                 record.followersDone = true
-                notes.append("粉丝：今天都已更新")
+                notes.append("粉丝：今天已取过")
             case .alreadyRunning:
+                record.failed = true
                 notes.append("粉丝：正在别处刷新，稍后再试")
             case .missingCredentials:
-                record.attempts = Self.maxAttempts   // no retry can help until a key is added
+                // Retried like any failure, so a key added later today still gets today's refresh.
                 followersFailed = true
                 notes.append("粉丝：缺少 TikHub 密钥")
             case .failed(let message):
                 followersFailed = true
                 notes.append("粉丝：\(message)")
             }
+            // Some accounts skipped (offline, out of time) are still untried today: try them again later.
+            if followersFailed || (record.followersDone && followersPending()) { record.failed = true }
         }
         // Offline or no key: the works pages would fail the same way, so they wait for the next try.
         if works, !followersFailed {
@@ -182,8 +200,12 @@ final class DailyRefreshScheduler {
             if ids.isEmpty {
                 record.worksDone = true
             } else {
-                notes.append("作品：" + (await refreshWorks(ids)))
-                record.worksDone = true   // one daily try: a works page costs quota whether or not it changed anything
+                let outcome = await refreshWorks(ids)
+                notes.append("作品：" + outcome.summary)
+                // Done once any account's works came in: retrying a partial result would spend quota on the ones
+                // that did. Nothing in (offline, busy, every account failed) tries again later.
+                record.worksDone = outcome.settled
+                if !outcome.settled { record.failed = true }
             }
         }
         record.note = notes.joined(separator: "；")

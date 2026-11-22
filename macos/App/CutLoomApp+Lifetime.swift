@@ -53,10 +53,13 @@ extension AppDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === window else { return true }
         if AppLifetime.keepsRunning() {
-            // Hidden, not closed: the same window, scroll positions and drafts come back on reopen.
-            _ = mainSplit?.flushAllPendingEdits()
-            mainSplit?.saveLayoutState()
-            sender.orderOut(nil)
+            // Hidden, not closed: the same window and scroll positions come back on reopen. Notes are saved first;
+            // one that can't be asks to retry, drop it or stay, as quitting does.
+            guard let mainSplit else { sender.orderOut(nil); return false }
+            mainSplit.afterSavingEdits {
+                mainSplit.saveLayoutState()
+                sender.orderOut(nil)
+            }
         } else {
             NSApp.terminate(nil)
         }

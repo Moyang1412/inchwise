@@ -156,7 +156,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let picker = NSDatePicker()
         picker.datePickerStyle = .textFieldAndStepper
         picker.datePickerElements = .hourMinute
-        picker.dateValue = Calendar.current.startOfDay(for: Date()).addingTimeInterval(TimeInterval(settings.minuteOfDay * 60))
+        picker.dateValue = DailyRefreshScheduler.date(atMinute: settings.minuteOfDay, on: Date())
         picker.isEnabled = available && settings.enabled
         picker.setAccessibilityLabel("每天自动刷新的时间")
         let pickTarget = ClosureTarget { sender in
@@ -177,7 +177,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let status = available ? DailyRefreshScheduler.statusText(settings: settings, record: DailyRefreshScheduler.record(in: defaults))
             : "独立工作区不会自动刷新，只在你点「刷新」时联网。"
         return Self.stack([enabled, timeRow, works,
-                           Self.note("每个账号每次各用 1 次 TikHub 额度。只在积微运行时刷新；到点时没开，下次打开会补上。"),
+                           Self.note("粉丝每个账号 1 次 TikHub 额度；作品每个账号至少 1 次，还没取全的历史会多翻几页，YouTube 另取 Shorts。"
+                                    + "只在积微运行时刷新；到点时没开，下次打开会补上。"),
                            Self.note(status)])
     }
 

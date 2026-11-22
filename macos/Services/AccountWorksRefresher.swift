@@ -2,25 +2,41 @@ import Foundation
 
 @MainActor
 enum AccountWorksRefresher {
+    /// What a refresh said, and whether it got anywhere: 每天自动刷新 tries again later when it didn't.
+    struct Outcome: Equatable {
+        var summary: String
+        /// At least one account's works came in, or there was nothing to refresh.
+        var settled: Bool
+    }
+
     static func refresh(store: WorkspaceStore, accountIDs: [String]) async -> String {
+        await run(store: store, accountIDs: accountIDs).summary
+    }
+
+    static func run(store: WorkspaceStore, accountIDs: [String]) async -> Outcome {
         do {
             let key = try store.integrationCredentials.credential(for: .tikHub)
-            return await refresh(store: store, accountIDs: accountIDs, key: key, transport: IntegrationHTTP.production)
+            return await run(store: store, accountIDs: accountIDs, key: key, transport: IntegrationHTTP.production)
         } catch {
-            return error.localizedDescription
+            return Outcome(summary: error.localizedDescription, settled: false)
         }
     }
 
     static func refresh(store: WorkspaceStore, accountIDs: [String], key: String,
                         transport: @escaping IntegrationHTTP.Transport, observedAt: Date = Date()) async -> String {
+        await run(store: store, accountIDs: accountIDs, key: key, transport: transport, observedAt: observedAt).summary
+    }
+
+    static func run(store: WorkspaceStore, accountIDs: [String], key: String,
+                    transport: @escaping IntegrationHTTP.Transport, observedAt: Date = Date()) async -> Outcome {
         var seen = Set<String>()
         let eligible = accountIDs.filter { accountID in
             guard seen.insert(accountID).inserted, let account = store.account(byID: accountID) else { return false }
             return account.enabled && FollowerRefreshCoordinator.binding(for: account, in: store) != nil
         }
-        guard !eligible.isEmpty else { return "没有可刷新的已绑定账号。" }
+        guard !eligible.isEmpty else { return Outcome(summary: "没有可刷新的已绑定账号。", settled: true) }
         let ids = eligible.filter { !store.refreshingWorkAccounts.contains($0) }
-        guard !ids.isEmpty else { return "账号作品正在刷新。" }
+        guard !ids.isEmpty else { return Outcome(summary: "账号作品正在刷新。", settled: false) }
         store.refreshingWorkAccounts.formUnion(ids)
         defer { store.refreshingWorkAccounts.subtract(ids) }
         let stateID = store.snapshot.stateID
@@ -116,11 +132,12 @@ enum AccountWorksRefresher {
                 store.appendDiagnostic("works", ["platform": store.account(byID: accountID)?.platform ?? "", "account": accountID,
                                                  "failure": failure])
             }
-            return ([summary(report, alreadyRunning: eligible.count - ids.count)] + partial).filter { !$0.isEmpty }.joined(separator: "；")
+            let text = ([summary(report, alreadyRunning: eligible.count - ids.count)] + partial).filter { !$0.isEmpty }.joined(separator: "；")
+            return Outcome(summary: text, settled: !report.succeeded.isEmpty)
         } catch is CancellationError {
-            return changed ? "已取消，已完成的账号作品已保存。" : "已取消，保留上次作品。"
+            return Outcome(summary: changed ? "已取消，已完成的账号作品已保存。" : "已取消，保留上次作品。", settled: changed)
         } catch {
-            return error.localizedDescription
+            return Outcome(summary: error.localizedDescription, settled: changed)
         }
     }
 
