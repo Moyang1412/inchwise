@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// One comment as the browser helper read it from the platform: who, when, what, and its 楼中楼.
-struct WorkComment: Decodable, Equatable {
+struct WorkComment: Decodable, Equatable, Sendable {
     let id: String
     let author: String
     let text: String
@@ -17,7 +17,7 @@ struct WorkComment: Decodable, Equatable {
 }
 
 /// A work's comments as the last pull saved them (`comments/<account>/<work>.json` in 积微's folder).
-struct WorkCommentFile: Decodable, Equatable {
+struct WorkCommentFile: Decodable, Equatable, Sendable {
     let platform: String
     let accountId: String
     let workId: String

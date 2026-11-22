@@ -70,6 +70,7 @@ extension WorkReviewView {
             return
         }
 
+        renderCommentInsights(file.comments)
         let expanded = commentsExpandedWorkID == work.id
         let ordered = WorkComments.ordered(file.comments)
         var budget = expanded ? Self.maxShownRows : Int.max
@@ -99,6 +100,52 @@ extension WorkReviewView {
         note.textColor = .tertiaryLabelColor
         PanelUI.addFullWidthRow(note, to: commentsHost)
     }
+
+    /// 评论洞察 above the comments: how many ask something, praise or complain, the words that keep coming up, and the
+    /// most-liked questions — the next video's topics. Worked out on this Mac from the pulled file.
+    private func renderCommentInsights(_ comments: [WorkComment]) {
+        let insights = CommentInsights.make(comments, keywordLimit: 5, questionLimit: 3)
+        guard insights.total >= Self.insightMinimum else { return }
+        var summary = insights.summary
+        if !insights.keywords.isEmpty { summary += " · 常提到：" + insights.keywords.map(\.0).joined(separator: "、") }
+        let card = NSStackView()
+        card.identifier = NSUserInterfaceItemIdentifier("work-review.comment-insights")
+        card.orientation = .vertical
+        card.alignment = .leading
+        card.spacing = 4
+        let line = PanelUI.makeCaption(summary, size: 12)
+        line.textColor = .secondaryLabelColor
+        PanelUI.addFullWidthRow(line, to: card)
+        for question in insights.questions {
+            let likes = question.likes > 0 ? "（♥ \(PanelUI.formatMetricNumber(question.likes, compact: true))）" : ""
+            let ask = PanelUI.makeInlineCaption("问：" + question.text.split(whereSeparator: \.isNewline).joined(separator: " ") + likes,
+                                                size: 12, horizontalCompression: .defaultLow)
+            ask.lineBreakMode = .byTruncatingTail
+            ask.toolTip = question.text
+            PanelUI.addFullWidthRow(ask, to: card)
+        }
+        // A 2 pt accent rule on the left, the text 10 pt in from it.
+        card.edgeInsets = NSEdgeInsetsZero
+        let host = NSView()
+        host.translatesAutoresizingMaskIntoConstraints = false
+        let rule = ThemedLayerView()
+        rule.dynamicBackgroundProvider = { NSColor.controlAccentColor.withAlphaComponent(0.5) }
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        card.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(rule)
+        host.addSubview(card)
+        NSLayoutConstraint.activate([
+            rule.leadingAnchor.constraint(equalTo: host.leadingAnchor), rule.widthAnchor.constraint(equalToConstant: 2),
+            rule.topAnchor.constraint(equalTo: host.topAnchor, constant: 2), rule.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -2),
+            card.leadingAnchor.constraint(equalTo: rule.trailingAnchor, constant: 10), card.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            card.topAnchor.constraint(equalTo: host.topAnchor, constant: 2), card.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -2),
+        ])
+        PanelUI.addFullWidthRow(host, to: commentsHost)
+        commentsHost.setCustomSpacing(12, after: host)
+    }
+
+    /// Fewer comments than this: read them, there's nothing to sum up.
+    static let insightMinimum = 5
 
     private func commentView(_ comment: WorkComment, expanded: Bool, replyLimit: Int = 0, isReply: Bool = false) -> NSView {
         let stack = NSStackView()
