@@ -2,7 +2,7 @@ import AppKit
 
 /// ⌘, — system-settings-style toolbar tabs: 通用 · 外观 · 账号与连接 · 高级.
 /// One column per page; labels trailing-aligned, controls leading-aligned (Mac form convention).
-/// Everything here is a front for preferences that already exist elsewhere; nothing new is stored.
+/// Everything here is a front for preferences owned elsewhere (DailyRefreshScheduler, AppLifetime, the status item…).
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     static let tabTitles = ["通用", "外观", "账号与连接", "高级"]
@@ -19,6 +19,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         var openAccounts: () -> Void
         var backup: () -> Void
         var restore: () -> Void
+        /// 每天自动刷新 settings changed: check right away (turning it on after the set time refreshes now).
+        var dailyRefreshChanged: () -> Void = {}
+        /// nil: 登录时打开 isn't offered (an isolated `--root` workspace, snapshots, self-tests).
+        var opensAtLogin: (() -> Bool)? = nil
+        var setOpensAtLogin: (Bool) -> String? = { _ in nil }
+        var preferences: UserDefaults = .standard
     }
 
     private let hooks: Hooks
@@ -85,6 +91,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
 
+    /// After a control's action returns: a rebuild inside the action would free the control and its target mid-call.
+    private func refreshSoon() {
+        Task { @MainActor [weak self] in self?.refresh() }
+    }
+
     private func didSelectTab(_ index: Int, animated: Bool = true) {
         guard let window, tabs.tabViewItems.indices.contains(index) else { return }
         UserDefaults.standard.set(index, forKey: Self.selectedTabKey)
@@ -123,7 +134,77 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func generalRows() -> [(String, NSView)] {
         let menuBar = checkbox("在菜单栏显示今天涨粉", on: hooks.isMenuBarFollowersOn()) { [hooks] on in hooks.setMenuBarFollowers(on) }
         let menuBarNote = Self.note("点开可看每个平台的粉丝和 30 天走势，不联网。")
-        return [("菜单栏：", Self.stack([menuBar, menuBarNote]))]
+        return [("自动刷新：", dailyRefreshControls()),
+                ("菜单栏：", Self.stack([menuBar, menuBarNote])),
+                ("后台：", backgroundControls())]
+    }
+
+    /// 每天 [09:00] 自动刷新粉丝数 · 同时刷新作品列表, with what the last run did.
+    private func dailyRefreshControls() -> NSView {
+        let defaults = hooks.preferences
+        let settings = DailyRefreshScheduler.settings(in: defaults)
+        let available = hooks.store.integrationCredentials.usesKeychain
+        let update: ((inout DailyRefreshScheduler.Settings) -> Void) -> Void = { [weak self, hooks] change in
+            var next = DailyRefreshScheduler.settings(in: defaults)
+            change(&next)
+            DailyRefreshScheduler.save(next, in: defaults)
+            hooks.dailyRefreshChanged()
+            self?.refreshSoon()
+        }
+        let enabled = checkbox("每天定时刷新粉丝数", on: settings.enabled) { on in update { $0.enabled = on } }
+        enabled.isEnabled = available
+        let picker = NSDatePicker()
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = .hourMinute
+        picker.dateValue = Calendar.current.startOfDay(for: Date()).addingTimeInterval(TimeInterval(settings.minuteOfDay * 60))
+        picker.isEnabled = available && settings.enabled
+        picker.setAccessibilityLabel("每天自动刷新的时间")
+        let pickTarget = ClosureTarget { sender in
+            guard let date = (sender as? NSDatePicker)?.dateValue else { return }
+            update { $0.minuteOfDay = DailyRefreshScheduler.minuteOfDay(date) }
+        }
+        picker.target = pickTarget
+        picker.action = #selector(ClosureTarget.fire(_:))
+        retain(pickTarget, on: picker)
+        let timeLabel = NSTextField(labelWithString: "时间")
+        timeLabel.font = ThemeTokens.Typography.body
+        timeLabel.textColor = available && settings.enabled ? .labelColor : .disabledControlTextColor
+        let timeRow = NSStackView(views: [timeLabel, picker])
+        timeRow.spacing = ThemeTokens.Spacing.sm
+        timeRow.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)   // under the checkbox's words
+        let works = checkbox("同时刷新作品列表", on: settings.includeWorks) { on in update { $0.includeWorks = on } }
+        works.isEnabled = available && settings.enabled
+        let status = available ? DailyRefreshScheduler.statusText(settings: settings, record: DailyRefreshScheduler.record(in: defaults))
+            : "独立工作区不会自动刷新，只在你点「刷新」时联网。"
+        return Self.stack([enabled, timeRow, works,
+                           Self.note("每个账号每次各用 1 次 TikHub 额度。只在积微运行时刷新；到点时没开，下次打开会补上。"),
+                           Self.note(status)])
+    }
+
+    private func backgroundControls() -> NSView {
+        let defaults = hooks.preferences
+        let keep = checkbox("关闭窗口后继续在后台运行", on: AppLifetime.keepsRunning(in: defaults)) { [weak self] on in
+            AppLifetime.setKeepsRunning(on, in: defaults)
+            self?.refreshSoon()
+        }
+        var views: [NSView] = [keep, Self.note("按 ⌘Q 才会退出；点程序坞或菜单栏图标重新打开窗口。")]
+        if let opensAtLogin = hooks.opensAtLogin {
+            let login = checkbox("登录 Mac 时在后台打开积微", on: opensAtLogin()) { [weak self, hooks] on in
+                let problem = hooks.setOpensAtLogin(on)
+                self?.refreshSoon()
+                if let problem, let window = self?.window {
+                    let alert = NSAlert()
+                    alert.messageText = on ? "没能加入登录项" : "没能移出登录项"
+                    alert.informativeText = problem
+                    alert.beginSheetModal(for: window)
+                }
+            }
+            views.append(login)
+            if AppLifetime.loginItemNeedsApproval {
+                views.append(Self.note("需要在「系统设置 › 通用 › 登录项」里允许积微。"))
+            }
+        }
+        return Self.stack(views)
     }
 
     private func appearanceRows() -> [(String, NSView)] {

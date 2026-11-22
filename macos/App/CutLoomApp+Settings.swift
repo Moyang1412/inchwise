@@ -21,7 +21,12 @@ extension AppDelegate {
                 restore: { [weak self] in
                     self?.window?.makeKeyAndOrderFront(nil)
                     self?.mainSplit?.confirmWorkspaceRestore()
-                }
+                },
+                dailyRefreshChanged: { [weak self] in
+                    Task { @MainActor in await self?.dailyRefresh?.tick() }
+                },
+                opensAtLogin: split.store.integrationCredentials.usesKeychain ? { AppLifetime.opensAtLogin } : nil,
+                setOpensAtLogin: { AppLifetime.setOpensAtLogin($0) }
             )
             settingsWindow = SettingsWindowController(hooks: hooks)
         }

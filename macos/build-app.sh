@@ -44,6 +44,7 @@ swiftc \
   -framework AVFoundation \
   -framework AVKit \
   -framework CryptoKit \
+  -framework ServiceManagement \
   -o "$BUILD_DIR/Inchwise-arm64" \
   "${SOURCES[@]}"
 
@@ -58,6 +59,7 @@ elif swiftc \
   -framework AVFoundation \
   -framework AVKit \
   -framework CryptoKit \
+  -framework ServiceManagement \
   -o "$BUILD_DIR/Inchwise-x86_64" \
   "${SOURCES[@]}"; then
   lipo -create "$BUILD_DIR/Inchwise-arm64" "$BUILD_DIR/Inchwise-x86_64" -output "$STAGE_EXECUTABLE"

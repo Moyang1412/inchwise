@@ -7,7 +7,7 @@ extension InboxFollowerDashboardView {
         refreshButton.isHidden = count == 0
         refreshButton.isEnabled = !refreshing
         refreshButton.title = refreshing ? "正在刷新…" : "刷新粉丝（\(count) 次额度）"
-        refreshButton.toolTip = "现在去取每个已连接账号的粉丝数（每个账号 1 次 TikHub 额度）。平时每天会自动取一次。"
+        refreshButton.toolTip = "现在去取每个已连接账号的粉丝数（每个账号 1 次 TikHub 额度）。" + (store.integrationCredentials.usesKeychain ? DailyRefreshScheduler.scheduleHint() : "")
     }
 
     @objc func refreshFollowersTapped() {

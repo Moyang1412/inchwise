@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private(set) var mainSplit: MainSplitViewController?
     private(set) var followerStatusItem: FollowerStatusItemController?
     var settingsWindow: SettingsWindowController?
+    private(set) var dailyRefresh: DailyRefreshScheduler?
+    /// Opened by the login window: stay in the background (menu bar / Dock) until asked for.
+    private var launchedHidden = false
     private let rootOverride: URL?
     private var appearanceObservation: NSKeyValueObservation?
     private static let mainWindowAutosaveName = "CutLoomMainWindow"
@@ -21,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     init(rootOverride: URL?) {
         self.rootOverride = rootOverride
         super.init()
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        launchedHidden = AppLifetime.launchedAsLoginItem()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -47,19 +54,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !hasSavedFrame {
             win.center()
         }
-        win.makeKeyAndOrderFront(nil)
+        if !launchedHidden { win.makeKeyAndOrderFront(nil) }
         self.window = win
 
         installMainMenu()
         let statusItem = FollowerStatusItemController(store: store) { [weak self] in
             guard let self else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            self.window?.makeKeyAndOrderFront(nil)
+            self.showMainWindow()
             self.mainSplit?.switchMode(.inbox)
         }
         followerStatusItem = statusItem
         if FollowerStatusItemController.isEnabled() { statusItem.install() }
-        NSApp.activate(ignoringOtherApps: true)
+        if !launchedHidden { NSApp.activate(ignoringOtherApps: true) }
+        let scheduler = DailyRefreshScheduler(store: store)
+        dailyRefresh = scheduler
+        scheduler.start()
         // Accounts bound before photos were saved: fetch each one's profile once so 今天 / 账号 show real avatars.
         if !FollowerRefreshCoordinator.shared.accountsNeedingAvatar(store: store).isEmpty {
             Task { @MainActor in
@@ -67,14 +76,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 _ = await FollowerRefreshCoordinator.shared.backfillAvatars(store: store)
             }
         }
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard sender === window else { return true }
-        NSApp.terminate(nil)
-        return false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

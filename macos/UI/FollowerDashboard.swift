@@ -24,7 +24,6 @@ final class FollowerDashboard: NSView, NSTextFieldDelegate {
     var manage: (() -> Void)?
     private var busy = false
     private var requestTask: Task<Void, Never>?
-    private var attempted = ""
     private var context = ""
     private var contextTitle = "全部账号"
     private var drafts = [String:String]()
@@ -251,7 +250,6 @@ final class FollowerDashboard: NSView, NSTextFieldDelegate {
             (window?.contentView ?? self).layoutSubtreeIfNeeded()
             scroll(to: savedOrigin)
         }
-        if store.integrationCredentials.usesKeychain, attempted != day, window != nil, !busy { attempted = day; refresh(manual:false) }
     }
     // The only action on a row (e.g. 确认账号 on an unconnected account) stays visible; secondary ones reveal on hover.
     private func addAccountRow(_ views: [NSView], action: NSButton, to stack: NSStackView, revealOnHover: Bool = true) {
@@ -500,7 +498,6 @@ final class FollowerDashboard: NSView, NSTextFieldDelegate {
             }
             if let avatar = avatarURLs[platform + ":" + remoteID] { store.recordAvatar(accountID: account.id, remoteURL: avatar) }
             choices.removeAll { $0.0 == platform }
-            attempted = ""
             status.stringValue = "已绑定 \(platform) · \(name)"
         } catch { status.stringValue = error.localizedDescription }
     }
