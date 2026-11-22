@@ -256,7 +256,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     static func main() {
         let args = CommandLine.arguments
         var rootOverride: URL? = nil
-        if let idx = args.firstIndex(of: "--root"), idx + 1 < args.count {
+        if let idx = args.firstIndex(of: "--root") {
+            // A `--root` with no directory after it must not fall through to the real workspace.
+            guard idx + 1 < args.count, !args[idx + 1].isEmpty, !args[idx + 1].hasPrefix("-") else {
+                fputs("--root 后面要跟一个工作区目录\n", stderr)
+                Foundation.exit(2)
+            }
             rootOverride = URL(fileURLWithPath: args[idx + 1])
         }
 
@@ -322,7 +327,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // migrate or restore anything on this Mac.
         let readOnlyExports: Set<String> = ["widget-summary", "accounts", "account-works"]
         let target = args.firstIndex(of: "--export").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
-        let pureExport = target.map(readOnlyExports.contains) ?? false && !args.contains("--seed-extended-accounts")
+        // An unknown or missing target is refused before a store opens: a writable one could migrate or prune backups.
+        if args.contains("--export"), !(target.map(readOnlyExports.contains) ?? false) {
+            fputs("--export 只支持 widget-summary、accounts、account-works\n", stderr)
+            return 2
+        }
+        let pureExport = target != nil && !args.contains("--seed-extended-accounts")
         let store = WorkspaceStore(rootOverride: rootURL, readOnly: pureExport)   // loads on init
 
         if args.contains("--seed-extended-accounts") {
@@ -334,9 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case "widget-summary": print(store.exportWidgetSummaryJSON())
         case "accounts": print(store.exportAccountsJSON())
         case "account-works": print(store.exportAccountWorksJSON())
-        default:
-            fputs("--export 只支持 widget-summary、accounts、account-works\n", stderr)
-            return 1
+        default: break
         }
         return 0
     }

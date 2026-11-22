@@ -19,8 +19,8 @@ extension AccountsWorkspaceView {
         hdr.alignment = .centerY
         hdr.spacing = 8
 
-        let explain = PanelUI.makeCaption("浏览器助手是积微旁边的一个小程序（用 Node.js 运行），会为每个账号开一个单独的 Chrome。你在里面登录一次各平台，之后它从登录后的页面读粉丝和播放。"
-                                          + "粉丝数直接生效，「今天」和曲线跟着更新（不会改你手填的数）；作品数据先进「待审」。和 TikHub 两种方式可以同时用。发布时它只帮你填好，不会替你点最终发布。", size: 11)
+        let explain = PanelUI.makeCaption("浏览器助手是积微旁边的一个小程序（用 Node.js 运行），会为每个账号开一个单独的 Chrome。你在里面登录一次各平台，之后它从登录后的页面读粉丝数和评论。"
+                                          + "粉丝数直接生效，「今天」和曲线跟着更新（不会改你手填的数）。和 TikHub 两种方式可以同时用。它只读，不会替你发布或评论。", size: 11)
 
         // Rows (and the config read) only while expanded: this section is rebuilt on every 账号 reload.
         var brandRows: [NSView] = []

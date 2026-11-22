@@ -90,6 +90,11 @@ extension WorkspaceStore {
         return "墨点实验室"
     }
 
+    /// Every account's own rows, before works shared by two accounts are folded into one.
+    func publishedWorksOnEveryAccount() -> [PublishedWork] {
+        publishedWorksIndex().allAccounts
+    }
+
     func publishedWorks(accountID: String) -> [PublishedWork] {
         publishedWorksIndex().allAccounts.filter { $0.accountID == accountID }
     }
@@ -267,7 +272,7 @@ extension WorkspaceStore {
             let date = published ? publishedAt : ReleaseEvidence.date(rawDate, memo: &dateMemo)
             guard let date else { continue }
             let item = itemsByID[itemID]
-            let explicitAccountID = release["accountId"] as? String
+            let explicitAccountID = (release["accountId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let brand = explicitAccountID.flatMap { accountsByID[$0]?.brand } ?? release["brand"] as? String
                 ?? item.map { Self.legacyBrand(for: $0, row: rowsByID[itemID, default: [:]]) } ?? ""
             let candidates = accountsByBrand[BrandPlatform(brand: brand, platform: platform), default: []]

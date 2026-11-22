@@ -313,7 +313,7 @@ final class PublishCalendarView: NSView {
     /// An empty day says whether it's past or ahead, and offers the nearest days that do have videos.
     private func renderEmptyDay() {
         let future = selectedDay > FollowerAPI.day(Date())
-        let hint = PanelUI.makeCaption(future ? "这天还没有排期的视频。给作品定好发布时间后会出现在这里。"
+        let hint = PanelUI.makeCaption(future ? "这天还没到。发布后的作品会在刷新后出现在这里。"
                                               : "这天没有发视频。日历上有标签的日子，点开能看各账号当天的作品和数据。", size: 12)
         hint.setContentHuggingPriority(.defaultLow, for: .horizontal)
         // A sprout growing out of the page: the day is still open.

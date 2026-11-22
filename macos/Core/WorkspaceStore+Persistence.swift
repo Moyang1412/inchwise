@@ -173,15 +173,18 @@ extension WorkspaceStore {
         rawState["protocol"] = "media-workbench/core"
         rawState["schemaVersion"] = 2
         rawState["hashAlgorithm"] = "canonical-json-v1"
-        rawState["episodes"] = episodes
-        rawState["releases"] = releases
-        rawState["accounts"] = accounts
-        rawState["metricSnapshots"] = metricSnapshots
-        rawState["assets"] = assets
-        rawState["draftVersions"] = draftVersions
-        rawState["generationRuns"] = [[String: Any]]()
-        rawState["proposals"] = [[String: Any]]()
-        rawState["decisions"] = [[String: Any]]()
+        // A v1 state is converted whole. A v2 state short of one array only gets what is missing and keeps every
+        // row: 3.0 reads releases and metric snapshots but no longer writes them, so a rebuilt array can't be recovered.
+        func fill(_ key: String, _ value: [[String: Any]]) { if version < 2 || rawState[key] == nil { rawState[key] = value } }
+        if version < 2 { rawState["accounts"] = accounts }
+        fill("episodes", episodes)
+        fill("releases", releases)
+        fill("metricSnapshots", metricSnapshots)
+        fill("assets", assets)
+        fill("draftVersions", draftVersions)
+        fill("generationRuns", [])
+        fill("proposals", [])
+        fill("decisions", [])
         return true
     }
 

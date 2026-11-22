@@ -25,9 +25,32 @@ extension AppDelegate {
             return "data-guards: the manual form could not clear a field"
         }
 
-
+        if let failure = checkPartialEnvelope(store) { return failure }
         if let failure = checkStoreRaces() { return failure }
-        print("data-guards: PASS (snapshot merge, load races)")
+        print("data-guards: PASS (snapshot merge, partial envelope kept, load races)")
+        return nil
+    }
+
+    /// A v2 state short of one envelope array: the migration fills that array and keeps the legacy releases,
+    /// metric snapshots and accounts as they are (3.0 can't rebuild them).
+    @MainActor
+    private static func checkPartialEnvelope(_ store: WorkspaceStore) -> String? {
+        let release: [String: Any] = ["id": "legacy-release", "episodeId": "legacy", "platform": "B站", "status": "published",
+                                      "publishedAt": "2026-10-01", "accountId": "acct-legacy"]
+        let metric: [String: Any] = ["id": "legacy-metric", "episodeId": "legacy", "platform": "B站", "values": ["views": 9]]
+        let accounts = store.rawState["accounts"] as? [[String: Any]] ?? []
+        store.rawState["schemaVersion"] = 2
+        store.rawState["items"] = [["id": "legacy", "title": "旧作品", "platform": "抖音", "publishedAt": "2026-09-01"]]
+        store.rawState["releases"] = [release]
+        store.rawState["metricSnapshots"] = [metric]
+        store.rawState.removeValue(forKey: "episodes")
+        guard store.migrateToEnvelope(), (store.rawState["episodes"] as? [[String: Any]])?.count == 1,
+              (store.rawState["releases"] as? [[String: Any]])?.map({ $0["id"] as? String }) == ["legacy-release"],
+              (store.rawState["metricSnapshots"] as? [[String: Any]])?.map({ $0["id"] as? String }) == ["legacy-metric"],
+              (store.rawState["accounts"] as? [[String: Any]])?.count == accounts.count,
+              (store.rawState["accounts"] as? [[String: Any]])?.first?["brand"] as? String == accounts.first?["brand"] as? String else {
+            return "data-guards: a v2 state missing episodes lost its releases, metric snapshots or accounts"
+        }
         return nil
     }
 

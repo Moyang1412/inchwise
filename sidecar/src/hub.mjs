@@ -124,11 +124,12 @@ async function main() {
       const platforms = Object.values(out).flatMap((r) => Object.values(r.platforms || {}));
       if (platforms.every((p) => !p.files) && platforms.some((p) => p.errors?.length)) process.exitCode = 2;
     } else if (cmd === 'web' || cmd === 'widget-preview') {
-      const { startWidgetServer, fetchCutLoomWidgetSummary } = await import('./widget-server.mjs').catch(() => ({}));
+      const { startWidgetServer, fetchCutLoomWidgetSummary } = await import('./widget-server.mjs');
       if (cmd === 'widget-preview') {
         console.log(JSON.stringify(fetchCutLoomWidgetSummary(cfg), null, 2));
-      } else if (startWidgetServer) {
-        startWidgetServer(cfg);
+      } else {
+        // A weak token or a taken port rejects here and reaches main()'s error path.
+        await startWidgetServer({ config: cfg });
         await new Promise(() => {});
       }
     } else {

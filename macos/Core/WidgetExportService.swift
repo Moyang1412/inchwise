@@ -150,10 +150,14 @@ extension WorkspaceStore {
     /// 最新一期 on the widget: the newest published work on any enabled account, with its own numbers.
     private func buildWidgetLatestEpisode() -> [String: Any]? {
         let enabled = Set(accounts.filter(\.enabled).map(\.id))
-        guard let work = allPublishedWorks()
+        // Filter before the fold: a disabled account's copy of a work must not stand in for the enabled one.
+        guard let work = publishedWorksOnEveryAccount()
             .filter({ enabled.contains($0.accountID) && $0.publishedAt != nil })
             .max(by: { ($0.publishedAt!, $0.id) < ($1.publishedAt!, $1.id) }) else { return nil }
-        let coverPath = work.coverFileURL.map(\.path).flatMap { fileManager.fileExists(atPath: $0) ? $0 : nil }
+        // The sidecar serves this file to the phone: only a real file inside covers/works, links resolved.
+        let coversRoot = appRoot.appendingPathComponent("covers/works", isDirectory: true).resolvingSymlinksInPath().path + "/"
+        let coverPath = work.coverFileURL.map { $0.resolvingSymlinksInPath().path }
+            .flatMap { $0.hasPrefix(coversRoot) && fileManager.fileExists(atPath: $0) ? $0 : nil }
         return [
             "itemId": work.id,
             "issueCode": NSNull(),

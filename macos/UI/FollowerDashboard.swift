@@ -511,11 +511,8 @@ final class FollowerDashboard: NSView, NSTextFieldDelegate {
         let stats = [("播放", work.views), ("赞", work.likes), ("评论", work.comments)].compactMap { label, value in value.map { "\(label) \($0.formatted())" } }
         let caption = (stats.isEmpty ? ["暂无数据"] : stats).joined(separator: " · ")
         let title = WorkTitle.split(work.title, platform: account.platform).title
-        let linked = store.linkedItemID(platform: account.platform, workID: work.id) != nil
-        let badge = PanelUI.makeCaption(linked ? "已关联" : "未关联", size: 11)
-        badge.toolTip = linked ? "数据会写入该条目的复盘" : "在检查器里绑定这条作品的发布链接后，刷新即可写入复盘数据"
         let text = NSStackView(views: [NSTextField(wrappingLabelWithString: title), PanelUI.makeCaption(caption, size: 11)]); text.orientation = .vertical; text.alignment = .leading; text.spacing = 2
-        row([text, NSView(), badge, button("写复盘") { [weak self] in self?.scope(account.id + ":" + work.id, title); self?.reload(); self?.window?.makeFirstResponder(self?.note) }])
+        row([text, NSView(), button("写复盘") { [weak self] in self?.scope(account.id + ":" + work.id, title); self?.reload(); self?.window?.makeFirstResponder(self?.note) }])
     }
     private func openWorks(_ account: AccountRecord) {
         guard binding(account) != nil else { return }

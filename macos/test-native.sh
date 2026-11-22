@@ -33,9 +33,14 @@ echo 'independent-runtime: PASS'
 # read-only exports the widget and the 浏览器助手 use.
 "$APP" --seed-extended-accounts --root "$NATIVE_ROOT" >/dev/null
 "$APP" account snapshot add --account acct_modian_bilibili --date 2026-11-20 --followers 1200 --source manual --root "$NATIVE_ROOT" >/dev/null
+STATE_BEFORE=$(shasum -a 256 "$NATIVE_ROOT/state.json" | cut -d' ' -f1)
 ACCOUNTS_JSON=$("$APP" --export accounts --root "$NATIVE_ROOT")
 WIDGET_JSON=$("$APP" --export widget-summary --root "$NATIVE_ROOT")
 WORKS_JSON=$("$APP" --export account-works --root "$NATIVE_ROOT")
+if [[ "$(shasum -a 256 "$NATIVE_ROOT/state.json" | cut -d' ' -f1)" != "$STATE_BEFORE" ]]; then
+  echo 'native-state-and-exports: FAIL (a read-only export changed state.json)'
+  exit 1
+fi
 python3 - "$NATIVE_ROOT/state.json" "$ACCOUNTS_JSON" "$WIDGET_JSON" "$WORKS_JSON" <<'PY'
 import json, sys
 state = json.load(open(sys.argv[1]))
@@ -45,20 +50,23 @@ ids = {a['id'] for a in accounts['accounts']} if isinstance(accounts, dict) else
 assert 'acct_modian_bilibili' in ids, ids
 assert widget['activeOnly'] is True and widget['totalFollowers'] >= 1200, widget
 assert works.get('ok') is True, works
-print('native-state-and-exports: PASS')
+print('native-state-and-exports: PASS (state.json unchanged by the exports)')
 PY
-if "$APP" --export agent --root "$NATIVE_ROOT" >/dev/null 2>&1; then
-  echo 'removed-export-rejected: FAIL'
-  exit 1
-fi
-# A removed item command must fail at once rather than open a window (perl's alarm stops a hang).
-REMOVED_STATUS=0
-perl -e 'alarm 20; exec @ARGV' "$APP" --create-item --title x --root "$NATIVE_ROOT" >/dev/null 2>&1 || REMOVED_STATUS=$?
-if [[ "$REMOVED_STATUS" != 2 ]]; then
-  echo "removed-export-rejected: FAIL (--create-item exited $REMOVED_STATUS)"
-  exit 1
-fi
-echo 'removed-export-rejected: PASS'
+# Removed or malformed commands fail with 2 at once, never open a window (perl's alarm stops a hang) and never
+# fall back to the real workspace.
+expect_exit_2() {
+  local status=0
+  perl -e 'alarm 20; exec @ARGV' "$APP" "$@" >/dev/null 2>&1 || status=$?
+  if [[ "$status" != 2 ]]; then
+    echo "removed-export-rejected: FAIL ($* exited $status)"
+    exit 1
+  fi
+}
+expect_exit_2 --export agent --root "$NATIVE_ROOT"
+expect_exit_2 --export --root "$NATIVE_ROOT"
+expect_exit_2 --create-item --title x --root "$NATIVE_ROOT"
+expect_exit_2 --root --export accounts
+echo 'removed-export-rejected: PASS (removed flags, unknown export, --root without a directory)'
 
 CORRUPT="$(mktemp -d /tmp/media-workbench-native-corrupt.XXXXXX)"
 cp "$NATIVE_ROOT/state.json" "$CORRUPT/state.json"

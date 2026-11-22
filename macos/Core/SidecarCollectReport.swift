@@ -11,7 +11,7 @@ enum SidecarCollectReport {
         guard let start = output.range(of: "{")?.lowerBound,
               let data = String(output[start...]).data(using: .utf8),
               let byBrand = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-        var updated = 0, waiting = 0, kept = 0, proposals = 0
+        var updated = 0, waiting = 0, kept = 0
         var problems: [String] = []
         for key in byBrand.keys.sorted() {
             guard let result = byBrand[key] as? [String: Any] else { continue }
@@ -47,12 +47,10 @@ enum SidecarCollectReport {
                     problems.append("\(brand) · \(name)：没取到，可能没登录")
                 }
             }
-            proposals += (result["metricProposals"] as? [Any])?.count ?? 0
         }
         var lines: [String] = []
         if updated > 0 { lines.append("采集完成：\(updated) 天的粉丝数已更新，「今天」和曲线已同步。") }
         if waiting > 0 { lines.append("\(waiting) 天和你手填的数不同，放进了待审，请在本页上方决定用哪个。") }
-        if proposals > 0 { lines.append("\(proposals) 份作品数据进了待审，请在本页上方核对采纳。") }
         if lines.isEmpty { lines.append(kept > 0 ? "采集完成，粉丝数和已有的一样，没有要改的。" : "采集完成，但没有读到新数据。") }
         lines += problems.prefix(8)
         if problems.count > 8 { lines.append("另有 \(problems.count - 8) 个平台没有写入") }
