@@ -50,11 +50,11 @@
 ## 数据从哪里来
 
 - **TikHub 接口**：按账号查询粉丝数、作品和公开作品链接。API Token 只存在本机钥匙串。每次请求前在本地预留 0.01 美元，每个自然月最多 50 美元；这是本机的保守上限，不是账单。账号第一次取作品时会往前翻页拉全历史（每页一次），之后只取最新一页。
-- **浏览器助手**（`sidecar/`）：用你已登录的独立 Chrome 资料读取粉丝数和评论。每个品牌用一个单独的 Chrome 资料。它也能帮你填好发布表单，但会停在最后一步，"发布"由你自己点。
-- **手动和导入**：可以直接输入某天的粉丝数，也可以导入 CSV / JSON 报表（导入的作品数据直接生效）。外部脚本或 Agent 用 `account snapshot add` 写入的粉丝数、以及浏览器助手交回的数据，先进入"待审"，你采纳后才生效。
+- **浏览器助手**（`sidecar/`）：用你已登录的独立 Chrome 资料读取粉丝数和评论。每个品牌用一个单独的 Chrome 资料。它读到的粉丝数直接生效；如果那天你已经手动输入过，就进入"待审"。
+- **手动和导入**：可以直接输入某天的粉丝数，也可以导入 CSV / JSON 粉丝报表（直接生效）。外部脚本或 Agent 用 `account snapshot add --source agent:…` 写入的粉丝数先进入"待审"，你采纳后才生效。
 - **只读小组件**：可选的本地网关，把已生效的数字提供给 iPhone 小组件，访问需要令牌。
 
-DeepSeek 工具（网页搜索、识字、转写、配音）在菜单「创作工具 → AI 与数据工具…」里，只有点「运行」时才调用接口，并会把你选的文字、图片、文件或音轨发给 DeepSeek。
+DeepSeek 工具（网页搜索、识字、转写、配音）在菜单「工具 → AI 与数据工具…」里，只有点「运行」时才调用接口，并会把你选的文字、图片、文件或音轨发给 DeepSeek。
 
 ## 构建与运行
 
@@ -82,24 +82,22 @@ open dist-next/Inchwise.app
 ```bash
 APP=dist-next/Inchwise.app/Contents/MacOS/Inchwise
 
-# 导入发布后的平台数据（JSON 或 CSV，中英文列名都可以）
-$APP --import-video-data ./analytics.csv --json
-
-# 记一条粉丝数（进入待审）
+# 列出账号 / 记一条粉丝数（--source agent:* 进入待审）
+$APP account list --json
 $APP account snapshot add --account <账号 ID> --date 2026-11-22 --followers 12345 --source agent:my-script
 
-# 导出数据模板 / 交接包
-$APP --export ingest-template
-$APP --export agent --id <itemId>
+# 只读导出：小组件汇总、账号、各账号的作品
+$APP --export widget-summary
+$APP --export accounts
+$APP --export account-works
 ```
 
-数据格式见 [core/contracts/INGEST.md](core/contracts/INGEST.md)，账号接口见 [docs/agent-account-api.md](docs/agent-account-api.md)，浏览器助手见 [sidecar/README.md](sidecar/README.md)。
+3.0 起积微不再管理内容条目，`--create-item`、`--import-video-data`、`--export agent` 等旧命令会直接报错退出。账号接口见 [docs/agent-account-api.md](docs/agent-account-api.md)，浏览器助手见 [sidecar/README.md](sidecar/README.md)。
 
 ## 测试
 
 ```bash
-npm test                                  # core/ 的状态规范化与交接契约
-bash macos/test-native.sh                 # 原生应用：自检、界面检查、数据导入与隔离回放
+bash macos/test-native.sh                 # 原生应用：自检、界面检查、导出与隔离回放
 (cd sidecar && npm test)                  # 浏览器助手
 ```
 

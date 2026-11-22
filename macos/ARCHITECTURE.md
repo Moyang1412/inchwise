@@ -11,42 +11,24 @@ The native app is an AppKit application. It does not import DSH modules, load th
   state.json
   events.ndjson
   backups/*.json
-  exports/
-  assets/
+  avatars/  covers/  comments/  logs/
+  inbox/            (follower snapshots dropped in by agents)
 ```
 
-`state.json` is a Core Envelope v2 snapshot. It keeps the legacy item/metric arrays for migration compatibility and adds typed `episodes`, `releases`, `metricSnapshots`, `assets`, `draftVersions`, `generationRuns`, `proposals` and `decisions` arrays. `events.ndjson` records accepted local mutations. A write creates a backup, checks the disk hash under a state lock, updates `coreMeta.revision`, recomputes the canonical `stateHash`, writes through an atomic replacement, and appends an event. A pending event marker allows startup recovery when a process stops between the state write and event append.
+`state.json` holds accounts, account snapshots, platform bindings, cached works, work reviews and settings. `events.ndjson` records accepted local mutations. A write creates a backup, checks the disk hash under a state lock, updates `coreMeta.revision`, recomputes the canonical `stateHash`, writes through an atomic replacement, and appends an event. A pending event marker allows startup recovery when a process stops between the state write and event append.
 
-The canonical hash uses sorted UTF-16 object keys and JSON-compatible escaping so that Swift and the existing JavaScript handoff core produce the same `sha256:` value for the same payload.
+The canonical hash uses sorted UTF-16 object keys and JSON-compatible escaping, so the same payload always gets the same `sha256:` value.
 
-## Domain boundary
+## Data boundary
 
-The current vertical slice preserves the old item shape while adding a native boundary. The native v2 envelope separates:
+- Accounts and account snapshots: follower counts by day. A snapshot is `active`, `pending` or `rejected`. Agent writes (`--source agent:*`) wait in pending until the user accepts them.
+- Platform works: fetched per account from TikHub or read by the browser helper, cached in `followerWorks`, and shown on 今天, 排期 and 复盘.
+- Work reviews and comments: the user's notes on a work, and comments the browser helper saved under `comments/`.
+- Legacy releases: before 3.0 the app managed content items. Their published records (`items` id / title / tags, `releases`, `metricSnapshots`) are kept read-only so 排期 and 复盘 still show them. Nothing writes them any more.
 
-- Episode: the creative work;
-- PlatformRelease: one platform/account publication fact;
-- MetricSnapshot: an observed metric with null-aware semantics;
-- Asset: a content-addressed local file;
-- AgentRun: an input/output/tool/provenance record;
-- Decision and HumanApproval: a durable gate for external actions.
+## Integration boundary
 
-An item status must not be used as a substitute for platform publication status.
-
-## Generation boundary
-
-`NativeGeneration.swift` defines the provider contract. The deterministic template provider is the default and is replayable in tests. An optional OpenAI-compatible provider uses endpoint, model and API key environment variables, writes a queued/running/succeeded/failed `GenerationRun`, and stores only provider/model and input/prompt hashes in the local envelope.
-
-## Agent boundary
-
-Agents receive a manifest and write a `handoff.v1` proposal to staging. The native app validates schema, base state/revision/hash, actor, target entity, operation shape, length limits and idempotency key. The native UI shows a confirmation step before applying a valid `save_draft`; accepted, duplicate and rejected outcomes are written as receipts. Schedule, metric and generation operations remain preview-only until their typed command contracts are added.
-
-## Platform boundary
-
-`NativePlatform.swift` defines a platform adapter contract. The current local adapter prepares a reviewable, platform-labeled staging package and records a publication receipt with `remoteWrite: false`. Platform credentials and API calls can be added behind this boundary without changing Episode or PlatformRelease storage.
-
-## Projection boundary
-
-Notion receives non-sensitive structured projections. Obsidian receives human-readable Markdown handoff packages. Neither is a transaction database, and the native app does not directly overwrite either destination.
+TikHub and DeepSeek are called only from user actions or the daily account refresh, with credentials in the login Keychain (or environment variables). A `--root` workspace never touches the Keychain. The browser helper (`sidecar/`) talks to the app only through its CLI: `account snapshot add` and the read-only `--export widget-summary | accounts | account-works`.
 
 ## Evidence boundary
 

@@ -50,11 +50,11 @@ Inchwise is for creators who post on Bilibili, Xiaohongshu, Douyin and YouTube. 
 ## Where the data comes from
 
 - **TikHub API**: follower counts, posts and public post links, per account. The API token is stored only in the login Keychain. Each request reserves US$0.01 locally before it is sent, up to US$50 per calendar month. This is a local safety limit, not a bill. An account's first works fetch pages back through its whole history, one request per page. Later fetches read only the newest page.
-- **Browser helper** (`sidecar/`): reads follower counts and comments through a separate Chrome profile for each brand, where you have signed in yourself. It can also fill in publishing forms. It stops before the last step, so you click Publish yourself.
-- **Manual entry and import**: type in a day's follower count, or import CSV / JSON reports. Imported post data takes effect right away. Follower counts written with `account snapshot add`, and data handed back by the browser helper, go to a pending list and take effect only after you accept them.
+- **Browser helper** (`sidecar/`): reads follower counts and comments through a separate Chrome profile for each brand, where you have signed in yourself. The counts it reads take effect at once. A day you already typed in by hand goes to the pending list instead.
+- **Manual entry and import**: type in a day's follower count, or import CSV / JSON follower reports, which take effect right away. Follower counts written with `account snapshot add --source agent:…` go to a pending list and take effect only after you accept them.
 - **Read-only widget**: an optional local gateway that serves accepted numbers to an iPhone widget. It requires a token.
 
-DeepSeek tools (web search, OCR, transcription, text-to-speech) are under 创作工具 → AI 与数据工具…. They call the API only when you click Run, and they send the text, image, file or audio you picked to DeepSeek.
+DeepSeek tools (web search, OCR, transcription, text-to-speech) are under 工具 → AI 与数据工具…. They call the API only when you click Run, and they send the text, image, file or audio you picked to DeepSeek.
 
 ## Build and run
 
@@ -82,24 +82,22 @@ The app binary is also a command-line tool for scripts and agents:
 ```bash
 APP=dist-next/Inchwise.app/Contents/MacOS/Inchwise
 
-# Import post performance (JSON or CSV, Chinese or English column names)
-$APP --import-video-data ./analytics.csv --json
-
-# Record a follower count (goes to the pending list)
+# List accounts / record a follower count (--source agent:* goes to the pending list)
+$APP account list --json
 $APP account snapshot add --account <account id> --date 2026-11-22 --followers 12345 --source agent:my-script
 
-# Export the ingest template or a handoff bundle
-$APP --export ingest-template
-$APP --export agent --id <itemId>
+# Read-only exports: widget summary, accounts, each account's works
+$APP --export widget-summary
+$APP --export accounts
+$APP --export account-works
 ```
 
-The data formats are in [core/contracts/INGEST.md](core/contracts/INGEST.md), the account API in [docs/agent-account-api.md](docs/agent-account-api.md) and the browser helper in [sidecar/README.md](sidecar/README.md).
+Since 3.0 Inchwise no longer manages content items. Old commands such as `--create-item`, `--import-video-data` and `--export agent` exit with an error. The account API is in [docs/agent-account-api.md](docs/agent-account-api.md) and the browser helper in [sidecar/README.md](sidecar/README.md).
 
 ## Tests
 
 ```bash
-npm test                                  # core/ state normalization and handoff contracts
-bash macos/test-native.sh                 # native app: self-tests, UI checks, import, isolated replay
+bash macos/test-native.sh                 # native app: self-tests, UI checks, exports, isolated replay
 (cd sidecar && npm test)                  # browser helper
 ```
 
