@@ -17,7 +17,6 @@ extension AppDelegate {
             UserDefaults.standard.removePersistentDomain(forName: suite)
         }
         let store = WorkspaceStore(rootOverride: root)
-        store.createItem(title: "评论测试")
         guard let account = store.accounts.first(where: { PanelUI.displayPlatformName($0.platform) == "B站" }) else {
             return "work-comments: no B站 account to hang the work on"
         }

@@ -5,82 +5,6 @@ import UniformTypeIdentifiers
 extension WorkspaceStore {
     // MARK: - Persistence, Atomic Commit Journal & Canonical Hash
 
-    func indexNativeAssets() -> Bool {
-        let assetsRoot = appRoot.appendingPathComponent("assets", isDirectory: true)
-        guard fileManager.fileExists(atPath: assetsRoot.path), let enumerator = fileManager.enumerator(at: assetsRoot, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return false }
-        var assets = rawState["assets"] as? [[String: Any]] ?? []
-        var changed = false
-        // A file already on record at the same path and size is skipped before hashing: hashing every multi-GB video
-        // on each launch, on the main thread, held the window back for as long as that took.
-        var known = Set<String>()
-        for asset in assets {
-            guard let path = asset["relativePath"] as? String, let bytes = (asset["bytes"] as? NSNumber)?.intValue else { continue }
-            known.insert("\(bytes)\u{0}\(path)")
-        }
-        for case let url as URL in enumerator {
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { continue }
-            let relative = url.path.replacingOccurrences(of: assetsRoot.path + "/", with: "")
-            guard !relative.contains(".."), !known.contains("\(values.fileSize ?? 0)\u{0}\(relative)"),
-                  let digest = try? fileDigest(at: url) else { continue }
-            let assetID = "asset:file:\(digest)"
-            if assets.contains(where: { ($0["id"] as? String) == assetID }) { continue }
-            let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            assets.append(["id": assetID, "episodeId": NSNull(), "role": "source", "relativePath": relative, "mediaType": type, "bytes": values.fileSize ?? 0, "sha256": digest, "status": "available", "createdAt": ISO8601DateFormatter().string(from: Date()), "sourceRef": "native:assets/\(relative)"])
-            changed = true
-        }
-        if changed { rawState["assets"] = assets }
-        return changed
-    }
-
-    @discardableResult
-    func syncRelease(for item: ContentItem) -> IndexSet {
-        var releases = rawState["releases"] as? [[String: Any]] ?? []
-        var changed = IndexSet()
-        let platform = item.platform ?? "unassigned"
-        if item.scheduledAt == nil && item.platform == nil {
-            for index in releases.indices where (releases[index]["episodeId"] as? String) == item.id && (releases[index]["status"] as? String) != "published" {
-                releases[index]["status"] = "ready"
-                releases[index]["scheduledAt"] = NSNull()
-                changed.insert(index)
-            }
-            rawState["releases"] = releases
-            return changed
-        }
-        let releaseID = "release:\(item.id):\(platform)"
-        if let index = releases.firstIndex(where: { ($0["id"] as? String) == releaseID }) {
-            changed.insert(index)
-            if item.scheduledAt == nil, (releases[index]["status"] as? String) != "published" {
-                releases[index]["status"] = "ready"
-                releases[index]["scheduledAt"] = NSNull()
-            } else {
-                releases[index]["platform"] = platform
-                releases[index]["scheduledAt"] = item.scheduledAt ?? NSNull()
-                if (releases[index]["status"] as? String) != "published" { releases[index]["status"] = item.scheduledAt == nil ? "ready" : "planned" }
-            }
-        } else if item.scheduledAt != nil || item.platform != nil {
-            releases.append([
-                "id": releaseID, "episodeId": item.id, "accountId": NSNull(),
-                "platform": platform, "status": item.scheduledAt == nil ? "ready" : "planned",
-                "scheduledAt": item.scheduledAt ?? NSNull(), "timezone": TimeZone.current.identifier,
-                "publishedAt": NSNull(), "visibility": NSNull(),
-                "sourceRef": "native:episode:\(item.id)",
-                "observedAt": ISO8601DateFormatter().string(from: Date()),
-                "capturedAt": ISO8601DateFormatter().string(from: Date()),
-            ])
-        }
-        rawState["releases"] = releases
-        return changed
-    }
-
-    func existingReceipt(idempotencyKey: String) -> [String: Any]? {
-        let url = appRoot.appendingPathComponent("handoff/receipts.ndjson")
-        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { return nil }
-        for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
-            if let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], object["idempotencyKey"] as? String == idempotencyKey { return object }
-        }
-        return nil
-    }
-
     func hasEvent(id: String) -> Bool {
         let url = appRoot.appendingPathComponent("events.ndjson")
         guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { return false }
@@ -520,67 +444,10 @@ extension WorkspaceStore {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    func fileDigest(at url: URL) throws -> String {
-        try Self.streamingFileDigest(at: url)
-    }
-
-    func formatBytes(_ bytes: Int64) -> String {
-        let units = ["B", "KB", "MB", "GB", "TB"]
-        var value = Double(bytes)
-        var index = 0
-        while value >= 1024, index < units.count - 1 { value /= 1024; index += 1 }
-        return index == 0 ? "\(bytes) B" : String(format: "%.1f %@", value, units[index])
-    }
-
     func timestampedName() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss.SSS"
         return formatter.string(from: Date()) + ".json"
     }
 
-    func safeFilename(_ value: String) -> String {
-        let allowed = value.map { character in
-            character.isLetter || character.isNumber || character == "-" || character == "_" || character == "." ? character : "_"
-        }
-        let result = String(allowed).trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        return result.isEmpty ? "item" : String(result.prefix(120))
-    }
-
-    func notionProjection(for item: ContentItem) -> [String: Any] {
-        [
-            "protocol": "media-workbench/handoff", "schemaVersion": "handoff.v1",
-            "kind": "projection", "target": "notion",
-            "generatedAt": ISO8601DateFormatter().string(from: Date()),
-            "base": ["stateId": snapshot.stateID, "revision": snapshot.revision, "hash": snapshot.hash],
-            "records": ["items": [["core_id": item.id, "revision": snapshot.revision, "title": item.title, "body": item.body, "kind": item.kind, "status": item.status, "tags": item.tags, "platform": item.platform ?? NSNull(), "scheduled_at": item.scheduledAt ?? NSNull(), "source_ref": "core:episode:\(item.id)"]]],
-            "syncState": "staged",
-            "syncReceipt": ["result": "staged", "verify": "not_written", "destination": "notion"],
-        ]
-    }
-
-    func obsidianMarkdown(for item: ContentItem) -> String {
-        """
-        # 自媒体工作台交接
-
-        - core state: \(snapshot.stateID)
-        - revision: \(snapshot.revision)
-        - hash: \(snapshot.hash)
-        - sync_state: staged
-        - source_ref: core:episode:\(item.id)
-
-        ## \(item.title)
-
-        - status: \(item.status)
-        - kind: \(item.kind)
-        - platform: \(item.platform ?? "未设置")
-
-        \(item.body)
-
-        ## 同步收据
-
-        - result: staged
-        - verify: not_written
-        - destination: obsidian
-        """
-    }
 }

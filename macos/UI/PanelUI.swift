@@ -15,20 +15,6 @@ enum PanelUI {
         return win.firstResponder === textView
     }
 
-    static func statusPresentation(_ status: String) -> (label: String, color: NSColor) {
-        switch status {
-        case "idea": return ("灵感", .systemPurple)
-        case "draft": return ("草稿", .systemBlue)
-        case "review": return ("待审", .systemOrange)
-        case "ready": return ("就绪", .systemGreen)
-        case "scheduled": return ("已排期", .systemBlue)
-        case "published": return ("已发布", .systemGreen)
-        case "staged": return ("已预备", .systemGreen)
-        case "planned": return ("已计划", .systemBlue)
-        default: return (status, .systemGray)
-        }
-    }
-
     static func displayPlatformName(_ raw: String?) -> String {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return "未定平台"
@@ -97,16 +83,6 @@ enum PanelUI {
         case "X": return .systemIndigo
         default: return .secondaryLabelColor
         }
-    }
-
-    static func extractIssueSummary(from body: String) -> String? {
-        for line in body.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("期号：") {
-                return trimmed
-            }
-        }
-        return nil
     }
 
     /// `raised`: a top-level card on a page (white, soft shadow over the page's glow). Nested cards stay flat.
@@ -229,15 +205,6 @@ enum PanelUI {
         button.widthAnchor.constraint(equalToConstant: 28).isActive = true
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
         return button
-    }
-
-    static func setItemControls(_ controls: [NSControl], hasSelection: Bool) {
-        for control in controls {
-            control.isEnabled = hasSelection
-            if let button = control as? NSButton {
-                button.toolTip = hasSelection ? nil : "先在左侧选一条内容"
-            }
-        }
     }
 
     static func makeFormField(label: String, control: NSView, spacing: CGFloat = 4) -> NSView {
@@ -399,45 +366,6 @@ enum PanelUI {
         ]
         scroll.documentView = tv
         return (scroll, tv)
-    }
-
-    static func makeDiffAttributedString(old: String, new: String) -> NSAttributedString {
-        let lines = LineDiff.diff(old: old, new: new)
-        let result = NSMutableAttributedString()
-        let font = ThemeTokens.Typography.body
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 4
-        para.paragraphSpacing = 3
-        for (idx, line) in lines.enumerated() {
-            let prefix: String
-            let fg: NSColor
-            let bg: NSColor
-            switch line.kind {
-            case .added:
-                prefix = "+ "
-                fg = NSColor.systemGreen
-                bg = NSColor.systemGreen.withAlphaComponent(0.14)
-            case .removed:
-                prefix = "- "
-                fg = NSColor.systemRed
-                bg = NSColor.systemRed.withAlphaComponent(0.14)
-            case .context:
-                prefix = "  "
-                fg = NSColor.secondaryLabelColor
-                bg = NSColor.clear
-            }
-            let raw = prefix + line.text + (idx == lines.count - 1 ? "" : "\n")
-            result.append(NSAttributedString(string: raw, attributes: [
-                .font: font,
-                .foregroundColor: fg,
-                .backgroundColor: bg,
-                .paragraphStyle: para,
-            ]))
-        }
-        if result.length == 0 {
-            return NSAttributedString(string: "两个版本内容完全一致，暂无差异。", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para])
-        }
-        return result
     }
 
     static func formatMetricNumber(_ value: Int, compact: Bool = false) -> String {

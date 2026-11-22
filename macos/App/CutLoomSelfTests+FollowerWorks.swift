@@ -23,8 +23,11 @@ extension AppDelegate {
         }
 
         let store = WorkspaceStore(rootOverride: root)
-        store.createItem(title: "作品复盘")
-        guard let itemID = store.selectedID else { return "follower-works: missing review item" }
+        // A pre-3.0 item: nothing creates these any more, but their releases still pair with fetched works.
+        let itemID = "legacy-item"
+        store.rawState["items"] = [["id": itemID, "title": "作品复盘", "kind": "video", "status": "published"]]
+        store.rawState["episodes"] = [["id": itemID, "title": "作品复盘", "kind": "video", "status": "published"]]
+        store.rebuildItems()
         let primary = fixtures[0].2
         let observed = published.addingTimeInterval(23 * 3600 + 5)
         func release(_ id: String, item: String, externalID: String? = nil, url: String? = nil, account: String? = "channel", platform: String = "B站") -> [String: Any] {
@@ -56,9 +59,6 @@ extension AppDelegate {
                   store.linkedItemID(platform: "B站", workID: primary.id) == itemID,
                   store.linkedItemID(platform: "B站", workID: "url-only") == "url-item",
                   store.linkedItemID(platform: "B站", workID: "multi-match") == nil else { return "follower-works: scoped matching or persistence" }
-            guard store.postReviewEntries(platform: "B站", accountID: "channel", days: 7, now: observed).first?.views == 123 else {
-                return "follower-works: 24h post-review views"
-            }
             let snapshots = store.rawState["metricSnapshots"] as? [[String: Any]] ?? []
             let cache = store.rawState["followerWorks"] as? [String: Any]
             guard snapshots.count == 2, snapshots[0]["values"] as? [String: Int] == ["views": 123, "comments": 4],
@@ -83,8 +83,7 @@ extension AppDelegate {
             let reloaded = WorkspaceStore(rootOverride: root)
             guard reloaded.snapshot.hash == store.snapshot.hash, reloaded.followerWorks(accountID: "channel") == [work("no-values", views: nil)],
                   reloaded.followerWorks(accountID: "legacy").first?.title == "旧标题",
-                  reloaded.followerWorks(accountID: "legacy-dict").first?.title == "旧字典",
-                  reloaded.postReviewEntries(platform: "B站", accountID: "channel", days: 7, now: observed).first?.views == 123 else {
+                  reloaded.followerWorks(accountID: "legacy-dict").first?.title == "旧字典" else {
                 return "follower-works: disk round-trip or legacy cache"
             }
             try reloaded.persist(reason: "follower_works_conflict_fixture")
@@ -97,7 +96,7 @@ extension AppDelegate {
         } catch {
             return "follower-works: \(error.localizedDescription)"
         }
-        print("Follower works self-test passed: four platform fixtures, release matching, 24h review, minute idempotency, legacy cache, disk round-trip and rollback")
+        print("Follower works self-test passed: four platform fixtures, release matching, minute idempotency, legacy cache, disk round-trip and rollback")
         return nil
     }
 }

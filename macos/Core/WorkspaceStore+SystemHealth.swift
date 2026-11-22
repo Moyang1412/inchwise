@@ -124,14 +124,10 @@ extension WorkspaceStore {
     }
 
     private func pendingHealth(snapshotCounts: [String: Int]) -> SystemHealth.Signal {
-        guard let proposalCount = try? pendingInboxProposalCount() else {
-            return SystemHealth.Signal(id: "pending", level: .off, title: "待审", detail: "提议收件箱不可读",
-                                       help: "当前无法读取提议收件箱，请检查工作区目录权限后重试。")
-        }
-        let count = snapshotCounts.values.reduce(proposalCount, +)
+        let count = snapshotCounts.values.reduce(0, +)
         return SystemHealth.Signal(id: "pending", level: count == 0 ? .ok : .attention, title: "待审",
                                    detail: count == 0 ? "没有待审" : "\(count) 条待审",
-                                   help: count == 0 ? "目前没有待确认的账号快照或收件箱提议。"
-                                       : "此处合计待确认的账号快照和收件箱提议，可前往各自的待审列表处理。")
+                                   help: count == 0 ? "目前没有待确认的账号快照。"
+                                       : "有账号快照等你确认，可在「账号」页的待审列表处理。")
     }
 }

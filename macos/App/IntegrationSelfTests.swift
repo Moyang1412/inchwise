@@ -213,7 +213,7 @@ enum IntegrationSelfTests {
         let manual = try await client.transcribeWAV(speech)
         try check(manual == "Segment 1", "ASR transcript")
 
-        guard MediaToolchainService.shared.hasFFMPEG else {
+        guard SpeechTranscription.hasFFmpeg else {
             print("Integration self-test: FFmpeg unavailable; skipped local audio segmentation fixture")
             return
         }

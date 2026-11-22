@@ -147,70 +147,23 @@ extension WorkspaceStore {
         return json
     }
 
+    /// 最新一期 on the widget: the newest published work on any enabled account, with its own numbers.
     private func buildWidgetLatestEpisode() -> [String: Any]? {
-        let rows = rawState["items"] as? [[String: Any]] ?? []
-        let publishedIDs = Set(allReleases().filter {
-            ($0["status"] as? String) == "published" || !((($0["publishedUrl"] as? String) ?? "").isEmpty)
-        }.compactMap { $0["episodeId"] as? String })
-
-        let candidates = rows.filter { row in
-            guard let id = row["id"] as? String else { return false }
-            let st = (row["status"] as? String) ?? ""
-            return st == "published" || publishedIDs.contains(id) || !(deduplicatedCumulativeRows(for: id).isEmpty)
-        }
-        guard let picked = candidates.first, let epID = picked["id"] as? String else { return nil }
-
-        let latestMetrics = deduplicatedCumulativeRows(for: epID, latestPerPlatform: true)
-        var totalViews = 0
-        var totalLikes = 0
-        var byPlatform: [[String: Any]] = []
-        for m in latestMetrics {
-            let vals = m["values"] as? [String: Any] ?? [:]
-            let v = CohortReviewEngine.intMetric(vals, key: "views")
-            let l = CohortReviewEngine.intMetric(vals, key: "likes")
-            totalViews += v
-            totalLikes += l
-            byPlatform.append([
-                "platform": (m["platform"] as? String) ?? "通用",
-                "views": v,
-                "likes": l,
-                "observedAt": CohortReviewEngine.timestampKey(for: m),
-            ])
-        }
-
-        let coverPath = resolveWidgetCoverFilePath(for: epID, itemRow: picked)
-        let cohort = computeCohortReview(for: epID)
-
-        let issueStr: String? = (picked["issueCode"] as? String) ?? extractIssueCode(from: picked)
-        let issueVal: Any = issueStr as Any? ?? NSNull()
-        let coverVal: Any = coverPath as Any? ?? NSNull()
-        let headlineVal: Any = cohort?.headlineText as Any? ?? NSNull()
-
+        let enabled = Set(accounts.filter(\.enabled).map(\.id))
+        guard let work = allPublishedWorks()
+            .filter({ enabled.contains($0.accountID) && $0.publishedAt != nil })
+            .max(by: { ($0.publishedAt!, $0.id) < ($1.publishedAt!, $1.id) }) else { return nil }
+        let coverPath = work.coverFileURL.map(\.path).flatMap { fileManager.fileExists(atPath: $0) ? $0 : nil }
         return [
-            "itemId": epID,
-            "issueCode": issueVal,
-            "title": (picked["title"] as? String) ?? "",
-            "brand": (picked["brand"] as? String) ?? "墨点实验室",
-            "coverPath": coverVal,
-            "totalViews": totalViews,
-            "totalLikes": totalLikes,
-            "platforms": byPlatform.sorted { ($0["views"] as? Int ?? 0) > ($1["views"] as? Int ?? 0) },
-            "cohortHeadline": headlineVal,
+            "itemId": work.id,
+            "issueCode": NSNull(),
+            "title": work.title,
+            "brand": work.brand,
+            "coverPath": coverPath ?? NSNull(),
+            "totalViews": work.views ?? 0,
+            "totalLikes": work.likes ?? 0,
+            "platforms": [["platform": work.platform, "views": work.views ?? 0, "likes": work.likes ?? 0]],
+            "cohortHeadline": NSNull(),
         ]
-    }
-
-    private func resolveWidgetCoverFilePath(for itemID: String, itemRow: [String: Any]) -> String? {
-        if let rel = itemRow["coverImagePath"] as? String, !rel.isEmpty {
-            let full = appRoot.appendingPathComponent(rel)
-            if fileManager.fileExists(atPath: full.path) { return full.path }
-        }
-        if let covers = itemRow["covers"] as? [String: String] {
-            for key in ["16x9", "4x3", "3x4", "9x16"] {
-                if let path = covers[key], fileManager.fileExists(atPath: path) {
-                    return path
-                }
-            }
-        }
-        return nil
     }
 }

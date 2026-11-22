@@ -108,16 +108,6 @@ enum ThemeTokens {
     static let selectionFill = NSColor.controlAccentColor.withAlphaComponent(0.12)
     static let selectionBorder = NSColor.controlAccentColor
     static let dropFill = NSColor.controlAccentColor.withAlphaComponent(0.08)
-
-    static func acceptMediaFileURL(from draggingInfo: NSDraggingInfo) -> URL? {
-        guard let urls = draggingInfo.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [
-            .urlReadingFileURLsOnly: true,
-        ]) as? [URL] else {
-            return nil
-        }
-        let exts: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "tiff", "gif", "mp4", "mov", "m4v"]
-        return urls.first { exts.contains($0.pathExtension.lowercased()) }
-    }
 }
 
 class ThemedPaneBackgroundView: ThemedLayerView {

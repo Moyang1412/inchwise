@@ -1,5 +1,4 @@
 import Foundation
-import SQLite3
 
 private struct Round3Failure: LocalizedError {
     let message: String
@@ -58,7 +57,7 @@ extension AppDelegate {
                         && store.accountSnapshotIndex.pendingCounts["a"] == nil && store.accountSnapshotIndex.activeByAccount["a"] == nil,
                         "account deletion or index invalidation")
         try requireRound3(store.items.map(\.id) == ["work-b"] && store.allReleases().count == 1
-                        && store.metricsRows(for: nil).compactMap { $0["id"] as? String } == ["other"]
+                        && (store.rawState["metricSnapshots"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String } == ["other"]
                         && store.followerWorks(accountID: "a").isEmpty
                         && (store.rawState["followerAttemptDays"] as? [String: String])?["a"] == nil,
                         "account deletion did not remove linked rows and caches")
@@ -172,18 +171,6 @@ extension AppDelegate {
     @MainActor
     private static func checkRound3ReleaseCalendar(root: URL) throws {
         let store = WorkspaceStore(rootOverride: root)
-        let database = root.appendingPathComponent("sidecar/data/hub.db")
-        try FileManager.default.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var handle: OpaquePointer?
-        defer { sqlite3_close(handle) }
-        try requireRound3(sqlite3_open(database.path, &handle) == SQLITE_OK, "could not open isolated sidecar fixture")
-        let sql = """
-        CREATE TABLE tasks (episode_id TEXT, platform TEXT, state TEXT, PRIMARY KEY (episode_id, platform));
-        INSERT INTO tasks VALUES ('work-a', 'bilibili', 'failed'), ('work-a', 'xhs', 'awaiting_user'),
-          ('work-a', 'youtube', 'scheduled'), ('work-a', 'douyin', 'failed'), ('work-b', 'youtube', 'published');
-        """
-        try requireRound3(sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK, "could not populate isolated sidecar fixture")
-
         store.items = [ContentItem(raw: ["id": "work-a", "title": "已发布作品"]), ContentItem(raw: ["id": "work-b", "title": "另一条作品"])]
         store.rawState["releases"] = [
             ["id": "later", "episodeId": "work-a", "platform": "B站", "publishedAt": "2026-11-19"],
@@ -211,17 +198,10 @@ extension AppDelegate {
                         && store.publishMarkers(from: "2026-11-20", to: "2026-11-17").isEmpty,
                         "publish markers must group and sort actual release dates within inclusive bounds")
 
-        let cases: [(String, String, ReleaseCalendarState, Int?)] = [
-            ("work-a", "B站", .published, 123), ("work-a", "视频号", .published, nil),
-            ("work-a", "小红书", .awaitingUser, nil), ("work-a", "YouTube", .scheduled, nil),
-            ("work-a", "抖音", .failed, nil), ("work-a", "Instagram", .planned, nil),
-            ("work-b", "小红书", .published, nil), ("work-b", "YouTube", .published, 0),
-            ("work-b", "B站", .scheduled, nil), ("work-b", "抖音", .failed, nil),
-        ]
-        for (itemID, platform, state, views) in cases {
-            let info = store.releaseCalendarInfo(itemID: itemID, platform: platform)
-            try requireRound3(info == ReleaseCalendarInfo(state: state, views: views), "calendar \(itemID)/\(platform): \(info)")
-        }
-        print("round3-publish-calendar: PASS (marker grouping and bounds, five calendar states, native and sidecar precedence, cumulative metric provenance)")
+        // Pre-3.0 metrics: the newest active sample of the release's own rows; pending and foreign rows don't count.
+        let published = store.allReleases().filter { $0["episodeId"] as? String == "work-a" && ReleaseEvidence.isPublished($0) }
+        let metrics = store.latestReleaseMetrics(itemID: "work-a", publishedReleases: published, requiring: "views")
+        try requireRound3(ReleaseEvidence.count(metrics["B站"]?["views"]) == 123, "release metrics: \(metrics)")
+        print("round3-publish-calendar: PASS (marker grouping and bounds, cumulative metric provenance)")
     }
 }

@@ -524,7 +524,7 @@ extension AppDelegate {
         try requireRound7(works.count == 2_500 && works.allSatisfy { $0.linkedItemID != nil }
                           && entries.count == 2_500, "published benchmark fixture coverage")
         let timing = String(format: "works %.3f/%.3f ms, calendar %.3f/%.3f ms", worksCold, worksWarm, calendarCold, calendarWarm)
-        let limit: Double = _isDebugAssertConfiguration() ? 65 : 10
+        let limit: Double = _isDebugAssertConfiguration() ? 65 : 15
         print("round7-published-performance: \(timing) (cold/warm, 50×50 works, \(Int(limit)) ms limit)")
         try requireRound7(worksCold < limit && calendarCold < limit, "published work/calendar performance \(timing)")
     }

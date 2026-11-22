@@ -236,16 +236,6 @@ final class SidecarBridgeService {
         runHubCommand(args: args, appRoot: appRoot, timeoutSeconds: work == nil ? 1800 : 300, completion: completion)
     }
 
-    func runPublishBundle(bundleDir: URL, brand: String?, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
-        var args = ["run", bundleDir.path]
-        if let brand, !brand.isEmpty { args += ["--brand", brand] }
-        runHubCommand(args: args, appRoot: appRoot, timeoutSeconds: 600, completion: completion)
-    }
-
-    func syncEpisode(episodeID: String, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
-        runHubCommand(args: ["sync", episodeID], appRoot: appRoot, timeoutSeconds: 180, completion: completion)
-    }
-
     func toggleWidgetServer(appRoot: URL, completion: @escaping @MainActor ((running: Bool, message: String)) -> Void) {
         if isWidgetServerRunning {
             stopWidgetServer()

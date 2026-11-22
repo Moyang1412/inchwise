@@ -181,9 +181,7 @@ final class WorkspaceDetailController: NSViewController {
     func reload(mode: WorkspaceMode) {
         recoveryRow.isHidden = mode != .inbox || recoveryLabel.stringValue.isEmpty
         loadedMode = mode
-        let conflict = store.errorMessage?.contains("另一个窗口改了同一条内容，你的修改已留作草稿") == true
-        draftBannerBox.isHidden = draftCount == 0 || (mode != .inbox && !conflict)
-        if conflict { draftLabel.stringValue = "另一个窗口改了同一条内容，你的修改已留作草稿" }
+        draftBannerBox.isHidden = draftCount == 0 || mode != .inbox
         if let err = store.errorMessage, !err.isEmpty {
             if err != lastToastText { showSaveFailure(err) }
         } else if !store.statusMessage.isEmpty, store.statusMessage != lastToastText {

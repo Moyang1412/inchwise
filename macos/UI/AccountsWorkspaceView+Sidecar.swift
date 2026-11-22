@@ -3,7 +3,7 @@ import Foundation
 
 extension AccountsWorkspaceView {
     /// 浏览器助手 (the sidecar): a separate, logged-in Chrome per account. It reads followers and plays from the pages you're signed in to
-    /// (no TikHub quota) and hands them to 待审; publishing it only fills in, never clicks the final button. Rows come
+    /// (no TikHub quota) and hands them to 待审. Rows come
     /// from 积微's own accounts, matched to the sidecar's browser profiles by name.
     func buildSidecarControlSection() {
         sidecarHost.arrangedSubviews.forEach { $0.removeFromSuperview() }

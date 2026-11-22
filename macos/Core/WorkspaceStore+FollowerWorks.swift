@@ -116,7 +116,7 @@ extension WorkspaceStore {
                 "episodeId": episodeID, "releaseId": releaseID, "platform": platform,
                 "values": values, "metricKind": "cumulative", "observedAt": timestamp, "capturedAt": timestamp,
                 "sourceKind": "tikhub_follower_works", "sourceRef": "tikhub:\(platform):\(work.id)",
-                "rawHash": "sha256:" + hashText(canonicalMetricHashInput(platform: platform, observedAt: timestamp, metricValues: values, curve: [])),
+                "rawHash": "sha256:" + hashText(CachedFollowerWork.metricHashInput(platform: platform, observedAt: timestamp, metricValues: values)),
             ]
             if let releaseAccountID = release["accountId"] as? String { snapshot["accountId"] = releaseAccountID }
             snapshots.append(snapshot)
@@ -286,5 +286,15 @@ struct CachedFollowerWork {
         if leftDate != rightDate { return leftDate > rightDate }
         if left.pageIndex != right.pageIndex { return (left.pageIndex ?? .max) < (right.pageIndex ?? .max) }
         return (left.fetchedAt ?? Date.distantPast) > (right.fetchedAt ?? Date.distantPast)
+    }
+
+    /// What a metric row's hash covers (kept identical to the pre-3.0 ingest, with an empty retention curve).
+    static func metricHashInput(platform: String, observedAt: String, metricValues: [String: Any]) -> String {
+        let valsDesc = metricValues.keys.sorted().map { k -> String in
+            let v = metricValues[k]
+            if v is NSNull { return "\(k)=null" }
+            return "\(k)=\(String(describing: v ?? ""))"
+        }.joined(separator: "&")
+        return "\(platform)|\(observedAt)|\(valsDesc)|"
     }
 }

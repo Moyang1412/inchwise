@@ -67,7 +67,6 @@ final class MainSplitViewController: NSSplitViewController {
         startupDrafts = store.pendingDraftBuffers()
         // A burst of notices, or one already redrawn for (a page's onMutated), reloads once.
         store.onChange = { [weak self] in if let self, self.store.notifyCount != self.reloadedAtNotice { self.reloadAll() } }
-        store.startInboxWatcher()
         if persistLayout {
             let recovering = store.statusMessage.hasPrefix("检测到状态损坏，已从最近备份恢复")
             showMode(recovering ? .inbox : startupWorkspaceMode())
@@ -153,9 +152,6 @@ final class MainSplitViewController: NSSplitViewController {
         // Cheap for the observer (revision compare): keeps the menu-bar count in step with in-app changes.
         defer { NotificationCenter.default.post(name: FollowerStatusItemController.storeDidChange, object: nil) }
         if persistLayout { layoutDefaults.set(activeMode.rawValue, forKey: LayoutKey.activeMode) }
-        if store.errorMessage?.contains("另一个窗口改了同一条内容，你的修改已留作草稿") == true {
-            startupDrafts = store.pendingDraftBuffers()
-        }
         if !sidebarItem.isCollapsed { sidebarController.reload(activeMode: activeMode) }
         detailController.setDraftCount(startupDrafts.filter(isRecoverableDraft).count)
         detailController.reload(mode: activeMode)

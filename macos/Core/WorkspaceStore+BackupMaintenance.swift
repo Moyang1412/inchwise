@@ -123,4 +123,52 @@ extension WorkspaceStore {
             }
         }
     }
+
+    func backupNow() {
+        do {
+            let url = try createBackup()
+            pruneBackups()
+            statusMessage = "已创建备份：\(url.lastPathComponent)"
+            errorMessage = nil
+        } catch {
+            errorMessage = "创建备份失败：\(error.localizedDescription)"
+        }
+        notify()
+    }
+
+    func restoreBackup(at backup: URL) -> String {
+        let previousState = rawState, previousSnapshot = snapshot
+        do {
+            let restored = try readObject(from: backup)
+            // A backup that carries a hash must still match it: a damaged file can be valid JSON and would otherwise
+            // be re-hashed below and pass as good. Backups from before hashing (no stateHash) are taken as they are.
+            if (restored["coreMeta"] as? [String: Any])?["stateHash"] != nil, validatedStoredHash(restored) == nil {
+                return "恢复备份失败：「\(backup.lastPathComponent)」的内容和它记录的校验值对不上，可能已损坏。当前工作区没有改动。"
+            }
+            // An empty library still lists its (empty) works; an object with neither the current nor the old list
+            // isn't a workspace backup, and restoring it would replace everything with nothing.
+            guard restored["episodes"] is [Any] || restored["items"] is [Any] else {
+                return "恢复备份失败：「\(backup.lastPathComponent)」里没有工作区数据，可能不是积微的备份或已损坏。当前工作区没有改动。"
+            }
+            let beforeRevision = snapshot.revision
+            rawState = restored
+            _ = migrateToEnvelope()
+            _ = ensureCoreMeta()
+            var meta = rawState["coreMeta"] as? [String: Any] ?? [:]
+            meta["revision"] = max(beforeRevision + 1, (meta["revision"] as? Int ?? 0) + 1)
+            rawState["coreMeta"] = meta
+            try persist(reason: "recover_backup")
+            rebuildItems()
+            selectedID = items.first?.id
+            statusMessage = "已从备份恢复：\(backup.lastPathComponent)"
+            notify()
+            return statusMessage
+        } catch {
+            // Nothing was written: put the workspace in memory back the way it was, not half-replaced.
+            rawState = previousState
+            snapshot = previousSnapshot
+            return "恢复备份失败：\(error.localizedDescription)"
+        }
+    }
+
 }

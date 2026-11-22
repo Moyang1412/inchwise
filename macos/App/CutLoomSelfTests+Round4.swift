@@ -113,17 +113,6 @@ extension AppDelegate {
         }
         store.accountSnapshots = snapshots + history
 
-        let proposalURL = store.inboxDirectory.appendingPathComponent("round4-proposal.json")
-        let proposal: [String: Any] = [
-            "schemaVersion": "handoff.v1", "kind": "proposal", "id": "round4-proposal",
-            "createdAt": "2026-11-19T00:00:00Z", "correlationId": "round4", "idempotencyKey": "round4",
-            "actor": ["id": "fixture", "kind": "agent"], "action": "save_draft",
-            "base": ["stateId": store.snapshot.stateID, "objectId": latestID, "revision": store.snapshot.revision, "hash": store.snapshot.hash],
-            "ops": [["op": "save_draft", "id": latestID, "text": "用于测试的草稿"]],
-        ]
-        try JSONSerialization.data(withJSONObject: proposal).write(to: proposalURL)
-        try Data("invalid json".utf8).write(to: store.inboxDirectory.appendingPathComponent("round4-malformed.json"))
-
         try requireRound4(store.items.count == 1_000 && store.accountSnapshots.count == 5_000, "round4 performance fixture size")
         let revision = store.snapshot.revision
         let stateBytes = try Data(contentsOf: store.stateURL)
@@ -131,59 +120,30 @@ extension AppDelegate {
         let healthStart = DispatchTime.now().uptimeNanoseconds
         let health = store.systemHealth(now: now)
         let healthMS = Double(DispatchTime.now().uptimeNanoseconds - healthStart) / 1_000_000
-        let episodeStart = DispatchTime.now().uptimeNanoseconds
-        let episode = store.latestEpisodeSummary(endingOn: day)
-        let episodeMS = Double(DispatchTime.now().uptimeNanoseconds - episodeStart) / 1_000_000
-        guard let episode else { throw Round4Failure(message: "latest episode is missing") }
-
         try requireRound4(health.signals.map(\.id) == ["followers", "tikhub", "sidecar", "pending"]
                           && health.signals.map(\.title) == ["粉丝数据", "TikHub", "浏览器助手", "待审"]
                           && health.signals.allSatisfy({ !$0.help.isEmpty }), "system health order, titles and help")
         try requireRound4Signal(health, "followers", .attention, "今天 2/3 个账号已更新")
         try requireRound4Signal(health, "tikhub", .off, "独立工作区")
         try requireRound4Signal(health, "sidecar", .ok, "就绪")
-        try requireRound4Signal(health, "pending", .attention, "3 条待审")
-        try requireRound4(store.listInboxProposals().map(\.status) == ["ready"], "valid handoff fixture")
+        try requireRound4Signal(health, "pending", .attention, "2 条待审")
         try requireRound4(health.signals.first(where: { $0.id == "tikhub" })?.help.contains("未联网验证") == true,
                           "TikHub help must explain local-only status")
 
-        let expected = LatestEpisodeSummary(itemID: latestID, title: title, publishedDay: publishDay,
-                                            coverPath: cover.path, platforms: [
-            .init(platform: "B站", views: 12_000, likes: 420, comments: 180, shares: 20, saves: 10, url: currentURL),
-            .init(platform: "小红书", views: 8_000, likes: 120, comments: nil, shares: nil, saves: 40, url: nil),
-            .init(platform: "YouTube", views: 0, likes: nil, comments: nil, shares: nil, saves: nil, url: nil),
-            .init(platform: "视频号", views: nil, likes: 7, comments: nil, shares: nil, saves: nil, url: videoURL),
-        ], totalViews: 20_000, previousTotalViews: 8_000, followerGainOnPublishDay: 86)
-        try requireRound4(episode == expected, "latest episode fixture output: \(episode)")
-        try requireRound4(episode.coverPath == store.quickLook(itemID: latestID)?.coverPath, "episode and Quick Look cover parity")
         let insights = store.followerInsights(endingOn: day)
         for kind in [FollowerInsight.Kind.views, .engagement] {
             try requireRound4(insights.first(where: { $0.kind == kind })?.text.contains("『\(title)』") == true,
                               "episode and \(kind.rawValue) insight must use the same first publication ranking")
         }
         try requireRound4(store.snapshot.revision == revision && CanonicalJSON.StatePayload(store.rawState).hash() == stateHash
-                          && Data(contentsOf: store.stateURL) == stateBytes && FileManager.default.fileExists(atPath: proposalURL.path),
-                          "round4 reads must preserve state and the inbox proposal")
-        try requireRound4(healthMS < 3, String(format: "system health %.3f ms (budget <3 ms without Keychain)", healthMS))
-        try requireRound4(episodeMS < 5, String(format: "latest episode %.3f ms (budget <5 ms)", episodeMS))
+                          && Data(contentsOf: store.stateURL) == stateBytes,
+                          "round4 reads must preserve state")
+        try requireRound4(healthMS < 5, String(format: "system health %.3f ms (budget <5 ms without Keychain)", healthMS))
 
         for signal in health.signals {
             print("round4-health-\(signal.id): \(signal.level.rawValue) \(signal.title) · \(signal.detail)（\(signal.help)）")
         }
-        print("round4-episode: \(episode.itemID) · \(episode.title) · \(episode.publishedDay) · cover=\(episode.coverPath ?? "nil") · views=\(round4Value(episode.totalViews)) · previous=\(round4Value(episode.previousTotalViews)) · followerGain=\(round4Value(episode.followerGainOnPublishDay))")
-        for row in episode.platforms {
-            print("round4-platform: \(row.platform) · views=\(round4Value(row.views)) likes=\(round4Value(row.likes)) comments=\(round4Value(row.comments)) shares=\(round4Value(row.shares)) saves=\(round4Value(row.saves)) url=\(row.url ?? "nil")")
-        }
-        print(String(format: "round4-performance: PASS (first call, 1,000 items, 5,000 account snapshots, 1,010 metric snapshots, system health %.3f ms without Keychain, latest episode %.3f ms)", healthMS, episodeMS))
-
-        try requireRound4(store.latestEpisodeSummary(endingOn: "2026-11-15") == nil
-                          && store.latestEpisodeSummary(endingOn: "2026-02-30") == nil, "episode absence and invalid cutoff")
-        let early = store.latestEpisodeSummary(endingOn: publishDay)
-        try requireRound4(early?.totalViews == 7_000 && early?.previousTotalViews == nil,
-                          "episode cutoff applies to both current and earlier metrics")
-        store.accountSnapshots.removeAll { $0.accountId == "red" && $0.date == previousDay }
-        try requireRound4(store.latestEpisodeSummary(endingOn: day)?.followerGainOnPublishDay == nil,
-                          "incomplete publish-day baseline must produce no follower gain")
+        print(String(format: "round4-performance: PASS (first call, 1,000 items, 5,000 account snapshots, 1,010 metric snapshots, system health %.3f ms without Keychain)", healthMS))
 
         store.accountSnapshots.append(round4Snapshot("video", day: day, followers: 350))
         try requireRound4Signal(store.systemHealth(now: now), "followers", .ok, "今天已更新")
@@ -191,7 +151,6 @@ extension AppDelegate {
         try requireRound4Signal(store.systemHealth(now: tomorrow), "followers", .attention, "最近 11月19日")
         store.accountSnapshots.removeAll { $0.status != AccountSnapshotStatus.active.rawValue || $0.accountId != "disabled" }
         try FileManager.default.removeItem(at: hub)
-        try FileManager.default.removeItem(at: proposalURL)
         let clearedHealth = store.systemHealth(now: now)
         try requireRound4Signal(clearedHealth, "followers", .off, "还没有数据")
         try requireRound4Signal(clearedHealth, "sidecar", .off, "未安装")

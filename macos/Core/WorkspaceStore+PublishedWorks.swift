@@ -83,6 +83,13 @@ private struct CalendarDayMemo {
 }
 
 extension WorkspaceStore {
+    /// The brand a pre-3.0 item belonged to: its own field, else the rule its publish bundles used.
+    static func legacyBrand(for item: ContentItem, row: [String: Any]) -> String {
+        if let brand = row["brand"] as? String, !brand.isEmpty { return brand }
+        if item.title.contains("莫扬") || item.tags.contains("我的世界") { return "莫扬" }
+        return "墨点实验室"
+    }
+
     func publishedWorks(accountID: String) -> [PublishedWork] {
         publishedWorksIndex().allAccounts.filter { $0.accountID == accountID }
     }
@@ -262,7 +269,7 @@ extension WorkspaceStore {
             let item = itemsByID[itemID]
             let explicitAccountID = release["accountId"] as? String
             let brand = explicitAccountID.flatMap { accountsByID[$0]?.brand } ?? release["brand"] as? String
-                ?? item.map { resolveBrand(for: $0, row: rowsByID[itemID, default: [:]], override: nil) } ?? ""
+                ?? item.map { Self.legacyBrand(for: $0, row: rowsByID[itemID, default: [:]]) } ?? ""
             let candidates = accountsByBrand[BrandPlatform(brand: brand, platform: platform), default: []]
             let accountID = explicitAccountID ?? (candidates.count == 1 ? candidates.first?.id : nil)
             let title = (release["variantTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? item?.title ?? itemID

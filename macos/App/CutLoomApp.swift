@@ -306,208 +306,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @MainActor
     private static func runCLIIfNeeded(args: [String], rootURL: URL?) -> Int32? {
-        let cliFlags = [
-            "--list", "--lint-item",
-            "--import-content-dir", "--import-vk-episode", "--complete-review", "--request-changes",
-            "--import-asset", "--import-metrics", "--import-video-data", "--bind-release", "--set-cover", "--record-metric",
-            "--stage-release", "--schedule", "--export", "--export-publish-bundle", "--seed-extended-accounts",
-            "--validate", "--approve", "--create-item",
-        ]
+        // 3.0 removed the content-item commands. A script still calling one gets an error, not a window that never quits.
+        let removedFlags: Set<String> = ["--create-item", "--import-asset", "--import-content-dir", "--import-vk-episode",
+                                         "--import-metrics", "--import-video-data", "--set-cover", "--lint-item",
+                                         "--stage-release", "--bind-release", "--record-metric", "--approve",
+                                         "--request-changes", "--complete-review", "--export-publish-bundle"]
+        if let removed = args.first(where: removedFlags.contains) {
+            fputs("\(removed) 已在 3.0 移除：积微不再管理内容条目，作品数据从平台账号读取\n", stderr)
+            return 2
+        }
+        let cliFlags = ["--export", "--seed-extended-accounts"]
         guard args.contains(where: { cliFlags.contains($0) }) else { return nil }
 
         // What the phone widget and the 浏览器助手 read on every refresh: a pure read must not scan the 投递 inbox,
         // migrate or restore anything on this Mac.
-        let readOnlyExports: Set<String> = ["widget-summary", "cohort-review", "accounts", "account-works"]
-        let pureExport = args.firstIndex(of: "--export").map { $0 + 1 < args.count && readOnlyExports.contains(args[$0 + 1]) } ?? false
-            && args.filter { cliFlags.contains($0) } == ["--export"]
+        let readOnlyExports: Set<String> = ["widget-summary", "accounts", "account-works"]
+        let target = args.firstIndex(of: "--export").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        let pureExport = target.map(readOnlyExports.contains) ?? false && !args.contains("--seed-extended-accounts")
         let store = WorkspaceStore(rootOverride: rootURL, readOnly: pureExport)   // loads on init
-
-        if args.contains("--list") {
-            return NativeVerification.runListCLI(args: args, store: store)
-        }
-
-        if args.contains("--lint-item") {
-            return NativeVerification.runLintItemCLI(args: args, store: store)
-        }
-
-        if args.contains("--create-item") {
-            var title = "CLI 新想法"
-            var body = "CLI 创建内容"
-            if let ti = args.firstIndex(of: "--title"), ti + 1 < args.count { title = args[ti + 1] }
-            if let bi = args.firstIndex(of: "--body"), bi + 1 < args.count { body = args[bi + 1] }
-            store.createItem(title: title, body: body)
-            print("CREATED \(store.selectedID ?? "") rev=\(store.snapshot.revision)")
-            return 0
-        }
-
-        if let idx = args.firstIndex(of: "--import-content-dir"), idx + 1 < args.count {
-            let dir = URL(fileURLWithPath: args[idx + 1])
-            let quarantineOther = args.contains("--quarantine-other")
-            let msg = store.importContentDirectoryForCLI(at: dir, quarantineOther: quarantineOther)
-            print(msg)
-            let ok = store.errorMessage == nil && !msg.contains("失败") && !msg.contains("不完整") && !msg.hasPrefix("没有")
-            return ok ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--complete-review"), idx + 1 < args.count {
-            let msg = store.completeContentReview(contentID: args[idx + 1], evidence: "CLI verified")
-            print(msg)
-            return msg.hasPrefix("人工审阅已通过") ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--request-changes"), idx + 1 < args.count {
-            let msg = store.recordContentReview(contentID: args[idx + 1], state: "changes_requested", evidence: "CLI requested changes")
-            print(msg)
-            return msg.hasPrefix("审阅已退回修改") ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--import-asset"), idx + 1 < args.count {
-            let msg = store.importAsset(at: URL(fileURLWithPath: args[idx + 1]))
-            print(msg)
-            return (store.errorMessage == nil && !msg.contains("失败")) ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--set-cover"), idx + 2 < args.count {
-            let itemID = args[idx + 1]
-            let fileURL = URL(fileURLWithPath: args[idx + 2])
-            let msg = store.setCoverImage(itemID: itemID, from: fileURL)
-            print(msg)
-            return msg.hasPrefix("已更新封面") ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--import-metrics"), idx + 1 < args.count {
-            let msg = store.importMetricsCSV(at: URL(fileURLWithPath: args[idx + 1]))
-            print(msg)
-            return (store.errorMessage == nil && !msg.contains("失败")) ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--import-video-data"), idx + 1 < args.count {
-            let fileURL = URL(fileURLWithPath: args[idx + 1])
-            var defaultID: String?
-            if let idIdx = args.firstIndex(of: "--id"), idIdx + 1 < args.count { defaultID = args[idIdx + 1] }
-            var defaultPlat: String?
-            if let pIdx = args.firstIndex(of: "--platform"), pIdx + 1 < args.count { defaultPlat = args[pIdx + 1] }
-            let report = store.importVideoDataFile(at: fileURL, defaultItemID: defaultID, defaultPlatform: defaultPlat)
-            print(args.contains("--json") ? report.toJSONText() : report.summaryText)
-            let ok = report.errors.isEmpty && (report.matchedCount > 0 || report.snapshotsAdded > 0 || report.snapshotsDeduplicated > 0 || report.unmatchedCount == 0)
-            return ok ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--bind-release"), idx + 3 < args.count {
-            let itemID = args[idx + 1]
-            let platform = args[idx + 2]
-            let ref = args[idx + 3]
-            let pubAt = (idx + 4 < args.count && !args[idx + 4].hasPrefix("--")) ? args[idx + 4] : nil
-            let isURL = ref.hasPrefix("http://") || ref.hasPrefix("https://")
-            let postID: String? = isURL ? ref.split(separator: "/").last.map(String.init) : ref
-            let urlStr: String? = isURL ? ref : nil
-            let msg = store.bindPublishedRelease(itemID: itemID, platform: platform, platformPostId: postID, url: urlStr, publishedAt: pubAt)
-            print(msg)
-            return msg.hasPrefix("已绑定") ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--record-metric"), idx + 7 < args.count {
-            let itemArg = args[idx + 1]
-            let itemID: String? = (itemArg == "none" || itemArg == "null") ? nil : itemArg
-            let platform = args[idx + 2]
-            func optInt(_ raw: String) -> Int? { (raw == "null" || raw == "none") ? nil : Int(raw) }
-            let vals: [String: Int?] = [
-                "views": optInt(args[idx + 3]),
-                "likes": optInt(args[idx + 4]),
-                "comments": optInt(args[idx + 5]),
-                "shares": optInt(args[idx + 6]),
-                "saves": optInt(args[idx + 7]),
-            ]
-            let msg = store.recordMetric(itemID: itemID, platform: platform, values: vals)
-            print(msg)
-            return 0
-        }
-
-        if let idx = args.firstIndex(of: "--stage-release"), idx + 2 < args.count {
-            let msg = store.stageRelease(itemID: args[idx + 1], platform: args[idx + 2])
-            print(msg)
-            return (msg.hasPrefix("已准备") || msg.contains("duplicate")) ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--schedule"), idx + 3 < args.count {
-            let iso = args[idx + 3]
-            let msg = store.scheduleRelease(itemID: args[idx + 1], platform: args[idx + 2], scheduledAt: (iso == "none" || iso == "null") ? nil : iso)
-            print(msg)
-            return 0
-        }
 
         if args.contains("--seed-extended-accounts") {
             let added = store.seedExtendedPresetAccounts()
             print("{\"ok\":true,\"added\":\(added),\"total\":\(store.accounts.count)}")
             return 0
         }
-
-        if let idx = args.firstIndex(of: "--import-vk-episode"), idx + 1 < args.count {
-            let dirURL = URL(fileURLWithPath: args[idx + 1])
-            var brandOpt: String?
-            if let bIdx = args.firstIndex(of: "--brand"), bIdx + 1 < args.count { brandOpt = args[bIdx + 1] }
-            let res = store.importVibeKnowledgeEpisode(at: dirURL, brand: brandOpt)
-            let payload: [String: Any] = [
-                "ok": res.ok,
-                "itemId": res.itemID,
-                "issueCode": res.issueCode,
-                "title": res.title,
-                "isUpdate": res.isUpdate,
-                "platforms": res.platformsImported,
-                "covers": res.coversFound,
-                "summary": res.summary,
-            ]
-            if let d = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
-               let s = String(data: d, encoding: .utf8) {
-                print(s)
-            }
-            return res.ok ? 0 : 1
+        switch target {
+        case "widget-summary": print(store.exportWidgetSummaryJSON())
+        case "accounts": print(store.exportAccountsJSON())
+        case "account-works": print(store.exportAccountWorksJSON())
+        default:
+            fputs("--export 只支持 widget-summary、accounts、account-works\n", stderr)
+            return 1
         }
-
-        if let idx = args.firstIndex(of: "--export-publish-bundle"), idx + 1 < args.count {
-            let itemID = args[idx + 1]
-            var brandOpt: String?
-            if let bIdx = args.firstIndex(of: "--brand"), bIdx + 1 < args.count { brandOpt = args[bIdx + 1] }
-            var outDir: URL?
-            if let oIdx = args.firstIndex(of: "--out"), oIdx + 1 < args.count { outDir = URL(fileURLWithPath: args[oIdx + 1], isDirectory: true) }
-            let res = store.exportPublishBundle(itemID: itemID, brandOverride: brandOpt, outputDirectoryOverride: outDir)
-            let payload: [String: Any] = [
-                "ok": res.ok,
-                "bundleDir": res.bundleDir.path,
-                "publishJson": res.publishJSONURL.path,
-                "exportedPlatforms": res.exportedPlatforms,
-                "skippedPlatforms": res.skippedPlatforms,
-                "blockers": res.blockers.map { ["platform": $0.platform, "code": $0.code, "message": $0.message] },
-                "warnings": res.warnings.map { ["platform": $0.platform, "code": $0.code, "message": $0.message] },
-                "summary": res.summary,
-            ]
-            if let d = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
-               let s = String(data: d, encoding: .utf8) {
-                print(s)
-            }
-            return res.ok ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--export"), idx + 1 < args.count {
-            let target = args[idx + 1]
-            var itemID: String?
-            if let idIdx = args.firstIndex(of: "--id"), idIdx + 1 < args.count { itemID = args[idIdx + 1] }
-            print(store.exportHandoffText(target: target, itemID: itemID))
-            return 0
-        }
-
-        if let idx = args.firstIndex(of: "--validate"), idx + 1 < args.count {
-            let msg = store.validateProposal(at: URL(fileURLWithPath: args[idx + 1]))
-            print(msg)
-            return msg.hasPrefix("proposal 可预演") ? 0 : 1
-        }
-
-        if let idx = args.firstIndex(of: "--approve"), idx + 1 < args.count {
-            let msg = store.acceptProposal(at: URL(fileURLWithPath: args[idx + 1]))
-            print(msg)
-            return (msg.hasPrefix("proposal 已批准") || msg.hasPrefix("proposal 已处理过")) ? 0 : 1
-        }
-
-        return 1
+        return 0
     }
 }

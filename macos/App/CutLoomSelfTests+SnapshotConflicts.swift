@@ -82,13 +82,6 @@ extension AppDelegate {
             return "snapshot-conflicts: the same-count capture should be waiting"
         }
 
-        // Metric rows compare by time, not text: 「…00.250Z」 is later than 「…00Z」.
-        guard CohortReviewEngine.isAtLeastAsNew(["observedAt": "2026-11-21T10:00:00.250Z"], than: ["observedAt": "2026-11-21T10:00:00Z"]),
-              !CohortReviewEngine.isAtLeastAsNew(["observedAt": "2026-11-21T17:00:00+08:00"], than: ["observedAt": "2026-11-21T10:00:00Z"]),
-              CohortReviewEngine.dayKey(["observedAt": "2026-11-22T07:00:00+08:00"]) == "2026-11-21" else {
-            return "snapshot-conflicts: metric times are compared as text"
-        }
-
         // The collect report says what took effect, what waits, and why a platform added nothing.
         let json = #"""
         {"modian":{"brand":"墨点实验室","followers":{"bilibili":{"accountId":"a","total":10,"queued":[{"date":"2026-11-20","status":"active"},{"date":"2026-11-21","status":"active"},{"date":"2026-11-19","status":"pending"},{"date":"2026-11-18","status":"kept"}]},
@@ -116,7 +109,6 @@ extension AppDelegate {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-browser-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = WorkspaceStore(rootOverride: root)
-        store.createItem(title: "浏览器采集")
         guard let account = store.accounts.first?.id else { return "browser-captures: no account" }
         let today = FollowerAPI.day()
         let past = FollowerAPI.day(Date().addingTimeInterval(-3 * 86_400))

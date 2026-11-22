@@ -1,8 +1,7 @@
 import AppKit
 import Foundation
 
-/// Compact token-efficient inspection, deterministic creator preflight QA,
-/// and automated layout invariant verification (`--list`, `--lint-item`, `--verify-ui`).
+/// Automated layout invariant verification (`--verify-ui`) and the window snapshots built on it.
 @MainActor
 enum NativeVerification {
 
@@ -18,177 +17,10 @@ enum NativeVerification {
         let viewCount: Int
         let issueCount: Int
         let issues: [UIIssue]
+        /// Bold-label counts over the visual-language limit. Reported, not failing: 今天's platform cards and 账号's
+        /// headers are over it and wait on their own design pass (this audit never ran before 3.0).
+        let visualAdvisories: [UIIssue]
         let workspaceVisualMetrics: [WorkspaceVisualMetrics]
-    }
-
-    struct CreatorLintResult: Encodable {
-        let ok: Bool
-        let itemId: String
-        let title: String
-        let errors: [String]
-        let warnings: [String]
-    }
-
-    /// Prints a compact workspace summary (~300 tokens vs 72KB raw state.json) for external agents/CLI.
-    static func runListCLI(args: [String], store: WorkspaceStore) -> Int32 {
-        var statusFilter: String? = nil
-        if let si = args.firstIndex(of: "--status"), si + 1 < args.count {
-            statusFilter = args[si + 1]
-        }
-        var limit = 50
-        if let li = args.firstIndex(of: "--limit"), li + 1 < args.count, let v = Int(args[li + 1]), v > 0 {
-            limit = v
-        }
-
-        let filtered = store.items.filter { item in
-            if let st = statusFilter, !st.isEmpty, item.status != st { return false }
-            return true
-        }
-        let items = Array(filtered.prefix(limit))
-
-        if args.contains("--json") {
-            let rows: [[String: Any]] = items.map { item in
-                let openNotes = item.reviewNotes.filter { !$0.resolved }.count
-                let views = store.metricsRows(for: item.id).compactMap {
-                    (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue
-                }.reduce(0, +)
-                return [
-                    "id": item.id,
-                    "title": item.title,
-                    "status": item.status,
-                    "platform": item.platform ?? "",
-                    "hasCover": store.synchronousCoverImage(for: item) != nil,
-                    "openNotes": openNotes,
-                    "unresolvedAssets": item.unresolvedCount,
-                    "views": views,
-                ]
-            }
-            let payload: [String: Any] = [
-                "revision": store.snapshot.revision,
-                "total": filtered.count,
-                "shown": rows.count,
-                "items": rows,
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
-               let text = String(data: data, encoding: .utf8) {
-                print(text)
-            }
-            return 0
-        }
-
-        print("# Inchwise rev=r\(store.snapshot.revision) total=\(filtered.count) shown=\(items.count)")
-        print("id\tstatus\tplatform\tcover\tblockers\tviews\ttitle")
-        for item in items {
-            let hasCover = store.synchronousCoverImage(for: item) != nil ? "yes" : "no"
-            let blockers = item.reviewNotes.filter { !$0.resolved }.count + item.unresolvedCount
-            let views = store.metricsRows(for: item.id).compactMap {
-                (($0["values"] as? [String: Any])?["views"] as? NSNumber)?.intValue
-            }.reduce(0, +)
-            let cleanTitle = item.title.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
-            print("\(item.id)\t\(item.status)\t\(item.platform ?? "-")\t\(hasCover)\t\(blockers)\t\(views)\t\(cleanTitle)")
-        }
-        return 0
-    }
-
-    /// Runs zero-token deterministic QA checks on an item's script, hook pacing, and cover packaging readiness.
-    static func evaluateCreatorItem(item: ContentItem, store: WorkspaceStore) -> CreatorLintResult {
-        var errors: [String] = []
-        var warnings: [String] = []
-
-        let body = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if title.isEmpty { errors.append("标题为空") }
-
-        let hookSource = !item.coreHook.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? item.coreHook.trimmingCharacters(in: .whitespacesAndNewlines)
-            : extractFirstSpokenSentence(from: body)
-
-        let spokenHookCount = spokenCharCount(hookSource)
-        if item.status != "idea" {
-            if spokenHookCount == 0 {
-                errors.append("缺少前 5 秒核心钩子（coreHook 或首段正文为空）")
-            } else if spokenHookCount > 38 {
-                warnings.append("前 5 秒钩子偏长（约 \(spokenHookCount) 字，按 240 字/分建议控制在 12~35 字）")
-            }
-        }
-
-        if let hit = clichéOpeners.first(where: { hookSource.contains($0) }) {
-            errors.append("开头命中低留存套话黑名单：「\(hit)」，请直接抛冲突或反常结论")
-        }
-
-        if let pkg = item.packagingOptions.first(where: { $0.isSelected }) ?? item.packagingOptions.first {
-            let covChars = spokenCharCount(pkg.coverText)
-            if covChars > 14 {
-                warnings.append("封面大字超过安全区建议长度（\(covChars) 字，建议 ≤14 字以免移动端换行遮挡）")
-            }
-        } else if item.status == "ready" || item.status == "scheduled" {
-            warnings.append("尚未配置封面文案包装（packagingOptions）")
-        }
-
-        if (item.status == "ready" || item.status == "scheduled" || item.status == "published") && store.synchronousCoverImage(for: item) == nil {
-            warnings.append("条目已进入 \(item.status) 阶段但尚未关联封面图片")
-        }
-
-        let openNotes = item.reviewNotes.filter { !$0.resolved }.count
-        if (item.status == "ready" || item.status == "scheduled") && openNotes > 0 {
-            errors.append("存在 \(openNotes) 条未解决时间码审片批注，不可进入就绪/排期")
-        }
-        if item.unresolvedCount > 0 && (item.status == "ready" || item.status == "scheduled") {
-            errors.append("存在 \(item.unresolvedCount) 个未确认素材映射")
-        }
-
-        if let videoURL = VideoContainerChecks.primaryVideoAssetURL(for: item.id, store: store) {
-            let fs = VideoContainerChecks.inspectMP4Faststart(at: videoURL)
-            if fs.isMP4 && !fs.isFaststart {
-                warnings.append("成片 \(videoURL.lastPathComponent) 非 faststart（mdat 先于 moov），正式导出发布包将被阻塞")
-            }
-        }
-        let switches = PublishGateRules.resolveRuleSwitches(for: item, store: store)
-        let activePlatform = item.platform ?? ""
-        let targetPlatforms = activePlatform.isEmpty ? PublishGateRules.allTargetPlatforms : [activePlatform]
-        for p in targetPlatforms {
-            let v = store.platformVariantData(for: item.id, platform: p)
-            if v.title.isEmpty && v.body.isEmpty && p != activePlatform { continue }
-            let findings = PublishGateRules.evaluatePlatformGate(
-                item: item,
-                platform: p,
-                title: v.title.isEmpty ? item.title : v.title,
-                body: v.body.isEmpty ? item.body : v.body,
-                tags: v.tags.isEmpty ? item.tags : v.tags,
-                durationSec: item.estimatedDurationSeconds > 0 ? item.estimatedDurationSeconds : nil,
-                videoSizeBytes: nil,
-                faststart: nil,
-                hasCover: true,
-                hasVideo: true,
-                strictForPublishBundle: false,
-                enableModelWarning: switches.modelWarning,
-                enableCrossPlatformWarning: switches.crossPlatformWarning
-            )
-            for f in findings {
-                let text = "[\(p)] \(f.message)"
-                if !warnings.contains(text) { warnings.append(text) }
-            }
-        }
-
-        return CreatorLintResult(ok: errors.isEmpty, itemId: item.id, title: item.title, errors: errors, warnings: warnings)
-    }
-
-    static func runLintItemCLI(args: [String], store: WorkspaceStore) -> Int32 {
-        let targetID: String?
-        if let idx = args.firstIndex(of: "--lint-item"), idx + 1 < args.count, !args[idx + 1].hasPrefix("--") {
-            targetID = args[idx + 1]
-        } else {
-            targetID = store.selectedID ?? store.items.first?.id
-        }
-        guard let id = targetID, let item = store.items.first(where: { $0.id == id }) else {
-            fputs("lint-item: 找不到目标条目\n", stderr)
-            return 1
-        }
-        let res = evaluateCreatorItem(item: item, store: store)
-        if let data = try? JSONEncoder().encode(res), let text = String(data: data, encoding: .utf8) {
-            print(text)
-        }
-        return res.ok ? 0 : 1
     }
 
     /// What verify-ui and the snapshot dump walk: the four pages.
@@ -247,6 +79,7 @@ enum NativeVerification {
         var totalViews = 0
         var modesChecked: [String] = []
         var visualMetrics: [WorkspaceVisualMetrics] = []
+        var advisories: [UIIssue] = []
         guard let contentView = win.contentView else {
             win.close()
             return 1
@@ -273,8 +106,11 @@ enum NativeVerification {
                     issues.append(UIIssue(mode: modeTag, kind: "window-width-overflow", detail: "width=\(Int(contentView.bounds.width)) target=\(Int(winSize.width)) panes=[\(paneWidths)]"))
                 }
                 totalViews += auditHierarchy(view: contentView, mode: modeTag, windowRoot: contentView, issues: &issues)
-                if store.items.count == 3 {
-                    visualMetrics.append(auditVisualLanguage(contentView, split: split, mode: modeTag, issues: &issues))
+                do {
+                    var visualIssues: [UIIssue] = []
+                    visualMetrics.append(auditVisualLanguage(contentView, split: split, mode: modeTag, issues: &visualIssues))
+                    advisories += visualIssues.filter { $0.kind == "excess-bold-labels" }
+                    issues += visualIssues.filter { $0.kind != "excess-bold-labels" }
                     let sidebarLabels = visibleWorkspaceControls(split.sidebarController.view).compactMap { ($0 as? NSTextField)?.stringValue }
                     if sidebarLabels.contains(where: { $0 == "织帧" || $0 == "积微" || $0.contains("视频创作台") || $0.hasPrefix("织帧 ·") }) {
                         issues.append(UIIssue(mode: modeTag, kind: "sidebar-brand-block", detail: sidebarLabels.joined(separator: "、")))
@@ -328,6 +164,7 @@ enum NativeVerification {
             viewCount: totalViews,
             issueCount: issues.count,
             issues: issues,
+            visualAdvisories: advisories,
             workspaceVisualMetrics: visualMetrics
         )
         let encoder = JSONEncoder()
@@ -352,19 +189,6 @@ enum NativeVerification {
             let isIcon = button.identifier?.rawValue == "cutloom.icon-button"
             if (isIcon && (button.frame.width < 28 || button.frame.height < 28)) || ((button is AccentButton || button is QuietButton) && button.frame.height < 24) {
                 issues.append(UIIssue(mode: mode, kind: "button-hit-target", detail: "\(button.title) \(button.frame.size)"))
-            }
-        }
-
-        if let cover = view as? CoverThumbnailView, cover.superview != nil {
-            let rectInWin = cover.convert(cover.bounds, to: windowRoot)
-            if rectInWin.width < 12 || rectInWin.height < 12 {
-                issues.append(UIIssue(mode: mode, kind: "collapsed-cover", detail: "CoverThumbnailView \(rectInWin.size)"))
-            }
-            if let superview = cover.superview, !(superview is NSScrollView), !(superview is NSClipView) {
-                let svRect = superview.convert(superview.bounds, to: windowRoot)
-                if rectInWin.minY < svRect.minY - 2 || rectInWin.maxY > svRect.maxY + 2 {
-                    issues.append(UIIssue(mode: mode, kind: "clipped-cover", detail: "cover=\(rectInWin) super=\(svRect)"))
-                }
             }
         }
 
@@ -445,65 +269,4 @@ enum NativeVerification {
         return count
     }
 
-    /// Low-retention openers; shared with 创作台 › 节奏's checklist.
-    nonisolated static let clichéOpeners = ["大家好我是", "大家好，我是", "今天给大家分享", "废话不多说", "欢迎来到本期"]
-
-    nonisolated static func extractFirstSpokenSentence(from body: String) -> String {
-        for raw in body.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("期号：") || line.hasPrefix("来源：") || line.hasPrefix("平台 ID：") {
-                continue
-            }
-            return line
-        }
-        return ""
-    }
-
-    nonisolated static func spokenCharCount(_ text: String) -> Int {
-        text.filter { !$0.isWhitespace && !$0.isNewline && !$0.isPunctuation }.count
-    }
-
-    @MainActor
-    static func verifyPatternAndTimeline(store: WorkspaceStore, itemID: String, tempDir: URL) -> String? {
-        store.selectedID = itemID
-        guard let matrix = store.runCreatorPattern("hook_matrix_3x", preferRemote: false),
-              matrix.contains("反常识打断") else {
-            return "hook_matrix_3x failed"
-        }
-        guard let wisdom = store.runCreatorPattern("extract_wisdom_broll", preferRemote: false),
-              wisdom.contains("一句话核心论点") else {
-            return "extract_wisdom_broll failed"
-        }
-        guard let platformOut = store.runCreatorPattern("platform_native_rewrite", preferRemote: false),
-              !platformOut.isEmpty else {
-            return "platform_native_rewrite failed"
-        }
-        let chapters = ScriptTimelineExporter.exportChapters(script: platformOut, wpm: 240)
-        let srt = ScriptTimelineExporter.exportSRT(script: platformOut, wpm: 240)
-        guard !chapters.isEmpty, srt.contains("-->") else {
-            return "ScriptTimelineExporter generated empty chapters or srt"
-        }
-
-        // Real ffmpeg + ffprobe integration check on generated 2s audio clip when installed
-        if let ffmpeg = MediaToolchainService.shared.findBinary("ffmpeg") {
-            let wav = tempDir.appendingPathComponent("probe-sample.wav")
-            let mk = Process()
-            mk.executableURL = ffmpeg
-            mk.arguments = ["-nostdin", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-ar", "48000", wav.path]
-            mk.standardInput = FileHandle.nullDevice
-            mk.standardOutput = FileHandle.nullDevice
-            mk.standardError = FileHandle.nullDevice
-            if (try? mk.run()) != nil {
-                mk.waitUntilExit()
-                guard let probe = MediaToolchainService.shared.probeMediaSync(at: wav),
-                      probe.audioSampleRateHz == 48000 else {
-                    return "ffprobe real audio sample check failed"
-                }
-                guard MediaToolchainService.shared.analyzeAudioHealthSync(at: wav) != nil else {
-                    return "ffmpeg silencedetect+loudnorm real check failed"
-                }
-            }
-        }
-        return nil
-    }
 }

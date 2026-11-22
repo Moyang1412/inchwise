@@ -36,18 +36,22 @@ extension AppDelegate {
 
         let files = FileManager.default
         let store = WorkspaceStore(rootOverride: root)
-        store.createItem(title: "Durable fixture")
+        func saved(_ result: Result<AccountRecord, AccountInputError>) -> Bool {
+            if case .success = result { return true }
+            return false
+        }
+        guard case .success(var edited) = store.createAccount(brand: "Durable fixture", platform: "B站", displayName: "Durable fixture") else {
+            throw NSError(domain: "NoLostWork", code: 1, userInfo: [NSLocalizedDescriptionKey: "account fixture failed"])
+        }
         let initialState = try Data(contentsOf: store.stateURL)
         let initialRevision = store.snapshot.revision
-        var edited = store.items[0]
-        edited.body = "Unsaved edit"
+        edited.notes = "Unsaved edit"
         do {
             try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
             defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
-            try require(!store.update(item: edited) && store.errorMessage != nil, "denied edit must return false")
-            try require(!store.addPackagingOption(itemID: edited.id, label: "Denied", title: "Denied", coverText: "", hookText: "", ratio: "3:4"), "denied packaging must return false")
-            try require(!store.addStoryboardShot(itemID: edited.id, shotType: "Denied", visual: "Denied", voice: "", seconds: 5, assetHint: ""), "denied storyboard must return false")
-            try require(!store.saveStyleCard(name: "Denied", summary: "", tone: "", opening: "", avoidCSV: ""), "denied style card must return false")
+            try require(!saved(store.updateAccount(edited)) && store.errorMessage != nil, "denied edit must return false")
+            try require(!store.renameBrand(from: "Durable fixture", to: "Denied"), "denied rename must return false")
+            try require(!store.setAccountEnabled(id: edited.id, enabled: false), "denied toggle must return false")
             try require(try Data(contentsOf: store.stateURL) == initialState, "denied edit changed state bytes")
         }
 
@@ -58,11 +62,11 @@ extension AppDelegate {
         try files.createDirectory(at: events, withIntermediateDirectories: false)
         var reopened = store
         for offset in 1...2 {
-            edited.body = "Durable edit \(offset)"
-            try require(reopened.update(item: edited) && reopened.lastPersistWarning != nil, "journal failure masked a committed edit")
+            edited.notes = "Durable edit \(offset)"
+            try require(saved(reopened.updateAccount(edited)) && reopened.lastPersistWarning != nil, "journal failure masked a committed edit")
             let committed = try Data(contentsOf: store.stateURL)
             reopened = WorkspaceStore(rootOverride: root)
-            try require(reopened.items.first?.body == edited.body && reopened.snapshot.revision == initialRevision + offset &&
+            try require(reopened.account(byID: edited.id)?.notes == edited.notes && reopened.snapshot.revision == initialRevision + offset &&
                         reopened.errorMessage?.contains("操作记录无法写入") == true, "failed recovery did not load committed state")
             try require(try Data(contentsOf: store.stateURL) == committed, "failed recovery changed state bytes")
             try require(files.fileExists(atPath: store.pendingCommitURL.path), "failed recovery dropped the journal")
@@ -79,20 +83,7 @@ extension AppDelegate {
         _ = WorkspaceStore(rootOverride: root)
         try require(try Data(contentsOf: events) == recoveredEvents && !files.fileExists(atPath: store.pendingCommitURL.path), "reopening replayed a recovered event")
 
-        let receipts = root.appendingPathComponent("handoff/receipts.ndjson")
-        try files.createDirectory(at: receipts, withIntermediateDirectories: false)
-        let receipt = ["id": "no-lost-work-receipt", "idempotencyKey": "no-lost-work"]
-        try reopened.persist(reason: "receipt_probe", receipt: receipt)
-        try require(reopened.lastPersistWarning != nil, "receipt failure did not set a warning")
-        try files.removeItem(at: receipts)
-        let eventsBeforeRetry = try Data(contentsOf: events).split(separator: 0x0A).count
-        try reopened.persist(reason: "receipt_probe_retry")
-        let receiptLines = try Data(contentsOf: receipts).split(separator: 0x0A).count
-        let eventsAfterRetry = try Data(contentsOf: events).split(separator: 0x0A).count
-        try require(reopened.lastPersistWarning == nil && receiptLines == 1 && eventsAfterRetry == eventsBeforeRetry + 1 &&
-                    reopened.hasReceipt(id: receipt["id"], idempotencyKey: receipt["idempotencyKey"]), "receipt replay duplicated the event or left the warning")
-
-        let draftKey = "item:\(edited.id):body"
+        let draftKey = "follower-note:\(edited.id)"
         let stateBeforeDraft = try Data(contentsOf: store.stateURL)
         let hashBeforeDraft = reopened.snapshot.hash
         let eventsBeforeDraft = try Data(contentsOf: events)
@@ -126,7 +117,7 @@ extension AppDelegate {
             _ = try damaged.createBackup()
             try corruption.write(to: damaged.stateURL, options: .atomic)
             let restored = WorkspaceStore(rootOverride: damaged.appRoot)
-            try require(restored.items.first?.title == "Durable fixture" && restored.errorMessage == nil &&
+            try require(restored.accounts.contains { $0.displayName == "Durable fixture" } && restored.errorMessage == nil &&
                         restored.statusMessage.contains("已从最近备份恢复"), "corrupt state was not restored: \(folder)")
             try require(try files.contentsOfDirectory(atPath: damaged.appRoot.path).filter { $0.hasPrefix("corrupt-") }.count == 1, "corrupt state was not quarantined: \(folder)")
         }

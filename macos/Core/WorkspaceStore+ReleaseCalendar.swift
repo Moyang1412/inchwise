@@ -8,15 +8,6 @@ struct PublishMarker: Equatable {
     let platforms: [String]
 }
 
-enum ReleaseCalendarState: String {
-    case published, scheduled, awaitingUser, planned, failed
-}
-
-struct ReleaseCalendarInfo: Equatable {
-    let state: ReleaseCalendarState
-    let views: Int?
-}
-
 struct ReleaseMetricSample {
     let release: [String: Any]
     let values: [String: Any]
@@ -49,7 +40,7 @@ enum ReleaseEvidence {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         // A date without a time already denotes a calendar day in the workspace.
-        return trimmed.utf8.count == 10 ? civilDay(trimmed) : ContentPipeline.date(trimmed)
+        return trimmed.utf8.count == 10 ? civilDay(trimmed) : flexibleDate(trimmed)
     }
 
     static func date(_ raw: String?, memo: inout [String: Date?]) -> Date? {
@@ -92,9 +83,48 @@ enum ReleaseEvidence {
         }
         return total
     }
+
+    /// A full ISO 8601 stamp (with or without fractions), else the plain forms older rows used, read as UTC+8.
+    static func flexibleDate(_ raw: String) -> Date? {
+        if raw.utf8.count >= 20, raw.utf8.contains(84),
+           let iso = try? Date.ISO8601FormatStyle(includingFractionalSeconds: raw.utf8.contains(46)).parse(raw) {
+            return iso
+        }
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: s) { return d }
+        iso.formatOptions = [.withInternetDateTime]
+        if let d = iso.date(from: s) { return d }
+        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+            let df = DateFormatter()
+            df.calendar = Calendar(identifier: .gregorian)
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+            df.dateFormat = format
+            if let d = df.date(from: s) { return d }
+        }
+        return nil
+    }
+
+    /// A metric row counts unless it's still waiting for review or was turned down.
+    static func isActiveMetricRow(_ row: [String: Any]) -> Bool {
+        let status = (row["status"] as? String ?? "active").lowercased()
+        return status != "pending" && status != "rejected"
+    }
+
+    static func timestampKey(for row: [String: Any]) -> String {
+        (row["observedAt"] as? String) ?? (row["capturedAt"] as? String) ?? ""
+    }
 }
 
 extension WorkspaceStore {
+    /// Releases recorded before 3.0 (read-only now: nothing in the app adds or edits them).
+    func allReleases() -> [[String: Any]] {
+        rawState["releases"] as? [[String: Any]] ?? []
+    }
+
     func publishMarkers(from: String, to: String) -> [PublishMarker] {
         guard from <= to, from.utf8.count == 10, to.utf8.count == 10,
               ReleaseEvidence.date(from) != nil, ReleaseEvidence.date(to) != nil else { return [] }
@@ -119,50 +149,6 @@ extension WorkspaceStore {
                 PublishMarker(day: key.day, itemID: key.itemID, title: titles[key.itemID] ?? key.itemID,
                               platforms: platformsByMarker[key, default: []].sorted())
             }
-    }
-
-    func releaseCalendarInfo(itemID: String, platform: String) -> ReleaseCalendarInfo {
-        let releases = allReleases().filter {
-            $0["episodeId"] as? String == itemID && $0["platform"] as? String == platform
-        }
-        let published = releases.filter(ReleaseEvidence.isPublished)
-        if !published.isEmpty {
-            return publishedCalendarInfo(itemID: itemID, platform: platform, releases: published)
-        }
-        let sidecarState = SidecarReleaseCalendarReader.taskState(
-            itemID: itemID, platform: Self.platformSlug(for: platform),
-            environment: integrationCredentials.environment,
-            isolatedRoot: integrationCredentials.usesKeychain ? nil : appRoot
-        )
-        if sidecarState == "published" {
-            let targets = releases.isEmpty ? [["platform": platform]] : releases
-            return publishedCalendarInfo(itemID: itemID, platform: platform, releases: targets)
-        }
-        let nativeState = releases
-            .sorted { releaseUpdateTimestamp($0) > releaseUpdateTimestamp($1) }
-            .compactMap { calendarState($0["status"] as? String) }
-            .first
-        return ReleaseCalendarInfo(state: calendarState(sidecarState) ?? nativeState ?? .planned, views: nil)
-    }
-
-    private func releaseUpdateTimestamp(_ release: [String: Any]) -> String {
-        release["updatedAt"] as? String ?? release["observedAt"] as? String
-            ?? release["capturedAt"] as? String ?? release["createdAt"] as? String ?? ""
-    }
-
-    private func calendarState(_ status: String?) -> ReleaseCalendarState? {
-        switch status?.lowercased() {
-        case "scheduled": return .scheduled
-        case "awaiting_user", "filled": return .awaitingUser
-        case "failed", "not_logged_in", "stopped": return .failed
-        case "planned", "pending", "running", "ready", "staged", "skipped": return .planned
-        default: return nil
-        }
-    }
-
-    private func publishedCalendarInfo(itemID: String, platform: String, releases: [[String: Any]]) -> ReleaseCalendarInfo {
-        let values = latestReleaseMetrics(itemID: itemID, publishedReleases: releases, requiring: "views")[platform]
-        return ReleaseCalendarInfo(state: .published, views: ReleaseEvidence.count(values?["views"]))
     }
 
     func latestReleaseMetrics(
@@ -193,7 +179,7 @@ extension WorkspaceStore {
         var latest: [String: ReleaseMetricSample] = [:]
         for row in releaseMetricRows(for: itemID) {
             guard let platform = row["platform"] as? String, let releases = candidates[platform],
-                  CohortReviewEngine.isActiveMetricRow(row),
+                  ReleaseEvidence.isActiveMetricRow(row),
                   (row["metricKind"] as? String ?? "cumulative").lowercased() == "cumulative",
                   let values = row["values"] as? [String: Any], !values.isEmpty,
                   key.map({ ReleaseEvidence.count(values[$0]) != nil }) ?? true else { continue }
@@ -206,7 +192,7 @@ extension WorkspaceStore {
             }.makeIterator()
             // Without a release ID, accept legacy item/platform metrics only when this association is unique.
             guard let release = matches.next(), matches.next() == nil,
-                  let observed = ReleaseEvidence.date(CohortReviewEngine.timestampKey(for: row), memo: &observedDates),
+                  let observed = ReleaseEvidence.date(ReleaseEvidence.timestampKey(for: row), memo: &observedDates),
                   cutoff.map({ observed < $0 }) ?? true else { continue }
             let captured = row["capturedAt"] as? String ?? ""
             let id = row["id"] as? String ?? ""
