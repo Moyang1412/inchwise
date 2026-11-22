@@ -21,6 +21,7 @@ extension AppDelegate {
         do { try checkRound6(root: tmp.appendingPathComponent("round6")) } catch { return fail("round6: \(error.localizedDescription)") }
         do { try checkRound7(root: tmp.appendingPathComponent("round7")) } catch { return fail("round7: \(error.localizedDescription)") }
         do { try checkDailyRefresh(root: tmp.appendingPathComponent("daily-refresh")) } catch { return fail(error.localizedDescription) }
+        do { try checkInsights(root: tmp.appendingPathComponent("insights")) } catch { return fail(error.localizedDescription) }
         if let failure = checkRound2AccountsPerformance(root: tmp.appendingPathComponent("round2-accounts-perf")) { return fail(failure) }
         do { try checkCanonicalHashMigration(root: tmp.appendingPathComponent("canonical-hash-migration")) }
         catch { return fail("canonical-hash-migration: \(error.localizedDescription)") }

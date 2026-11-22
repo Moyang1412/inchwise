@@ -137,6 +137,23 @@ extension AppDelegate {
                    "then only works are tried again")
         try expect(await works.tick(now: at(day: 10, 12, 0)) == .wait && worksTries == 2, "settled works aren't fetched again")
 
+        // 对标账号: one try a day, also when they're added after the day's run; never without any.
+        var benchmarkTries = 0
+        let benchmarkPrefs = try defaults(6)
+        let withBenchmarks = DailyRefreshScheduler(store: store, defaults: benchmarkPrefs,
+                                                   refreshFollowers: { .updated(accounts: 1) },
+                                                   refreshWorks: { _ in .init(summary: "已更新", settled: true) },
+                                                   followersPending: { false },
+                                                   refreshBenchmarks: { benchmarkTries += 1; return "已更新 1 个" }, isEligible: { true })
+        await withBenchmarks.tick(now: at(day: 12, 9, 0))
+        try expect(benchmarkTries == 0, "no benchmarks: nothing spent on them")
+        let bench = try store.addBenchmark(platform: "抖音", binding: "MS4wLjABAAAA_fixture", name: "对标", url: nil)
+        defer { try? store.removeBenchmark(id: bench.id) }
+        try expect(await withBenchmarks.tick(now: at(day: 12, 9, 20)) == .refresh(followers: false, works: false) && benchmarkTries == 1,
+                   "a benchmark added after the day's run is tried that day")
+        try expect(DailyRefreshScheduler.record(in: benchmarkPrefs)?.note.contains("粉丝：") == true, "the earlier note stays")
+        try expect(await withBenchmarks.tick(now: at(day: 12, 12, 0)) == .wait && benchmarkTries == 1, "and only once")
+
         // The picker's time is the wall-clock time even on a DST day (New York springs forward 2026-03-08).
         var newYork = Calendar(identifier: .gregorian)
         if let zone = TimeZone(identifier: "America/New_York") { newYork.timeZone = zone }

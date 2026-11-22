@@ -78,11 +78,41 @@ extension NativeVerification {
             }
             _ = try? store.recordFollowerWorks(accountID: account.id, platform: account.platform, works: works, observedAt: now.addingTimeInterval(-7_200))
         }
+        seedDemoBenchmarkAndComments(store, now: now)
         // One earlier review, so 复盘 shows 「上一条…你写了下次要」 above the newest video's notes.
         let all = store.allPublishedWorks()
         if let newest = all.first, let older = all.first(where: { $0.accountID == newest.accountID && $0.id != newest.id }) {
             store.saveWorkReview(WorkReviewNote(shortcomings: "开头 8 秒才进主题", improvements: "第一句直接给结论，前 3 秒就让路线图出现"), workID: older.id)
         }
+    }
+
+    /// A 对标账号 on the first account's platform and a pulled comment file for its newest video, so 账号 and 复盘
+    /// show those sections (no network: written as a fetch would leave them).
+    private static func seedDemoBenchmarkAndComments(_ store: WorkspaceStore, now: Date) {
+        guard let account = store.accounts.first(where: \.enabled) else { return }
+        let platform = PanelUI.displayPlatformName(account.platform)
+        if let bench = try? store.addBenchmark(platform: platform, binding: "demo-bench", name: "同城骑行志", url: nil, now: now) {
+            let works = (0..<6).map { k in
+                FollowerWork(id: "bench\(k)", title: ["夜骑路线合集", "通勤骑行装备", "雨天骑行注意", "城市绿道测评", "一周骑行 Vlog", "新手第一辆车"][k],
+                             url: nil, publishedAt: now.addingTimeInterval(-Double(k * 3 + 2) * 86_400), views: 18_000 + k * 7_300,
+                             likes: 900 + k * 60, comments: 80)
+            }
+            try? store.recordBenchmark(id: bench.id, followers: 86_000, name: nil, works: nil, at: now.addingTimeInterval(-7 * 86_400))
+            try? store.recordBenchmark(id: bench.id, followers: 88_400, name: nil, works: works, at: now.addingTimeInterval(-3_600))
+        }
+        guard let work = store.publishedWorks(accountID: account.id).first else { return }
+        let texts = [("路线怎么选的？有地图吗？", 42), ("讲得清楚，路线很实用", 18), ("求一份骑行路线图", 11), ("骑行路线第二段太绕了", 6),
+                     ("喜欢这种城市骑行", 5), ("晚上骑安全吗？", 9), ("太长了，前面铺垫有点多", 3), ("下次讲讲装备吧", 4)]
+        let comments: [[String: Any]] = texts.enumerated().map { index, item in
+            ["id": "c\(index)", "author": "观众\(index + 1)", "text": item.0, "likes": item.1,
+             "time": now.addingTimeInterval(-Double(index + 1) * 3_600).ISO8601Format()]
+        }
+        let file: [String: Any] = ["platform": WorkComments.slug(for: account.platform) ?? "", "accountId": account.id, "workId": work.workID,
+                                   "fetchedAt": now.addingTimeInterval(-1_800).ISO8601Format(), "total": comments.count,
+                                   "truncated": false, "comments": comments]
+        let url = WorkComments.fileURL(root: store.appRoot, accountID: account.id, workID: work.workID)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: file) { try? data.write(to: url) }
     }
 
     /// An empty root gets two accounts on four platforms with 90 days of daily counts, so 今天 shows real movement
@@ -153,6 +183,27 @@ extension NativeVerification {
             host.scrollToVisible(NSRect(x: 0, y: 0, width: host.bounds.width, height: min(host.bounds.height, size.height - 120)))
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             try writeSnapshot(window, named: "16b-review-comments", in: directory)
+        }
+        // 账号 › 对标账号, scrolled into view.
+        prepareWorkspace(.accounts, split: split, window: window, size: size)
+        let benchmarks = split.detailController.accountsView.benchmarkSection
+        if !benchmarks.isHidden {
+            benchmarks.scrollToVisible(NSRect(x: 0, y: -120, width: benchmarks.bounds.width, height: benchmarks.bounds.height + 240))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            try writeSnapshot(window, named: "07b-accounts-benchmarks", in: directory)
+        }
+        // 周报 and 复盘规律, each in its own window.
+        split.detailController.showWeeklyReport()
+        split.detailController.showReviewPatterns()
+        for (controller, name) in [(InsightWindows.shared.weeklyForTest as InsightWindowController?, "18-weekly-report"),
+                                   (InsightWindows.shared.patternsForTest, "19-review-patterns")] {
+            guard let insightWindow = controller?.window else { continue }
+            insightWindow.appearance = window.appearance
+            controller?.reload()
+            insightWindow.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            try writeSnapshot(insightWindow, named: name, in: directory)
+            insightWindow.orderOut(nil)
         }
         prepareWorkspace(.inbox, split: split, window: window, size: size)
         let dashboard = split.detailController.inboxView.followerDashboard
