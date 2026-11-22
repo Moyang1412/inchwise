@@ -1,12 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { onAbort } from './abort.mjs';
-import { SLUG_TO_CN, loadConfig, resolveBrandProfile, sameBrowser } from './config.mjs';
+import { loadConfig, resolveBrandProfile } from './config.mjs';
 import { openSidecarDB } from './db.mjs';
 import { ChromeDriver } from './driver.mjs';
 import { createNotifier } from './feishu.mjs';
 import { scrapeFollowersForProfile } from './followers.mjs';
-import { platformMetricCollectors } from './metrics.mjs';
 import {
   accountPlatforms,
   fetchCutLoomAccounts,
@@ -14,7 +11,6 @@ import {
   matchingAccounts,
   resolveTargetBrand,
   submitFollowerSnapshot,
-  writeIngestVideoDataProposal,
 } from './cutloom-bridge.mjs';
 
 export async function collectBrandTelemetry({
@@ -38,7 +34,7 @@ export async function collectBrandTelemetry({
   // Only the platforms this brand has accounts on: the others have nowhere to go, so their pages aren't opened.
   const platforms = accountPlatforms(accounts, accountBrand).filter((id) => (!only || only.includes(id)) && !skip.includes(id));
   if (!platforms.length) {
-    return { brand: profile.brand, accountBrand, platforms, noAccounts: true, followers: {}, metricProposals: [] };
+    return { brand: profile.brand, accountBrand, platforms, noAccounts: true, followers: {} };
   }
   // The same Chrome a 填表 run may be using: take it in turn, so collecting never closes it under that run.
   const leaseOwner = `collect:${process.pid}:${Date.now()}`;
@@ -47,7 +43,6 @@ export async function collectBrandTelemetry({
   }
   const forget = onAbort(() => db.releaseLease?.(profile.key, leaseOwner));
   const drv = (drvFactory || ((p) => new ChromeDriver(config, p)))({ ...profile, chromeBin: config.chromeBin });
-  const bucketISO = now.toISOString().slice(0, 13);
 
   try {
     await drv.ensure();
@@ -83,71 +78,17 @@ export async function collectBrandTelemetry({
       followerResults[slug] = { accountId, total: res.total, queued: queuedDays, ...(res.historyError ? { historyError: res.historyError } : {}) };
     }
 
-    // 2. Scrape metrics for this brand's published/recent episodes & batch into handoff/inbox/
-    const brandEpisodes = db.episodes().filter((e) => sameBrowser(e.brand || config.defaultBrand, profile, config));
-    const metricProposals = [];
-    for (const ep of brandEpisodes) {
-      let pj = null;
-      try {
-        pj = JSON.parse(fs.readFileSync(path.join(ep.dir, 'publish.json'), 'utf8'));
-      } catch {
-        continue;
-      }
-      const epID = pj.x_cutloom?.episodeId || ep.id;
-      const tasks = db.getTasks(ep.id);
-      const records = [];
-
-      for (const t of tasks) {
-        if (!platforms.includes(t.platform)) continue;
-        if (t.state !== 'published') continue;
-        const fn = platformMetricCollectors[t.platform];
-        if (!fn) continue;
-        const p = pj.platforms?.[t.platform] || {};
-        let collected = null;
-        try {
-          collected = await fn(drv, { url: t.url || '', p, detail: t.detail || '' });
-        } catch (e) {
-          db.log(ep.id, t.platform, 'collect-error', e.message);
-        }
-        if (!collected) continue;
-
-        records.push({
-          platform: t.platform,
-          url: t.url || undefined,
-          accountId: p.accountId || matchAccountId(accounts, accountBrand, t.platform),
-          observedAt: now.toISOString(),
-          metricKind: 'cumulative',
-          metrics: collected,
-        });
-      }
-
-      if (records.length) {
-        const queued = writeIngestVideoDataProposal(config, {
-          episodeId: epID,
-          brand: profile.brand,
-          records,
-          sampleBucketISO: bucketISO,
-          rootOverride,
-        });
-        if (queued) {
-          metricProposals.push({ episodeId: epID, count: records.length, filePath: queued.filePath });
-        }
-      }
-    }
-
     const days = Object.values(followerResults).flatMap((x) => x.queued || []);
     const updated = days.filter((d) => d.status === 'active').length;
     const waiting = days.filter((d) => d.status === 'pending').length;
-    const totalMetricRecords = metricProposals.reduce((n, x) => n + x.count, 0);
-    if (updated > 0 || waiting > 0 || totalMetricRecords > 0) {
+    if (updated > 0 || waiting > 0) {
       const lines = ['📥 浏览器助手采集完成'];
       if (updated) lines.push(`粉丝数：更新了 ${updated} 天，积微「今天」已同步`);
       if (waiting) lines.push(`粉丝数：${waiting} 天和手填的数不同，在「账号」页待审`);
-      if (totalMetricRecords) lines.push(`作品数据提案：${metricProposals.length} 份（${totalMetricRecords} 条平台记录），在「今天」与「账号」页确认采纳`);
       await sendNote(lines.join('\n'), { brand: profile.brand });
     }
 
-    return { brand: profile.brand, accountBrand, platforms, followers: followerResults, metricProposals };
+    return { brand: profile.brand, accountBrand, platforms, followers: followerResults };
   } finally {
     // Collecting runs unattended: don't leave a debugging port on the signed-in Chrome it opened.
     await (drv.shutdownIfStarted ? drv.shutdownIfStarted() : drv.close()).catch(() => {});
@@ -174,7 +115,7 @@ export async function collectAll({ config = loadConfig(), db = openSidecarDB(), 
   }
   for (const b of brands) {
     if (claimed && !claimed[b]) {
-      results[b] = { brand: b, skipped: '和另一个浏览器对上了积微里同一个账号分组，这次没有采集，免得写错账号', followers: {}, metricProposals: [] };
+      results[b] = { brand: b, skipped: '和另一个浏览器对上了积微里同一个账号分组，这次没有采集，免得写错账号', followers: {} };
       continue;
     }
     results[b] = await collectBrandTelemetry({ config, db, brand: b, ...rest });

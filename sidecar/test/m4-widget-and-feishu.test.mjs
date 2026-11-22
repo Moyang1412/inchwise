@@ -55,25 +55,14 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m4-widget-'));
   const isolatedRoot = path.join(tmp, 'root');
-  const epDir = path.join(tmp, 'ep62');
-  fs.mkdirSync(path.join(epDir, 'out'), { recursive: true });
-
-  // Synthesize a valid 64x48 PNG using sips/Canvas or minimal PNG header
-  const pngPath = path.join(epDir, 'out', '封面_横版_16x9.png');
-  // 1x1 transparent PNG bytes valid for sips resize/thumbnail test
+  // A valid 8x8 PNG for sips to turn into a thumbnail.
   const validPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADElEQVQYV2NkYGD4DwABBAEAf4lX2gAAAABJRU5ErkJggg==';
-  fs.writeFileSync(pngPath, Buffer.from(validPngB64, 'base64'));
-  fs.writeFileSync(path.join(epDir, 'out', '成片.mp4'), Buffer.from('00000018ftypisom'));
-  fs.writeFileSync(path.join(epDir, '说明.md'), `# 62《小组件测试》\n## 发布文案\n**B站**\n- 标题：\`小组件标题\`\n- 简介：\`正文\`\n`);
 
   const token = 'test-readonly-widget-token-xyz';
   let serverObj = null;
 
   try {
-    execFileSync(cfg.cutloomBin, ['--create-item', '--title', '占位', '--root', isolatedRoot]);
-    const impRaw = execFileSync(cfg.cutloomBin, ['--import-vk-episode', epDir, '--root', isolatedRoot], { encoding: 'utf8' });
-    const epItemId = JSON.parse(impRaw).itemId;
-    assert.ok(epItemId, 'expected imported ep62 itemId');
+    execFileSync(cfg.cutloomBin, ['--seed-extended-accounts', '--root', isolatedRoot]);
 
     // Add ACTIVE follower snapshots for both brands AND one PENDING snapshot that must NOT appear. 「今日」 compares
     // today with yesterday, so the dates are this machine's real today and yesterday.
@@ -89,9 +78,22 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', today, '--followers', '4567', '--source', 'manual', '--root', isolatedRoot]);
     execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_youtube', '--date', today, '--followers', '999999', '--source', 'agent:maitian-chrome', '--root', isolatedRoot]);
 
-    // Add active published metric so latestEpisode shows coverPath
-    execFileSync(cfg.cutloomBin, ['--bind-release', epItemId, 'B站', 'https://www.bilibili.com/video/BV1w4', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['--record-metric', epItemId, 'B站', '6500', '320', '12', '8', '45', '--root', isolatedRoot]);
+    // 最新一期 is the newest published work on an enabled account, as a works fetch caches it, with its cover.
+    const statePath = path.join(isolatedRoot, 'state.json');
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    state.followerWorks = {
+      acct_modian_bilibili: [
+        { id: 'BV1w4', title: '小组件标题', publishedAt: nowSeconds - 3600, fetchedAt: nowSeconds, views: 6500, likes: 320, comments: 12 },
+        { id: 'BV0old', title: '上一期', publishedAt: nowSeconds - 86400 * 7, fetchedAt: nowSeconds, views: 9000, likes: 1 },
+      ],
+    };
+    // An edited file no longer matches its stored hash; without one it loads like a state from before hashing.
+    delete state.coreMeta.stateHash;
+    fs.writeFileSync(statePath, JSON.stringify(state));
+    const coverDir = path.join(isolatedRoot, 'covers', 'works');
+    fs.mkdirSync(coverDir, { recursive: true });
+    fs.writeFileSync(path.join(coverDir, 'B站-BV1w4.png'), Buffer.from(validPngB64, 'base64'));
 
     const testCfg = {
       ...cfg,
@@ -129,6 +131,7 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     // Three days since the last count is not 「今日」, and there's no count from a week back.
     assert.equal(moyang.todayDelta, null);
     assert.equal(moyang.weekDelta, null);
+    assert.equal(data.latestEpisode.title, '小组件标题');
     assert.equal(data.latestEpisode.totalViews, 6500);
     assert.equal(data.latestEpisode.coverPath, undefined);
     assert.equal(data.latestEpisode.hasCover, true);

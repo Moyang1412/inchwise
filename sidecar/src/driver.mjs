@@ -62,40 +62,11 @@ export class ChromeDriver {
     return libs.pub.preflight(ids, { keepTabs: false });
   }
 
-  async runBatch(project, batch, onState) {
-    const libs = await this.loadPlugin();
-    await this.ensure();
-    const states = await libs.pub.run(project, {
-      rootPath: path.dirname(project.absDir),
-      platforms: batch,
-      onChange: (st) => onState(st),
-      shouldStop: () => false,
-    });
-    return Object.values(states);
-  }
-
-  async links(project, ids) {
-    const libs = await this.loadPlugin();
-    await this.ensure();
-    return libs.pub.collectLinks(project, ids, {});
-  }
-
   async openForLogin(urls) {
     await this.ensure({ foreground: true });
     for (const u of urls) {
       await this.shim.chrome.tabs.create({ url: u, active: true });
     }
-  }
-
-  async screenshot(tabId) {
-    const libs = await this.loadPlugin();
-    const params = { format: 'jpeg', quality: 70 };
-    if (libs.cdp?.send) {
-      const r = await libs.cdp.send(tabId, 'Page.captureScreenshot', params);
-      return Buffer.from(r.data, 'base64');
-    }
-    const r = await this.shim.chrome.debugger.sendCommand({ tabId }, 'Page.captureScreenshot', params);
-    return Buffer.from(r.data, 'base64');
   }
 
   async close() {
