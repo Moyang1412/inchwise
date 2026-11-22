@@ -8,7 +8,7 @@ APP="$(app_bundle_executable "$APP_BUNDLE")"
 NATIVE_ROOT="$(mktemp -d /tmp/cutloom-native-root.XXXXXX)"
 ROOT="$(mktemp -d /tmp/media-workbench-native-test.XXXXXX)"
 cleanup_roots() {
-  rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}"
+  rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}" "${SEEDED_ROOT:-}" "${SEEDED_SHOTS:-}"
 }
 trap cleanup_roots EXIT
 

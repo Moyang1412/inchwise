@@ -22,6 +22,32 @@ extension AppDelegate {
             return "review-redesign: starter insert (got \(editor.text.debugDescription))"
         }
 
+        // The starters are unfilled words (the verdict badge is the page's one filled group), and still buttons.
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let chips = descendants(editor).compactMap { $0 as? PillBadgeView }
+        guard chips.count == 2, chips.allSatisfy({ !$0.isFilled && $0.isAccessibilityElement() && $0.accessibilityRole() == .button }),
+              chips.first?.accessibilityPerformPress() == true, editor.text.hasSuffix("· 开头慢："),
+              (chips.first?.superview as? NSStackView)?.spacing == 14 else {
+            return "review-redesign: starters must be unfilled, spaced buttons VoiceOver can press"
+        }
+
+        // The visual-language audit counts bold text set inside attributed strings, and lets monospaced numbers be.
+        let probe = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let sentence = NSTextField(labelWithString: "")
+        let emphasis = NSMutableAttributedString(string: "涨得最多：", attributes: [.font: NSFont.systemFont(ofSize: 13)])
+        emphasis.append(NSAttributedString(string: "小红书", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]))
+        sentence.attributedStringValue = emphasis
+        let number = NSTextField(labelWithString: "+1,253")
+        number.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        for (index, field) in [sentence, number].enumerated() {
+            field.frame = NSRect(x: 10, y: 10 + index * 40, width: 300, height: 24)
+            probe.addSubview(field)
+        }
+        var probeIssues: [NativeVerification.UIIssue] = []
+        guard NativeVerification.auditVisualLanguage(probe, mode: "probe", issues: &probeIssues).boldLabels == 1 else {
+            return "review-redesign: the bold-label audit must count attributed bold text and skip monospaced numbers"
+        }
+
         // Steps: 对照数据 always done; video and notes tick off as they're done.
         let steps = ReviewStepsView()
         guard steps.states == [.done, .todo, .todo] else { return "review-redesign: steps start state \(steps.states)" }

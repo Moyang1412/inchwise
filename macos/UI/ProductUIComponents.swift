@@ -76,10 +76,22 @@ final class PillBadgeView: ThemedLayerView {
     var onActivate: (() -> Void)? {
         didSet {
             focusRingType = onActivate == nil ? .none : .default
+            // A tappable pill is a button to VoiceOver, filled or not.
+            setAccessibilityElement(onActivate != nil)
+            window?.invalidateCursorRects(for: self)
             invalidateIntrinsicContentSize()
         }
     }
     override var acceptsFirstResponder: Bool { onActivate != nil }
+    // Unfilled, it is only coloured text: the pointing hand says it can be clicked.
+    override func resetCursorRects() {
+        if onActivate != nil { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard let onActivate else { return false }
+        onActivate()
+        return true
+    }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill() }
 

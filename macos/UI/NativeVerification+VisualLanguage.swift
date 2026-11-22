@@ -25,7 +25,7 @@ extension NativeVerification {
         }
     }
 
-    static func auditVisualLanguage(_ root: NSView, split: MainSplitViewController, mode: String,
+    static func auditVisualLanguage(_ root: NSView, mode: String,
                                     issues: inout [UIIssue]) -> WorkspaceVisualMetrics {
         var nesting = 0
         var pillGroups = Set<ObjectIdentifier>()
@@ -33,6 +33,21 @@ extension NativeVerification {
         var primary: [String] = []
         let statisticFonts = [ThemeTokens.Typography.statistic, ThemeTokens.Typography.followerTotal,
                               ThemeTokens.Typography.followerPlatformTotal]
+        func isBoldLabel(_ font: NSFont?) -> Bool {
+            guard let font, !statisticFonts.contains(font), !isMonospacedDigits(font) else { return false }
+            return NSFontManager.shared.weight(of: font) >= 8
+        }
+        // Emphasis set inside attributed text (a bold name in a sentence) is bold text too; the label counts once.
+        func hasBoldRun(_ text: NSAttributedString) -> Bool {
+            var found = false
+            text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, stop in
+                guard isBoldLabel(value as? NSFont),
+                      !(text.string as NSString).substring(with: range).allSatisfy(\.isWhitespace) else { return }
+                found = true
+                stop.pointee = true
+            }
+            return found
+        }
 
         func visit(_ view: NSView, enclosingBorders: Int, selectedRow: Bool) {
             guard !view.isHidden, view.alphaValue > 0.01, !view.visibleRect.isEmpty else { return }
@@ -46,18 +61,17 @@ extension NativeVerification {
                 let group = (pill.superview as? NSStackView).flatMap { $0.orientation == .horizontal ? $0 : nil }
                 pillGroups.insert(ObjectIdentifier(group.map { $0 as NSView } ?? pill))
             }
-            if let field = view as? NSTextField, !field.isEditable, !rowSelected,
-               let font = field.font, !statisticFonts.contains(font), !isMonospacedDigits(font),
-               !field.stringValue.isEmpty, NSFontManager.shared.weight(of: font) >= 8 {
+            if let field = view as? NSTextField, !field.isEditable, !rowSelected, !field.stringValue.isEmpty,
+               isBoldLabel(field.font) || hasBoldRun(field.attributedStringValue) {
                 bold.append(field.stringValue)
             }
             if let button = view as? NSButton {
                 if button is AccentButton || button.bezelColor == .controlAccentColor || button.keyEquivalent == "\r" {
                     primary.append(button.title)
                 }
-                if !rowSelected, let font = button.font,
-                   !button.title.isEmpty, NSFontManager.shared.weight(of: font) >= 8 {
-                    bold.append(button.title)
+                let titledBold = !button.title.isEmpty && isBoldLabel(button.font)
+                if !rowSelected, titledBold || hasBoldRun(button.attributedTitle) {
+                    bold.append(button.title.isEmpty ? button.attributedTitle.string : button.title)
                 }
             }
             for child in view.subviews {

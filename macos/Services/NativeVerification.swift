@@ -103,7 +103,7 @@ enum NativeVerification {
                 }
                 totalViews += auditHierarchy(view: contentView, mode: modeTag, windowRoot: contentView, issues: &issues)
                 do {
-                    visualMetrics.append(auditVisualLanguage(contentView, split: split, mode: modeTag, issues: &issues))
+                    visualMetrics.append(auditVisualLanguage(contentView, mode: modeTag, issues: &issues))
                     let sidebarLabels = visibleWorkspaceControls(split.sidebarController.view).compactMap { ($0 as? NSTextField)?.stringValue }
                     if sidebarLabels.contains(where: { $0 == "织帧" || $0 == "积微" || $0.contains("视频创作台") || $0.hasPrefix("织帧 ·") }) {
                         issues.append(UIIssue(mode: modeTag, kind: "sidebar-brand-block", detail: sidebarLabels.joined(separator: "、")))
