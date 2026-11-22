@@ -13,6 +13,7 @@ extension AppDelegate {
         }
         if let failure = checkFollowerWorks(root: tmp.appendingPathComponent("follower-works")) { return fail(failure) }
         if let failure = checkFollowerTrends(root: tmp.appendingPathComponent("follower-trends")) { return fail(failure) }
+        if let failure = checkWorkGrowth(root: tmp.appendingPathComponent("work-growth")) { return fail(failure) }
         do { try checkRound3(root: tmp.appendingPathComponent("round3")) }
         catch { return fail("round3: \(error.localizedDescription)") }
         do { try checkRound4(root: tmp.appendingPathComponent("round4")) }

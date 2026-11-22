@@ -63,6 +63,19 @@ extension NativeVerification {
                 return FollowerWork(id: "\(account.id.suffix(4))\(String(format: "%02d", k))", title: titles[(k + index) % titles.count],
                                     url: nil, publishedAt: published, views: views, likes: views / 14, comments: views / 180)
             }
+            // A daily fetch for the last 30 days first (each video growing fast, then levelling off), so 复盘 draws
+            // growth curves; the last fetch has the counts every other page shows.
+            for day in stride(from: 30, through: 1, by: -1) {
+                let observed = now.addingTimeInterval(-Double(day) * 86_400 - 7_200)
+                let grown = works.compactMap { work -> FollowerWork? in
+                    guard let published = work.publishedAt, published < observed, let views = work.views else { return nil }
+                    let share = 1 - exp(-observed.timeIntervalSince(published) / 86_400 / 2.2)
+                    let count = Int(Double(views) * share)
+                    return FollowerWork(id: work.id, title: work.title, url: nil, publishedAt: published, views: count,
+                                        likes: count / 14, comments: count / 180)
+                }
+                if !grown.isEmpty { _ = try? store.recordFollowerWorks(accountID: account.id, platform: account.platform, works: grown, observedAt: observed) }
+            }
             _ = try? store.recordFollowerWorks(accountID: account.id, platform: account.platform, works: works, observedAt: now.addingTimeInterval(-7_200))
         }
         // One earlier review, so 复盘 shows 「上一条…你写了下次要」 above the newest video's notes.
@@ -118,8 +131,19 @@ extension NativeVerification {
             prepareWorkspace(.insights, split: split, window: window, size: size)
             try writeSnapshot(window, named: "16-review-work", in: directory)
         }
-        // The 评论区 of a work whose comments were pulled (a copy of real data has them; the demo data doesn't).
         let store = split.store
+        // 增长曲线 of a video sampled over several days (the demo data has them; a copy of real data from day 3 on).
+        if let work = store.allPublishedWorks().first(where: {
+            store.workGrowthSamples(accountID: $0.accountID, workID: $0.workID).count >= 3
+        }) {
+            split.detailController.openWorkReview(work.id)
+            prepareWorkspace(.insights, split: split, window: window, size: size)
+            let host = split.detailController.workReview.growthHost
+            host.scrollToVisible(NSRect(x: 0, y: -200, width: host.bounds.width, height: host.bounds.height + 400))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            try writeSnapshot(window, named: "16c-review-growth", in: directory)
+        }
+        // The 评论区 of a work whose comments were pulled (a copy of real data has them; the demo data doesn't).
         if let work = store.allPublishedWorks().first(where: {
             WorkComments.load(root: store.appRoot, accountID: $0.accountID, workID: $0.workID)?.comments.isEmpty == false
         }) {
