@@ -10,18 +10,6 @@ extension AppDelegate {
                 isMenuBarFollowersOn: { FollowerStatusItemController.isEnabled() },
                 setMenuBarFollowers: { [weak self] on in self?.followerStatusItem?.setEnabled(on) },
                 trendColorsChanged: { [weak split] in split?.detailController.refreshFollowerTrendColors() },
-                showsTimeMarks: { [weak split] in split?.detailController.showsTimeMarks ?? false },
-                toggleTimeMarks: { [weak split] in split?.detailController.toggleTimeMarks() },
-                calendarModeChanged: { [weak split] mode in split?.detailController.applyCalendarMode(mode) },
-                typewriterChanged: { [weak split] in split?.detailController.studioView.applyWritingAids() },
-                scriptFont: { [weak split] step in
-                    guard let studio = split?.detailController.studioView else { return }
-                    switch step {
-                    case ..<0: studio.decreaseFontTapped()
-                    case 0: studio.resetFontTapped()
-                    default: studio.increaseFontTapped()
-                    }
-                },
                 openAccounts: { [weak self] in
                     self?.window?.makeKeyAndOrderFront(nil)
                     self?.mainSplit?.switchMode(.accounts)

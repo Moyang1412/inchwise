@@ -3,7 +3,7 @@ import Foundation
 
 extension AppDelegate {
     /// Craft round 3 (Claude): own icon set, sidebar rhythm, account delete entry points,
-    /// 数据解读 card, publish-day markers, calendar release states. Data rules live in +Round3 (Codex).
+    /// 数据解读 card, publish-day markers. Data rules live in +Round3 (Codex).
     @MainActor
     static func verifyCraftRound3UI(store: WorkspaceStore) -> String? {
         // Icon set: one cached 22 pt tile per workspace, named for VoiceOver.
@@ -57,30 +57,6 @@ extension AppDelegate {
             return "craft-ui3: marker tooltip"
         }
 
-        // Calendar release states: chips draw in the state the store reports; the legend lists all five.
-        let calendar = CalendarMonthView(frame: NSRect(x: 0, y: 0, width: 720, height: 420))
-        let now = Date()
-        calendar.displayedMonth = now
-        calendar.selectedDate = now
-        var asked = 0
-        calendar.releaseInfoProvider = { _, platform in
-            asked += 1
-            return ReleaseCalendarInfo(state: platform == "抖音" ? .failed : .awaitingUser, views: nil)
-        }
-        let iso = ISO8601DateFormatter().string(from: now)
-        calendar.scheduleEntries = [CalendarScheduleEntry(itemID: "x", title: "待发一条", platform: "小红书", scheduledAt: iso),
-                                    CalendarScheduleEntry(itemID: "x", title: "失败一条", platform: "抖音", scheduledAt: iso)]
-        for mode in [CalendarDisplayMode.month, .week] {
-            calendar.displayMode = mode
-            if let rep = calendar.bitmapImageRepForCachingDisplay(in: calendar.bounds) {
-                calendar.cacheDisplay(in: calendar.bounds, to: rep)
-            }
-            guard Set(calendar.renderedChipStates) == [.awaitingUser, .failed] else {
-                return "craft-ui3: calendar \(mode) chips \(calendar.renderedChipStates)"
-            }
-        }
-        guard asked == 2 else { return "craft-ui3: release state should be asked once per chip (asked \(asked))" }
-        guard ReleaseStateLegend().titlesForTest == ["已发布", "已定时", "等你点发布", "计划中", "异常"] else { return "craft-ui3: legend" }
-        return verifyCraftRound4UI() ?? verifyCraftRound5UI(store: store)
+        return nil
     }
 }

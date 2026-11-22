@@ -2,27 +2,11 @@ import AppKit
 
 /// Fixture captures for the native app CLI. The standalone quality probe uses only the shared verification code.
 extension NativeVerification {
-    static func dumpSnapshots(to directory: URL, rootOverride: URL?, capturePipeline: Bool = false) -> Int32 {
+    static func dumpSnapshots(to directory: URL, rootOverride: URL?) -> Int32 {
         NSApplication.shared.setActivationPolicy(.accessory)
         let store = WorkspaceStore(rootOverride: rootOverride)
         store.load()
         if ProcessInfo.processInfo.environment["CUTLOOM_SNAPSHOT_SEED_WORKS"] == "1" { seedDemoWorks(store) }
-        let originalSelection = store.selectedID
-        let pipelineItems: [PipelineStage: ContentItem]
-        if capturePipeline {
-            let pipeline = store.contentPipeline
-            pipelineItems = Dictionary(grouping: store.items, by: { pipeline.stage(of: $0) }).compactMapValues(\.first)
-            let missing = PipelineStage.allCases.filter { pipelineItems[$0] == nil }
-            guard missing.isEmpty else {
-                fputs("dump-snapshots: 缺少阶段样例 \(missing.map(\.title).joined(separator: "、"))\n", stderr)
-                return 1
-            }
-        } else {
-            pipelineItems = [:]
-        }
-        let writingItemID = pipelineItems[.script]?.id
-            ?? store.items.first(where: { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.id
-            ?? store.selectedID ?? store.items.first?.id
         let split = MainSplitViewController(store: store, persistLayout: false)
         let window = MainSplitViewController.makeMainWindow(for: split, size: workspaceAppearances[0].size)
         window.orderBack(nil)
@@ -34,50 +18,18 @@ extension NativeVerification {
                 ("contrast-light", .accessibilityHighContrastAqua, workspaceAppearances[0].size),
             ]
             for (tag, appearance, size) in appearances {
-                store.selectedID = originalSelection
                 let destination = tag == "light" ? directory : directory.appendingPathComponent(tag, isDirectory: true)
                 try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
                 window.appearance = NSAppearance(named: appearance)
                 for capture in workspaceCaptures {
-                    prepareWorkspace(capture.mode, showPostReviewDetail: capture.name == "insights-detail",
-                                     inspectorCollapsed: capture.inspectorCollapsed, split: split, window: window, size: size)
-                    if capture.mode == .studio {
-                        split.detailController.studioView.scriptTextView.scrollRangeToVisible(NSRange(location: 0, length: 0))
-                    }
+                    prepareWorkspace(capture.mode, split: split, window: window, size: size)
                     try writeSnapshot(window, named: capture.filename, in: destination)
                 }
-                if capturePipeline && (tag == "light" || tag == "dark") {
-                    let stageDirectory = destination.appendingPathComponent("pipeline", isDirectory: true)
-                    try FileManager.default.createDirectory(at: stageDirectory, withIntermediateDirectories: true)
-                    for stage in PipelineStage.allCases {
-                        let mode = stage.workspaceMode
-                        prepareWorkspace(mode, showPostReviewDetail: mode == .insights, inspectorCollapsed: true,
-                                         split: split, window: window, size: size, itemID: pipelineItems[stage]?.id)
-                        if mode == .studio {
-                            split.detailController.studioView.scriptTextView.scrollRangeToVisible(NSRange(location: 0, length: 0))
-                        }
-                        try writeSnapshot(window, named: "\(stage.rawValue + 1)-\(stage.title)", in: stageDirectory)
-                    }
-                    prepareWorkspace(.studio, showPostReviewDetail: false, inspectorCollapsed: true,
-                                     split: split, window: window, size: size, itemID: pipelineItems[.script]?.id)
-                    split.toggleWritingFocus()
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-                    try writeSnapshot(window, named: "8-专注写作", in: stageDirectory)
-                    split.exitWritingFocus()
-                }
                 if tag == "light" || tag == "dark" {
-                    if AppFeatures.showsLegacyCreation {
-                        try captureScheduleWeek(split: split, window: window, size: size, directory: destination)
-                        try captureWritingGoal(itemID: writingItemID, split: split, window: window, size: size,
-                                               directory: destination)
-                    } else {
-                        try captureSimplifiedExtras(split: split, window: window, size: size, directory: destination)
-                    }
+                    try captureSimplifiedExtras(split: split, window: window, size: size, directory: destination)
                     try captureFollowersPopover(store: store, window: window, directory: destination)
                     try captureAbout(store: store, appearance: window.appearance, directory: destination)
                     try captureSettings(store: store, appearance: window.appearance, directory: destination)
-                    try captureLatestEpisodeSample(appearance: window.appearance, directory: destination)
-                    try captureReviewTimelineSample(appearance: window.appearance, directory: destination)
                 }
             }
             return 0
@@ -163,7 +115,7 @@ extension NativeVerification {
                                                 directory: URL) throws {
         if let work = split.store.allPublishedWorks().first {
             split.detailController.openWorkReview(work.id)
-            prepareWorkspace(.insights, showPostReviewDetail: false, inspectorCollapsed: true, split: split, window: window, size: size)
+            prepareWorkspace(.insights, split: split, window: window, size: size)
             try writeSnapshot(window, named: "16-review-work", in: directory)
         }
         // The 评论区 of a work whose comments were pulled (a copy of real data has them; the demo data doesn't).
@@ -172,13 +124,13 @@ extension NativeVerification {
             WorkComments.load(root: store.appRoot, accountID: $0.accountID, workID: $0.workID)?.comments.isEmpty == false
         }) {
             split.detailController.openWorkReview(work.id)
-            prepareWorkspace(.insights, showPostReviewDetail: false, inspectorCollapsed: true, split: split, window: window, size: size)
+            prepareWorkspace(.insights, split: split, window: window, size: size)
             let host = split.detailController.workReview.commentsHost
             host.scrollToVisible(NSRect(x: 0, y: 0, width: host.bounds.width, height: min(host.bounds.height, size.height - 120)))
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             try writeSnapshot(window, named: "16b-review-comments", in: directory)
         }
-        prepareWorkspace(.inbox, showPostReviewDetail: false, inspectorCollapsed: true, split: split, window: window, size: size)
+        prepareWorkspace(.inbox, split: split, window: window, size: size)
         let dashboard = split.detailController.inboxView.followerDashboard
         guard let card = visibleWorkspaceControls(dashboard).first(where: { $0 is FollowerPlatformCard }) else { return }
         dashboard.peek.show(platform: "B站", anchor: card)
@@ -191,50 +143,6 @@ extension NativeVerification {
         dashboard.peek.close()
         // Let the popover finish closing, or the next appearance's 今天 still shows the card ringed as open.
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-    }
-
-    private static func captureScheduleWeek(split: MainSplitViewController, window: NSWindow, size: NSSize,
-                                    directory: URL) throws {
-        prepareWorkspace(.schedule, showPostReviewDetail: false, inspectorCollapsed: true,
-                         split: split, window: window, size: size)
-        guard let schedule = visibleWorkspaceControls(split.detailController.view)
-            .first(where: { $0 is SchedulePublishWorkspaceView }) as? SchedulePublishWorkspaceView else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "找不到排期页周视图"])
-        }
-        let previousMode = schedule.calendarView.displayMode
-        schedule.setCalendarModeForTest(.week)
-        defer { schedule.setCalendarModeForTest(previousMode) }
-        try writeSnapshot(window, named: "09-schedule-week", in: directory)
-    }
-
-    private static func captureWritingGoal(itemID: String?, split: MainSplitViewController, window: NSWindow,
-                                   size: NSSize, directory: URL) throws {
-        guard let itemID else {
-            print("SNAPSHOT SKIP 10-studio-focus-60s: 工作区无内容条目")
-            return
-        }
-
-        let defaults = UserDefaults.standard
-        let argumentDomain = UserDefaults.argumentDomain
-        let previousArguments = defaults.volatileDomain(forName: argumentDomain)
-        var snapshotArguments = previousArguments
-        snapshotArguments[StudioWorkspaceView.durationTargetKey(itemID)] = 60
-        defaults.setVolatileDomain(snapshotArguments, forName: argumentDomain)
-        defer { defaults.setVolatileDomain(previousArguments, forName: argumentDomain) }
-
-        prepareWorkspace(.studio, showPostReviewDetail: false, inspectorCollapsed: true,
-                         split: split, window: window, size: size, itemID: itemID)
-        split.toggleWritingFocus()
-        defer { split.exitWritingFocus() }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-        let studio = split.detailController.studioView
-        guard studio.isWritingFocused, studio.durationTargetSeconds == 60 else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "无法启用专注写作或 60 秒目标"])
-        }
-        let start = NSRange(location: 0, length: 0)
-        studio.scriptTextView.setSelectedRange(start)
-        studio.scriptTextView.scrollRangeToVisible(start)
-        try writeSnapshot(window, named: "10-studio-focus-60s", in: directory)
     }
 
     private static func captureAbout(store: WorkspaceStore, appearance: NSAppearance?, directory: URL) throws {
@@ -289,8 +197,7 @@ extension NativeVerification {
         }
         let hooks = SettingsWindowController.Hooks(
             store: store, isMenuBarFollowersOn: { FollowerStatusItemController.isEnabled() }, setMenuBarFollowers: { _ in },
-            trendColorsChanged: {}, showsTimeMarks: { true }, toggleTimeMarks: {}, calendarModeChanged: { _ in },
-            typewriterChanged: {}, scriptFont: { _ in }, openAccounts: {}, backup: {}, restore: {})
+            trendColorsChanged: {}, openAccounts: {}, backup: {}, restore: {})
         let settings = SettingsWindowController(hooks: hooks)
         guard let window = settings.window else { return }
         window.appearance = appearance
@@ -303,48 +210,4 @@ extension NativeVerification {
         }
     }
 
-    /// 最近一期 with sample numbers: the fixture workspace has nothing published, so the card would stay hidden there.
-    private static func captureLatestEpisodeSample(appearance: NSAppearance?, directory: URL) throws {
-        let card = LatestEpisodeCard()
-        card.update(LatestEpisodeSummary(
-            itemID: "sample", title: "为什么同一杯茶喝起来不一样", publishedDay: "2026-11-17", coverPath: nil,
-            platforms: [.init(platform: "小红书", views: 18_400, likes: 612, comments: 88, shares: nil, saves: 240, url: nil),
-                        .init(platform: "B站", views: 9_300, likes: 410, comments: 56, shares: 31, saves: nil, url: nil),
-                        .init(platform: "抖音", views: 4_100, likes: 95, comments: 12, shares: 8, saves: nil, url: nil)],
-            totalViews: 31_800, previousTotalViews: 25_600, followerGainOnPublishDay: 86))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 270), styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = "最近一期（示例数据）"
-        window.appearance = appearance
-        let host = NSView()
-        PanelUI.pin(card, inside: host, insets: NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24))
-        window.contentView = host
-        window.orderBack(nil)
-        defer { window.close() }
-        host.layoutSubtreeIfNeeded()
-        try writeSnapshot(window, named: "14-latest-episode-sample", in: directory)
-    }
-
-    /// 审片 timeline under a 42 s cut, with a 39 s script's beats and three notes (sample data; the fixture has no video).
-    private static func captureReviewTimelineSample(appearance: NSAppearance?, directory: URL) throws {
-        let strip = ReviewTimelineStrip()
-        strip.duration = 42
-        strip.playhead = 13
-        strip.beats = ScriptBeat.beats(in: "很多人以为，选骑行路线只看距离。但真正决定这段路好不好骑的，是每个转弯前你还剩下多少选择。\n"
-            + "选路线时，先看有没有连续的非机动车道，再看红绿灯和大型路口的位置。比起多骑五分钟，连过三个不好判断的大路口更容易让人中途改道。\n"
-            + "出发前，把能停下来休息的地方也画在地图上。第一次去，就选一条哪怕中间下雨也能从容退出的路线。", wordsPerMinute: 240)
-        strip.markers = [.init(seconds: 3, resolved: true, text: "开头字幕压住人脸"), .init(seconds: 18, resolved: false, text: "这里节奏拖"),
-                         .init(seconds: 33, resolved: false, text: "地图特写太短")]
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 90), styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = "审片时间轴（示例数据）"
-        window.appearance = appearance
-        let host = NSView()
-        strip.translatesAutoresizingMaskIntoConstraints = false
-        strip.heightAnchor.constraint(equalToConstant: ReviewTimelineStrip.height).isActive = true
-        PanelUI.pin(strip, inside: host, insets: NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24))
-        window.contentView = host
-        window.orderBack(nil)
-        defer { window.close() }
-        host.layoutSubtreeIfNeeded()
-        try writeSnapshot(window, named: "15-review-timeline-sample", in: directory)
-    }
 }

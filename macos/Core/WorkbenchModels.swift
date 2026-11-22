@@ -2,8 +2,6 @@ import Foundation
 
 enum WorkspaceMode: Int, CaseIterable {
     case inbox = 0
-    case studio = 1
-    case review = 2
     case schedule = 3
     case insights = 4
     case accounts = 5
@@ -11,8 +9,6 @@ enum WorkspaceMode: Int, CaseIterable {
     var symbolName: String {
         switch self {
         case .inbox: return "tray.and.arrow.down"
-        case .studio: return "square.and.pencil"
-        case .review: return "play.rectangle.on.rectangle"
         case .schedule: return "calendar"
         case .insights: return "chart.line.uptrend.xyaxis"
         case .accounts: return "person.crop.rectangle.stack"
@@ -22,8 +18,6 @@ enum WorkspaceMode: Int, CaseIterable {
     var title: String {
         switch self {
         case .inbox: return "今天"
-        case .studio: return "创作台"
-        case .review: return "审片"
         case .schedule: return "排期"
         case .insights: return "复盘"
         case .accounts: return "账号"
@@ -32,12 +26,10 @@ enum WorkspaceMode: Int, CaseIterable {
 
     var subtitle: String {
         switch self {
-        case .inbox: return "快速开始、今日待办、分账号数据与封面墙"
-        case .studio: return "口播脚本节奏、包装安全区、分镜表与版本对比"
-        case .review: return "原位音视频审片、时间码批注与发布前体检"
-        case .schedule: return "月历排期、多平台文案适配与发布包归档"
-        case .insights: return "视频表现对比、假设校验、评论挖选题与写作规则"
-        case .accounts: return "分账号粉丝与数据快照、趋势折线与表格导入"
+        case .inbox: return "全平台粉丝、本周变化与最近发布"
+        case .schedule: return "月历上的每条作品与每天的播放"
+        case .insights: return "每条作品与平常比，评论与复盘笔记"
+        case .accounts: return "各平台账号、粉丝数与作品列表"
         }
     }
 }

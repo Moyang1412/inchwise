@@ -5,10 +5,7 @@ extension AppDelegate {
     /// linked local cut and keeps 哪里不足 / 下次怎么改.
     @MainActor
     static func verifySimplifiedPages(root: URL) -> String? {
-        let previous = AppFeatures.legacyOverride
-        AppFeatures.legacyOverride = false
-        defer { AppFeatures.legacyOverride = previous }
-        guard AppFeatures.visibleModes == [.inbox, .schedule, .insights, .accounts] else { return "simplified: visible modes" }
+        guard WorkspaceMode.allCases == [.inbox, .schedule, .insights, .accounts] else { return "simplified: the four pages" }
 
         let suite = "CutLoom.SimplifiedTest.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { return "simplified: defaults unavailable" }
@@ -201,9 +198,9 @@ extension AppDelegate {
         split.switchMode(.inbox)
         let today = split.detailController.inboxView
         today.reload(now: now)
-        guard today.legacyOnlyViews.allSatisfy(\.isHidden), !today.recentWorks.isHidden,
+        guard !today.recentWorks.isHidden,
               today.recentWorks.rows.map(\.work.workID) == ["BV1new", "BV1old"] else {
-            return "simplified: 今天 should hide creation pieces and list recent works (got \(today.recentWorks.rows.map(\.work.workID)))"
+            return "simplified: 今天 should list recent works (got \(today.recentWorks.rows.map(\.work.workID)))"
         }
 
         // 账号 › 作品
@@ -320,9 +317,7 @@ extension AppDelegate {
         guard dayRow.accessibilityPerformPress(), split.activeMode == .insights, review.selectedWorkID == workID else {
             return "simplified: 排期 entry did not open 复盘"
         }
-        guard split.listItem.isCollapsed, split.inspectorItem.isCollapsed else {
-            return "simplified: item list and inspector should stay closed"
-        }
+        guard split.splitViewItems.count == 2 else { return "simplified: the window is the sidebar and the page" }
         print("simplified-pages: PASS (4 pages, 账号 works, 复盘 notes + local video, 排期 calendar)")
         return nil
     }

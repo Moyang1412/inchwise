@@ -10,20 +10,10 @@ extension NativeVerification {
     }
 
     @MainActor
-    static func auditWindowToolbar(_ window: NSWindow, split: MainSplitViewController, captureName: String,
-                                   modeTag: String, checkSearchWidth: Bool, issues: inout [UIIssue]) {
-        let overview = !AppFeatures.showsLegacyCreation || ["inbox", "insights", "accounts"].contains(captureName)
-        let itemTitle = overview ? nil : split.store.selectedItem?.title
-        let pageTitle = split.activeMode.title
-        if window.title != (itemTitle ?? pageTitle) || window.subtitle != (itemTitle == nil ? "" : pageTitle) {
+    static func auditWindowToolbar(_ window: NSWindow, split: MainSplitViewController, modeTag: String, issues: inout [UIIssue]) {
+        // The window is titled by its page, with no subtitle.
+        if window.title != split.activeMode.title || !window.subtitle.isEmpty {
             issues.append(UIIssue(mode: modeTag, kind: "window-title", detail: "\(window.title) / \(window.subtitle)"))
-        }
-        if captureName == "inbox", checkSearchWidth, AppFeatures.showsLegacyCreation {
-            let search = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "search" }) as? NSSearchToolbarItem
-            let width = search?.searchField.frame.width ?? 0
-            if !(200...240).contains(width) {
-                issues.append(UIIssue(mode: modeTag, kind: "toolbar-search-width", detail: "\(width) pt"))
-            }
         }
     }
 
@@ -79,15 +69,6 @@ extension NativeVerification {
         }
         if primary.count > 1 {
             issues.append(UIIssue(mode: mode, kind: "multiple-primary-actions", detail: primary.joined(separator: "、")))
-        }
-        if !split.listItem.isCollapsed {
-            let rows = split.listController.inspectVisibleListRows()
-            if rows.count != split.store.items.count {
-                issues.append(UIIssue(mode: mode, kind: "list-rows-not-visible", detail: "\(rows.count) / \(split.store.items.count)"))
-            }
-            if !rows.placeholderRows.isEmpty {
-                issues.append(UIIssue(mode: mode, kind: "list-placeholder-cover", detail: "\(rows.placeholderRows)"))
-            }
         }
         return WorkspaceVisualMetrics(mode: mode, borderedContainerNesting: nesting, filledBadgeGroups: pillGroups.count,
                                       boldLabels: bold.count, primaryButtons: primary.count)

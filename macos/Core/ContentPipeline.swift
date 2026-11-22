@@ -24,15 +24,6 @@ enum PipelineStage: Int, CaseIterable {
         case .retro: return "复盘"
         }
     }
-
-    var workspaceMode: WorkspaceMode {
-        switch self {
-        case .idea, .script: return .studio
-        case .media, .review: return .review
-        case .scheduled: return .schedule
-        case .published, .retro: return .insights
-        }
-    }
 }
 
 struct PipelineAction {
@@ -40,26 +31,20 @@ struct PipelineAction {
         case writeHook, writeScript, linkMedia, resolveNotes, reviewMedia, schedule, publish, recordMetrics, writeConclusion, viewRetro
     }
 
+    /// Where the step is done, as the handoff export names it.
+    enum Page: String { case studio, review, schedule, insights }
+
     let title: String
     let detail: String?
-    let workspaceMode: WorkspaceMode
+    let page: Page
     let kind: Kind
 
-    var mode: String {
-        switch workspaceMode {
-        case .inbox: return "inbox"
-        case .studio: return "studio"
-        case .review: return "review"
-        case .schedule: return "schedule"
-        case .insights: return "insights"
-        case .accounts: return "accounts"
-        }
-    }
+    var mode: String { page.rawValue }
 
-    init(_ title: String, detail: String? = nil, mode: WorkspaceMode, kind: Kind) {
+    init(_ title: String, detail: String? = nil, mode: Page, kind: Kind) {
         self.title = title
         self.detail = detail
-        workspaceMode = mode
+        page = mode
         self.kind = kind
     }
 }
@@ -336,24 +321,6 @@ struct ContentPipeline {
                 return PipelineAction("写下复盘结论", mode: .insights, kind: .writeConclusion)
             }
             return PipelineAction("查看复盘", mode: .insights, kind: .viewRetro)
-        }
-    }
-
-    func attentionCount(for mode: WorkspaceMode, now: Date = Date()) -> Int {
-        switch mode {
-        case .inbox, .accounts: return 0
-        case .studio: return studioCount
-        case .review: return reviewCount
-        case .schedule: return scheduleCount
-        case .insights:
-            let cutoff = now.addingTimeInterval(-3 * Self.day)
-            var lower = 0
-            var upper = missingMetricDates.count
-            while lower < upper {
-                let middle = (lower + upper) / 2
-                if missingMetricDates[middle] < cutoff { lower = middle + 1 } else { upper = middle }
-            }
-            return lower
         }
     }
 }

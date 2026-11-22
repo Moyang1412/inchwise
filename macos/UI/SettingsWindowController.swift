@@ -16,11 +16,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         var isMenuBarFollowersOn: () -> Bool
         var setMenuBarFollowers: (Bool) -> Void
         var trendColorsChanged: () -> Void
-        var showsTimeMarks: () -> Bool
-        var toggleTimeMarks: () -> Void
-        var calendarModeChanged: (CalendarDisplayMode) -> Void
-        var typewriterChanged: () -> Void
-        var scriptFont: (_ step: Int) -> Void          // -1 smaller, 0 reset, +1 larger
         var openAccounts: () -> Void
         var backup: () -> Void
         var restore: () -> Void
@@ -128,24 +123,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func generalRows() -> [(String, NSView)] {
         let menuBar = checkbox("在菜单栏显示今天涨粉", on: hooks.isMenuBarFollowersOn()) { [hooks] on in hooks.setMenuBarFollowers(on) }
         let menuBarNote = Self.note("点开可看每个平台的粉丝和 30 天走势，不联网。")
-        let calendar = NSPopUpButton()
-        calendar.addItems(withTitles: ["月", "周"])
-        calendar.selectItem(at: UserDefaults.standard.integer(forKey: "CutLoom.schedule.calendarMode") == 1 ? 1 : 0)
-        let calendarTarget = ClosureTarget { [hooks] sender in
-            guard let popup = sender as? NSPopUpButton else { return }
-            hooks.calendarModeChanged(popup.indexOfSelectedItem == 1 ? .week : .month)
-        }
-        calendar.target = calendarTarget
-        calendar.action = #selector(ClosureTarget.fire(_:))
-        retain(calendarTarget, on: calendar)
-        let typewriter = checkbox("专注写作时打字机滚动", on: StudioScriptTextView.typewriterPreferred) { [hooks] on in
-            StudioScriptTextView.typewriterPreferred = on
-            hooks.typewriterChanged()
-        }
-        let typewriterNote = Self.note("⌃⌘F 进入专注写作：当前行停在窗口约 40% 高处，其余段落变淡。")
-        return [("菜单栏：", Self.stack([menuBar, menuBarNote])),
-                ("排期日历：", Self.stack([calendar, Self.note("打开「排期」时默认显示月视图或周视图。")])),
-                ("写作：", Self.stack([typewriter, typewriterNote]))]
+        return [("菜单栏：", Self.stack([menuBar, menuBarNote]))]
     }
 
     private func appearanceRows() -> [(String, NSView)] {
@@ -158,15 +136,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             FollowerTrendAppearance.setGainsAreGreen(true, in: .standard)
             hooks.trendColorsChanged()
         }
-        let marks = checkbox("在稿子左侧显示时间刻度", on: hooks.showsTimeMarks()) { [hooks] _ in hooks.toggleTimeMarks() }
-        let smaller = button("A−", tip: "缩小正文字号 (⌘−)") { [hooks] in hooks.scriptFont(-1) }
-        let reset = button("还原", tip: "还原正文字号 (⌘0)") { [hooks] in hooks.scriptFont(0) }
-        let larger = button("A+", tip: "放大正文字号 (⌘+)") { [hooks] in hooks.scriptFont(1) }
-        let fontRow = NSStackView(views: [smaller, reset, larger])
-        fontRow.spacing = ThemeTokens.Spacing.sm
         return [("粉丝涨跌：", Self.stack([redUp, greenUpButton])),
-                ("创作台：", Self.stack([marks])),
-                ("正文字号：", Self.stack([fontRow])),
                 ("侧栏图标：", Self.stack([Self.note("跟随「系统设置 › 外观 › 侧栏图标大小」。")]))]
     }
 
@@ -207,13 +177,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let revision = NSTextField(labelWithString: "r\(hooks.store.snapshot.revision)")
         revision.font = ThemeTokens.Typography.mono
         revision.textColor = .secondaryLabelColor
-        let legacy = checkbox("显示创作台与审片", on: AppFeatures.showsLegacyCreation) { on in
-            UserDefaults.standard.set(on, forKey: AppFeatures.legacyCreationKey)
-            NotificationCenter.default.post(name: .appFeaturesDidChange, object: nil)
-        }
-        legacy.identifier = NSUserInterfaceItemIdentifier("settings.legacy-creation")
-        return [("页面：", Self.stack([legacy, Self.note("默认只留 今天 · 排期 · 复盘 · 账号。打开后侧栏会多出写稿用的创作台、审片，排期和复盘也换回按条目管理的旧版。")])),
-                ("备份：", Self.stack([backupRow])),
+        return [("备份：", Self.stack([backupRow])),
                 ("数据位置：", Self.stack([path, reveal])),
                 ("工作区修订：", Self.stack([revision]))]
     }

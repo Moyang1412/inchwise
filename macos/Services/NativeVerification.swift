@@ -191,23 +191,12 @@ enum NativeVerification {
         return res.ok ? 0 : 1
     }
 
-    /// What verify-ui and the snapshot dump walk: the four simplified pages by default, the full set with 创作台 / 审片 on.
-    static var workspaceCaptures: [(name: String, filename: String, mode: WorkspaceMode, inspectorCollapsed: Bool)] {
-        guard AppFeatures.showsLegacyCreation else {
-            return legacyWorkspaceCaptures.filter { ["inbox", "schedule", "insights", "accounts"].contains($0.name) }
-        }
-        return legacyWorkspaceCaptures
-    }
-
-    static let legacyWorkspaceCaptures: [(name: String, filename: String, mode: WorkspaceMode, inspectorCollapsed: Bool)] = [
-        ("inbox", "01-inbox", .inbox, true),
-        ("studio", "02-studio", .studio, true),
-        ("review", "03-review", .review, true),
-        ("schedule", "04-schedule", .schedule, true),
-        ("insights", "05-insights", .insights, true),
-        ("studio-inspector", "06-studio-inspector", .studio, false),
-        ("accounts", "07-accounts", .accounts, true),
-        ("insights-detail", "08-insights-detail", .insights, true),
+    /// What verify-ui and the snapshot dump walk: the four pages.
+    static let workspaceCaptures: [(name: String, filename: String, mode: WorkspaceMode)] = [
+        ("inbox", "01-inbox", .inbox),
+        ("schedule", "04-schedule", .schedule),
+        ("insights", "05-insights", .insights),
+        ("accounts", "07-accounts", .accounts),
     ]
 
     static let workspaceAppearances: [(tag: String, appearance: NSAppearance.Name, size: NSSize)] = [
@@ -216,14 +205,9 @@ enum NativeVerification {
         ("compact-light", .aqua, NSSize(width: 1060, height: 700)),
     ]
 
-    static func prepareWorkspace(_ mode: WorkspaceMode, showPostReviewDetail: Bool, inspectorCollapsed: Bool,
-                                         split: MainSplitViewController, window: NSWindow, size: NSSize, itemID: String? = nil) {
+    static func prepareWorkspace(_ mode: WorkspaceMode, split: MainSplitViewController, window: NSWindow, size: NSSize) {
         window.setContentSize(size)
-        split.switchMode(mode, itemID: itemID, showPostReviewDetail: showPostReviewDetail)
-        // AppKit can resize a window during a pane collapse. Restore the fixture width
-        // before deciding whether the inspector and list can fit alongside one another.
-        window.setContentSize(size)
-        split.setInspectorCollapsed(inspectorCollapsed)
+        split.switchMode(mode)
         window.setContentSize(size)
         window.contentView?.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.08))
@@ -274,13 +258,12 @@ enum NativeVerification {
 
         for (appTag, appName, winSize) in workspaceAppearances {
             win.appearance = NSAppearance(named: appName)
-            for (name, _, mode, inspectorCollapsed) in workspaceCaptures {
-                prepareWorkspace(mode, showPostReviewDetail: name == "insights-detail", inspectorCollapsed: inspectorCollapsed,
-                                 split: split, window: win, size: winSize)
+            for (name, _, mode) in workspaceCaptures {
+                prepareWorkspace(mode, split: split, window: win, size: winSize)
 
                 let modeTag = "\(appTag):\(name)"
                 modesChecked.append(modeTag)
-                auditWindowToolbar(win, split: split, captureName: name, modeTag: modeTag, checkSearchWidth: appTag != "compact-light", issues: &issues)
+                auditWindowToolbar(win, split: split, modeTag: modeTag, issues: &issues)
                 if contentView.bounds.width > winSize.width + 2 {
                     let paneWidths = split.splitViewItems.map { item -> String in
                         let w = Int(item.viewController.view.frame.width)
@@ -289,20 +272,12 @@ enum NativeVerification {
                     }.joined(separator: ",")
                     issues.append(UIIssue(mode: modeTag, kind: "window-width-overflow", detail: "width=\(Int(contentView.bounds.width)) target=\(Int(winSize.width)) panes=[\(paneWidths)]"))
                 }
-                if !inspectorCollapsed, split.inspectorView.visibleRect.isEmpty {
-                    issues.append(UIIssue(mode: modeTag, kind: "inspector-not-visible",
-                                          detail: "inspector=\(split.inspectorView.frame) collapsed=\(split.inspectorItem.isCollapsed)"))
-                }
                 totalViews += auditHierarchy(view: contentView, mode: modeTag, windowRoot: contentView, issues: &issues)
                 if store.items.count == 3 {
                     visualMetrics.append(auditVisualLanguage(contentView, split: split, mode: modeTag, issues: &issues))
                     let sidebarLabels = visibleWorkspaceControls(split.sidebarController.view).compactMap { ($0 as? NSTextField)?.stringValue }
                     if sidebarLabels.contains(where: { $0 == "织帧" || $0 == "积微" || $0.contains("视频创作台") || $0.hasPrefix("织帧 ·") }) {
                         issues.append(UIIssue(mode: modeTag, kind: "sidebar-brand-block", detail: sidebarLabels.joined(separator: "、")))
-                    }
-                    let buttons = visibleWorkspaceControls(split.detailController.view).compactMap { $0 as? NSButton }
-                    if mode == .studio, buttons.contains(where: { $0.title == "保存" }) {
-                        issues.append(UIIssue(mode: modeTag, kind: "studio-header", detail: "Expected no Save button"))
                     }
                 }
 
@@ -316,8 +291,7 @@ enum NativeVerification {
             }
         }
 
-        let tools = IntegrationToolsWindow(credentials: IntegrationCredentials(usesKeychain: false, environment: [:]),
-                                           currentScript: { nil }, saveReference: { _ in false })
+        let tools = IntegrationToolsWindow(credentials: IntegrationCredentials(usesKeychain: false, environment: [:]))
         if let panel = tools.window, let toolsContent = panel.contentView {
             panel.orderBack(nil)
             let size = NSSize(width: 630, height: 550)

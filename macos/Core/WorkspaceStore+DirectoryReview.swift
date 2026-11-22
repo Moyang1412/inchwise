@@ -2,6 +2,13 @@ import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
 
+/// One scanned file's role and whether it's taken in (the CLI's --import-content-dir decides for every file).
+struct ContentImportDecision: Sendable {
+    let file: ScannedSourceFile
+    let role: String
+    let decision: String
+}
+
 extension WorkspaceStore {
     // MARK: - Assets, Directory Scan, Automated QA & Human Review
 

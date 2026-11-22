@@ -16,8 +16,6 @@ enum BrandGlyphs {
         }
         switch mode {
         case .inbox: return (c(0xFFC24A), c(0xFF7A3D))
-        case .studio: return (c(0xFF6F61), c(0xEC3F86))
-        case .review: return (c(0xF0528F), c(0xA24BEF))
         case .schedule: return (c(0x8C6BFF), c(0x5161F0))
         case .insights: return (c(0x2FC79A), c(0x169A86))
         case .accounts: return (c(0x7A7F9E), c(0x4A4E6B))
@@ -79,14 +77,6 @@ enum BrandGlyphs {
                 let radius = 2.05 * CGFloat(n).squareRoot()
                 return dot(11 + radius * cos(angle), 11 + radius * sin(angle), 0.8 + 0.13 * CGFloat(n), seed: false)
             }
-        case .studio:
-            // Lines of a script, the last one ending in the caret seed.
-            return [line([(6, 15), (16, 15)]), line([(6, 11), (14, 11)]), line([(6, 7), (10.2, 7)]), dot(13.4, 7, 1.6)]
-        case .review:
-            // Viewfinder corners with the seed in focus.
-            let (l, r, b, t, k): (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = (5.5, 16.5, 6.5, 15.5, 3)
-            return [line([(l, t - k), (l, t), (l + k, t)]), line([(r - k, t), (r, t), (r, t - k)]),
-                    line([(r - k, b), (r, b), (r, b + k)]), line([(l, b + k), (l, b), (l + k, b)]), dot(11, 11, 1.8)]
         case .schedule:
             // A calendar page with one day seeded.
             let page = CGPath(roundedRect: CGRect(x: 5.5, y: 5.5, width: 11, height: 10.5), cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)

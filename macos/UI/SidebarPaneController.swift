@@ -4,7 +4,7 @@ import Foundation
 // MARK: - Sidebar Pane
 
 final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
-    /// The page whose tile popped last (by page, not row: the table's rows are rebuilt as counts change).
+    /// The page whose tile popped last (by page, not row).
     private var poppedMode: WorkspaceMode?
     private enum NavigationRow: Equatable {
         case mode(WorkspaceMode)
@@ -22,24 +22,9 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
     private let store: WorkspaceStore
     var onSelectMode: ((WorkspaceMode) -> Void)?
 
-    /// 化繁为简: four places, no section headers. 设置 › 高级 brings 创作台 / 审片 back under 「制作」.
-    private var navigation: [NavigationRow] = SidebarPaneController.makeNavigation()
-
-    private static func makeNavigation() -> [NavigationRow] {
-        guard AppFeatures.showsLegacyCreation else { return AppFeatures.visibleModes.map { .mode($0) } }
-        return [.mode(.inbox), .section("制作"), .mode(.studio), .mode(.review), .mode(.schedule),
-                .section("数据"), .mode(.insights), .mode(.accounts)]
-    }
-
-    func rebuildNavigation(activeMode: WorkspaceMode) {
-        let next = Self.makeNavigation()
-        guard next != navigation else { return }
-        navigation = next
-        sourceList.reloadData()
-        reload(activeMode: activeMode)
-    }
+    /// Four places, no section headers.
+    private let navigation: [NavigationRow] = WorkspaceMode.allCases.map { .mode($0) }
     private let sourceList = NSTableView()
-    private var counts: [WorkspaceMode: Int] = [:]
     private var updatingSelection = false
     private lazy var activityButton = PanelUI.makeActionButton("", target: self, action: #selector(showActivity))
     private let activityPopover = NSPopover()
@@ -143,14 +128,6 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
         _ = view
         updatingSelection = true
         defer { updatingSelection = false }
-        let pipeline = store.contentPipeline
-        let now = Date()
-        let modes: [WorkspaceMode] = AppFeatures.showsLegacyCreation ? [.studio, .review, .schedule, .insights] : []
-        let currentCounts = Dictionary(uniqueKeysWithValues: modes.map { ($0, pipeline.attentionCount(for: $0, now: now)) })
-        if counts != currentCounts {
-            counts = currentCounts
-            sourceList.reloadData()
-        }
         if let row = navigation.firstIndex(of: .mode(activeMode)), sourceList.selectedRow != row {
             sourceList.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
@@ -204,7 +181,7 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
         let title = NSTextField(labelWithString: mode.title)
         title.font = ThemeTokens.Typography.body
         title.lineBreakMode = .byTruncatingTail
-        title.toolTip = "\(mode.title) (⌘\(mode.rawValue + 1))"
+        title.toolTip = "\(mode.title) (⌘\((WorkspaceMode.allCases.firstIndex(of: mode) ?? 0) + 1))"
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -212,14 +189,6 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
         contents.alignment = .centerY
         contents.spacing = Self.iconTextSpacing
         let cell = SidebarNavigationCell()
-        let count = counts[mode, default: 0]
-        if count > 0 {
-            let countLabel = PanelUI.makeInlineCaption(String(count))
-            countLabel.font = ThemeTokens.Typography.mono
-            countLabel.setAccessibilityLabel("需要处理 \(count) 条")
-            contents.addArrangedSubview(countLabel)
-            cell.countLabel = countLabel
-        }
         cell.textField = title
         cell.imageView = icon
         cell.updateCountColor(isSelected: isSelected)

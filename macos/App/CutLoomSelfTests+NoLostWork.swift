@@ -2,106 +2,30 @@ import AppKit
 import Foundation
 
 extension AppDelegate {
+    /// An account's follower note left unsaved comes back after a relaunch: the banner counts it (and nothing left over
+    /// from the old item pages), 恢复 puts it back in its composer, and saving it clears the draft.
     @MainActor
     static func checkNoLostWorkUI(root: URL) throws {
         func require(_ condition: Bool, _ message: String) throws {
             if !condition { throw NSError(domain: "NoLostWorkUI", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
         }
-        func firstView<View: NSView>(_ type: View.Type, in root: NSView) -> View? {
-            (root as? View) ?? root.subviews.lazy.compactMap { firstView(type, in: $0) }.first
-        }
-
-        let files = FileManager.default
         let store = WorkspaceStore(rootOverride: root)
-        store.createItem(title: "First fixture", body: "First body")
-        store.createItem(title: "Second fixture", body: "Second body")
-        guard let original = store.items.last, let destination = store.items.first, original.id != destination.id else {
-            throw NSError(domain: "NoLostWorkUI fixtures", code: 1)
-        }
-        store.selectedID = original.id
-        let split = MainSplitViewController(store: store, persistLayout: false)
-        _ = split.view
-        split.switchMode(.studio)
-        let studio = split.detailController.studioView
-        let bufferKey = "item:\(original.id):body"
-        studio.scriptTextView.string = "Uncommitted script"
-        studio.textDidChange(Notification(name: NSText.didChangeNotification, object: studio.scriptTextView))
-        try require(waitUntil {
-            store.pendingDraftBuffers().contains { $0.key == bufferKey && $0.text == "Uncommitted script" }
-        }, "Studio did not buffer changed text")
-
-        do {
-            try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
-            defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
-            let before = try Data(contentsOf: store.stateURL)
-            let revision = store.snapshot.revision
-            let status = store.statusMessage
-            try require(!store.addReviewNote(itemID: original.id, timecodeSeconds: 0, category: "画面", note: "Denied note"), "denied note claimed success")
-            try require(store.selectedID == original.id && store.statusMessage == status && store.snapshot.revision == revision && store.selectedItem?.reviewNotes.isEmpty == true, "denied note changed selection, success status or persisted state")
-            try require(try Data(contentsOf: store.stateURL) == before, "denied note changed disk state")
-
-            var decisions = 0
-            split.decideUnsavedEdits = { _ in decisions += 1; return .cancel }
-            split.selectItem(destination.id)
-            try require(decisions == 1 && store.selectedID == original.id, "Cancel did not preserve the non-first selection")
-            split.reloadAll()
-            try require(studio.scriptTextView.string == "Uncommitted script" && studio.statusHintLabel.stringValue.contains("未保存") && !studio.statusHintLabel.stringValue.contains("已保存") && studio.statusHintLabel.textColor == .systemRed, "failed Studio save lost text or showed success")
-            try require(store.pendingDraftBuffers().contains(where: { $0.key == bufferKey }), "Cancel cleared the draft")
-            split.switchMode(.inbox)
-            try require(decisions == 2 && !studio.isHidden, "Cancel did not preserve the active workspace")
-            split.decideUnsavedEdits = { _ in .discard }
-            split.selectItem(destination.id)
-            try require(store.selectedID == destination.id && studio.scriptTextView.string == destination.body && store.pendingDraftBuffers().isEmpty, "Discard did not clear the draft and finish switching")
-        }
-
-        store.selectedID = "missing-item"
-        store.reloadFromDiskAfterFailure()
-        try require(store.selectedID == store.items.first?.id, "rollback did not fall back when the selection was missing")
-        try require(store.addReviewNote(itemID: original.id, timecodeSeconds: 0, category: "画面", note: "Saved note") && store.statusMessage == "已添加审片批注", "saved note did not report success")
-        try store.writeDraftBuffer(key: bufferKey, text: "Recovered body")
-        try store.writeDraftBuffer(key: "item:\(original.id):coreHook", text: original.coreHook)
         try store.writeDraftBuffer(key: "item:deleted:body", text: "Orphan")
-        try store.writeDraftBuffer(key: "review-note:\(original.id)", text: "Recovered review")
+        try store.writeDraftBuffer(key: "review-note:old", text: "Old review")
         try store.writeDraftBuffer(key: "follower-note:", text: "Recovered follower note")
         let reopened = WorkspaceStore(rootOverride: root)
         let recoveredSplit = MainSplitViewController(store: reopened, persistLayout: false)
         _ = recoveredSplit.view
-        try require(recoveredSplit.draftBannerText == "发现 3 处上次没保存的文字", "draft banner included an orphan or a persisted value")
-        do {
-            try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
-            defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
-            recoveredSplit.restoreStartupDrafts()
-            try require(recoveredSplit.draftBannerText == "发现 1 处上次没保存的文字" && reopened.pendingDraftBuffers().contains(where: { $0.key == bufferKey }), "failed recovery hid or dropped the unsaved body")
-        }
+        try require(recoveredSplit.draftBannerText == "发现 1 处上次没保存的文字", "draft banner counted an old item draft (\(recoveredSplit.draftBannerText ?? "none"))")
         recoveredSplit.restoreStartupDrafts()
-        try require(recoveredSplit.draftBannerText == nil && reopened.items.first(where: { $0.id == original.id })?.body == "Recovered body", "recovery did not save the body and hide the banner")
-        try require(!reopened.pendingDraftBuffers().contains(where: { $0.key == bufferKey }), "saved recovery did not clear the body buffer")
-        recoveredSplit.switchMode(.review, itemID: original.id)
-        if let review = firstView(MediaReviewWorkspaceView.self, in: recoveredSplit.detailController.view) {
-            try require(review.noteField.stringValue == "Recovered review", "review draft did not load into its composer")
-            review.addNoteTapped()
-            try require(!reopened.pendingDraftBuffers().contains(where: { $0.key == "review-note:\(original.id)" }), "saved review draft was not cleared")
-        } else {
-            try require(false, "review composer missing")
-        }
-        // The follower dashboard (note + account claim) now opens as a sheet from 账号, so check it directly.
+        try require(recoveredSplit.draftBannerText == nil, "recovery did not hide the banner")
         recoveredSplit.switchMode(.accounts)
         let follower = recoveredSplit.detailController.followers
-        if let action = follower.note.action {
-            try require(follower.note.stringValue == "Recovered follower note", "follower draft did not load into its composer")
-            _ = NSApplication.shared.sendAction(action, to: follower, from: follower.note)
-            try require(!reopened.pendingDraftBuffers().contains(where: { $0.key == "follower-note:" }), "saved follower draft was not cleared")
-        } else {
-            try require(false, "follower composer missing")
-        }
-        let events = root.appendingPathComponent("events.ndjson")
-        try files.removeItem(at: events)
-        try files.createDirectory(at: events, withIntermediateDirectories: false)
-        recoveredSplit.switchMode(.studio, itemID: original.id)
-        let recoveredStudio = recoveredSplit.detailController.studioView
-        recoveredStudio.scriptTextView.string = "Saved despite log failure"
-        try require(recoveredStudio.commitScriptEdits(quiet: true) && recoveredStudio.statusHintLabel.stringValue == reopened.lastPersistWarning && recoveredStudio.statusHintLabel.textColor == .systemOrange, "Studio did not show the committed-with-warning result")
-        print("no-lost-work-ui: denied save, cancelled/discarded navigation, recovery and warning OK")
+        guard let action = follower.note.action else { return try require(false, "follower composer missing") }
+        try require(follower.note.stringValue == "Recovered follower note", "follower draft did not load into its composer")
+        _ = NSApplication.shared.sendAction(action, to: follower, from: follower.note)
+        try require(!reopened.pendingDraftBuffers().contains(where: { $0.key == "follower-note:" }), "saved follower draft was not cleared")
+        print("no-lost-work-ui: follower note recovery OK")
     }
 
     @MainActor

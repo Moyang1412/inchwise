@@ -250,11 +250,10 @@ extension AppDelegate {
         }
         // Each page joins the window on its first visit (a one-off cost that used to be paid at launch); the budget
         // is for switching back and forth after that.
-        for mode in [WorkspaceMode.studio, .accounts] { split.switchMode(mode); content.layoutSubtreeIfNeeded() }
+        for mode in [WorkspaceMode.inbox, .accounts] { split.switchMode(mode); content.layoutSubtreeIfNeeded() }
         var durations: [Double] = []
         for _ in 0..<15 {
-            split.switchMode(.studio)
-            split.setInspectorCollapsed(true)
+            split.switchMode(.inbox)
             content.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.03))
             let start = DispatchTime.now().uptimeNanoseconds

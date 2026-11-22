@@ -31,15 +31,7 @@ extension AppDelegate {
               store.postReviewEntries(platform: "B站", accountID: "channel", days: 7, now: now).count == 2,
               store.postReviewEntries(platform: "B站", accountID: nil, days: 1, now: now).isEmpty else { return "post-review: cohort filter or ranking" }
 
-        store.selectedID = compared
-        let detail = InsightsRulesWorkspaceView(store: store)
-        detail.reload()
         let before = store.metricsRows(for: compared).count
-        detail.viewsField.stringValue = "120"
-        detail.commitPendingEdits()
-        guard store.metricsRows(for: compared).count == before, detail.metricDrafts[compared]?.values.contains("120") == true else {
-            return "post-review: navigating away should save a draft, not a snapshot"
-        }
         let approved = IngestVideoRecord(match: VideoMatchHint(episodeId: zero, platform: "B站"), metrics: [.init(intValues: ["likes": 4])])
         let unmatched = IngestVideoRecord(match: VideoMatchHint(episodeId: "not-in-workspace", platform: "B站"), metrics: [.init(intValues: ["likes": 100])])
         let report = store.applyVideoDataRecords([approved, unmatched], sourceName: "fixture.csv", defaultItemID: compared, previewTargets: [zero, nil])

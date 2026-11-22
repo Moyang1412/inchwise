@@ -34,7 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // The initializer already loads the workspace; a second load() read and hashed everything again before the
         // window could appear.
         let store = WorkspaceStore(rootOverride: rootOverride)
-        NotificationCenter.default.addObserver(self, selector: #selector(appFeaturesChanged), name: .appFeaturesDidChange, object: nil)
 
         let split = MainSplitViewController(store: store)
         self.mainSplit = split
@@ -122,13 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "文件")
-        fileMenu.addItem(withTitle: "新建选题", action: #selector(menuNewIdea), keyEquivalent: "n")
-        let capItem = NSMenuItem(title: "快速记一笔", action: #selector(menuQuickCapture), keyEquivalent: "N")
-        capItem.keyEquivalentModifierMask = [.command, .shift]
-        fileMenu.addItem(capItem)
         fileMenu.addItem(withTitle: "立即保存", action: #selector(menuSave), keyEquivalent: "s")
-        fileMenu.addItem(withTitle: "搜索内容", action: #selector(menuSearch), keyEquivalent: "f")
-        fileMenu.addItem(withTitle: "删除选中条目", action: #selector(menuDeleteItem), keyEquivalent: String(UnicodeScalar(NSBackspaceCharacter)!))
+        fileMenu.addItem(withTitle: "删除选中平台…", action: #selector(menuDeleteItem), keyEquivalent: String(UnicodeScalar(NSBackspaceCharacter)!))
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "创建整库备份", action: #selector(menuBackup), keyEquivalent: "")
         fileMenu.addItem(withTitle: "从最近备份恢复整库…", action: #selector(menuRestore), keyEquivalent: "")
@@ -156,44 +150,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let viewMenu = NSMenu(title: "工作区")
         Self.insertWorkspaceItems(into: viewMenu)
         viewMenu.addItem(.separator())
-        viewMenu.addItem(withTitle: "上一条内容", action: #selector(menuPrevItem), keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!))
-        viewMenu.addItem(withTitle: "下一条内容", action: #selector(menuNextItem), keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!))
-        viewMenu.addItem(withTitle: "打开口播提词器", action: #selector(menuTeleprompter), keyEquivalent: "t")
-        let hookItem = NSMenuItem(title: "仅优化前 5 秒钩子", action: #selector(menuOptimizeHook), keyEquivalent: "h")
-        hookItem.keyEquivalentModifierMask = [.command, .option]
-        viewMenu.addItem(hookItem)
-        viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "命令面板", action: #selector(menuPalette), keyEquivalent: "k")
         let sidebarMenuItem = NSMenuItem(title: "显示 / 隐藏导航栏", action: #selector(menuToggleSidebar), keyEquivalent: "s")
         sidebarMenuItem.keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(sidebarMenuItem)
-        viewMenu.addItem(withTitle: "显示 / 隐藏内容列表", action: #selector(menuToggleList), keyEquivalent: "l")
-        viewMenu.addItem(withTitle: "显示 / 隐藏检查器", action: #selector(menuToggleInspector), keyEquivalent: "i")
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
 
-        let displayItem = NSMenuItem()
-        let displayMenu = NSMenu(title: "显示")
-        displayMenu.addItem(withTitle: "内容列表", action: #selector(menuShowContentList(_:)), keyEquivalent: "").tag = 0
-        displayMenu.addItem(withTitle: "封面墙", action: #selector(menuShowContentList(_:)), keyEquivalent: "").tag = 1
-        displayMenu.addItem(withTitle: "批量补封面", action: #selector(menuFillMissingCovers), keyEquivalent: "")
-        displayMenu.addItem(.separator())
-        displayMenu.addItem(withTitle: "放大正文字号", action: #selector(menuIncreaseScriptFont), keyEquivalent: "+")
-        displayMenu.addItem(withTitle: "缩小正文字号", action: #selector(menuDecreaseScriptFont), keyEquivalent: "-")
-        displayMenu.addItem(withTitle: "还原正文字号", action: #selector(menuResetScriptFont), keyEquivalent: "0")
-        displayMenu.addItem(.separator())
-        displayMenu.addItem(withTitle: "显示时间刻度", action: #selector(menuToggleTimeMarks), keyEquivalent: "")
-        let focusItem = displayMenu.addItem(withTitle: "专注写作", action: #selector(menuToggleWritingFocus), keyEquivalent: "f")
-        focusItem.keyEquivalentModifierMask = [.control, .command]
-        displayMenu.addItem(withTitle: "专注时打字机滚动", action: #selector(menuToggleTypewriter), keyEquivalent: "")
-        let alternateZoomIn = displayMenu.addItem(withTitle: "放大正文字号", action: #selector(menuIncreaseScriptFont), keyEquivalent: "=")
-        alternateZoomIn.isHidden = true
-        alternateZoomIn.allowsKeyEquivalentWhenHidden = true
-        displayItem.submenu = displayMenu
-        mainMenu.addItem(displayItem)
-
         let toolsItem = NSMenuItem()
-        let toolsMenu = NSMenu(title: "创作工具")
+        let toolsMenu = NSMenu(title: "工具")
         toolsMenu.addItem(withTitle: "AI 与数据工具…", action: #selector(menuIntegrationTools), keyEquivalent: "")
         toolsMenu.addItem(withTitle: "TikHub 作品查询…", action: #selector(menuTikHub), keyEquivalent: "")
         toolsItem.submenu = toolsMenu
@@ -227,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: centered]
         )
         credits.append(NSAttributedString(
-            string: "每天一点点，都算数。\n从选题、写稿、审片、排期到复盘，一个人的视频工作台。\(revision)",
+            string: "每天一点点，都算数。\n各平台的粉丝、每条作品的表现和复盘，放在一处。\(revision)",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: centered]
         ))
         NSApp.orderFrontStandardAboutPanel(options: [
@@ -236,21 +201,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .credits: credits,
         ])
     }
-    @objc private func menuNewIdea() { mainSplit?.createNewIdea() }
-    @objc private func menuQuickCapture() { mainSplit?.presentQuickCaptureSheet() }
     @objc private func menuIntegrationSettings() { mainSplit?.presentIntegrationSettings() }
     @objc private func menuIntegrationTools() { mainSplit?.presentIntegrationTools() }
     @objc private func menuTikHub() { mainSplit?.presentIntegrationTools(.postLookup) }
     @objc private func menuSave() { mainSplit?.commitCurrentEdits() }
     @MainActor @objc private func menuDeleteItem() {
-        guard let mainSplit else { return }
-        // On 账号, ⌘⌫ deletes the selected account (with the same confirmation and ⌘Z undo).
-        if mainSplit.activeMode == .accounts {
-            mainSplit.detailController.accountsView.deleteSelectedAccount()
-            return
-        }
-        guard let id = mainSplit.store.selectedID else { return }
-        mainSplit.deleteContent(id: id)
+        // On 账号, ⌘⌫ deletes the selected account (with a confirmation, and ⌘Z brings it back).
+        guard let mainSplit, mainSplit.activeMode == .accounts else { return }
+        mainSplit.detailController.accountsView.deleteSelectedAccount()
     }
     @MainActor @objc private func menuUndo() { performUndo(redo: false) }
     @MainActor @objc private func menuRedo() { performUndo(redo: true) }
@@ -264,32 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let mainSplit, NSApp.keyWindow === window, mainSplit.flushAllPendingEdits() else { return }
         if redo { mainSplit.deletionUndoManager.redo() } else { mainSplit.deletionUndoManager.undo() }
     }
-    @objc private func menuSearch() { mainSplit?.focusSearchField() }
     @objc private func menuBackup() { mainSplit?.backupWorkspace() }
     @objc private func menuRestore() { mainSplit?.confirmWorkspaceRestore() }
     @objc private func menuPalette() { mainSplit?.showCommandPalette() }
     @objc private func menuToggleSidebar() { mainSplit?.toggleSidebarPane() }
-    @objc private func menuToggleList() { mainSplit?.toggleListPane() }
-    @objc private func menuToggleInspector() { mainSplit?.toggleInspectorPane() }
-    @objc private func menuPrevItem() { mainSplit?.selectRelativeItem(delta: -1) }
-    @objc private func menuNextItem() { mainSplit?.selectRelativeItem(delta: 1) }
-    @objc private func menuTeleprompter() { mainSplit?.openTeleprompterForCurrentItem() }
-    @objc private func menuOptimizeHook() { mainSplit?.optimizeHookForCurrentItem() }
-    @objc private func menuShowContentList(_ sender: NSMenuItem) {
-        guard let mainSplit else { return }
-        mainSplit.listController.setDisplayMode(isGrid: sender.tag == 1)
-        if mainSplit.listItem.isCollapsed { mainSplit.toggleListPane() }
-    }
-    @objc private func menuFillMissingCovers() { mainSplit?.listController.syncCoversTapped() }
-    @objc private func menuIncreaseScriptFont() { mainSplit?.detailController.studioView.increaseFontTapped() }
-    @objc private func menuDecreaseScriptFont() { mainSplit?.detailController.studioView.decreaseFontTapped() }
-    @objc private func menuResetScriptFont() { mainSplit?.detailController.studioView.resetFontTapped() }
-    @objc private func menuToggleTimeMarks() { mainSplit?.detailController.toggleTimeMarks() }
-    @objc private func menuToggleWritingFocus() { mainSplit?.toggleWritingFocus() }
-    @MainActor @objc private func menuToggleTypewriter() {
-        StudioScriptTextView.typewriterPreferred.toggle()
-        mainSplit?.detailController.studioView.applyWritingAids()
-    }
     @MainActor @objc private func menuToggleFollowerStatusItem(_ sender: NSMenuItem) {
         followerStatusItem?.setEnabled(!FollowerStatusItemController.isEnabled())
     }
@@ -305,29 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             menuItem.state = FollowerStatusItemController.isEnabled() ? .on : .off
             return true
         case #selector(menuDeleteItem):
-            let onAccounts = mainSplit?.activeMode == .accounts
-            menuItem.title = onAccounts ? "删除选中平台…" : "删除选中条目"
-            return onAccounts ? mainSplit?.store.selectedAccountID != nil : mainSplit?.store.selectedID != nil
-        case #selector(menuToggleTypewriter):
-            menuItem.state = StudioScriptTextView.typewriterPreferred ? .on : .off
-            return true
+            return mainSplit?.activeMode == .accounts && mainSplit?.store.selectedAccountID != nil
         case #selector(menuFollowerTrendColors(_:)):
             menuItem.state = FollowerTrendAppearance.gainsAreGreen(in: .standard) == (menuItem.tag == 1) ? .on : .off
             return true
-        case #selector(menuShowContentList(_:)):
-            guard let list = mainSplit?.listController else { return false }
-            menuItem.state = list.isShowingCoverWall == (menuItem.tag == 1) ? .on : .off
-            return true
-        case #selector(menuFillMissingCovers):
-            return mainSplit != nil
-        case #selector(menuToggleTimeMarks):
-            menuItem.state = mainSplit?.detailController.showsTimeMarks == true ? .on : .off
-            return mainSplit != nil
-        case #selector(menuToggleWritingFocus):
-            menuItem.state = mainSplit?.writingFocus != nil ? .on : .off
-            return mainSplit?.activeMode == .studio && mainSplit?.store.selectedItem != nil
-        case #selector(menuIncreaseScriptFont), #selector(menuDecreaseScriptFont), #selector(menuResetScriptFont):
-            return mainSplit?.activeMode == .studio && mainSplit?.store.selectedItem != nil
         default:
             return true
         }
@@ -368,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         if let snapIdx = args.firstIndex(of: "--dump-snapshots"), snapIdx + 1 < args.count {
             let outDir = URL(fileURLWithPath: args[snapIdx + 1])
-            let code = NativeVerification.dumpSnapshots(to: outDir, rootOverride: rootOverride, capturePipeline: args.contains("--snapshot-pipeline"))
+            let code = NativeVerification.dumpSnapshots(to: outDir, rootOverride: rootOverride)
             Foundation.exit(code)
         }
 

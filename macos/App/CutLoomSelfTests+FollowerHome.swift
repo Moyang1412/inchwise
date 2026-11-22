@@ -31,11 +31,10 @@ extension AppDelegate {
         window.contentView?.layoutSubtreeIfNeeded()
         guard let today = views(in: split.detailController.view).first(where: { $0 is InboxDashboardView }) as? InboxDashboardView,
               let body = today.followerDashboard.superview as? NSStackView,
-              body.arrangedSubviews.count >= 5,
+              body.arrangedSubviews.count == 4,
               body.arrangedSubviews[1] === today.followerDashboard,
               body.arrangedSubviews[2] === today.insightsView,   // 数据解读 sits right under the charts it explains
-              body.arrangedSubviews[3] === today.latestEpisode,
-              body.arrangedSubviews[4] is InboxWeeklyRhythmView else { return "follower-home: section order" }
+              body.arrangedSubviews[3] === today.recentWorks else { return "follower-home: section order" }
 
         let dashboard = today.followerDashboard
         let dashboardViews = views(in: dashboard)
@@ -86,8 +85,8 @@ extension AppDelegate {
               FollowerTrendAppearance.deltaColor(1, defaults: defaults) == .systemGreen else {
             return "follower-home: inverse gain/loss colors"
         }
-        defaults.set(WorkspaceMode.studio.rawValue, forKey: MainSplitViewController.LayoutKey.activeMode)
-        guard split.startupWorkspaceMode() == .inbox, split.startupWorkspaceMode() == .studio else {
+        defaults.set(WorkspaceMode.schedule.rawValue, forKey: MainSplitViewController.LayoutKey.activeMode)
+        guard split.startupWorkspaceMode() == .inbox, split.startupWorkspaceMode() == .schedule else {
             return "follower-home: daily startup and same-day workspace restoration"
         }
 

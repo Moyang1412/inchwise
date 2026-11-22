@@ -4,8 +4,6 @@ import UniformTypeIdentifiers
 @MainActor
 final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
     private let credentials: IntegrationCredentials
-    private let currentScript: () -> String?
-    private let saveReference: (IntegrationResult) -> Bool
     private let toolPicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let voicePicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private let fileLabel = NSTextField(labelWithString: "未选择文件")
@@ -21,7 +19,6 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
     private var cancelButton: NSButton!
     private var copyButton: NSButton!
     private var saveButton: NSButton!
-    private var scriptButton: NSButton!
     private var richLayout: NSButton!
     private let spinner = NSProgressIndicator()
 
@@ -33,10 +30,8 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
     private var tool: IntegrationTool { IntegrationTool.allCases[max(0, toolPicker.indexOfSelectedItem)] }
     private var text: String { input.string.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    init(credentials: IntegrationCredentials, currentScript: @escaping () -> String?, saveReference: @escaping (IntegrationResult) -> Bool) {
+    init(credentials: IntegrationCredentials) {
         self.credentials = credentials
-        self.currentScript = currentScript
-        self.saveReference = saveReference
         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 810, height: 625),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: panel)
@@ -125,7 +120,6 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         runButton.keyEquivalent = "\r"
         runButton.keyEquivalentModifierMask = [.command]
         cancelButton = PanelUI.makeActionButton("取消请求", target: self, action: #selector(cancelRequest))
-        scriptButton = PanelUI.makeActionButton("使用当前稿件", target: self, action: #selector(fillScript))
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -135,7 +129,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         status.maximumNumberOfLines = 1
         status.setAccessibilityLabel("运行状态")
         styleSecondary(status)
-        fullWidth(row([runButton, cancelButton, scriptButton, spinner, status]))
+        fullWidth(row([runButton, cancelButton, spinner, status]))
 
         let resultHeading = PanelUI.makeSectionTitle("结果预览")
         fullWidth(resultHeading)
@@ -146,7 +140,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         fullWidth(outputScroll)
 
         copyButton = PanelUI.makeInlineButton("复制文本", target: self, action: #selector(copyResult))
-        saveButton = PanelUI.makeActionButton("存为参考", target: self, action: #selector(saveResult))
+        saveButton = PanelUI.makeActionButton("存为文本…", target: self, action: #selector(saveResult))
         fullWidth(row([NSView(), copyButton, saveButton]))
     }
 
@@ -199,7 +193,6 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         inputScroll.isHidden = !tool.needsText
         inputHint.isHidden = !tool.needsText
         voicePicker.isHidden = tool != .narration
-        scriptButton.isHidden = tool != .narration
         richLayout.isHidden = tool != .documentQuestion
         status.stringValue = ""
         status.toolTip = nil
@@ -234,15 +227,6 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
             self.fileLabel.toolTip = url.path
             self.reloadControls()
         }
-    }
-
-    @objc private func fillScript() {
-        guard let script = currentScript(), !script.isEmpty else {
-            updateStatus("当前没有可用稿件。")
-            return
-        }
-        input.string = script
-        reloadControls()
     }
 
     @objc private func runTool() {
@@ -324,12 +308,11 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         richLayout.isEnabled = !busy
         input.isEditable = !busy
         fileRow.arrangedSubviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = !busy }
-        scriptButton.isEnabled = !busy
         runButton.isEnabled = !busy && (!tool.needsFile || file != nil) && (!tool.needsText || !text.isEmpty)
         cancelButton.isEnabled = busy
         copyButton.isEnabled = !busy && result?.audio == nil && result?.hasNoResults == false
         saveButton.isEnabled = !busy && result?.hasNoResults == false
-        saveButton.title = result?.audio != nil ? "导出 WAV…" : "存为参考"
+        saveButton.title = result?.audio != nil ? "导出 WAV…" : "存为文本…"
         if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
     }
 
@@ -356,7 +339,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         } else if result.partial {
             let alert = NSAlert()
             alert.messageText = "保存这份不完整的结果？"
-            alert.informativeText = "参考笔记将保留结果不完整的提示。"
+            alert.informativeText = "文件开头会注明结果不完整。"
             alert.addButton(withTitle: "保存部分结果")
             alert.addButton(withTitle: "取消")
             alert.beginSheetModal(for: window) { [weak self] response in
@@ -367,7 +350,21 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         }
     }
 
+    /// A text result saved as Markdown: its title, where it came from, then the text.
     private func store(_ result: IntegrationResult) {
-        updateStatus(saveReference(result) ? "已存为工作区参考" : "保存失败 · 请检查工作区状态")
+        guard let window else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(result.title).md"
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            var lines = ["# \(result.title)", ""]
+            if let source = result.sourceURL { lines += ["来源：\(source.absoluteString)", ""] }
+            if result.partial { lines += ["> 结果不完整。", ""] }
+            do {
+                try (lines.joined(separator: "\n") + result.text + "\n").write(to: url, atomically: true, encoding: .utf8)
+                self?.updateStatus("已存为 \(url.lastPathComponent)")
+            } catch { self?.updateStatus("保存失败：\(error.localizedDescription)") }
+        }
     }
 }

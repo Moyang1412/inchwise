@@ -36,10 +36,8 @@ open dist-next/Inchwise.app
 
 ## 已实现的原生纵切
 
-- 内容列表、排期筛选、复盘和风格只读视图；
-- 新建内容；
-- 标题、正文、状态和标签保存；
-- 本地 deterministic 草稿模板生成；
+- 四个页面：今天、排期、复盘、账号（⌘1–⌘4）；
+- 内容条目（选题、脚本、审片）的界面已在 3.0 移除；条目数据仍保留在 state.json，CLI 与 sidecar 交接照常读写；
 - Core Envelope v2：Episode、PlatformRelease、MetricSnapshot、Asset、DraftVersion、GenerationRun、Proposal、Decision；
 - revision/hash，使用 `canonical-json-v1`；
 - 跨进程 state lock 和写前 hash 检查；
@@ -59,7 +57,7 @@ open dist-next/Inchwise.app
 
 - 默认进入「复盘总览」；「录入数据…」可批量导入作品或账号快照，也可手动补录。作品模板在导入文件窗口，秒级指标在补录表的「展开详细指标…」，风格与写作规则仍在单独的页签。
 - 账号列表用于选择和查看；编辑、停用与删除在当前账号详情。「采集与诊断」包含扫描投递、Chrome 登录和小组件，待审及拒绝状态仍独立显示。
-- 快速捕获（⇧⌘N）和命令面板（⌘K）保留原键位。「文件」菜单提供整库备份和确认后恢复，不等同于单条撤销。
+- 命令面板（⌘K）保留原键位。「文件」菜单提供整库备份和确认后恢复，不等同于单条撤销。
 
 ## CLI 交接
 
