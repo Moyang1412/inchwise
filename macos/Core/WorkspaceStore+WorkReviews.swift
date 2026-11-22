@@ -51,7 +51,7 @@ extension WorkspaceStore {
         return true
     }
 
-    private static let workReviewDateFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    static let workReviewDateFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
     private func absoluteWorkVideoPath(_ path: String) -> String? {
         guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }

@@ -10,6 +10,8 @@ final class WorkReviewView: NSView {
     private static let filterKey = "CutLoom.workReview.filter"
 
     var onOpenAccounts: (() -> Void)?
+    var onOpenWeeklyReport: (() -> Void)?
+    var onOpenPatterns: (() -> Void)?
 
     let store: WorkspaceStore
     let defaults: UserDefaults
@@ -109,13 +111,21 @@ final class WorkReviewView: NSView {
         titleRow.alignment = .firstBaseline
         let filters = NSStackView(views: [filterControl, NSView(), brandPopup])
         filters.alignment = .centerY
-        let header = NSStackView(views: [titleRow, progressBar, filters])
+        // Across all videos rather than one: what kinds do better, and the week at a glance.
+        let patterns = PanelUI.makeInlineButton("看规律", target: self, action: #selector(openPatternsTapped))
+        patterns.toolTip = "什么样的作品跑赢平常：发布时间、标题、复盘时写下的问题，以及观众在问什么"
+        let weekly = PanelUI.makeInlineButton("周报", target: self, action: #selector(openWeeklyReportTapped))
+        weekly.toolTip = "这一周的涨粉、发布的作品和下周要做的事"
+        let links = NSStackView(views: [patterns, weekly, NSView()])
+        links.spacing = 14
+        let header = NSStackView(views: [titleRow, progressBar, filters, links])
         header.orientation = .vertical
         header.alignment = .leading
         header.spacing = 8
         header.setCustomSpacing(12, after: progressBar)
         header.edgeInsets = NSEdgeInsets(top: 20, left: 18, bottom: 8, right: 14)
-        [titleRow, progressBar, filters].forEach { $0.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32).isActive = true }
+        header.setCustomSpacing(10, after: filters)
+        [titleRow, progressBar, filters, links].forEach { $0.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32).isActive = true }
 
         let column = NSView()
         let hairline = ThemedLayerView()
@@ -377,6 +387,8 @@ final class WorkReviewView: NSView {
     }
 
     @objc private func openAccountsTapped() { onOpenAccounts?() }
+    @objc private func openPatternsTapped() { onOpenPatterns?() }
+    @objc private func openWeeklyReportTapped() { onOpenWeeklyReport?() }
 
     @objc private func mediaChanged() {
         // Its parent is what hides on other pages: check the whole chain, or every cover reloads an unseen list.

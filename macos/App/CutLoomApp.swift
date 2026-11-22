@@ -151,6 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let viewMenu = NSMenu(title: "工作区")
         Self.insertWorkspaceItems(into: viewMenu)
         viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "周报…", action: #selector(menuWeeklyReport), keyEquivalent: "")
+        viewMenu.addItem(withTitle: "复盘规律…", action: #selector(menuReviewPatterns), keyEquivalent: "")
+        viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "命令面板", action: #selector(menuPalette), keyEquivalent: "k")
         let sidebarMenuItem = NSMenuItem(title: "显示 / 隐藏导航栏", action: #selector(menuToggleSidebar), keyEquivalent: "s")
         sidebarMenuItem.keyEquivalentModifierMask = [.command, .control]
@@ -226,6 +229,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func menuBackup() { mainSplit?.backupWorkspace() }
     @objc private func menuRestore() { mainSplit?.confirmWorkspaceRestore() }
     @objc private func menuPalette() { mainSplit?.showCommandPalette() }
+    @MainActor @objc private func menuWeeklyReport() { mainSplit?.detailController.showWeeklyReport() }
+    @MainActor @objc private func menuReviewPatterns() { mainSplit?.detailController.showReviewPatterns() }
     @objc private func menuToggleSidebar() { mainSplit?.toggleSidebarPane() }
     @MainActor @objc private func menuToggleFollowerStatusItem(_ sender: NSMenuItem) {
         followerStatusItem?.setEnabled(!FollowerStatusItemController.isEnabled())

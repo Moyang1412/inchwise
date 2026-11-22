@@ -119,9 +119,25 @@ final class WorkspaceDetailController: NSViewController {
         view = root
     }
 
+    func showWeeklyReport() {
+        InsightWindows.shared.showWeeklyReport(store: store) { [weak self] id in self?.openFromInsight(id) }
+    }
+
+    func showReviewPatterns() {
+        InsightWindows.shared.showPatterns(store: store) { [weak self] id in self?.openFromInsight(id) }
+    }
+
+    /// A video clicked in 周报 / 复盘规律: the main window comes forward on it.
+    private func openFromInsight(_ workID: String) {
+        view.window?.makeKeyAndOrderFront(nil)
+        openWorkReview(workID)
+    }
+
     private func wirePages() {
         publishCalendar.onOpenWork = { [weak self] id in self?.openWorkReview(id) }
         workReview.onOpenAccounts = { [weak self] in self?.onSelectMode?(.accounts) }
+        workReview.onOpenWeeklyReport = { [weak self] in self?.showWeeklyReport() }
+        workReview.onOpenPatterns = { [weak self] in self?.showReviewPatterns() }
         accountsView.onOpenWork = { [weak self] id in self?.openWorkReview(id) }
         inboxView.onOpenWork = { [weak self] id in self?.openWorkReview(id) }
         followers.manage = { [weak self] in self?.dismissAccountConnection() }
