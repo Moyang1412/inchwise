@@ -421,7 +421,7 @@ final class FollowerPlatformCard: ThemedLayerView {
 
         let name = PanelUI.displayPlatformName(platform)
         let dot = StatusDotLabel.platform(platform, text: name, logoSize: 16)
-        dot.label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        dot.label.font = ThemeTokens.Typography.listTitle   // the number below carries the weight
         dot.label.textColor = .labelColor
         var headerViews: [NSView] = [dot, NSView()]
         if let captured = FollowerFreshness.lastCaptured(accountIDs: trend.perAccount.map(\.account.id), in: store) {

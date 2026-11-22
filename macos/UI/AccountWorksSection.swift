@@ -12,7 +12,12 @@ final class AccountWorksSection: NSView {
     private let store: WorkspaceStore
     private let defaults: UserDefaults
     private let stack = NSStackView()
-    private let titleLabel = PanelUI.makeSectionTitle("作品", size: 15)
+    /// A part of the platform above it (「B站 · 墨点实验室」), so it isn't a fourth bold heading on the page.
+    private let titleLabel: NSTextField = {
+        let label = PanelUI.makeSectionTitle("作品")
+        label.font = ThemeTokens.Typography.listTitle
+        return label
+    }()
     private let metaLabel = PanelUI.makeInlineCaption("", size: 11, horizontalCompression: .defaultLow)
     private lazy var sortControl: NSSegmentedControl = {
         let control = NSSegmentedControl(labels: ["最新", "播放最多"], trackingMode: .selectOne, target: self, action: #selector(sortChanged))

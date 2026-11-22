@@ -195,7 +195,7 @@ final class RecentWorkTile: ThemedLayerView {
         let cover = WorkCoverView(platform: work.platform, imageURL: work.coverFileURL, size: NSSize(width: 16, height: 9),
                                   radius: 8, flexibleWidth: true)
         let title = NSTextField(wrappingLabelWithString: work.title.isEmpty ? "（无标题）" : work.title)
-        title.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        title.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
         title.maximumNumberOfLines = 2
         title.lineBreakMode = .byWordWrapping
         title.cell?.truncatesLastVisibleLine = true
@@ -210,7 +210,7 @@ final class RecentWorkTile: ThemedLayerView {
             badge.dynamicBackgroundProvider = { .controlAccentColor }
             badge.cornerRadiusValue = 4
             let text = NSTextField(labelWithString: "今天")
-            text.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+            text.font = NSFont.systemFont(ofSize: 10, weight: .medium)   // badges are never bold
             text.textColor = .white
             PanelUI.pin(text, inside: badge, insets: NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6))
             badge.translatesAutoresizingMaskIntoConstraints = false

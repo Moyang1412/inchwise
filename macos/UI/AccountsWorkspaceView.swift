@@ -140,6 +140,7 @@ final class AccountsWorkspaceView: NSView {
 
     private func configureManualFormCard() {
         let formTitle = PanelUI.makeSectionTitle("录入数据")
+        formTitle.font = ThemeTokens.Typography.listTitle   // part of the platform above, like 「作品」
 
         dateField.placeholderString = "YYYY-MM-DD（如 2026-11-14）"
         dateField.stringValue = Self.todayDateString()
