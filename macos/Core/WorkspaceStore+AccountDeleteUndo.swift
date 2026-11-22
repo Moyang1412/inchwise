@@ -64,7 +64,8 @@ extension WorkspaceStore {
 
             // Keyed by the account ID; a works list's history also under "ID#list" (YouTube's Shorts).
             var cacheEntries: [String: [String: Any]] = [:]
-            for key in ["followerWorks", "followerWorksOwners", "followerWorksLists", "followerAttemptDays", "platformBindings"] {
+            for key in ["followerWorks", "followerWorksOwners", "followerWorksLists", "followerAttemptDays", "platformBindings",
+                        WorkGrowthHistory.stateKey] {
                 guard var cache = updated[key] as? [String: Any] else { continue }
                 var taken: [String: Any] = [:]
                 for entryKey in cache.keys where entryKey == id || (key == "followerWorksLists" && entryKey.hasPrefix(id + "#")) {

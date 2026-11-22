@@ -24,6 +24,8 @@ extension WorkReviewView {
         let notesTitle = PanelUI.makeSectionTitle("复盘笔记", size: 15)
         verdictHost.orientation = .vertical
         verdictHost.alignment = .leading
+        growthHost.orientation = .vertical
+        growthHost.alignment = .leading
         stepsView.onPickVideo = { [weak self] in self?.stage.chooseVideo() }
         stepsView.onWrite = { [weak self] in
             guard let self else { return }
@@ -47,13 +49,15 @@ extension WorkReviewView {
         previousCallout.orientation = .vertical
         previousCallout.alignment = .leading
         buildCommentsSection()
-        for view in [titleLabel, metaRow, captionLabel, stepsView, verdictHost, metricsRow, stage, commentsHost, notesHeader, previousCallout, notes] as [NSView] {
+        for view in [titleLabel, metaRow, captionLabel, stepsView, verdictHost, metricsRow, growthHost, stage, commentsHost, notesHeader, previousCallout, notes] as [NSView] {
             PanelUI.addFullWidthRow(view, to: detailStack)
         }
         detailStack.setCustomSpacing(6, after: titleLabel)
         detailStack.setCustomSpacing(16, after: metaRow)
         detailStack.setCustomSpacing(16, after: captionLabel)
         detailStack.setCustomSpacing(10, after: verdictHost)
+        detailStack.setCustomSpacing(20, after: metricsRow)
+        detailStack.setCustomSpacing(24, after: growthHost)
         detailStack.setCustomSpacing(24, after: stage)
         detailStack.setCustomSpacing(24, after: commentsHost)
         detailStack.setCustomSpacing(8, after: notesHeader)
@@ -128,6 +132,7 @@ extension WorkReviewView {
             // One wrapped tile makes the row taller; the others stretch to match instead of floating.
             if let first = metricsRow.arrangedSubviews.first, first !== tile { tile.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
         }
+        renderGrowth(for: work)
         renderPreviousCallout(for: work)
         renderComments(for: work, ifChanged: true)
 

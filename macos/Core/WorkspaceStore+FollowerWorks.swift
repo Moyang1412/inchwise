@@ -131,6 +131,15 @@ extension WorkspaceStore {
         let existing = sameOwner ? cache[accountID] as? [Any] ?? [] : []
         let rows = mergeFollowerWorks(existing, works: works, observedAt: observedAt)
         cache[accountID] = rows
+        // A dated sample per young video, for 复盘's growth curve. A rebound account starts its history over.
+        let published = Dictionary(rows.compactMap(CachedFollowerWork.init).map { ($0.work.id, $0.work.publishedAt) },
+                                   uniquingKeysWith: { first, _ in first })
+        var histories = rawState[WorkGrowthHistory.stateKey] as? [String: Any] ?? [:]
+        let ownHistory = sameOwner ? histories[accountID] as? [String: Any] ?? [:] : [:]
+        histories[accountID] = WorkGrowthHistory.adding(
+            works.map { ($0.id, $0.publishedAt ?? published[$0.id].flatMap { $0 }, followerMetricValues($0, platform: platform)) },
+            at: observedAt, to: ownHistory)
+        rawState[WorkGrowthHistory.stateKey] = histories
         owners[accountID] = owner
         rawState["followerWorks"] = cache
         rawState["followerWorksOwners"] = owners

@@ -55,6 +55,9 @@ final class WorkReviewView: NSView {
                                             starters: ["先给结论", "砍掉铺垫", "加对比画面", "只讲一件事", "标题带数字"])
     let stepsView = ReviewStepsView()
     let verdictHost = NSStackView()
+    /// 增长曲线: this video's count by age, against the account's other videos at the same age.
+    let growthHost = NSStackView()
+    var growthChartForTest: WorkGrowthChartView?
     var verdictForTest: WorkVerdict?
     var peerStripForTest: PeerStripView?
     let savedLabel = PanelUI.makeInlineCaption("", size: 11)
