@@ -10,6 +10,8 @@ final class DailyRefreshScheduler {
         /// Minutes after midnight, local time.
         var minuteOfDay = 9 * 60
         var includeWorks = true
+        /// 对标账号 too, once a day (two requests each).
+        var includeBenchmarks = true
     }
 
     /// What happened on a day: written after each try, read to decide the next one and shown in 设置.
@@ -19,6 +21,7 @@ final class DailyRefreshScheduler {
         var lastAttempt: Date
         var followersDone: Bool
         var worksDone: Bool
+        var benchmarksDone = false
         /// The last try left something undone (offline, no key, TikHub error): the next one waits an hour.
         var failed: Bool
         var note: String
@@ -33,6 +36,7 @@ final class DailyRefreshScheduler {
     private static let enabledKey = "CutLoom.dailyRefresh.enabled"
     private static let minuteKey = "CutLoom.dailyRefresh.minuteOfDay"
     private static let worksKey = "CutLoom.dailyRefresh.includeWorks"
+    private static let benchmarksKey = "CutLoom.dailyRefresh.includeBenchmarks"
     private static let recordKey = "CutLoom.dailyRefresh.record"
 
     static func settings(in defaults: UserDefaults) -> Settings {
@@ -40,6 +44,7 @@ final class DailyRefreshScheduler {
         if defaults.object(forKey: enabledKey) != nil { settings.enabled = defaults.bool(forKey: enabledKey) }
         if let minute = defaults.object(forKey: minuteKey) as? Int, (0..<1440).contains(minute) { settings.minuteOfDay = minute }
         if defaults.object(forKey: worksKey) != nil { settings.includeWorks = defaults.bool(forKey: worksKey) }
+        if defaults.object(forKey: benchmarksKey) != nil { settings.includeBenchmarks = defaults.bool(forKey: benchmarksKey) }
         return settings
     }
 
@@ -47,6 +52,7 @@ final class DailyRefreshScheduler {
         defaults.set(settings.enabled, forKey: enabledKey)
         defaults.set(min(max(settings.minuteOfDay, 0), 1439), forKey: minuteKey)
         defaults.set(settings.includeWorks, forKey: worksKey)
+        defaults.set(settings.includeBenchmarks, forKey: benchmarksKey)
     }
 
     static func record(in defaults: UserDefaults) -> DayRecord? {
@@ -54,12 +60,14 @@ final class DailyRefreshScheduler {
               let lastAttempt = row["lastAttempt"] as? Date else { return nil }
         return DayRecord(day: day, attempts: row["attempts"] as? Int ?? 0, lastAttempt: lastAttempt,
                          followersDone: row["followersDone"] as? Bool ?? false, worksDone: row["worksDone"] as? Bool ?? false,
+                         benchmarksDone: row["benchmarksDone"] as? Bool ?? false,
                          failed: row["failed"] as? Bool ?? false, note: row["note"] as? String ?? "")
     }
 
     private static func store(_ record: DayRecord, in defaults: UserDefaults) {
         defaults.set(["day": record.day, "attempts": record.attempts, "lastAttempt": record.lastAttempt,
-                      "followersDone": record.followersDone, "worksDone": record.worksDone, "failed": record.failed, "note": record.note],
+                      "followersDone": record.followersDone, "worksDone": record.worksDone, "benchmarksDone": record.benchmarksDone,
+                      "failed": record.failed, "note": record.note],
                      forKey: recordKey)
     }
 
@@ -81,12 +89,14 @@ final class DailyRefreshScheduler {
     /// today, until it's done or the day's tries are used up. `followersPending`: an account not yet tried today
     /// (added or bound after the day's run). Something newly asked for (works turned on, a new account) goes right
     /// away; only a failure waits an hour.
-    static func decide(settings: Settings, now: Date, today: String, record: DayRecord?, followersPending: Bool) -> Decision {
+    static func decide(settings: Settings, now: Date, today: String, record: DayRecord?, followersPending: Bool,
+                       benchmarksPending: Bool = false) -> Decision {
         guard settings.enabled, minuteOfDay(now) >= settings.minuteOfDay else { return .wait }
         guard let record, record.day == today else { return .refresh(followers: true, works: settings.includeWorks) }
         let followers = !record.followersDone || followersPending
         let works = settings.includeWorks && !record.worksDone
-        guard followers || works, record.attempts < maxAttempts,
+        let benchmarks = settings.includeBenchmarks && benchmarksPending
+        guard followers || works || benchmarks, record.attempts < maxAttempts,
               !record.failed || now.timeIntervalSince(record.lastAttempt) >= retryInterval else { return .wait }
         return .refresh(followers: followers, works: works)
     }
@@ -96,6 +106,8 @@ final class DailyRefreshScheduler {
     private let refreshFollowers: () async -> FollowerRefreshCoordinator.Outcome
     private let refreshWorks: ([String]) async -> AccountWorksRefresher.Outcome
     private let followersPending: () -> Bool
+    /// 对标账号: nil when there are none.
+    private let refreshBenchmarks: () async -> String?
     private let isEligible: () -> Bool
     private var activity: NSBackgroundActivityScheduler?
     private var observers: [NSObjectProtocol] = []
@@ -105,7 +117,8 @@ final class DailyRefreshScheduler {
     init(store: WorkspaceStore, defaults: UserDefaults = .standard,
          refreshFollowers: (() async -> FollowerRefreshCoordinator.Outcome)? = nil,
          refreshWorks: (([String]) async -> AccountWorksRefresher.Outcome)? = nil,
-         followersPending: (() -> Bool)? = nil, isEligible: (() -> Bool)? = nil) {
+         followersPending: (() -> Bool)? = nil, refreshBenchmarks: (() async -> String?)? = nil,
+         isEligible: (() -> Bool)? = nil) {
         self.store = store
         self.defaults = defaults
         // Only the main workspace (its key lives in the Keychain) refreshes on its own; a `--root` copy never spends quota.
@@ -113,6 +126,9 @@ final class DailyRefreshScheduler {
         self.refreshFollowers = refreshFollowers ?? { await FollowerRefreshCoordinator.shared.refresh(store: store, manual: false) }
         self.refreshWorks = refreshWorks ?? { await AccountWorksRefresher.run(store: store, accountIDs: $0) }
         self.followersPending = followersPending ?? { FollowerRefreshCoordinator.shared.hasAccountsToRefresh(store: store, manual: false) }
+        self.refreshBenchmarks = refreshBenchmarks ?? {
+            store.benchmarkAccounts().isEmpty ? nil : await BenchmarkRefresher.refresh(store: store).summary
+        }
     }
 
     /// Starts the checks: one shortly after launch, one after each wake from sleep, and one every quarter hour (the
@@ -158,8 +174,10 @@ final class DailyRefreshScheduler {
         guard isEligible(), !isRunning else { return .wait }
         let today = FollowerAPI.day(now)
         let previous = Self.record(in: defaults).flatMap { $0.day == today ? $0 : nil }
-        let decision = Self.decide(settings: Self.settings(in: defaults), now: now, today: today, record: previous,
-                                   followersPending: previous != nil && followersPending())
+        let settings = Self.settings(in: defaults)
+        let benchmarksPending = previous.map { settings.includeBenchmarks && !$0.benchmarksDone && !store.benchmarkAccounts().isEmpty } ?? false
+        let decision = Self.decide(settings: settings, now: now, today: today, record: previous,
+                                   followersPending: previous != nil && followersPending(), benchmarksPending: benchmarksPending)
         guard case .refresh(let followers, let works) = decision else { return decision }
         isRunning = true
         defer { isRunning = false }
@@ -208,6 +226,13 @@ final class DailyRefreshScheduler {
                 if !outcome.settled { record.failed = true }
             }
         }
+        // 对标账号 ride along with the day's first good refresh: one try a day, never retried (each costs quota).
+        if settings.includeBenchmarks, !record.benchmarksDone, !followersFailed, !store.benchmarkAccounts().isEmpty {
+            record.benchmarksDone = true
+            if let summary = await refreshBenchmarks() { notes.append("对标：" + summary) }
+        }
+        // A try for 对标账号 alone keeps what the day's earlier run said about followers and works.
+        if !followers, !works, let earlier = previous?.note, !earlier.isEmpty { notes.insert(earlier, at: 0) }
         record.note = notes.joined(separator: "；")
         Self.store(record, in: defaults)
         NotificationCenter.default.post(name: Self.didRun, object: self)

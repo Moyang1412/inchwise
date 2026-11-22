@@ -174,10 +174,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         timeRow.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)   // under the checkbox's words
         let works = checkbox("同时刷新作品列表", on: settings.includeWorks) { on in update { $0.includeWorks = on } }
         works.isEnabled = available && settings.enabled
+        let benchmarks = checkbox("同时刷新对标账号", on: settings.includeBenchmarks) { on in update { $0.includeBenchmarks = on } }
+        benchmarks.isEnabled = available && settings.enabled
         let status = available ? DailyRefreshScheduler.statusText(settings: settings, record: DailyRefreshScheduler.record(in: defaults))
             : "独立工作区不会自动刷新，只在你点「刷新」时联网。"
-        return Self.stack([enabled, timeRow, works,
-                           Self.note("粉丝每个账号 1 次 TikHub 额度；作品每个账号至少 1 次，还没取全的历史会多翻几页，YouTube 另取 Shorts。"
+        return Self.stack([enabled, timeRow, works, benchmarks,
+                           Self.note("粉丝每个账号 1 次 TikHub 额度；作品每个账号至少 1 次，还没取全的历史会多翻几页，YouTube 另取 Shorts；"
+                                    + "对标账号每个 2 次。"
                                     + "只在积微运行时刷新；到点时没开，下次打开会补上。"),
                            Self.note(status)])
     }
