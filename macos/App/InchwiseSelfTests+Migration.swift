@@ -177,6 +177,40 @@ extension AppDelegate {
               !MigrationProbe.isOtherNativeProcess(pid: 43, path: processes[2].path, currentPID: 7) else {
             throw NSError(domain: "InchwiseSelfTest", code: 20, userInfo: [NSLocalizedDescriptionKey: "进程扫描筛选错误"])
         }
+
+        // A renamed copy of the app is still the app: it is recognised by its bundle id, not its folder name.
+        let renamedApp = support.appendingPathComponent("renamed/积微.app/Contents", isDirectory: true)
+        try fm.createDirectory(at: renamedApp.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+        try (["CFBundleIdentifier": "local.cutloom.native"] as NSDictionary).write(to: renamedApp.appendingPathComponent("Info.plist"))
+        let otherApp = support.appendingPathComponent("renamed/Other.app/Contents", isDirectory: true)
+        try fm.createDirectory(at: otherApp.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+        try (["CFBundleIdentifier": "com.example.other"] as NSDictionary).write(to: otherApp.appendingPathComponent("Info.plist"))
+        guard MigrationProbe.isOtherNativeProcess(pid: 50, path: renamedApp.path + "/MacOS/积微", currentPID: 7),
+              !MigrationProbe.isOtherNativeProcess(pid: 51, path: otherApp.path + "/MacOS/Other", currentPID: 7) else {
+            throw NSError(domain: "InchwiseSelfTest", code: 21, userInfo: [NSLocalizedDescriptionKey: "改了名的积微没有按 bundle id 认出来"])
+        }
+
+        // Budget and profiles never move while Inchwise is missing or is a link: no empty Inchwise appears next to an
+        // unmoved MediaWorkbench, and nothing is moved through a link out of Application Support.
+        for (name, makeMain) in [("budget-no-main", { (_: URL) in }),
+                                 ("budget-linked-main", { (s: URL) in
+                                     let outside = s.appendingPathComponent("outside", isDirectory: true)
+                                     try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+                                     try? fm.createSymbolicLink(atPath: s.appendingPathComponent("Inchwise").path, withDestinationPath: "outside")
+                                 })] {
+            let caseDir = support.appendingPathComponent(name, isDirectory: true)
+            try fm.createDirectory(at: caseDir.appendingPathComponent("CutLoomBudget"), withIntermediateDirectories: true)
+            try fm.createDirectory(at: caseDir.appendingPathComponent("CutLoomSidecar/profiles/modian"), withIntermediateDirectories: true)
+            makeMain(caseDir)
+            _ = DataDirectoryMigrator.run(support: caseDir, currentPID: getpid(), probe: probe)
+            var st = stat()
+            guard lstat(caseDir.appendingPathComponent("CutLoomBudget").path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR,
+                  lstat(caseDir.appendingPathComponent("CutLoomSidecar").path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR,
+                  !fm.fileExists(atPath: caseDir.appendingPathComponent("outside/budget").path),
+                  name != "budget-no-main" || lstat(caseDir.appendingPathComponent("Inchwise").path, &st) != 0 else {
+                throw NSError(domain: "InchwiseSelfTest", code: 22, userInfo: [NSLocalizedDescriptionKey: "\(name)：主数据不是真目录时搬了额度或 Chrome 资料"])
+            }
+        }
     }
 
     private static func readlink(_ url: URL) -> String? {

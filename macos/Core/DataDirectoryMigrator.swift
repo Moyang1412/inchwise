@@ -48,7 +48,17 @@ struct MigrationProbe {
     }
 
     static func isOtherNativeProcess(pid: pid_t, path: String, currentPID: pid_t) -> Bool {
-        pid != currentPID && (path.contains("Inchwise.app/") || path.contains("CutLoom.app/") || path.contains("MediaWorkbench.app/"))
+        guard pid != currentPID else { return false }
+        if path.contains("Inchwise.app/") || path.contains("CutLoom.app/") || path.contains("MediaWorkbench.app/") { return true }
+        // A copy the user renamed (积微.app, Inchwise 2.app) still shares the bundle id, and with it the data.
+        return bundleIdentifier(ofExecutable: path) == "local.cutloom.native"
+    }
+
+    /// The enclosing app's bundle id, read from its Info.plist; nil for anything not inside an .app.
+    static func bundleIdentifier(ofExecutable path: String) -> String? {
+        guard let range = path.range(of: ".app/Contents/MacOS/") else { return nil }
+        let plist = String(path[..<range.lowerBound]) + ".app/Contents/Info.plist"
+        return NSDictionary(contentsOfFile: plist)?["CFBundleIdentifier"] as? String
     }
 
     private static func otherNativeProcessExists(excluding pid: pid_t) -> Bool {
@@ -188,7 +198,10 @@ enum DataDirectoryMigrator {
             lockDirectory(mainOld)
         }
 
-        guard !probe.hasOtherNativeProcess(), !probe.hasSidecarProcess(), !probe.stateLockInUse() else {
+        // Budget and profiles go inside Inchwise only once it is the real data folder: never create it here (that
+        // would leave an empty Inchwise next to an unmoved MediaWorkbench, which reads as a conflict from then on),
+        // and never follow an Inchwise symlink out of Application Support.
+        guard isDirectory(mainNew), !probe.hasOtherNativeProcess(), !probe.hasSidecarProcess(), !probe.stateLockInUse() else {
             if recovered || !report.steps.isEmpty { writeLog(log, support: support) }
             return report
         }
@@ -233,8 +246,10 @@ enum DataDirectoryMigrator {
         log.removeAll { ($0["step"] as? String) == step }
         log.append(entry)
         writeLog(log, support: support)
-        if !lstatExists(old) { _ = symlink(linkTarget, old.path) }
-        report.steps.append("\(step): migrated")
+        if step == "main" { _ = new.path.withCString { chmod($0, 0o700) } }
+        // A missing link is recovered on the next launch from the log entry above.
+        let linked = !lstatExists(old) && symlink(linkTarget, old.path) == 0
+        report.steps.append(linked ? "\(step): migrated" : "\(step): migrated, link pending")
     }
 
     private static func lockDirectory(_ url: URL) -> Int32 {
@@ -245,14 +260,9 @@ enum DataDirectoryMigrator {
     }
 
     private static func renameExclusive(_ old: URL, _ new: URL) -> Bool {
-        _ = mkdirParent(new.deletingLastPathComponent())
-        return old.path.withCString { oldPtr in new.path.withCString { newPtr in
+        old.path.withCString { oldPtr in new.path.withCString { newPtr in
             renamex_np(oldPtr, newPtr, UInt32(RENAME_EXCL)) == 0
         }}
-    }
-
-    private static func mkdirParent(_ url: URL) -> Int32 {
-        url.path.withCString { mkdir($0, 0o700) }
     }
 
     private static func isDirectory(_ url: URL) -> Bool {

@@ -52,7 +52,8 @@ function locationInfo(oldPath, newPath, kind) {
   if (oldLink) {
     const target = fs.readlinkSync(oldPath);
     const expected = kind === 'main' ? 'Inchwise' : kind === 'budget' ? 'Inchwise/budget' : 'Inchwise/sidecar';
-    if (target === expected || path.resolve(path.dirname(oldPath), target) === path.resolve(newPath)) {
+    // The exact relative target the app writes, as DataLocations.swift checks it: both sides must agree.
+    if (target === expected) {
       return { path: newPath, conflict: false };
     }
     return { path: newPath, conflict: true };

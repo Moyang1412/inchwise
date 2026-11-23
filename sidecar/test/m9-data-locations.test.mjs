@@ -50,7 +50,18 @@ test('the default bridge invocation leaves root selection to the app', () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('a legacy profile symlink resolves to the new profile and reports no conflict', () => {
+test('the CutLoomSidecar link the app leaves resolves to the new profile and reports no conflict', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-profile-'));
+  const support = path.join(root, 'Application Support');
+  const current = path.join(support, 'Inchwise', 'sidecar', 'profiles', 'modian');
+  fs.mkdirSync(current, { recursive: true });
+  fs.symlinkSync('Inchwise/sidecar', path.join(support, 'CutLoomSidecar'));
+  assert.equal(resolveProfileDir('modian', support), current);
+  assert.equal(resolveProfileLocation('modian', support).conflict, false);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('a link the app did not write counts as a conflict, as DataLocations.swift reads it', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-profile-'));
   const support = path.join(root, 'Application Support');
   const current = path.join(support, 'Inchwise', 'sidecar', 'profiles', 'modian');
@@ -58,7 +69,6 @@ test('a legacy profile symlink resolves to the new profile and reports no confli
   fs.mkdirSync(current, { recursive: true });
   fs.mkdirSync(path.dirname(old), { recursive: true });
   fs.symlinkSync('../../Inchwise/sidecar/profiles/modian', old);
-  assert.equal(resolveProfileDir('modian', support), current);
-  assert.equal(resolveProfileLocation('modian', support).conflict, false);
+  assert.equal(resolveProfileLocation('modian', support).conflict, true);
   fs.rmSync(root, { recursive: true, force: true });
 });
