@@ -46,7 +46,8 @@ export function isExecutableFile(file) {
 export function resolveInchwiseBin(configuredBin, projectDir = path.resolve(SIDECAR_ROOT, '..')) {
   const distDirs = ['dist-next', 'dist'].map((dir) => path.join(projectDir, dir));
   const currentBins = distDirs.map((dir) => path.join(dir, 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise'));
-  const legacyBins = distDirs.map((dir) => path.join(dir, 'CutLoom.app', 'Contents', 'MacOS', 'CutLoom'));
+  // CutLoom.app holding either executable name: builds from before the bundle was renamed Inchwise.app.
+  const legacyBins = distDirs.flatMap((dir) => ['CutLoom', 'Inchwise'].map((exe) => path.join(dir, 'CutLoom.app', 'Contents', 'MacOS', exe)));
   const configured = expandHome(configuredBin);
   // Existing config files may still contain the former bundled default, or a build path left behind when the
   // project folder was renamed (media-workbench → inchwise). Both mean "the build in this project", so look again.

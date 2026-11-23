@@ -14,7 +14,7 @@ extension AppDelegate {
         let suite = SelfTestDefaults.suiteName("work-comments")
         defer {
             try? FileManager.default.removeItem(at: root)
-            UserDefaults.standard.removePersistentDomain(forName: suite)
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         }
         let store = WorkspaceStore(rootOverride: root)
         guard let account = store.accounts.first(where: { PanelUI.displayPlatformName($0.platform) == "B站" }) else {

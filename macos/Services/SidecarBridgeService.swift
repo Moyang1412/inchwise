@@ -153,7 +153,7 @@ final class SidecarBridgeService {
         }
         // cutloomRoot was the name before 3.0; the sidecar reads both, and the file keeps only the new one.
         if let oldRoot = obj["cutloomRoot"] {
-            if obj["inchwiseRoot"] == nil { obj["inchwiseRoot"] = oldRoot }
+            if ((obj["inchwiseRoot"] as? String) ?? "").isEmpty { obj["inchwiseRoot"] = oldRoot }
             obj["cutloomRoot"] = nil
             modified = true
         }

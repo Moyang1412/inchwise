@@ -19,7 +19,7 @@ extension AppDelegate {
         let exampleFile = stubSidecar.appendingPathComponent("config.example.json")
         do {
             try "export const ok = true;\n".write(to: hubFile, atomically: true, encoding: .utf8)
-            let sampleCfg = #"{"web":{"port":8787,"widgetToken":"REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN"},"cutloomBin":"/old/bin","cutloomRoot":"/old/root"}"#
+            let sampleCfg = #"{"web":{"port":8787,"widgetToken":"REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN"},"cutloomBin":"/old/bin","inchwiseRoot":"","cutloomRoot":"/old/root"}"#
             try sampleCfg.write(to: exampleFile, atomically: true, encoding: .utf8)
         } catch {
             return "M4 bridge fixture write failed: \(error)"

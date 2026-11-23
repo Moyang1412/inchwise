@@ -85,6 +85,13 @@ test('a build path left in config by the old project folder finds this project\'
   ]) {
     assert.equal(resolveInchwiseBin(stale, projectDir), current, stale);
   }
+  // A build from before the bundle rename that still exists: this project's Inchwise.app wins.
+  const mixed = path.join(projectDir, 'dist-next', 'CutLoom.app', 'Contents', 'MacOS', 'Inchwise');
+  fs.mkdirSync(path.dirname(mixed), { recursive: true });
+  fs.writeFileSync(mixed, '#!/bin/sh\necho old\n', { mode: 0o755 });
+  assert.equal(resolveInchwiseBin(mixed, projectDir), current);
+  fs.rmSync(current);
+  assert.equal(resolveInchwiseBin(mixed, projectDir), mixed);
   // A missing path that is not one of our builds is kept, so the error names what the user wrote.
   const custom = path.join(oldFolder, 'bin', 'Inchwise');
   assert.equal(resolveInchwiseBin(custom, projectDir), custom);
