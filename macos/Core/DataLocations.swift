@@ -38,6 +38,16 @@ enum DataLocations {
             newPath = support.appendingPathComponent("Inchwise", isDirectory: true).appendingPathComponent("sidecar", isDirectory: true)
         }
         let old = kindInfo(oldPath)
+        if kind != .main {
+            // Budget and profiles live inside Inchwise only while it is a real folder. If Inchwise is a link (or a
+            // file), lstat of Inchwise/budget would follow it out of Application Support: keep an unmoved old folder,
+            // and otherwise refuse (for the budget that stops TikHub requests) rather than count somewhere else.
+            let parent = kindInfo(support.appendingPathComponent("Inchwise", isDirectory: true))
+            if parent.exists && !parent.isDirectory {
+                if old.isDirectory { return DataLocationResolution(url: oldPath, conflict: false, warning: nil) }
+                return conflict(oldPath, newPath, "Inchwise 不是一个真正的文件夹")
+            }
+        }
         let new = kindInfo(newPath)
         let expectedTarget: String
         switch kind {

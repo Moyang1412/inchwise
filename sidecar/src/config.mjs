@@ -77,24 +77,32 @@ export function resolveDataRoot(supportRoot = supportDefault()) {
   return locationInfo(path.join(support, 'MediaWorkbench'), path.join(support, 'Inchwise'), 'main').path;
 }
 
+/// Budget and profiles live inside Inchwise only while it is a real folder, as DataLocations.swift decides: if
+/// Inchwise is a link (or a file), keep an unmoved old folder and otherwise report a conflict, never a path that
+/// follows the link out of Application Support. null when Inchwise is a real folder or absent.
+function outsideInchwise(support, legacyRoot, oldPath) {
+  let parent = null;
+  try { parent = fs.lstatSync(path.join(support, 'Inchwise')); } catch { return null; }
+  if (parent.isDirectory()) return null;
+  let legacy = null;
+  try { legacy = fs.lstatSync(legacyRoot); } catch {}
+  return { path: oldPath, conflict: !legacy?.isDirectory() };
+}
+
 export function resolveBudgetRoot(supportRoot = supportDefault()) {
   const support = supportDefault(supportRoot);
-  return locationInfo(path.join(support, 'CutLoomBudget'), path.join(support, 'Inchwise', 'budget'), 'budget').path;
+  const oldPath = path.join(support, 'CutLoomBudget');
+  return (outsideInchwise(support, oldPath, oldPath) || locationInfo(oldPath, path.join(support, 'Inchwise', 'budget'), 'budget')).path;
 }
 
 export function resolveProfileDir(key, supportRoot = supportDefault()) {
-  const support = supportDefault(supportRoot);
-  try {
-    const legacyRoot = path.join(support, 'CutLoomSidecar');
-    if (fs.lstatSync(legacyRoot).isSymbolicLink() && fs.readlinkSync(legacyRoot) === 'Inchwise/sidecar') {
-      return path.join(support, 'Inchwise', 'sidecar', 'profiles', key);
-    }
-  } catch {}
-  return locationInfo(path.join(support, 'CutLoomSidecar', 'profiles', key), path.join(support, 'Inchwise', 'sidecar', 'profiles', key), 'sidecar').path;
+  return resolveProfileLocation(key, supportRoot).path;
 }
 
 export function resolveProfileLocation(key, supportRoot = supportDefault()) {
   const support = supportDefault(supportRoot);
+  const outside = outsideInchwise(support, path.join(support, 'CutLoomSidecar'), path.join(support, 'CutLoomSidecar', 'profiles', key));
+  if (outside) return outside;
   try {
     const legacyRoot = path.join(support, 'CutLoomSidecar');
     if (fs.lstatSync(legacyRoot).isSymbolicLink() && fs.readlinkSync(legacyRoot) === 'Inchwise/sidecar') {

@@ -211,6 +211,22 @@ extension AppDelegate {
                 throw NSError(domain: "InchwiseSelfTest", code: 22, userInfo: [NSLocalizedDescriptionKey: "\(name)：主数据不是真目录时搬了额度或 Chrome 资料"])
             }
         }
+
+        // Inchwise as a link to a folder that has its own budget/: the count must not be read or written there.
+        let linkedParent = support.appendingPathComponent("linked-parent", isDirectory: true)
+        try fm.createDirectory(at: linkedParent.appendingPathComponent("outside/budget"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: linkedParent.appendingPathComponent("Inchwise").path, withDestinationPath: "outside")
+        guard DataLocations.budget(support: linkedParent).conflict,
+              (try? FollowerAPI.budgetRootForRequest(support: linkedParent)) == nil,
+              DataLocations.sidecar(support: linkedParent).conflict else {
+            throw NSError(domain: "InchwiseSelfTest", code: 23, userInfo: [NSLocalizedDescriptionKey: "Inchwise 是外指链接时额度没有暂停"])
+        }
+        // …while an unmoved CutLoomBudget next to it keeps counting where it always did.
+        let unmovedBudget = linkedParent.appendingPathComponent("CutLoomBudget", isDirectory: true)
+        try fm.createDirectory(at: unmovedBudget, withIntermediateDirectories: true)
+        guard let kept = try? FollowerAPI.budgetRootForRequest(support: linkedParent), kept.path == unmovedBudget.path else {
+            throw NSError(domain: "InchwiseSelfTest", code: 24, userInfo: [NSLocalizedDescriptionKey: "Inchwise 是外指链接时没有继续用旧额度目录"])
+        }
     }
 
     private static func readlink(_ url: URL) -> String? {

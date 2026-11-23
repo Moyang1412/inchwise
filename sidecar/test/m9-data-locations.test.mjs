@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadConfig, resolveDataRoot, resolveProfileDir, resolveProfileLocation } from '../src/config.mjs';
+import { loadConfig, resolveBudgetRoot, resolveDataRoot, resolveProfileDir, resolveProfileLocation } from '../src/config.mjs';
 import { runInchwiseCLI } from '../src/inchwise-bridge.mjs';
 
 test('data locations choose old, new, and the one side containing state.json', () => {
@@ -70,5 +70,21 @@ test('a link the app did not write counts as a conflict, as DataLocations.swift 
   fs.mkdirSync(path.dirname(old), { recursive: true });
   fs.symlinkSync('../../Inchwise/sidecar/profiles/modian', old);
   assert.equal(resolveProfileLocation('modian', support).conflict, true);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('an Inchwise link out of Application Support is never followed for the budget or a profile', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-linked-parent-'));
+  const support = path.join(root, 'Application Support');
+  fs.mkdirSync(path.join(support, 'outside', 'budget'), { recursive: true });
+  fs.mkdirSync(path.join(support, 'outside', 'sidecar', 'profiles', 'modian'), { recursive: true });
+  fs.symlinkSync('outside', path.join(support, 'Inchwise'));
+  assert.equal(resolveBudgetRoot(support), path.join(support, 'CutLoomBudget'));
+  const profile = resolveProfileLocation('modian', support);
+  assert.equal(profile.conflict, true);
+  assert.ok(!profile.path.includes('outside'));
+  fs.mkdirSync(path.join(support, 'CutLoomSidecar', 'profiles', 'modian'), { recursive: true });
+  assert.deepEqual(resolveProfileLocation('modian', support),
+    { path: path.join(support, 'CutLoomSidecar', 'profiles', 'modian'), conflict: false });
   fs.rmSync(root, { recursive: true, force: true });
 });
