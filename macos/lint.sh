@@ -24,11 +24,29 @@ if grep -rnE 'DispatchQueue\.main\.asyncAfter|Timer\.scheduledTimer' "${ALL_SWIF
   FAIL=1
 fi
 
-# 3. Prevent stale brand leaks in user-facing UI titles (Data directory "MediaWorkbench" in WorkspaceStore & error domains are exempted).
-STALE_UI_MATCHES=$(grep -rnE '"(Media Workbench|MDeck|关于 MDeck|退出 MDeck|自媒体工作台)"' "${ALL_SWIFT[@]}" | grep -v 'WorkspaceStore' || true)
+# 3. Prevent stale brand leaks in user-facing UI titles (NativeVerification checks the sidebar for them, so it may name them).
+STALE_UI_MATCHES=$(grep -rnE '"(Media Workbench|MDeck|关于 MDeck|退出 MDeck|自媒体工作台|CutLoom|织帧|视频全流程创作台)"|视频全流程创作台' "${ALL_SWIFT[@]}" "$MACOS_DIR/Info.plist" | grep -v 'NativeVerification.swift' || true)
 if [ -n "$STALE_UI_MATCHES" ]; then
   echo "LINT FAIL [brand-consistency]: Found legacy brand string in UI:" >&2
   echo "$STALE_UI_MATCHES" >&2
+  FAIL=1
+fi
+
+# 3b. The app is Inchwise since 3.0. The old names CutLoom and MediaWorkbench stay only where they are written to
+# disk or read by another process, so changing them would lose data or break a reader. Anything else is new code
+# using an old name. Frozen names: bundle id / Keychain service / background task (local.cutloom.native…),
+# UserDefaults keys ("CutLoom.…"), window and status-item autosave names, the data folders (MediaWorkbench,
+# CutLoomBudget, CutLoomSidecar), the state protocol (media-workbench/core), widget and report values, and the
+# pre-3.0 config keys, variables and app bundle that are still read as fallbacks.
+FROZEN_SWIFT='local\.cutloom\.native|"CutLoom\.[A-Za-z]|"CutLoom(MainWindow|WeeklyReport|ReviewPatterns|Budget|Sidecar)"|app\.cutloom\.followers|appendingPathComponent\("MediaWorkbench"|media-workbench/core|Project/media-workbench/sidecar|cutloom-(widget|accounts)\.v1|ambiguous_cutloom_account|"cutloom(Bin|Root)"|CUTLOOM_[A-Z_]+|CutLoom\.app|"织帧'
+FROZEN_SIDECAR='Inchwise\\|CutLoom|CutLoomSidecar|MediaWorkbench|CutLoom\.app|x-cutloom-readonly|cutloom-widget|(ambiguous|no_matching)_cutloom_account|cutloom(Bin|Root)|CUTLOOM_[A-Z_]+|cutloom-sidecar-|!== .CutLoom.'
+# Comment lines may say what a name used to be.
+LEGACY_NAMES=$( { grep -nE '[Cc]ut[Ll]oom|MediaWorkbench|media-workbench' "${ALL_SWIFT[@]}" | grep -vE "$FROZEN_SWIFT" || true; } ; \
+  { grep -nE '[Cc]ut[Ll]oom|MediaWorkbench|media-workbench' "$ROOT"/sidecar/src/*.mjs "$ROOT"/sidecar/widget/*.js | grep -vE "$FROZEN_SIDECAR" || true; } )
+LEGACY_NAMES=$(printf '%s\n' "$LEGACY_NAMES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|/\*|\*)' | grep -v '^$' || true)
+if [ -n "$LEGACY_NAMES" ]; then
+  echo "LINT FAIL [legacy-name]: Found CutLoom / MediaWorkbench outside the frozen identifiers. Use Inchwise, or add the name to the frozen list in macos/lint.sh with the reason it must not change:" >&2
+  echo "$LEGACY_NAMES" >&2
   FAIL=1
 fi
 

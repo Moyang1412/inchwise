@@ -129,7 +129,7 @@ extension AppDelegate {
         guard pages == ["今天⌘1", "排期⌘2", "复盘⌘3", "账号⌘4"] else { return "UI-1 page shortcuts: \(pages ?? [])" }
 
         // The sidebar's default width, following the divider, and its collapse surviving a relaunch.
-        let suiteName = "inchwise.ui1.test.\(UUID().uuidString)"
+        let suiteName = SelfTestDefaults.suiteName("ui-polish")
         guard let testDefaults = UserDefaults(suiteName: suiteName) else { return "UI-1 failed to create test UserDefaults" }
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 

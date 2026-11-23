@@ -201,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ))
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "积微",
-            .applicationVersion: "2.7.0",
+            .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             .credits: credits,
         ])
     }

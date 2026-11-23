@@ -8,7 +8,7 @@ extension AppDelegate {
             return [view] + view.subviews.flatMap { views(in: $0) }
         }
 
-        let suite = "Inchwise.FollowerHomeTest.\(UUID().uuidString)"
+        let suite = SelfTestDefaults.suiteName("follower-home")
         guard let defaults = UserDefaults(suiteName: suite) else { return "follower-home: defaults unavailable" }
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = WorkspaceStore(rootOverride: root)

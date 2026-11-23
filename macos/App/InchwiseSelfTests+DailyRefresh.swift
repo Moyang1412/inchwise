@@ -27,7 +27,7 @@ extension AppDelegate {
         func expect(_ condition: Bool, _ message: String) throws {
             if !condition { throw DailyRefreshFailure(message: message) }
         }
-        let suites = (0..<7).map { _ in "mw-selftest-daily-refresh-\(UUID().uuidString)" }
+        let suites = (0..<7).map { SelfTestDefaults.suiteName("daily-refresh-\($0)") }
         defer { for name in suites { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) } }
         func defaults(_ index: Int) throws -> UserDefaults {
             guard let suite = UserDefaults(suiteName: suites[index]) else { throw DailyRefreshFailure(message: "no defaults suite") }

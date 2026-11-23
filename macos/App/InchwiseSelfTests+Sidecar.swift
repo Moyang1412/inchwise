@@ -19,7 +19,7 @@ extension AppDelegate {
         let exampleFile = stubSidecar.appendingPathComponent("config.example.json")
         do {
             try "export const ok = true;\n".write(to: hubFile, atomically: true, encoding: .utf8)
-            let sampleCfg = #"{"web":{"port":8787,"widgetToken":"REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN"},"cutloomBin":""}"#
+            let sampleCfg = #"{"web":{"port":8787,"widgetToken":"REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN"},"cutloomBin":"/old/bin","cutloomRoot":"/old/root"}"#
             try sampleCfg.write(to: exampleFile, atomically: true, encoding: .utf8)
         } catch {
             return "M4 bridge fixture write failed: \(error)"
@@ -36,7 +36,8 @@ extension AppDelegate {
               let token = web["widgetToken"] as? String,
               token.count == 64, token.allSatisfy(\.isHexDigit),
               token != "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN",
-              (obj["cutloomBin"] as? String) == "/bin/ls" else {
+              (obj["inchwiseBin"] as? String) == "/bin/ls", obj["cutloomBin"] == nil,
+              (obj["inchwiseRoot"] as? String) == "/old/root", obj["cutloomRoot"] == nil else {
             return "M4 ensureConfigFile did not generate valid config.json"
         }
         return nil

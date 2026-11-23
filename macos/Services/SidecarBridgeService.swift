@@ -88,8 +88,11 @@ final class SidecarBridgeService {
         let fm = FileManager.default
         var candidates: [URL] = []
         if let explicitHint { candidates.append(explicitHint) }
-        if let envDir = ProcessInfo.processInfo.environment["CUTLOOM_SIDECAR_DIR"], !envDir.isEmpty {
-            candidates.append(URL(fileURLWithPath: envDir, isDirectory: true))
+        // INCHWISE_SIDECAR_DIR, or CUTLOOM_SIDECAR_DIR from before 3.0.
+        for key in ["INCHWISE_SIDECAR_DIR", "CUTLOOM_SIDECAR_DIR"] {
+            if let envDir = ProcessInfo.processInfo.environment[key], !envDir.isEmpty {
+                candidates.append(URL(fileURLWithPath: envDir, isDirectory: true))
+            }
         }
         var cursor = Bundle.main.bundleURL.deletingLastPathComponent()
         for _ in 0..<5 {
@@ -99,7 +102,10 @@ final class SidecarBridgeService {
             cursor = parent
         }
         candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true).appendingPathComponent("sidecar", isDirectory: true))
-        candidates.append(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Project/media-workbench/sidecar", isDirectory: true))
+        // The project folder was media-workbench before 3.0; a copy of the app outside the project still finds either.
+        for folder in ["Project/inchwise/sidecar", "Project/media-workbench/sidecar"] {
+            candidates.append(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(folder, isDirectory: true))
+        }
         if let resURL = Bundle.main.resourceURL {
             candidates.append(resURL.appendingPathComponent("sidecar", isDirectory: true))
         }
@@ -140,8 +146,15 @@ final class SidecarBridgeService {
         if let exe = inchwiseExecutablePath ?? Bundle.main.executablePath,
            !exe.isEmpty,
            fm.isExecutableFile(atPath: exe),
-           (obj["cutloomBin"] as? String) != exe {
-            obj["cutloomBin"] = exe
+           (obj["inchwiseBin"] as? String) != exe || obj["cutloomBin"] != nil {
+            obj["inchwiseBin"] = exe
+            obj["cutloomBin"] = nil
+            modified = true
+        }
+        // cutloomRoot was the name before 3.0; the sidecar reads both, and the file keeps only the new one.
+        if let oldRoot = obj["cutloomRoot"] {
+            if obj["inchwiseRoot"] == nil { obj["inchwiseRoot"] = oldRoot }
+            obj["cutloomRoot"] = nil
             modified = true
         }
 
@@ -435,9 +448,11 @@ final class SidecarBridgeService {
         let nodeDir = nodeURL.deletingLastPathComponent().path
         env["PATH"] = ([nodeDir, "/opt/homebrew/bin", "/usr/local/bin"] + [basePath]).joined(separator: ":")
         env["SIDECAR_CONFIG"] = cfgURL.path
-        env["CUTLOOM_ROOT"] = appRoot.path
+        env["INCHWISE_ROOT"] = appRoot.path
+        env.removeValue(forKey: "CUTLOOM_ROOT")
         if let exe = Bundle.main.executablePath, !exe.isEmpty {
-            env["CUTLOOM_BIN"] = exe
+            env["INCHWISE_BIN"] = exe
+            env.removeValue(forKey: "CUTLOOM_BIN")
         }
         return env
     }

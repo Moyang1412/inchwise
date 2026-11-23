@@ -6,7 +6,7 @@ extension NativeVerification {
         NSApplication.shared.setActivationPolicy(.accessory)
         let store = WorkspaceStore(rootOverride: rootOverride)
         store.load()
-        if ProcessInfo.processInfo.environment["CUTLOOM_SNAPSHOT_SEED_WORKS"] == "1" { seedDemoWorks(store) }
+        if ProcessInfo.processInfo.environment["INCHWISE_SNAPSHOT_SEED_WORKS"] == "1" { seedDemoWorks(store) }
         let split = MainSplitViewController(store: store, persistLayout: false)
         let window = MainSplitViewController.makeMainWindow(for: split, size: workspaceAppearances[0].size)
         window.orderBack(nil)

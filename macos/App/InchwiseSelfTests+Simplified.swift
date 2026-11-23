@@ -7,7 +7,7 @@ extension AppDelegate {
     static func verifySimplifiedPages(root: URL) -> String? {
         guard WorkspaceMode.allCases == [.inbox, .schedule, .insights, .accounts] else { return "simplified: the four pages" }
 
-        let suite = "Inchwise.SimplifiedTest.\(UUID().uuidString)"
+        let suite = SelfTestDefaults.suiteName("simplified")
         guard let defaults = UserDefaults(suiteName: suite) else { return "simplified: defaults unavailable" }
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = WorkspaceStore(rootOverride: root)

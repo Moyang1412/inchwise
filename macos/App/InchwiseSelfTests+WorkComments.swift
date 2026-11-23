@@ -11,7 +11,7 @@ extension AppDelegate {
             return "work-comments: file names or platform slugs differ from the sidecar's"
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-comments-\(UUID().uuidString)", isDirectory: true)
-        let suite = "inchwise.selftest.comments.\(UUID().uuidString)"
+        let suite = SelfTestDefaults.suiteName("work-comments")
         defer {
             try? FileManager.default.removeItem(at: root)
             UserDefaults.standard.removePersistentDomain(forName: suite)
