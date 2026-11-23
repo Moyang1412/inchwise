@@ -192,7 +192,7 @@ struct IntegrationHTTP: Sendable {
 
     func upload(_ path: String, data: Data, filename: String, mediaType: String = "application/octet-stream",
                 fields: [(String, String)] = [], timeout: TimeInterval) async throws -> Data {
-        let boundary = "CutLoom-\(UUID().uuidString)"
+        let boundary = "Inchwise-\(UUID().uuidString)"
         var body = Data()
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))

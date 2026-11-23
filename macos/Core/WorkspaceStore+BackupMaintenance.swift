@@ -1,7 +1,7 @@
 import Foundation
 
 extension WorkspaceStore {
-    static let backupMaintenanceQueue = DispatchQueue(label: "cutloom.backup.maintenance", qos: .utility)
+    static let backupMaintenanceQueue = DispatchQueue(label: "inchwise.backup.maintenance", qos: .utility)
 
     private var recoveryCheckpointURL: URL { appRoot.appendingPathComponent("recovery-checkpoint.json") }
 
@@ -35,7 +35,7 @@ extension WorkspaceStore {
             best = (state, hash, revision)
         }
         guard let best else {
-            throw NSError(domain: "MediaWorkbench", code: 1, userInfo: [NSLocalizedDescriptionKey: "没有通过哈希校验的备份，原文件未改动"])
+            throw NSError(domain: "Inchwise", code: 1, userInfo: [NSLocalizedDescriptionKey: "没有通过哈希校验的备份，原文件未改动"])
         }
         var evidencedRevision = best.revision
         var evidencedHash = best.hash

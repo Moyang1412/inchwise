@@ -178,7 +178,7 @@ enum NativeVerification {
         guard !view.isHidden, view.alphaValue > 0.01 else { return 0 }
         var count = 1
         if let button = view as? NSButton, !button.visibleRect.isEmpty {
-            let isIcon = button.identifier?.rawValue == "cutloom.icon-button"
+            let isIcon = button.identifier?.rawValue == "inchwise.icon-button"
             if (isIcon && (button.frame.width < 28 || button.frame.height < 28)) || ((button is AccentButton || button is QuietButton) && button.frame.height < 24) {
                 issues.append(UIIssue(mode: mode, kind: "button-hit-target", detail: "\(button.title) \(button.frame.size)"))
             }

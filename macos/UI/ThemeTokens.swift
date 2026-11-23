@@ -54,7 +54,7 @@ enum ThemeTokens {
     }
 
     static func dynamic(_ name: String, light: @escaping @Sendable () -> NSColor, dark: @escaping @Sendable () -> NSColor) -> NSColor {
-        NSColor(name: NSColor.Name("CutLoom.\(name)")) { appearance in
+        NSColor(name: NSColor.Name("Inchwise.\(name)")) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark() : light()
         }
     }

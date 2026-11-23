@@ -114,7 +114,7 @@ final class WorkspaceStore {
                 if let storedHash = loadedMeta["stateHash"], storedHash as? String != loadedHash {
                     legacyHash = storedHash as? String == CanonicalJSON.stateHash(for: rawState, legacy: true)
                     guard legacyHash else {
-                        throw NSError(domain: "MediaWorkbench", code: 1, userInfo: [NSLocalizedDescriptionKey: "状态哈希校验失败"])
+                        throw NSError(domain: "Inchwise", code: 1, userInfo: [NSLocalizedDescriptionKey: "状态哈希校验失败"])
                     }
                 }
                 invalidState = false

@@ -129,7 +129,7 @@ extension AppDelegate {
         guard pages == ["今天⌘1", "排期⌘2", "复盘⌘3", "账号⌘4"] else { return "UI-1 page shortcuts: \(pages ?? [])" }
 
         // The sidebar's default width, following the divider, and its collapse surviving a relaunch.
-        let suiteName = "cutloom.ui1.test.\(UUID().uuidString)"
+        let suiteName = "inchwise.ui1.test.\(UUID().uuidString)"
         guard let testDefaults = UserDefaults(suiteName: suiteName) else { return "UI-1 failed to create test UserDefaults" }
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
@@ -206,7 +206,7 @@ extension AppDelegate {
     /// 今天 → 账号 at the window's minimum size: quick, the window doesn't grow, and the trend chart keeps one height.
     @MainActor
     private static func verifyAccountsSwitchWindowBounds() -> String? {
-        let isoRoot = FileManager.default.temporaryDirectory.appendingPathComponent("cutloom-acc-layout-\(UUID().uuidString)")
+        let isoRoot = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-acc-layout-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: isoRoot) }
         let testStore = WorkspaceStore(rootOverride: isoRoot)
         testStore.load()

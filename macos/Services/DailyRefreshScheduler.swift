@@ -112,7 +112,7 @@ final class DailyRefreshScheduler {
     private var activity: NSBackgroundActivityScheduler?
     private var observers: [NSObjectProtocol] = []
     private(set) var isRunning = false
-    static let didRun = Notification.Name("CutLoom.dailyRefresh.didRun")
+    static let didRun = Notification.Name("Inchwise.dailyRefresh.didRun")
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard,
          refreshFollowers: (() async -> FollowerRefreshCoordinator.Outcome)? = nil,

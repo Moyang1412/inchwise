@@ -98,7 +98,7 @@ enum NodeLocator {
     /// Output goes to a temporary file, not a pipe: a login shell can leave a background child holding a pipe open
     /// after it exits, and reading that pipe to its end then never returned. A file is read once the process is done.
     private static func run(_ executable: URL, _ arguments: [String], timeout: TimeInterval) -> String? {
-        let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("cutloom-node-\(UUID().uuidString).txt")
+        let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-node-\(UUID().uuidString).txt")
         guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
               let output = try? FileHandle(forWritingTo: outputURL) else { return nil }
         defer {

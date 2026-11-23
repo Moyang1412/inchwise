@@ -7,9 +7,9 @@ final class FollowerRefreshCoordinator {
     }
 
     static let shared = FollowerRefreshCoordinator()
-    static let didChange = Notification.Name("CutLoom.followerRefresh.didChange")
+    static let didChange = Notification.Name("Inchwise.followerRefresh.didChange")
     // Shared with FollowerStatusItemController without instantiating the status item.
-    private static let storeDidChange = Notification.Name("CutLoom.followerStatusItem.storeDidChange")
+    private static let storeDidChange = Notification.Name("Inchwise.followerStatusItem.storeDidChange")
 
     private(set) var isRunning = false
     private let transport: IntegrationHTTP.Transport

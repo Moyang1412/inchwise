@@ -14,7 +14,7 @@ struct SidecarCommandResult {
 final class SidecarBridgeService {
     static let shared = SidecarBridgeService()
 
-    private let ioQueue = DispatchQueue(label: "cutloom.sidecar.bridge", qos: .userInitiated)
+    private let ioQueue = DispatchQueue(label: "inchwise.sidecar.bridge", qos: .userInitiated)
     private var widgetProcess: Process?
     private(set) var lastLogSummary: String = ""
 
@@ -30,7 +30,7 @@ final class SidecarBridgeService {
     private var nodeGeneration = 0
     private var profileCache: (path: String, data: Data, names: [String])?
     private let profileCacheLock = NSLock()
-    private let nodeQueue = DispatchQueue(label: "cutloom.sidecar.node", qos: .userInitiated)
+    private let nodeQueue = DispatchQueue(label: "inchwise.sidecar.node", qos: .userInitiated)
 
     /// Finds node off the main thread and answers on it. The search asks the login shell (up to 4 s) and runs
     /// `node --version` on each candidate (3 s each): on the main thread that froze the window on first use. A found
@@ -111,7 +111,7 @@ final class SidecarBridgeService {
         FileManager.default.fileExists(atPath: directory.appendingPathComponent("src/hub.mjs").path)
     }
 
-    func ensureConfigFile(in sidecarDir: URL, cutloomExecutablePath: String? = nil) -> URL? {
+    func ensureConfigFile(in sidecarDir: URL, inchwiseExecutablePath: String? = nil) -> URL? {
         let fm = FileManager.default
         let configURL = sidecarDir.appendingPathComponent("config.json")
         let exampleURL = sidecarDir.appendingPathComponent("config.example.json")
@@ -137,7 +137,7 @@ final class SidecarBridgeService {
             modified = true
         }
 
-        if let exe = cutloomExecutablePath ?? Bundle.main.executablePath,
+        if let exe = inchwiseExecutablePath ?? Bundle.main.executablePath,
            !exe.isEmpty,
            fm.isExecutableFile(atPath: exe),
            (obj["cutloomBin"] as? String) != exe {

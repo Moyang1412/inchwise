@@ -120,7 +120,7 @@ final class FollowerMilestoneView: NSStackView {
         orientation = .horizontal
         alignment = .centerY
         spacing = 8
-        identifier = NSUserInterfaceItemIdentifier("cutloom.today.follower-milestone")
+        identifier = NSUserInterfaceItemIdentifier("inchwise.today.follower-milestone")
 
         glyph = NSImageView(image: NSImage(systemSymbolName: milestone.crossedOn == nil ? "flag.checkered" : "party.popper",
                                            accessibilityDescription: nil) ?? NSImage())

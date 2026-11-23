@@ -56,7 +56,7 @@ extension InboxFollowerDashboardView {
         browserRefreshButton.isHidden = !brands.contains { SidecarBridgeService.profile(for: $0, in: profiles) != nil }
         browserRefreshButton.isEnabled = !browserRefreshing
         browserRefreshButton.title = browserRefreshing ? "正在用登录账号读…" : "用登录账号刷新"
-        browserRefreshButton.identifier = .init("cutloom.today.follower-browser-refresh")
+        browserRefreshButton.identifier = .init("inchwise.today.follower-browser-refresh")
         browserRefreshButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         browserRefreshButton.toolTip = "用浏览器助手里登录的账号，直接从各平台后台读粉丝数和近 30 天曲线。不花 TikHub 额度，要一两分钟。"
     }

@@ -29,7 +29,7 @@ extension AppDelegate {
               resolved.standardizedFileURL == stubSidecar.standardizedFileURL else {
             return "M4 resolveSidecarDirectory failed"
         }
-        guard let cfgURL = SidecarBridgeService.shared.ensureConfigFile(in: stubSidecar, cutloomExecutablePath: "/bin/ls"),
+        guard let cfgURL = SidecarBridgeService.shared.ensureConfigFile(in: stubSidecar, inchwiseExecutablePath: "/bin/ls"),
               let data = try? Data(contentsOf: cfgURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let web = obj["web"] as? [String: Any],

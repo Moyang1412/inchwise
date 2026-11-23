@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 
 enum LocalFileRead {
-    static let queue = DispatchQueue(label: "cutloom.local-file-read", qos: .userInitiated, attributes: .concurrent)
+    static let queue = DispatchQueue(label: "inchwise.local-file-read", qos: .userInitiated, attributes: .concurrent)
     static let loadingDelay = 0.15
 
     static func csv(_ url: URL) throws -> DelimitedTable.Table {

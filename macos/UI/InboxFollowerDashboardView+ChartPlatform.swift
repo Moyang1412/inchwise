@@ -36,7 +36,7 @@ extension InboxFollowerDashboardView {
         popup.font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small))
         popup.target = self
         popup.action = #selector(chartBrandPicked)
-        popup.identifier = .init("cutloom.today.follower-brand")
+        popup.identifier = .init("inchwise.today.follower-brand")
         popup.setAccessibilityLabel("粉丝数据看哪个账号")
         popup.toolTip = "总数、曲线和平台卡片只算这个账号的，或者全部账号加起来"
         popup.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -99,7 +99,7 @@ extension InboxFollowerDashboardView {
         popup.font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small))
         popup.target = self
         popup.action = #selector(chartPlatformPicked)
-        popup.identifier = .init("cutloom.today.follower-chart-platform")
+        popup.identifier = .init("inchwise.today.follower-chart-platform")
         popup.setAccessibilityLabel("曲线显示哪个平台")
         popup.toolTip = "曲线显示全平台还是某一个平台；点下面的平台卡片也会切过去"
         popup.setContentCompressionResistancePriority(.required, for: .horizontal)

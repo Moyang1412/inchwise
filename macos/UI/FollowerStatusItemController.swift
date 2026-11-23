@@ -6,7 +6,7 @@ import AppKit
 @MainActor
 final class FollowerStatusItemController: NSObject {
     static let enabledKey = "FollowerStatusItemEnabled"
-    static let storeDidChange = Notification.Name("CutLoom.followerStatusItem.storeDidChange")
+    static let storeDidChange = Notification.Name("Inchwise.followerStatusItem.storeDidChange")
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: enabledKey) == nil ? true : defaults.bool(forKey: enabledKey)
     }

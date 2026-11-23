@@ -97,7 +97,7 @@ struct IntegrationCredentials {
             if status == errSecItemNotFound {
                 var attributes = query
                 attributes[kSecValueData as String] = data
-                attributes[kSecAttrLabel as String] = "CutLoom — \(provider.rawValue)"
+                attributes[kSecAttrLabel as String] = "Inchwise — \(provider.rawValue)"
                 try check(SecItemAdd(attributes as CFDictionary, nil))
             } else {
                 try check(status)
