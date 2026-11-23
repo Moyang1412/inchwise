@@ -7,8 +7,14 @@ APP_BUNDLE="${INCHWISE_APP_BUNDLE:-${CUTLOOM_APP_BUNDLE:-$(default_app_bundle "$
 APP="$(app_bundle_executable "$APP_BUNDLE")"
 NATIVE_ROOT="$(mktemp -d /tmp/inchwise-native-root.XXXXXX)"
 ROOT="$(mktemp -d /tmp/media-workbench-native-test.XXXXXX)"
+TEST_HOME="$(mktemp -d /tmp/inchwise-native-home.XXXXXX)"
+export HOME="$TEST_HOME"
+mkdir -p "$TEST_HOME/Library/Application Support"
+HOME_SNAPSHOT_BEFORE="$(mktemp /tmp/inchwise-home-before.XXXXXX)"
+HOME_SNAPSHOT_AFTER="$(mktemp /tmp/inchwise-home-after.XXXXXX)"
 cleanup_roots() {
-  rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}" "${SEEDED_ROOT:-}" "${SEEDED_SHOTS:-}"
+  rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}" "${SEEDED_ROOT:-}" "${SEEDED_SHOTS:-}" "${TEST_HOME:-}"
+  rm -f "${HOME_SNAPSHOT_BEFORE:-}" "${HOME_SNAPSHOT_AFTER:-}"
 }
 trap cleanup_roots EXIT
 
@@ -29,10 +35,13 @@ echo 'independent-runtime: PASS'
 "$APP" --self-test
 "$APP" --self-test-integrations
 
+find "$TEST_HOME/Library/Application Support" -print | sort > "$HOME_SNAPSHOT_BEFORE"
+
 # A fresh workspace: the extended preset accounts, one day of followers through the account CLI, then the
 # read-only exports the widget and the 浏览器助手 use.
 "$APP" --seed-extended-accounts --root "$NATIVE_ROOT" >/dev/null
 "$APP" account snapshot add --account acct_modian_bilibili --date 2026-11-20 --followers 1200 --source manual --root "$NATIVE_ROOT" >/dev/null
+"$APP" account snapshot add --account acct_modian_bilibili --date 2026-11-20 --followers 1200 --source manual --dry-run --root "$NATIVE_ROOT" >/dev/null
 STATE_BEFORE=$(shasum -a 256 "$NATIVE_ROOT/state.json" | cut -d' ' -f1)
 ACCOUNTS_JSON=$("$APP" --export accounts --root "$NATIVE_ROOT")
 WIDGET_JSON=$("$APP" --export widget-summary --root "$NATIVE_ROOT")
@@ -141,4 +150,15 @@ metrics = {m['mode']: m for m in ui['workspaceVisualMetrics']}
 assert metrics['light:insights']['boldLabels'] >= 3, 'the seeded 复盘 should show a work'
 print('native-verification-with-works: PASS')
 PY
+find "$TEST_HOME/Library/Application Support" -print | sort > "$HOME_SNAPSHOT_AFTER"
+if ! cmp -s "$HOME_SNAPSHOT_BEFORE" "$HOME_SNAPSHOT_AFTER"; then
+  echo 'native-migration-cli-boundary: FAIL (CLI entry points changed Application Support)' >&2
+  diff -u "$HOME_SNAPSHOT_BEFORE" "$HOME_SNAPSHOT_AFTER" >&2 || true
+  exit 1
+fi
+if find "$TEST_HOME/Library/Application Support" \( -type l -o -name '.inchwise-migration.lock' -o -name 'Inchwise-migration.json' -o -name 'budget' \) -print -quit | grep -q .; then
+  echo 'native-migration-cli-boundary: FAIL (migration artifact found)' >&2
+  exit 1
+fi
+echo 'native-migration-cli-boundary: PASS'
 echo 'native-suite: PASS'

@@ -70,7 +70,8 @@ final class MainSplitViewController: NSSplitViewController {
         if persistLayout {
             let recovering = store.statusMessage.hasPrefix("检测到状态损坏，已从最近备份恢复")
             showMode(recovering ? .inbox : startupWorkspaceMode())
-            if recovering { detailController.showStartupRecovery(store.statusMessage) }
+            let startupMessages = [recovering ? store.statusMessage : nil, store.dataLocationWarning].compactMap { $0 }
+            if !startupMessages.isEmpty { detailController.showStartupRecovery(startupMessages.joined(separator: "\n\n")) }
         } else {
             reloadAll()
         }

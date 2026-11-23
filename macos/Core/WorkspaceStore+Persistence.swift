@@ -212,13 +212,6 @@ extension WorkspaceStore {
         return changed
     }
 
-    private func processStart(_ pid: pid_t) -> String? {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-        return "\(info.pbi_start_tvsec):\(info.pbi_start_tvusec)"
-    }
-
     private func withLockDirectory<T>(_ operation: () throws -> T) throws -> T? {
         let fd = Darwin.open(appRoot.path, O_RDONLY | O_DIRECTORY)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -238,7 +231,7 @@ extension WorkspaceStore {
         if let owner, owner > 0 {
             let expected = lines.first(where: { $0.hasPrefix("start=") }).map { String($0.dropFirst(6)) }
             let dead = Darwin.kill(owner, 0) != 0 && errno == ESRCH
-            let reused = expected.flatMap { start in processStart(owner).map { $0 != start } } ?? false
+            let reused = expected.flatMap { start in inchwiseProcessStart(owner).map { $0 != start } } ?? false
             guard dead || reused else { return owner }
         } else {
             let modified = (try? fileManager.attributesOfItem(atPath: lockURL.path))?[.modificationDate] as? Date
@@ -254,7 +247,7 @@ extension WorkspaceStore {
 
     func acquireLock() throws {
         let myPID = ProcessInfo.processInfo.processIdentifier
-        guard let start = processStart(myPID) else { throw POSIXError(.EIO) }
+        guard let start = inchwiseProcessStart(myPID) else { throw POSIXError(.EIO) }
         let payload = Data("pid=\(myPID)\nstart=\(start)\n".utf8)
         let deadline = ContinuousClock.now + .milliseconds(1200)
         var owner: pid_t?

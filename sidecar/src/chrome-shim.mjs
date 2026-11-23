@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -55,10 +56,26 @@ export function createChromeShim(profileCfg, deps = {}) {
       // Nobody can say whose Chrome this is: stop rather than read (or later close) another session.
       throw new Error(`说不清端口 ${port} 上运行的是谁的 Chrome，已停止，没有读取任何页面`);
     }
-    const flag = `--user-data-dir=${profileDir}`;
-    const at = command ? command.indexOf(flag) : -1;
-    // The whole folder, not a longer one that starts the same (…/profiles/modian vs …/profiles/modian-old).
-    const own = at >= 0 && /^(\s|$)/.test(command.slice(at + flag.length, at + flag.length + 1));
+    const candidates = [profileDir];
+    const support = process.env.INCHWISE_SUPPORT || path.join(process.env.HOME || '/tmp', 'Library', 'Application Support');
+    const key = profileCfg.key || path.basename(profileDir);
+    const legacy = path.join(support, 'CutLoomSidecar', 'profiles', key);
+    const current = path.join(support, 'Inchwise', 'sidecar', 'profiles', key);
+    for (const candidate of [legacy, current]) {
+      if (!candidates.includes(candidate)) candidates.push(candidate);
+    }
+    const sameDirectory = (a, b) => {
+      try { const sa = fsImpl.statSync(a); const sb = fsImpl.statSync(b); return sa.dev === sb.dev && sa.ino === sb.ino; }
+      catch { return false; }
+    };
+    // Match the complete argument. Searching each known path also handles spaces in a profile folder while keeping
+    // the strict prefix boundary (profiles/modian must not match profiles/modian-old).
+    const own = candidates.some((candidate) => {
+      const flag = `--user-data-dir=${candidate}`;
+      const at = command.indexOf(flag);
+      if (at < 0 || !/^(\s|$)/.test(command.slice(at + flag.length, at + flag.length + 1))) return false;
+      return candidate === profileDir || sameDirectory(candidate, profileDir);
+    });
     if (!own) {
       throw new Error(`端口 ${port} 上运行的不是「${profileCfg.brand}」的专用 Chrome，已停止，没有读取任何页面`);
     }

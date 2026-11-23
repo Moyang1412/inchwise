@@ -29,10 +29,10 @@ open dist-next/Inchwise.app
 原生状态与封面资源统一存储在：
 
 ```text
-~/Library/Application Support/MediaWorkbench/
+~/Library/Application Support/Inchwise/
 ```
 
-沿用历史目录路径，升级后账号、粉丝快照、作品缓存、复盘笔记和封面都直接继承，不做数据迁移。
+3.1 首次正常启动会把历史目录自动搬到 `Inchwise`，并在旧位置留下相对符号链接。账号、粉丝快照、作品缓存、复盘笔记和封面继续使用同一份数据。
 
 ## 已实现的原生纵切
 

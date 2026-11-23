@@ -8,13 +8,13 @@
     "墨点实验室": {
       "key": "modian",
       "chromePort": 9333,
-      "userDataDir": "~/Library/Application Support/CutLoomSidecar/profiles/modian",
+      "userDataDir": "~/Library/Application Support/Inchwise/sidecar/profiles/modian",
       "xHandle": ""
     },
     "莫扬Moyang": {
       "key": "moyang",
       "chromePort": 9334,
-      "userDataDir": "~/Library/Application Support/CutLoomSidecar/profiles/moyang",
+      "userDataDir": "~/Library/Application Support/Inchwise/sidecar/profiles/moyang",
       "xHandle": ""
     }
   },

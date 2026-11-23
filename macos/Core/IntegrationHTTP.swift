@@ -135,7 +135,7 @@ struct IntegrationHTTP: Sendable {
     static let production: Transport = { request in
         if let url = request.url, url.host == "api.tikhub.io" {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            try FollowerAPI.reserve(path: url.path, root: support.appendingPathComponent("CutLoomBudget"))
+            try FollowerAPI.reserve(path: url.path, root: try FollowerAPI.budgetRootForRequest(support: support))
         }
         return try await session.data(for: request)
     }

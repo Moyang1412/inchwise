@@ -43,7 +43,7 @@ FROZEN_SIDECAR='Inchwise\\|CutLoom|CutLoomSidecar|MediaWorkbench|CutLoom\.app|x-
 # Comment lines may say what a name used to be.
 LEGACY_NAMES=$( { grep -nE '[Cc]ut[Ll]oom|MediaWorkbench|media-workbench' "${ALL_SWIFT[@]}" | grep -vE "$FROZEN_SWIFT" || true; } ; \
   { grep -nE '[Cc]ut[Ll]oom|MediaWorkbench|media-workbench' "$ROOT"/sidecar/src/*.mjs "$ROOT"/sidecar/widget/*.js | grep -vE "$FROZEN_SIDECAR" || true; } )
-LEGACY_NAMES=$(printf '%s\n' "$LEGACY_NAMES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|/\*|\*)' | grep -v '^$' || true)
+LEGACY_NAMES=$(printf '%s\n' "$LEGACY_NAMES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|/\*|\*)' | grep -vE 'DataLocations\.swift|DataDirectoryMigrator\.swift|InchwiseSelfTests\+Migration\.swift' | grep -v '^$' || true)
 if [ -n "$LEGACY_NAMES" ]; then
   echo "LINT FAIL [legacy-name]: Found CutLoom / MediaWorkbench outside the frozen identifiers. Use Inchwise, or add the name to the frozen list in macos/lint.sh with the reason it must not change:" >&2
   echo "$LEGACY_NAMES" >&2

@@ -6,8 +6,8 @@
 
 1. **只读不发布**：侧车只在你已登录的 Chrome 里读取各平台创作者后台的粉丝数和作品评论，代码里没有任何发帖、点赞、评论或私信操作。
 2. **双品牌 Chrome Profile 物理隔离**：
-   - `墨点实验室` → 端口 `9333` (`~/Library/Application Support/CutLoomSidecar/profiles/modian`)
-   - `莫扬` → 端口 `9334` (`~/Library/Application Support/CutLoomSidecar/profiles/moyang`)
+   - `墨点实验室` → 端口 `9333` (`~/Library/Application Support/Inchwise/sidecar/profiles/modian`)
+   - `莫扬` → 端口 `9334` (`~/Library/Application Support/Inchwise/sidecar/profiles/moyang`)
 3. **粉丝数回流**：从平台后台读到的粉丝数通过 `Inchwise account snapshot add --source browser:<profile>` 写入，直接生效；如果那天你已经手动输入过，就进入「待审」。评论写入工作区的 `comments/<账号>/<作品>.json`，在复盘页查看。
 4. **只读小组件网关**：GET `/api/widget`、`/api/widget/img`、`/widget` 要求携带 `widgetToken`。数据来自 `Inchwise --export widget-summary` 导出的生效记录（`status == "active"`）。旧的 `/api/widget/code` 返回 410。
 
@@ -15,7 +15,7 @@
 
 将 `inchwiseBin` 留空即可自动查找本项目 `dist-next/` 或 `dist/` 里的 `Inchwise.app`，并兼容旧版 `CutLoom.app`；配置里留着旧项目文件夹的构建路径时，也会改找本项目的构建。测试其他构建目录时，可通过 `INCHWISE_BIN` 指定可执行文件路径。3.0 以前的配置名 `cutloomBin`、`cutloomRoot` 和环境变量 `CUTLOOM_BIN`、`CUTLOOM_ROOT` 仍然有效，新名字优先。
 
-浏览器资料目录 `~/Library/Application Support/CutLoomSidecar/` 沿用旧名，3.0 不搬动，免得已登录的账号要重新登录。
+浏览器资料目录在 `~/Library/Application Support/Inchwise/sidecar/`。3.1 首次正常启动会自动搬运，旧位置会留下相对符号链接，因此已登录的账号继续使用同一份资料。
 
 ```bash
 cd sidecar

@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { loadConfig, resolveDataRoot, resolveProfileDir, resolveProfileLocation } from '../src/config.mjs';
+import { runInchwiseCLI } from '../src/inchwise-bridge.mjs';
+
+test('data locations choose old, new, and the one side containing state.json', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-locations-'));
+  const support = path.join(root, 'Application Support');
+  const oldRoot = path.join(support, 'MediaWorkbench');
+  const newRoot = path.join(support, 'Inchwise');
+  fs.mkdirSync(oldRoot, { recursive: true });
+  assert.equal(resolveDataRoot(support), oldRoot);
+  fs.mkdirSync(newRoot, { recursive: true });
+  fs.writeFileSync(path.join(newRoot, 'state.json'), '{}');
+  assert.equal(resolveDataRoot(support), newRoot);
+  fs.rmSync(oldRoot, { recursive: true, force: true });
+  assert.equal(resolveDataRoot(support), newRoot);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('loadConfig maps only built-in old defaults and leaves custom profile paths alone', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-config-'));
+  const support = path.join(root, 'Application Support');
+  const cfgFile = path.join(root, 'config.json');
+  const custom = path.join(root, 'brand with spaces');
+  fs.writeFileSync(cfgFile, JSON.stringify({
+    inchwiseRoot: `${support}/MediaWorkbench/`,
+    profiles: {
+      墨点实验室: { key: 'modian', userDataDir: `${support}/CutLoomSidecar/profiles/modian/` },
+      自定义: { key: 'custom', userDataDir: custom },
+    },
+  }));
+  const cfg = loadConfig(cfgFile, { supportRoot: support });
+  assert.equal(cfg.inchwiseRoot, '');
+  assert.equal(cfg.profiles['墨点实验室'].userDataDir, path.join(support, 'Inchwise', 'sidecar', 'profiles', 'modian'));
+  assert.equal(cfg.profiles['自定义'].userDataDir, custom);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('the default bridge invocation leaves root selection to the app', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-bridge-'));
+  const capture = path.join(root, 'capture');
+  fs.writeFileSync(capture, '#!/bin/sh\nprintf \'%s\\n\' "$@"\n');
+  fs.chmodSync(capture, 0o700);
+  const output = runInchwiseCLI({ inchwiseBin: capture, inchwiseRoot: '' }, ['--export', 'accounts']);
+  assert.deepEqual(output.trim().split('\n'), ['--export', 'accounts']);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('a legacy profile symlink resolves to the new profile and reports no conflict', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-profile-'));
+  const support = path.join(root, 'Application Support');
+  const current = path.join(support, 'Inchwise', 'sidecar', 'profiles', 'modian');
+  const old = path.join(support, 'CutLoomSidecar', 'profiles', 'modian');
+  fs.mkdirSync(current, { recursive: true });
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.symlinkSync('../../Inchwise/sidecar/profiles/modian', old);
+  assert.equal(resolveProfileDir('modian', support), current);
+  assert.equal(resolveProfileLocation('modian', support).conflict, false);
+  fs.rmSync(root, { recursive: true, force: true });
+});

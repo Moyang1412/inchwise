@@ -26,6 +26,7 @@ final class WorkspaceStore {
     var statusMessage = ""
     var errorMessage: String?
     var lastPersistWarning: String?
+    let dataLocationWarning: String?
     var onChange: (() -> Void)?
 
     let fileManager = FileManager.default
@@ -68,7 +69,14 @@ final class WorkspaceStore {
     init(rootOverride: URL? = nil, readOnly: Bool = false) {
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         integrationCredentials = IntegrationCredentials(usesKeychain: rootOverride == nil)
-        appRoot = rootOverride ?? support.appendingPathComponent("MediaWorkbench", isDirectory: true)
+        if let rootOverride {
+            appRoot = rootOverride
+            dataLocationWarning = nil
+        } else {
+            let location = DataLocations.main(support: support)
+            appRoot = location.url
+            dataLocationWarning = location.warning
+        }
         remoteImages = RemoteImageCache(root: appRoot)
         stateURL = appRoot.appendingPathComponent("state.json")
         lockURL = appRoot.appendingPathComponent("state.lock")

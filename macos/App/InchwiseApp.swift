@@ -38,6 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
 
+        if rootOverride == nil {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let migration = DataDirectoryMigrator.run(
+                support: support,
+                currentPID: ProcessInfo.processInfo.processIdentifier
+            )
+            if !migration.steps.isEmpty { NSLog("Inchwise data migration: %@", migration.steps.joined(separator: ", ")) }
+        }
+
         // The initializer already loads the workspace; a second load() read and hashed everything again before the
         // window could appear.
         let store = WorkspaceStore(rootOverride: rootOverride)

@@ -34,6 +34,75 @@ export function expandHome(p) {
   return p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
 }
 
+function normalized(p) {
+  return path.normalize(expandHome(p || '')).replace(/[\\/]$/, '');
+}
+
+function supportDefault(supportRoot) {
+  return expandHome(supportRoot || process.env.INCHWISE_SUPPORT || '~/Library/Application Support');
+}
+
+function locationInfo(oldPath, newPath, kind) {
+  const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
+  const old = lstat(oldPath);
+  const next = lstat(newPath);
+  const oldLink = old?.isSymbolicLink();
+  const newDir = next?.isDirectory();
+  const oldDir = old?.isDirectory();
+  if (oldLink) {
+    const target = fs.readlinkSync(oldPath);
+    const expected = kind === 'main' ? 'Inchwise' : kind === 'budget' ? 'Inchwise/budget' : 'Inchwise/sidecar';
+    if (target === expected || path.resolve(path.dirname(oldPath), target) === path.resolve(newPath)) {
+      return { path: newPath, conflict: false };
+    }
+    return { path: newPath, conflict: true };
+  }
+  if (oldDir && !next) return { path: oldPath, conflict: false };
+  if (!old && newDir) return { path: newPath, conflict: false };
+  if (!old && !next) return { path: newPath, conflict: false };
+  if (oldDir && newDir) {
+    if (kind === 'main') {
+      const oldState = lstat(path.join(oldPath, 'state.json'))?.isFile() === true;
+      const newState = lstat(path.join(newPath, 'state.json'))?.isFile() === true;
+      if (oldState !== newState) return { path: oldState ? oldPath : newPath, conflict: true };
+    }
+    return { path: oldPath, conflict: true };
+  }
+  return { path: oldPath, conflict: true };
+}
+
+export function resolveDataRoot(supportRoot = supportDefault()) {
+  const support = supportDefault(supportRoot);
+  return locationInfo(path.join(support, 'MediaWorkbench'), path.join(support, 'Inchwise'), 'main').path;
+}
+
+export function resolveBudgetRoot(supportRoot = supportDefault()) {
+  const support = supportDefault(supportRoot);
+  return locationInfo(path.join(support, 'CutLoomBudget'), path.join(support, 'Inchwise', 'budget'), 'budget').path;
+}
+
+export function resolveProfileDir(key, supportRoot = supportDefault()) {
+  const support = supportDefault(supportRoot);
+  try {
+    const legacyRoot = path.join(support, 'CutLoomSidecar');
+    if (fs.lstatSync(legacyRoot).isSymbolicLink() && fs.readlinkSync(legacyRoot) === 'Inchwise/sidecar') {
+      return path.join(support, 'Inchwise', 'sidecar', 'profiles', key);
+    }
+  } catch {}
+  return locationInfo(path.join(support, 'CutLoomSidecar', 'profiles', key), path.join(support, 'Inchwise', 'sidecar', 'profiles', key), 'sidecar').path;
+}
+
+export function resolveProfileLocation(key, supportRoot = supportDefault()) {
+  const support = supportDefault(supportRoot);
+  try {
+    const legacyRoot = path.join(support, 'CutLoomSidecar');
+    if (fs.lstatSync(legacyRoot).isSymbolicLink() && fs.readlinkSync(legacyRoot) === 'Inchwise/sidecar') {
+      return { path: path.join(support, 'Inchwise', 'sidecar', 'profiles', key), conflict: false };
+    }
+  } catch {}
+  return locationInfo(path.join(support, 'CutLoomSidecar', 'profiles', key), path.join(support, 'Inchwise', 'sidecar', 'profiles', key), 'sidecar');
+}
+
 export function isExecutableFile(file) {
   try {
     fs.accessSync(file, fs.constants.X_OK);
@@ -62,7 +131,7 @@ const BUILD_PATH = /\/dist(-next)?\/(Inchwise|CutLoom)\.app\/Contents\/MacOS\/(I
 // Settings and variables were named after CutLoom before 3.0; the new name wins and the old one still works.
 const firstSet = (...values) => values.find((v) => typeof v === 'string' && v.trim() !== '') || '';
 
-export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
+export function loadConfig(configPath = process.env.SIDECAR_CONFIG, options = {}) {
   const candidates = [
     configPath,
     path.join(SIDECAR_ROOT, 'config.json'),
@@ -80,16 +149,27 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
   const pluginDir = expandHome(process.env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '~/Project/mdldm-maitian-publisher');
   const inchwiseBin = expandHome(firstSet(process.env.INCHWISE_BIN, process.env.CUTLOOM_BIN))
     || resolveInchwiseBin(firstSet(raw.inchwiseBin, raw.cutloomBin));
-  const inchwiseRoot = expandHome(firstSet(process.env.INCHWISE_ROOT, process.env.CUTLOOM_ROOT, raw.inchwiseRoot, raw.cutloomRoot));
+  const supportRoot = supportDefault(options.supportRoot);
+  const configuredRoot = expandHome(firstSet(process.env.INCHWISE_ROOT, process.env.CUTLOOM_ROOT, raw.inchwiseRoot, raw.cutloomRoot));
+  const oldRoot = path.join(supportRoot, 'MediaWorkbench');
+  const newRoot = path.join(supportRoot, 'Inchwise');
+  const inchwiseRoot = !configuredRoot || [oldRoot, newRoot].includes(normalized(configuredRoot))
+    ? '' : configuredRoot;
 
   const rawProfiles = raw.profiles || {};
   const profiles = {};
   for (const [brand, entry] of Object.entries(rawProfiles)) {
+    const key = entry.key || (brand.includes('莫扬') ? 'moyang' : 'modian');
+    const configuredProfile = expandHome(entry.userDataDir || '');
+    const oldProfile = path.join(supportRoot, 'CutLoomSidecar', 'profiles', key);
+    const newProfile = path.join(supportRoot, 'Inchwise', 'sidecar', 'profiles', key);
+    const userDataDir = !configuredProfile || [oldProfile, newProfile].includes(normalized(configuredProfile))
+      ? resolveProfileDir(key, supportRoot) : configuredProfile;
     profiles[brand] = {
       brand,
-      key: entry.key || (brand.includes('莫扬') ? 'moyang' : 'modian'),
+      key,
       chromePort: Number(entry.chromePort || (brand.includes('莫扬') ? 9334 : 9333)),
-      userDataDir: expandHome(entry.userDataDir || `~/Library/Application Support/CutLoomSidecar/profiles/${entry.key || (brand.includes('莫扬') ? 'moyang' : 'modian')}`),
+      userDataDir,
       xHandle: entry.xHandle || '',
     };
   }
@@ -102,7 +182,7 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
       brand,
       key,
       chromePort,
-      userDataDir: expandHome(`~/Library/Application Support/CutLoomSidecar/profiles/${key}`),
+      userDataDir: resolveProfileDir(key, supportRoot),
       xHandle: '',
     };
   }

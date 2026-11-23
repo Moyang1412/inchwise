@@ -7,7 +7,7 @@ The native app is an AppKit application. It does not import DSH modules, load th
 ## Local source of truth
 
 ```text
-~/Library/Application Support/MediaWorkbench/
+~/Library/Application Support/Inchwise/
   state.json
   events.ndjson
   backups/*.json

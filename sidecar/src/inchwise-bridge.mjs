@@ -1,10 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import os from 'node:os';
-import path from 'node:path';
-import { ALL_PLATFORMS, isExecutableFile, resolveInchwiseBin } from './config.mjs';
+import { ALL_PLATFORMS, isExecutableFile, resolveDataRoot, resolveInchwiseBin } from './config.mjs';
 
 export function resolveInchwiseRoot(config, rootOverride) {
-  return rootOverride || config.inchwiseRoot || path.join(os.homedir(), 'Library', 'Application Support', 'MediaWorkbench');
+  return rootOverride || config.inchwiseRoot || resolveDataRoot();
 }
 
 export function runInchwiseCLI(config, cliArgs, { rootOverride } = {}) {

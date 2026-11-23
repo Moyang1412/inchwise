@@ -27,6 +27,8 @@ extension AppDelegate {
         catch { return fail("canonical-hash-migration: \(error.localizedDescription)") }
         do { try checkLockOwnerIdentity(root: tmp.appendingPathComponent("lock-owner-identity")) }
         catch { return fail("lock-pid-start-reuse: \(error.localizedDescription)") }
+        do { try checkDataDirectoryMigration() }
+        catch { return fail("data-directory-migration: \(error.localizedDescription)") }
         do { try checkNoLostWork(root: tmp.appendingPathComponent("no-lost-work")) }
         catch { return fail("no-lost-work: \(error.localizedDescription)") }
         do { try checkNoLostWorkUI(root: tmp.appendingPathComponent("no-lost-work-ui")) }

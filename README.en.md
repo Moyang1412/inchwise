@@ -73,7 +73,7 @@ The script builds for arm64 and x86_64 (arm64 only when this Mac cannot build x8
 The Keychain remembers Always Allow for one code signature. Without a stable signature, every rebuild looks like a new app. Create a certificate in Certificate Assistant → Create a Certificate…, with the name `Inchwise Local Signing`, identity type Self-Signed Root and certificate type Code Signing. The build script uses that certificate when it finds it, so one Always Allow then lasts across builds. If signing with it fails (for example because codesign was not allowed to use the key), the script warns and signs ad hoc, and the prompts come back. To sign with a different identity, set `INCHWISE_SIGN_IDENTITY` (`CUTLOOM_SIGN_IDENTITY` from before 3.0 still works).
 </details>
 
-App data lives in `~/Library/Application Support/MediaWorkbench/` by default. The folder keeps its old name: 3.0 does not move it, so your data is there after the upgrade. To try the app in a separate workspace, launch it with `--root <dir>`. That workspace does not touch the default data or the Keychain.
+App data lives in `~/Library/Application Support/Inchwise/` by default. On the first normal 3.1 launch, the app moves the old folder there and leaves a relative symlink at the old location for older builds. To try the app in a separate workspace, launch it with `--root <dir>`. That workspace does not touch the default data or the Keychain.
 
 ## Command line
 

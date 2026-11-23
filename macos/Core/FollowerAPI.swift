@@ -181,10 +181,20 @@ enum FollowerAPI {
     static let monthlyRequestLimit = 5_000
     static let monthlyBudgetText = "50 美元"
 
+    static func budgetRootForRequest(support: URL) throws -> URL {
+        let location = DataLocations.budget(support: support)
+        if location.conflict {
+            let old = support.appendingPathComponent("CutLoomBudget").path
+            let new = support.appendingPathComponent("Inchwise/budget").path
+            throw IntegrationError.message("发现两份额度记录，为了不超支已暂停查询：\(old) 和 \(new)。保留一份后再试。")
+        }
+        return location.url
+    }
+
     static func reserve(path: String, root: URL, date: Date = Date()) throws {
         guard knownPaths.contains(path) else { throw IntegrationError.message("接口费用上限未知，未发送请求。") }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let lock = open(root.appendingPathComponent("budget.lock").path, O_CREAT | O_RDWR, 0o600)
+        let lock = open(root.appendingPathComponent("budget.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard lock >= 0 else { throw IntegrationError.message("预算记录不可读，未发送请求。") }; defer { close(lock) }
         guard flock(lock, LOCK_EX) == 0 else { throw IntegrationError.message("预算正在使用，未发送请求。") }; defer { flock(lock, LOCK_UN) }
         let file = root.appendingPathComponent(String(day(date).prefix(7)) + ".json")
