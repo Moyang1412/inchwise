@@ -1,6 +1,8 @@
-# CutLoom 本地 Agent 账号数据接口文档（v1）
+# 积微 Inchwise 本地 Agent 账号数据接口文档（v1）
 
-CutLoom（织帧）支持通过**纯本地 CLI** 与 **本地投递文件夹（`<root>/inbox/accounts/`）** 接收外部 Agent（如脚本、定时任务、本地分析助手）提交的分账号粉丝与核心指标快照。
+积微（Inchwise）支持通过**纯本地 CLI** 与 **本地投递文件夹（`<root>/inbox/accounts/`）** 接收外部 Agent（如脚本、定时任务、本地分析助手）提交的分账号粉丝与核心指标快照。
+
+下文命令里的 `Inchwise` 指应用包里的可执行文件 `Inchwise.app/Contents/MacOS/Inchwise`。
 
 > **安全与审核边界**
 > - 本接口**完全离线、纯本地运行**，不进行任何网络抓取或平台 API 请求，也不保存 Cookie、账号密码或 Token。
@@ -25,7 +27,7 @@ CutLoom（织帧）支持通过**纯本地 CLI** 与 **本地投递文件夹（`
 | 莫扬 | 抖音 | 莫扬 | `acct_moyang_douyin` |
 | 莫扬 | 小红书 | 莫扬 | `acct_moyang_xiaohongshu` |
 
-> 自定义新增账号的 ID 可随时通过 `CutLoom --root <目录> account list --json` 获取。
+> 自定义新增账号的 ID 可随时通过 `Inchwise --root <目录> account list --json` 获取。
 
 ---
 
@@ -34,7 +36,7 @@ CutLoom（织帧）支持通过**纯本地 CLI** 与 **本地投递文件夹（`
 ### 目录流转规则
 
 - **投递入口**：`<root>/inbox/accounts/*.json`
-  - CutLoom 在**工作台启动时**或点击账号页**「扫描 Agent 投递」**时自动读取该目录下的非隐藏文件。
+  - 积微在**应用启动时**或点击账号页**「扫描 Agent 投递」**时自动读取该目录下的非隐藏文件。
   - 建议外部 Agent 先写入临时文件，再通过原子 `mv` / `rename` 移入 `inbox/accounts/`，避免读取到写了一半的文件。
 - **校验失败**：`<root>/inbox/rejected/<原文件名>` + `<原文件名>.reason.txt`
   - 非 `.json` 文件、JSON 语法错误、缺必填字段、未知 `accountId`、日期非法、数字格式非法、`source` 未以 `agent:` 开头时，整个文件会被移至 `inbox/rejected/`，并在同目录写入 `.reason.txt` 记录具体行号/序号与失败原因（UI 也会提示）。
@@ -122,7 +124,7 @@ CutLoom（织帧）支持通过**纯本地 CLI** 与 **本地投递文件夹（`
 ### 1. 列出账号：`account list`
 
 ```bash
-CutLoom --root /path/to/workspace account list --json
+Inchwise --root /path/to/workspace account list --json
 ```
 
 返回示例：
@@ -149,7 +151,7 @@ CutLoom --root /path/to/workspace account list --json
 
 ```bash
 # 先试跑预演（不写磁盘）
-CutLoom --root /path/to/workspace account snapshot add \
+Inchwise --root /path/to/workspace account snapshot add \
   --account acct_modian_bilibili \
   --date 2026-11-14 \
   --followers 12450 \
@@ -160,7 +162,7 @@ CutLoom --root /path/to/workspace account snapshot add \
   --dry-run
 
 # 实际写入（进入 pending 待确认队列）
-CutLoom --root /path/to/workspace account snapshot add \
+Inchwise --root /path/to/workspace account snapshot add \
   --account acct_modian_bilibili \
   --date 2026-11-14 \
   --followers 12450 \
@@ -198,7 +200,7 @@ CutLoom --root /path/to/workspace account snapshot add \
 - **导入 JSON**（支持批量或单条，可用 `--account` 作为缺省账号，可用 `--source` 覆盖或补充来源）：
 
 ```bash
-CutLoom --root /path/to/workspace account import \
+Inchwise --root /path/to/workspace account import \
   --file /path/to/payload.json \
   --source agent:batch-sync \
   --dry-run
@@ -207,7 +209,7 @@ CutLoom --root /path/to/workspace account import \
 - **导入 CSV**（需先在工作台「导入账号数据 CSV…」保存一套通用列映射并命名，例如 `B站导出默认映射`）：
 
 ```bash
-CutLoom --root /path/to/workspace account import \
+Inchwise --root /path/to/workspace account import \
   --file /path/to/bilibili-export.csv \
   --account acct_modian_bilibili \
   --mapping "B站导出默认映射" \
@@ -220,9 +222,9 @@ CSV 中个别非法行会在返回的 `invalidRows` 中标注 `lineNumber` 与 `
 ### 4. 导出全部快照：`account export`
 
 ```bash
-CutLoom --root /path/to/workspace account export --json
+Inchwise --root /path/to/workspace account export --json
 # 支持按状态过滤（active / pending / rejected）：
-CutLoom --root /path/to/workspace account export --json --status active
+Inchwise --root /path/to/workspace account export --json --status active
 ```
 
 ---
