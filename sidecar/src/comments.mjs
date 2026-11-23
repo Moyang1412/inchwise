@@ -5,12 +5,12 @@ import { SLUG_TO_CN, loadConfig, resolveBrandProfile } from './config.mjs';
 import { bilibiliPage, douyinPage, xhsPage, xhsTokensPage, youtubePage } from './comment-pages.mjs';
 import {
   accountPlatforms,
-  fetchCutLoomAccounts,
-  fetchCutLoomAccountWorks,
+  fetchInchwiseAccounts,
+  fetchInchwiseAccountWorks,
   matchAccountId,
-  resolveCutLoomRoot,
+  resolveInchwiseRoot,
   resolveTargetBrand,
-} from './cutloom-bridge.mjs';
+} from './inchwise-bridge.mjs';
 import { openSidecarDB } from './db.mjs';
 import { ChromeDriver } from './driver.mjs';
 
@@ -170,7 +170,7 @@ export async function collectComments({
   now = new Date(),
 } = {}) {
   const profile = resolveBrandProfile(brand, config);
-  const accounts = givenAccounts || fetchCutLoomAccounts(config, { rootOverride });
+  const accounts = givenAccounts || fetchInchwiseAccounts(config, { rootOverride });
   const accountBrand = targetBrand || resolveTargetBrand(accounts, profile.brand) || profile.brand;
   let workSlug = null;
   let workId = null;
@@ -186,8 +186,8 @@ export async function collectComments({
   const result = { brand: profile.brand, accountBrand, platforms: {} };
   if (!platforms.length) return { ...result, noAccounts: true };
 
-  const root = resolveCutLoomRoot(config, rootOverride);
-  const allWorks = givenWorks || fetchCutLoomAccountWorks(config, { rootOverride });
+  const root = resolveInchwiseRoot(config, rootOverride);
+  const allWorks = givenWorks || fetchInchwiseAccountWorks(config, { rootOverride });
   const leaseOwner = `comments:${process.pid}:${Date.now()}`;
   if (db.acquireLease && !db.acquireLease(profile.key, leaseOwner, LEASE_MS)) {
     throw new Error(`品牌「${profile.brand}」的专用 Chrome 正被另一个任务使用，这次没有拉评论`);

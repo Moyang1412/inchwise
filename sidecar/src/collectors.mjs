@@ -6,12 +6,12 @@ import { createNotifier } from './feishu.mjs';
 import { scrapeFollowersForProfile } from './followers.mjs';
 import {
   accountPlatforms,
-  fetchCutLoomAccounts,
+  fetchInchwiseAccounts,
   matchAccountId,
   matchingAccounts,
   resolveTargetBrand,
   submitFollowerSnapshot,
-} from './cutloom-bridge.mjs';
+} from './inchwise-bridge.mjs';
 
 export async function collectBrandTelemetry({
   config = loadConfig(),
@@ -28,7 +28,7 @@ export async function collectBrandTelemetry({
 } = {}) {
   const profile = resolveBrandProfile(brand, config);
   const sendNote = notify || createNotifier(config);
-  const accounts = givenAccounts || fetchCutLoomAccounts(config, { rootOverride });
+  const accounts = givenAccounts || fetchInchwiseAccounts(config, { rootOverride });
   // The 积微 brand these pages belong to (the 账号 page names it; else it's worked out from the profile's name).
   const accountBrand = targetBrand || resolveTargetBrand(accounts, profile.brand) || profile.brand;
   // Only the platforms this brand has accounts on: the others have nowhere to go, so their pages aren't opened.
@@ -47,7 +47,7 @@ export async function collectBrandTelemetry({
   try {
     await drv.ensure();
 
-    // 1. Scrape brand followers & queue strictly as pending agent snapshots in CutLoom
+    // 1. Scrape brand followers & queue strictly as pending agent snapshots in Inchwise
     const scrapedFollowers = await scrapeFollowersForProfile(drv, profile, { only: platforms });
     const followerResults = {};
     for (const [slug, res] of Object.entries(scrapedFollowers)) {
@@ -105,7 +105,7 @@ export async function collectAll({ config = loadConfig(), db = openSidecarDB(), 
   let claimed = null;
   if (!brand && !rest.targetBrand) {
     try {
-      const accounts = rest.accounts || fetchCutLoomAccounts(config, { rootOverride: rest.rootOverride });
+      const accounts = rest.accounts || fetchInchwiseAccounts(config, { rootOverride: rest.rootOverride });
       const target = Object.fromEntries(brands.map((b) => [b, resolveTargetBrand(accounts, resolveBrandProfile(b, config).brand)]));
       claimed = Object.fromEntries(brands.map((b) => {
         const rivals = brands.filter((o) => target[o] && target[o] === target[b]);

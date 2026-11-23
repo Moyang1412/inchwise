@@ -1,6 +1,6 @@
 // 积微多品牌只读小组件（Scriptable：支持小/中/大桌面与锁屏小组件）
 // 仅消费积微审批生效（status == active）的统计摘要；未接入会员站时自动折叠不占位。
-const MAITIAN = '__MAITIAN_URL__';
+const BASE_URL = '__INCHWISE_URL__';
 const TOKEN = '__WIDGET_TOKEN__';
 
 const C = {
@@ -27,7 +27,7 @@ const LOCK = fam.startsWith('accessory');
 const fm = FileManager.local();
 const cacheDir = fm.cacheDirectory();
 const cachePath = (name) => fm.joinPath(cacheDir, `cutloom-widget-${name}`);
-const apiUrl = (p) => `${MAITIAN}${p}${p.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
+const apiUrl = (p) => `${BASE_URL}${p}${p.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
 
 async function fetchSummary() {
   try {

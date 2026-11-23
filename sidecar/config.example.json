@@ -1,8 +1,8 @@
 {
   "driver": "direct",
   "pluginDir": "~/Project/mdldm-maitian-publisher",
-  "cutloomBin": "",
-  "cutloomRoot": "",
+  "inchwiseBin": "",
+  "inchwiseRoot": "",
   "chromeBin": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "profiles": {
     "墨点实验室": {

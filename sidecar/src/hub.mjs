@@ -4,12 +4,12 @@ import { ALL_PLATFORMS, LOGIN_PAGES, SLUG_TO_CN, loadConfig, resolveBrandProfile
 import { openSidecarDB } from './db.mjs';
 import { ChromeDriver, sleep } from './driver.mjs';
 import { createNotifier } from './feishu.mjs';
-import { accountPlatforms, fetchCutLoomAccounts, resolveTargetBrand } from './cutloom-bridge.mjs';
+import { accountPlatforms, fetchInchwiseAccounts, resolveTargetBrand } from './inchwise-bridge.mjs';
 
 export function createHub({ config = loadConfig(), db = openSidecarDB(), createDriver, notify, fetchAccounts } = {}) {
   const sendNote = notify || createNotifier(config);
   const drvFactory = createDriver || ((profileCfg) => new ChromeDriver(config, profileCfg));
-  const loadAccounts = fetchAccounts || (() => fetchCutLoomAccounts(config));
+  const loadAccounts = fetchAccounts || (() => fetchInchwiseAccounts(config));
 
   /// The platforms a brand's browser is for: the ones it has accounts on in 积微 (`only` narrows it further). When
   /// 积微 can't be read at all, every platform, as before, so logging in never waits on it.
@@ -124,9 +124,9 @@ async function main() {
       const platforms = Object.values(out).flatMap((r) => Object.values(r.platforms || {}));
       if (platforms.every((p) => !p.files) && platforms.some((p) => p.errors?.length)) process.exitCode = 2;
     } else if (cmd === 'web' || cmd === 'widget-preview') {
-      const { startWidgetServer, fetchCutLoomWidgetSummary } = await import('./widget-server.mjs');
+      const { startWidgetServer, fetchInchwiseWidgetSummary } = await import('./widget-server.mjs');
       if (cmd === 'widget-preview') {
-        console.log(JSON.stringify(fetchCutLoomWidgetSummary(cfg), null, 2));
+        console.log(JSON.stringify(fetchInchwiseWidgetSummary(cfg), null, 2));
       } else {
         // A weak token or a taken port rejects here and reaches main()'s error path.
         await startWidgetServer({ config: cfg });

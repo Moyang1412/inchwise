@@ -53,7 +53,7 @@ done
 # 6. Bundle check when --bundle passed
 if [ "${1:-}" = "--bundle" ]; then
   source "$MACOS_DIR/app-paths.sh"
-  BUNDLE_PATH="${2:-${CUTLOOM_APP_BUNDLE:-$(default_app_bundle "$ROOT")}}"
+  BUNDLE_PATH="${2:-${INCHWISE_APP_BUNDLE:-${CUTLOOM_APP_BUNDLE:-$(default_app_bundle "$ROOT")}}}"
   if [ ! -f "$BUNDLE_PATH/Contents/Resources/AppIcon.icns" ] || [ ! -f "$BUNDLE_PATH/Contents/Resources/AppIcon-Dark.icns" ]; then
     echo "LINT FAIL [bundle-icon]: $BUNDLE_PATH missing light/dark AppIcon .icns in Contents/Resources" >&2
     FAIL=1

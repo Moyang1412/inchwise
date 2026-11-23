@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChromeShim } from '../src/chrome-shim.mjs';
 
-const profileDir = '/tmp/cutloom-profiles/modian';
+const profileDir = '/tmp/inchwise-profiles/modian';
 const okFetch = async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:1/x' }) });
 const quietFs = { mkdirSync() {}, chmodSync() {} };
 const shim = (command, extra = {}) => createChromeShim(
@@ -16,7 +16,7 @@ test('a Chrome already on the port is used only when it runs this brand\'s own p
   await shim(`${chrome} --remote-debugging-port=9333 --user-data-dir=${profileDir}`).launchChrome();
   // Can't tell who owns the port: stop rather than read someone else's sessions.
   await assert.rejects(shim('').launchChrome(), /说不清端口 9333/);
-  await assert.rejects(shim(`${chrome} --user-data-dir=/tmp/cutloom-profiles/moyang`).launchChrome(), /不是「墨点实验室」的专用 Chrome/);
+  await assert.rejects(shim(`${chrome} --user-data-dir=/tmp/inchwise-profiles/moyang`).launchChrome(), /不是「墨点实验室」的专用 Chrome/);
   await assert.rejects(shim(`${chrome} --user-data-dir=${profileDir}-old --remote-debugging-port=9333`).launchChrome(), /专用 Chrome/);
   await assert.rejects(shim(`${chrome} --remote-debugging-port=9333`).launchChrome(), /专用 Chrome/);
 });
@@ -64,7 +64,7 @@ test('two tasks can\'t both take one brand\'s Chrome', async () => {
 });
 
 test('a browser profile writes to the one 积微 brand it names, never a guess between two', async () => {
-  const { resolveTargetBrand } = await import('../src/cutloom-bridge.mjs');
+  const { resolveTargetBrand } = await import('../src/inchwise-bridge.mjs');
   const acc = (brand) => ({ enabled: true, brand, platform: 'B站' });
   assert.equal(resolveTargetBrand([acc('莫扬Moyang'), acc('墨点实验室')], '莫扬'), '莫扬Moyang');
   assert.equal(resolveTargetBrand([acc('莫扬'), acc('莫扬Moyang')], '莫扬'), '莫扬');
@@ -77,7 +77,7 @@ test('a renamed brand keeps its browser, and the built-in fallback never adds a 
   const fsMod = await import('node:fs');
   const osMod = await import('node:os');
   const pathMod = await import('node:path');
-  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'cutloom-cfg-'));
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'inchwise-cfg-'));
   const write = (profiles) => {
     const file = pathMod.join(dir, `c${Math.random().toString(16).slice(2)}.json`);
     fsMod.writeFileSync(file, JSON.stringify({ profiles }));

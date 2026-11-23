@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/macos/app-paths.sh"
-OUT_DIR="${CUTLOOM_DIST_DIR:-$ROOT/dist-next}"
+OUT_DIR="${INCHWISE_DIST_DIR:-${CUTLOOM_DIST_DIR:-$ROOT/dist-next}}"
 APP="$OUT_DIR/Inchwise.app"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 mkdir -p "$OUT_DIR"
@@ -94,9 +94,9 @@ if ! command -v codesign >/dev/null 2>&1; then
 fi
 # macOS remembers a Keychain 「始终允许」 for the app's signature. Ad hoc, that is the exact build, so every new build
 # asks again; a local code-signing certificate named 「Inchwise Local Signing」 (made once in 钥匙串访问) keeps the
-# same identity across builds. Without one (or with CUTLOOM_SIGN_IDENTITY=-) the build is signed ad hoc as before.
-# CUTLOOM_SIGN_IDENTITY names another identity (signing fails rather than quietly going ad hoc), or "-" for ad hoc.
-SIGN_IDENTITY="${CUTLOOM_SIGN_IDENTITY:-}"
+# same identity across builds. Without one (or with INCHWISE_SIGN_IDENTITY=-) the build is signed ad hoc as before.
+# INCHWISE_SIGN_IDENTITY (before 3.0: CUTLOOM_SIGN_IDENTITY, still read) names another identity (signing fails rather than quietly going ad hoc), or "-" for ad hoc.
+SIGN_IDENTITY="${INCHWISE_SIGN_IDENTITY:-${CUTLOOM_SIGN_IDENTITY:-}}"
 if [ -z "$SIGN_IDENTITY" ]; then
   # The certificate's fingerprint, so two certificates with the same name can't make codesign refuse.
   SIGN_IDENTITY="$( { security find-identity -p codesigning 2>/dev/null || true; } | awk '/"Inchwise Local Signing"/ && !/CSSMERR_TP_CERT_(EXPIRED|REVOKED)/ { print $2; exit }')"

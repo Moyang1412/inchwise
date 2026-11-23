@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SIDECAR_ROOT, loadConfig } from './config.mjs';
-import { fetchWidgetSummary } from './cutloom-bridge.mjs';
+import { fetchWidgetSummary } from './inchwise-bridge.mjs';
 
 export function timingSafeTokenEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
@@ -39,7 +39,8 @@ function send(res, statusCode, body, contentType = 'application/json; charset=ut
   res.writeHead(statusCode, {
     'content-type': contentType,
     'cache-control': 'no-store',
-    'x-cutloom-readonly': '1',
+    'x-inchwise-readonly': '1',
+    'x-cutloom-readonly': '1', // kept for widgets installed before 3.0
     ...extraHeaders,
   });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
@@ -74,7 +75,7 @@ export function imageMime(buf) {
 function renderWidgetScript(fileName, baseUrl, token) {
   const filePath = path.join(SIDECAR_ROOT, 'widget', fileName);
   return fs.readFileSync(filePath, 'utf8')
-    .replaceAll('__MAITIAN_URL__', baseUrl)
+    .replaceAll('__INCHWISE_URL__', baseUrl)
     .replaceAll('__WIDGET_TOKEN__', token);
 }
 
@@ -131,7 +132,7 @@ document.getElementById('copyBtn').onclick = async () => {
 </html>`;
 }
 
-export function fetchCutLoomWidgetSummary(config, opts = {}) {
+export function fetchInchwiseWidgetSummary(config, opts = {}) {
   const raw = fetchWidgetSummary(config, opts);
   return {
     schemaVersion: raw.schemaVersion || 'cutloom-widget.v1',
@@ -153,7 +154,7 @@ export function createWidgetRequestHandler({
   thumbCacheDir = path.join(SIDECAR_ROOT, 'data', 'thumbs'),
 } = {}) {
   const token = String(config.web?.widgetToken || '');
-  const summaryLoader = getSummary || (() => fetchCutLoomWidgetSummary(config, { rootOverride }));
+  const summaryLoader = getSummary || (() => fetchInchwiseWidgetSummary(config, { rootOverride }));
 
   return async function handleRequest(req, res) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -183,7 +184,7 @@ export function createWidgetRequestHandler({
       return send(res, 410, { error: '小组件已改为整段安装：请在积微「账号」页重新复制安装地址，再装一次' });
     }
     if (url.pathname === '/widget') {
-      const widgetCode = renderWidgetScript('maitian-widget.js', baseUrl, token);
+      const widgetCode = renderWidgetScript('inchwise-widget.js', baseUrl, token);
       return send(res, 200, renderWidgetInstallHTML(widgetCode, baseUrl), 'text/html; charset=utf-8');
     }
     if (url.pathname === '/api/widget/img') {

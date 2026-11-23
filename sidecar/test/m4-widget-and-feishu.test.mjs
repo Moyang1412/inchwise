@@ -48,12 +48,12 @@ test('timingSafeTokenEqual handles unequal lengths cleanly', () => {
 
 test('Read-only Widget HTTP server enforces token auth, rejects writes, serves dual-brand active data & sips thumbnail', async (t) => {
   const cfg = loadConfig();
-  if (!isExecutableFile(cfg.cutloomBin)) {
-    t.skip('Build Inchwise or set CUTLOOM_BIN to run the native widget integration');
+  if (!isExecutableFile(cfg.inchwiseBin)) {
+    t.skip('Build Inchwise or set INCHWISE_BIN to run the native widget integration');
     return;
   }
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m4-widget-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m4-widget-'));
   const isolatedRoot = path.join(tmp, 'root');
   // A valid 8x8 PNG for sips to turn into a thumbnail.
   const validPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADElEQVQYV2NkYGD4DwABBAEAf4lX2gAAAABJRU5ErkJggg==';
@@ -62,7 +62,7 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
   let serverObj = null;
 
   try {
-    execFileSync(cfg.cutloomBin, ['--seed-extended-accounts', '--root', isolatedRoot]);
+    execFileSync(cfg.inchwiseBin, ['--seed-extended-accounts', '--root', isolatedRoot]);
 
     // Add ACTIVE follower snapshots for both brands AND one PENDING snapshot that must NOT appear. 「今日」 compares
     // today with yesterday, so the dates are this machine's real today and yesterday.
@@ -72,11 +72,11 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     };
     const [yesterday, today] = [localDay(-1), localDay(0)];
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', yesterday, '--followers', '12000', '--source', 'manual', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', today, '--followers', '12345', '--source', 'manual', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', localDay(-3), '--followers', '4500', '--source', 'manual', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', today, '--followers', '4567', '--source', 'manual', '--root', isolatedRoot]);
-    execFileSync(cfg.cutloomBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_youtube', '--date', today, '--followers', '999999', '--source', 'agent:maitian-chrome', '--root', isolatedRoot]);
+    execFileSync(cfg.inchwiseBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', yesterday, '--followers', '12000', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.inchwiseBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_bilibili', '--date', today, '--followers', '12345', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.inchwiseBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', localDay(-3), '--followers', '4500', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.inchwiseBin, ['account', 'snapshot', 'add', '--account', 'acct_moyang_bilibili', '--date', today, '--followers', '4567', '--source', 'manual', '--root', isolatedRoot]);
+    execFileSync(cfg.inchwiseBin, ['account', 'snapshot', 'add', '--account', 'acct_modian_youtube', '--date', today, '--followers', '999999', '--source', 'agent:maitian-chrome', '--root', isolatedRoot]);
 
     // 最新一期 is the newest published work on an enabled account, as a works fetch caches it, with its cover.
     const statePath = path.join(isolatedRoot, 'state.json');

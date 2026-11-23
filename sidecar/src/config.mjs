@@ -43,15 +43,23 @@ export function isExecutableFile(file) {
   }
 }
 
-export function resolveCutLoomBin(configuredBin, projectDir = path.resolve(SIDECAR_ROOT, '..')) {
+export function resolveInchwiseBin(configuredBin, projectDir = path.resolve(SIDECAR_ROOT, '..')) {
   const distDirs = ['dist-next', 'dist'].map((dir) => path.join(projectDir, dir));
   const currentBins = distDirs.map((dir) => path.join(dir, 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise'));
   const legacyBins = distDirs.map((dir) => path.join(dir, 'CutLoom.app', 'Contents', 'MacOS', 'CutLoom'));
   const configured = expandHome(configuredBin);
-  // Existing config files may still contain the former bundled default.
-  if (configured && !legacyBins.includes(path.resolve(configured))) return configured;
+  // Existing config files may still contain the former bundled default, or a build path left behind when the
+  // project folder was renamed (media-workbench → inchwise). Both mean "the build in this project", so look again.
+  const staleBuild = configured && !isExecutableFile(configured) && BUILD_PATH.test(path.resolve(configured));
+  if (configured && !staleBuild && !legacyBins.includes(path.resolve(configured))) return configured;
   return [...currentBins, ...legacyBins].find(isExecutableFile) || currentBins[0];
 }
+
+// An app build this project writes: …/dist[-next]/{Inchwise,CutLoom}.app/Contents/MacOS/{Inchwise,CutLoom}.
+const BUILD_PATH = /\/dist(-next)?\/(Inchwise|CutLoom)\.app\/Contents\/MacOS\/(Inchwise|CutLoom)$/;
+
+// Settings and variables were named after CutLoom before 3.0; the new name wins and the old one still works.
+const firstSet = (...values) => values.find((v) => typeof v === 'string' && v.trim() !== '') || '';
 
 export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
   const candidates = [
@@ -69,8 +77,9 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
   }
 
   const pluginDir = expandHome(process.env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '~/Project/mdldm-maitian-publisher');
-  const cutloomBin = expandHome(process.env.CUTLOOM_BIN) || resolveCutLoomBin(raw.cutloomBin);
-  const cutloomRoot = expandHome(process.env.CUTLOOM_ROOT || raw.cutloomRoot || '');
+  const inchwiseBin = expandHome(firstSet(process.env.INCHWISE_BIN, process.env.CUTLOOM_BIN))
+    || resolveInchwiseBin(firstSet(raw.inchwiseBin, raw.cutloomBin));
+  const inchwiseRoot = expandHome(firstSet(process.env.INCHWISE_ROOT, process.env.CUTLOOM_ROOT, raw.inchwiseRoot, raw.cutloomRoot));
 
   const rawProfiles = raw.profiles || {};
   const profiles = {};
@@ -101,8 +110,8 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG) {
     ...raw,
     driver: process.env.SIDECAR_DRIVER || raw.driver || 'direct',
     pluginDir,
-    cutloomBin,
-    cutloomRoot,
+    inchwiseBin,
+    inchwiseRoot,
     chromeBin: expandHome(raw.chromeBin || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
     defaultBrand: raw.defaultBrand || '墨点实验室',
     profiles,

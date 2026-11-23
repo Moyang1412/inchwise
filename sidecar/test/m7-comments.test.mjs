@@ -100,7 +100,7 @@ test('YouTube reads threads and their replies from the page\'s own continuation 
 });
 
 test('pulling writes one owner-only file per work, skips works the platform says have no comments, and only for added platforms', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m7-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m7-'));
   const db = openSidecarDB(path.join(tmp, 'hub.db'));
   const root = path.join(tmp, 'root');
   const accounts = [
@@ -216,7 +216,7 @@ test('YouTube refusing the comment request is an error, not an empty comment sec
 });
 
 test('a pull keeps each work it read, keeps the last good file over an empty read, refuses a vague work, and frees Chrome', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m7b-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m7b-'));
   const db = openSidecarDB(path.join(tmp, 'hub.db'));
   const root = path.join(tmp, 'root');
   const accounts = [{ id: 'm_b', brand: '墨点实验室', platform: 'B站', enabled: true }];
@@ -246,7 +246,7 @@ test('a pull keeps each work it read, keeps the last good file over an empty rea
 });
 
 test('a failed page, a partial read or a write that fails never costs the comments already saved', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m7c-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m7c-'));
   const db = openSidecarDB(path.join(tmp, 'hub.db'));
   const root = path.join(tmp, 'root');
   const accounts = [{ id: 'm_b', brand: '墨点实验室', platform: 'B站', enabled: true }, { id: 'm_y', brand: '墨点实验室', platform: 'YouTube', enabled: true }];

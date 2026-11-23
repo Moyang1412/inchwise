@@ -3,9 +3,9 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$PROJECT_DIR/macos/app-paths.sh"
-APP_BUNDLE="${CUTLOOM_APP_BUNDLE:-$(default_app_bundle "$PROJECT_DIR")}"
+APP_BUNDLE="${INCHWISE_APP_BUNDLE:-${CUTLOOM_APP_BUNDLE:-$(default_app_bundle "$PROJECT_DIR")}}"
 APP="$(app_bundle_executable "$APP_BUNDLE")"
-NATIVE_ROOT="$(mktemp -d /tmp/cutloom-native-root.XXXXXX)"
+NATIVE_ROOT="$(mktemp -d /tmp/inchwise-native-root.XXXXXX)"
 ROOT="$(mktemp -d /tmp/media-workbench-native-test.XXXXXX)"
 cleanup_roots() {
   rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}" "${SEEDED_ROOT:-}" "${SEEDED_SHOTS:-}"
@@ -115,7 +115,7 @@ rm -rf "${PENDING_ROOT:?}"
 
 bash "$PROJECT_DIR/macos/lint.sh" --bundle "$APP_BUNDLE"
 
-VERIFY_ROOT="$(mktemp -d /tmp/cutloom-verify.XXXXXX)"
+VERIFY_ROOT="$(mktemp -d /tmp/inchwise-verify.XXXXXX)"
 cp -R "$NATIVE_ROOT/"* "$VERIFY_ROOT/"
 UI_JSON=$("$APP" --verify-ui --root "$VERIFY_ROOT")
 rm -rf "${VERIFY_ROOT:?}"
@@ -128,9 +128,9 @@ PY
 
 # The same layout and visual-language checks on a workspace full of works (the snapshot demo data), where 复盘
 # and 今天 show every label they have.
-SEEDED_ROOT="$(mktemp -d /tmp/cutloom-verify-seeded.XXXXXX)"
-SEEDED_SHOTS="$(mktemp -d /tmp/cutloom-verify-shots.XXXXXX)"
-CUTLOOM_SNAPSHOT_SEED_WORKS=1 "$APP" --dump-snapshots "$SEEDED_SHOTS" --root "$SEEDED_ROOT" >/dev/null 2>&1
+SEEDED_ROOT="$(mktemp -d /tmp/inchwise-verify-seeded.XXXXXX)"
+SEEDED_SHOTS="$(mktemp -d /tmp/inchwise-verify-shots.XXXXXX)"
+INCHWISE_SNAPSHOT_SEED_WORKS=1 "$APP" --dump-snapshots "$SEEDED_SHOTS" --root "$SEEDED_ROOT" >/dev/null 2>&1
 SEEDED_JSON=$("$APP" --verify-ui --root "$SEEDED_ROOT")
 rm -rf "${SEEDED_ROOT:?}" "${SEEDED_SHOTS:?}"
 python3 - "$SEEDED_JSON" <<'PY'

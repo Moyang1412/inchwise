@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { loadConfig } from '../src/config.mjs';
 import { collectBrandTelemetry } from '../src/collectors.mjs';
-import { accountPlatforms, matchAccountId, platformSlug } from '../src/cutloom-bridge.mjs';
+import { accountPlatforms, matchAccountId, platformSlug } from '../src/inchwise-bridge.mjs';
 import { openSidecarDB } from '../src/db.mjs';
 import { createHub } from '../src/hub.mjs';
 
@@ -30,7 +30,7 @@ test('platform names match the way the app spells them, and a brand covers only 
 });
 
 function hubWith(fetchAccounts) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m6-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m6-'));
   const opened = [];
   const checked = [];
   const db = openSidecarDB(path.join(tmp, 'hub.db'));
@@ -80,7 +80,7 @@ test('a brand with no accounts opens nothing; an unreadable 积微 still lets yo
 });
 
 test('collecting reads only the added platforms, and skips the browser when there are none', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m6c-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m6c-'));
   const db = openSidecarDB(path.join(tmp, 'hub.db'));
   try {
     const empty = await collectBrandTelemetry({
@@ -122,7 +122,7 @@ test('an unreadable 积微 makes 登录体检 say so instead of alerting on plat
 
 test('a brand name finds its own browser: explicit entries stay, 「莫扬」 is the 莫扬Moyang browser, and a vague name is refused', async () => {
   const { resolveBrandProfile, sameBrowser } = await import('../src/config.mjs');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m6p-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m6p-'));
   const write = (profiles) => {
     const file = path.join(tmp, `c${Math.random()}.json`);
     fs.writeFileSync(file, JSON.stringify({ profiles }));
@@ -148,7 +148,7 @@ test('a brand name finds its own browser: explicit entries stay, 「莫扬」 is
 
 test('collecting every browser never lets two of them write to the same 积微 brand', async () => {
   const { collectAll } = await import('../src/collectors.mjs');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m6d-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m6d-'));
   const file = path.join(tmp, 'c.json');
   fs.writeFileSync(file, JSON.stringify({ profiles: { 莫扬Moyang: { key: 'moyang', chromePort: 9334 }, 莫扬工作室: { key: 'studio', chromePort: 9500 } } }));
   const config = loadConfig(file);

@@ -1,19 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { ALL_PLATFORMS, isExecutableFile, resolveCutLoomBin } from './config.mjs';
+import { ALL_PLATFORMS, isExecutableFile, resolveInchwiseBin } from './config.mjs';
 
-export function resolveCutLoomRoot(config, rootOverride) {
-  return rootOverride || config.cutloomRoot || path.join(os.homedir(), 'Library', 'Application Support', 'MediaWorkbench');
+export function resolveInchwiseRoot(config, rootOverride) {
+  return rootOverride || config.inchwiseRoot || path.join(os.homedir(), 'Library', 'Application Support', 'MediaWorkbench');
 }
 
-export function runCutLoomCLI(config, cliArgs, { rootOverride } = {}) {
-  const bin = config.cutloomBin || resolveCutLoomBin();
+export function runInchwiseCLI(config, cliArgs, { rootOverride } = {}) {
+  const bin = config.inchwiseBin || resolveInchwiseBin();
   if (!isExecutableFile(bin)) {
     throw new Error(`找不到积微可执行文件：${bin}`);
   }
   const fullArgs = [...cliArgs];
-  const effectiveRoot = rootOverride || config.cutloomRoot;
+  const effectiveRoot = rootOverride || config.inchwiseRoot;
   if (effectiveRoot && !fullArgs.includes('--root')) {
     fullArgs.push('--root', effectiveRoot);
   }
@@ -21,8 +21,8 @@ export function runCutLoomCLI(config, cliArgs, { rootOverride } = {}) {
   return stdout;
 }
 
-export function fetchCutLoomAccounts(config, opts = {}) {
-  const raw = runCutLoomCLI(config, ['--export', 'accounts'], opts);
+export function fetchInchwiseAccounts(config, opts = {}) {
+  const raw = runInchwiseCLI(config, ['--export', 'accounts'], opts);
   const parsed = JSON.parse(raw);
   return parsed.accounts || [];
 }
@@ -45,8 +45,8 @@ export function platformSlug(name) {
 
 /// Each account's works as 复盘 lists them (`--export account-works`): ids, titles, links and the comment count the
 /// platform last reported.
-export function fetchCutLoomAccountWorks(config, opts = {}) {
-  const raw = runCutLoomCLI(config, ['--export', 'account-works'], opts);
+export function fetchInchwiseAccountWorks(config, opts = {}) {
+  const raw = runInchwiseCLI(config, ['--export', 'account-works'], opts);
   return JSON.parse(raw).accounts || [];
 }
 
@@ -81,7 +81,7 @@ export function matchAccountId(accounts, brand, platformSlugOrName) {
   return hits.length === 1 ? hits[0].id : null;
 }
 
-/// Strictly submits via `--source agent:maitian-chrome` so CutLoom holds the snapshot in `pending` review.
+/// Strictly submits via `--source agent:maitian-chrome` so Inchwise holds the snapshot in `pending` review.
 export function submitPendingFollowerSnapshot(config, {
   accountId,
   date,
@@ -92,7 +92,7 @@ export function submitPendingFollowerSnapshot(config, {
 } = {}) {
   if (!accountId) throw new Error('submitPendingFollowerSnapshot 缺少 accountId');
   const safeSource = String(source || '').startsWith('agent:') ? source : `agent:${source || 'maitian-chrome'}`;
-  const stdout = runCutLoomCLI(
+  const stdout = runInchwiseCLI(
     config,
     [
       'account', 'snapshot', 'add',
@@ -113,7 +113,7 @@ export function submitPendingFollowerSnapshot(config, {
 export function submitFollowerSnapshot(config, { accountId, date, followers, profileKey, capturedAt = null, rootOverride } = {}) {
   if (!accountId) throw new Error('submitFollowerSnapshot 缺少 accountId');
   const key = String(profileKey || 'chrome').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40) || 'chrome';
-  const stdout = runCutLoomCLI(config, [
+  const stdout = runInchwiseCLI(config, [
     'account', 'snapshot', 'add',
     '--account', accountId,
     '--date', date,
@@ -125,6 +125,6 @@ export function submitFollowerSnapshot(config, { accountId, date, followers, pro
 }
 
 export function fetchWidgetSummary(config, opts = {}) {
-  const stdout = runCutLoomCLI(config, ['--export', 'widget-summary'], opts);
+  const stdout = runInchwiseCLI(config, ['--export', 'widget-summary'], opts);
   return JSON.parse(stdout);
 }

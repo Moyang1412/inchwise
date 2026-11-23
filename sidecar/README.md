@@ -13,7 +13,9 @@
 
 ## 快速使用
 
-将 `cutloomBin` 留空即可自动查找 `Inchwise.app/Contents/MacOS/Inchwise`，并兼容旧版 `CutLoom.app`。测试其他构建目录时，可通过 `CUTLOOM_BIN` 指定可执行文件路径。
+将 `inchwiseBin` 留空即可自动查找本项目 `dist-next/` 或 `dist/` 里的 `Inchwise.app`，并兼容旧版 `CutLoom.app`；配置里留着旧项目文件夹的构建路径时，也会改找本项目的构建。测试其他构建目录时，可通过 `INCHWISE_BIN` 指定可执行文件路径。3.0 以前的配置名 `cutloomBin`、`cutloomRoot` 和环境变量 `CUTLOOM_BIN`、`CUTLOOM_ROOT` 仍然有效，新名字优先。
+
+浏览器资料目录 `~/Library/Application Support/CutLoomSidecar/` 沿用旧名，3.0 不搬动，免得已登录的账号要重新登录。
 
 ```bash
 cd sidecar

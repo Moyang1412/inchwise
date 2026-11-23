@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { isExecutableFile, loadConfig, resolveCutLoomBin } from '../src/config.mjs';
+import { isExecutableFile, loadConfig, resolveInchwiseBin } from '../src/config.mjs';
 import { openSidecarDB } from '../src/db.mjs';
 import { collectBrandTelemetry } from '../src/collectors.mjs';
-import { fetchWidgetSummary, matchAccountId, runCutLoomCLI } from '../src/cutloom-bridge.mjs';
+import { fetchWidgetSummary, matchAccountId, runInchwiseCLI } from '../src/inchwise-bridge.mjs';
 import { resolveFollowerSeries } from '../src/followers.mjs';
 import { parseMetricNumber } from '../src/metrics.mjs';
 
@@ -53,37 +53,84 @@ test('the native bridge prefers Inchwise and falls back to the executable legacy
     fs.writeFileSync(file, `#!/bin/sh\ncat <<'OUTPUT'\n${label}\nOUTPUT\n`, { mode });
   };
 
-  assert.equal(resolveCutLoomBin('', projectDir), current);
+  assert.equal(resolveInchwiseBin('', projectDir), current);
   writeBin(legacy, 'legacy', 0o755);
-  const fallback = resolveCutLoomBin('', projectDir);
+  const fallback = resolveInchwiseBin('', projectDir);
   assert.equal(fallback, legacy);
-  assert.equal(runCutLoomCLI({ cutloomBin: fallback }, []).trim(), 'legacy');
+  assert.equal(runInchwiseCLI({ inchwiseBin: fallback }, []).trim(), 'legacy');
 
   writeBin(current, 'current', 0o644);
-  assert.equal(resolveCutLoomBin('', projectDir), legacy);
+  assert.equal(resolveInchwiseBin('', projectDir), legacy);
   fs.chmodSync(current, 0o755);
-  assert.equal(resolveCutLoomBin('', projectDir), current);
-  assert.equal(resolveCutLoomBin(legacy, projectDir), current);
-  assert.equal(runCutLoomCLI({ cutloomBin: current }, []).trim(), 'current');
-  assert.equal(runCutLoomCLI({ cutloomBin: legacy }, []).trim(), 'legacy');
+  assert.equal(resolveInchwiseBin('', projectDir), current);
+  assert.equal(resolveInchwiseBin(legacy, projectDir), current);
+  assert.equal(runInchwiseCLI({ inchwiseBin: current }, []).trim(), 'current');
+  assert.equal(runInchwiseCLI({ inchwiseBin: legacy }, []).trim(), 'legacy');
   const customBin = path.join(projectDir, 'custom-entry');
-  assert.equal(resolveCutLoomBin(customBin, projectDir), customBin);
-  assert.throws(() => runCutLoomCLI({ cutloomBin: customBin }, []), /找不到积微可执行文件/);
+  assert.equal(resolveInchwiseBin(customBin, projectDir), customBin);
+  assert.throws(() => runInchwiseCLI({ inchwiseBin: customBin }, []), /找不到积微可执行文件/);
+});
+
+test('a build path left in config by the old project folder finds this project\'s build', (t) => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-moved-test-'));
+  t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+  const current = path.join(projectDir, 'dist-next', 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise');
+  fs.mkdirSync(path.dirname(current), { recursive: true });
+  fs.writeFileSync(current, '#!/bin/sh\necho current\n', { mode: 0o755 });
+  const oldFolder = path.join(os.tmpdir(), 'no-such-media-workbench');
+  for (const stale of [
+    path.join(oldFolder, 'dist-next', 'CutLoom.app', 'Contents', 'MacOS', 'Inchwise'),
+    path.join(oldFolder, 'dist-next', 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise'),
+    path.join(oldFolder, 'dist', 'CutLoom.app', 'Contents', 'MacOS', 'CutLoom'),
+  ]) {
+    assert.equal(resolveInchwiseBin(stale, projectDir), current, stale);
+  }
+  // A missing path that is not one of our builds is kept, so the error names what the user wrote.
+  const custom = path.join(oldFolder, 'bin', 'Inchwise');
+  assert.equal(resolveInchwiseBin(custom, projectDir), custom);
+});
+
+test('config and environment take the Inchwise names first and still read the CutLoom ones', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-cfg-names-'));
+  const saved = Object.fromEntries(['INCHWISE_BIN', 'CUTLOOM_BIN', 'INCHWISE_ROOT', 'CUTLOOM_ROOT'].map((k) => [k, process.env[k]]));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  });
+  for (const k of Object.keys(saved)) delete process.env[k];
+  const exe = path.join(dir, 'custom-bin');
+  fs.writeFileSync(exe, '#!/bin/sh\n', { mode: 0o755 });
+  const write = (obj) => { const f = path.join(dir, `c${Math.random()}.json`); fs.writeFileSync(f, JSON.stringify(obj)); return f; };
+
+  let cfg = loadConfig(write({ cutloomBin: exe, cutloomRoot: '/tmp/old-root' }));
+  assert.equal(cfg.inchwiseBin, exe);
+  assert.equal(cfg.inchwiseRoot, '/tmp/old-root');
+  cfg = loadConfig(write({ inchwiseBin: exe, cutloomBin: '/nope', inchwiseRoot: '/tmp/new-root', cutloomRoot: '/tmp/old-root' }));
+  assert.equal(cfg.inchwiseBin, exe);
+  assert.equal(cfg.inchwiseRoot, '/tmp/new-root');
+  process.env.CUTLOOM_ROOT = '/tmp/env-old';
+  assert.equal(loadConfig(write({})).inchwiseRoot, '/tmp/env-old');
+  process.env.INCHWISE_ROOT = '/tmp/env-new';
+  process.env.CUTLOOM_BIN = '/tmp/env-old-bin';
+  process.env.INCHWISE_BIN = '/tmp/env-new-bin';
+  cfg = loadConfig(write({ inchwiseRoot: '/tmp/file-root' }));
+  assert.equal(cfg.inchwiseRoot, '/tmp/env-new');
+  assert.equal(cfg.inchwiseBin, '/tmp/env-new-bin');
 });
 
 test('collectBrandTelemetry puts browser-read followers into effect at once', async (t) => {
   const cfg = loadConfig();
-  if (!isExecutableFile(cfg.cutloomBin)) {
-    t.skip('Build Inchwise or set CUTLOOM_BIN to run the native bridge integration');
+  if (!isExecutableFile(cfg.inchwiseBin)) {
+    t.skip('Build Inchwise or set INCHWISE_BIN to run the native bridge integration');
     return;
   }
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cutloom-m3-bridge-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-m3-bridge-'));
   const isolatedRoot = path.join(tmp, 'root');
 
   try {
     // An isolated Inchwise workspace with the extended preset accounts.
-    execFileSync(cfg.cutloomBin, ['--seed-extended-accounts', '--root', isolatedRoot]);
+    execFileSync(cfg.inchwiseBin, ['--seed-extended-accounts', '--root', isolatedRoot]);
     const db = openSidecarDB(path.join(tmp, 'hub.db'));
 
     const notifications = [];
