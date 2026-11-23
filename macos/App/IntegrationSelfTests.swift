@@ -5,7 +5,7 @@ enum IntegrationSelfTests {
     private static let fixtureKey = "not-a-real-key"
 
     static func run() async -> Int32 {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cutloom-integrations-test-\(UUID().uuidString)", isDirectory: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-integrations-test-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -196,7 +196,7 @@ enum IntegrationSelfTests {
             let prefix = Data("Content-Type: audio/wav\r\n\r\n".utf8)
             try check(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true, "ASR multipart")
             guard let body = request.httpBody, let audioStart = body.range(of: prefix)?.upperBound,
-                  let audioEnd = body.range(of: Data("\r\n--CutLoom-".utf8), in: audioStart..<body.endIndex)?.lowerBound else {
+                  let audioEnd = body.range(of: Data("\r\n--Inchwise-".utf8), in: audioStart..<body.endIndex)?.lowerBound else {
                 throw FixtureFailure("ASR audio body")
             }
             let wav = body.subdata(in: audioStart..<audioEnd)

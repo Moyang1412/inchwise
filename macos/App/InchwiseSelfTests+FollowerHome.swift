@@ -8,7 +8,7 @@ extension AppDelegate {
             return [view] + view.subviews.flatMap { views(in: $0) }
         }
 
-        let suite = "CutLoom.FollowerHomeTest.\(UUID().uuidString)"
+        let suite = "Inchwise.FollowerHomeTest.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { return "follower-home: defaults unavailable" }
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = WorkspaceStore(rootOverride: root)
@@ -38,14 +38,14 @@ extension AppDelegate {
 
         let dashboard = today.followerDashboard
         let dashboardViews = views(in: dashboard)
-        let cards = dashboardViews.filter { $0.identifier?.rawValue.hasPrefix("cutloom.today.follower-platform.") == true }
-        guard Set(cards.compactMap { $0.identifier?.rawValue }) == ["cutloom.today.follower-platform.B站", "cutloom.today.follower-platform.抖音"],
+        let cards = dashboardViews.filter { $0.identifier?.rawValue.hasPrefix("inchwise.today.follower-platform.") == true }
+        guard Set(cards.compactMap { $0.identifier?.rawValue }) == ["inchwise.today.follower-platform.B站", "inchwise.today.follower-platform.抖音"],
               dashboardViews.compactMap({ $0 as? NSButton }).contains(where: { $0.title == "录入或连接账号" }),
               dashboardViews.compactMap({ $0 as? NSTextField }).contains(where: { $0.stringValue == "1.01 万" }),
               dashboard.visibleColumnCount == 4 else { return "follower-home: cards, mixed empty state or wide grid" }
         // The next round number: 10,100 is heading for 2 万.
         guard dashboard.milestoneForTest?.target == 20_000,
-              dashboardViews.contains(where: { $0.identifier?.rawValue == "cutloom.today.follower-milestone" }) else {
+              dashboardViews.contains(where: { $0.identifier?.rawValue == "inchwise.today.follower-milestone" }) else {
             return "follower-home: the milestone line (\(String(describing: dashboard.milestoneForTest)))"
         }
         // One growth chart for every platform; each compact card says how much its platform moved in the range.
@@ -64,7 +64,7 @@ extension AppDelegate {
         window.setContentSize(NSSize(width: 1060, height: 750))
         window.contentView?.layoutSubtreeIfNeeded()
         guard dashboard.visibleColumnCount == 2,
-              let period = dashboardViews.compactMap({ $0 as? NSSegmentedControl }).first(where: { $0.identifier?.rawValue == "cutloom.today.follower-period" }),
+              let period = dashboardViews.compactMap({ $0 as? NSSegmentedControl }).first(where: { $0.identifier?.rawValue == "inchwise.today.follower-period" }),
               period.selectedSegment == 1 else { return "follower-home: compact grid or default 30-day period" }
         period.selectedSegment = 0
         _ = period.sendAction(period.action, to: period.target)
@@ -73,7 +73,7 @@ extension AppDelegate {
         }
         let reopened = InboxDashboardView(store: store, defaults: defaults)
         reopened.reload(now: now)
-        guard views(in: reopened.followerDashboard).compactMap({ $0 as? NSSegmentedControl }).first(where: { $0.identifier?.rawValue == "cutloom.today.follower-period" })?.selectedSegment == 0 else {
+        guard views(in: reopened.followerDashboard).compactMap({ $0 as? NSSegmentedControl }).first(where: { $0.identifier?.rawValue == "inchwise.today.follower-period" })?.selectedSegment == 0 else {
             return "follower-home: period setting did not persist"
         }
         guard FollowerTrendAppearance.deltaColor(1, defaults: defaults) == .systemRed,
@@ -90,7 +90,7 @@ extension AppDelegate {
             return "follower-home: daily startup and same-day workspace restoration"
         }
 
-        let firstCard = views(in: dashboard).first { $0.identifier?.rawValue == "cutloom.today.follower-platform.B站" }
+        let firstCard = views(in: dashboard).first { $0.identifier?.rawValue == "inchwise.today.follower-platform.B站" }
         // 今天's platform card opens a peek (photo, followers, latest works); its 「在账号页查看」 opens 账号 on that account.
         guard firstCard?.accessibilityPerformPress() == true, dashboard.peek.platform == "B站",
               let peek = dashboard.peek.contentForTest, peek.accountIDs == [first.id] else {

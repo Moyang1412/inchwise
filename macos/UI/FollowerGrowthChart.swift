@@ -68,7 +68,7 @@ final class FollowerGrowthChart: NSView {
     init(defaults: UserDefaults) {
         self.defaults = defaults
         super.init(frame: .zero)
-        identifier = .init("cutloom.today.growth-chart")
+        identifier = .init("inchwise.today.growth-chart")
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
         setAccessibilityElement(true)

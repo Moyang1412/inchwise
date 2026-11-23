@@ -59,7 +59,7 @@ enum DelimitedTable {
             }
             index = next
         }
-        if inQuotes { throw NSError(domain: "CutLoom.CSV", code: 1, userInfo: [NSLocalizedDescriptionKey: "第\(recordStartLine)行有未闭合的双引号，请修正后重新选文件。"] ) }
+        if inQuotes { throw NSError(domain: "Inchwise.CSV", code: 1, userInfo: [NSLocalizedDescriptionKey: "第\(recordStartLine)行有未闭合的双引号，请修正后重新选文件。"] ) }
         if !currentCell.isEmpty || !currentFields.isEmpty {
             currentFields.append(currentCell.trimmingCharacters(in: .whitespacesAndNewlines))
             if currentFields.contains(where: { !$0.isEmpty }) {

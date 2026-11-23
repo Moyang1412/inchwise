@@ -1,7 +1,7 @@
 import Foundation
 
 extension Notification.Name {
-    static let accountAvatarsDidChange = Notification.Name("CutLoom.accountAvatarsDidChange")
+    static let accountAvatarsDidChange = Notification.Name("Inchwise.accountAvatarsDidChange")
 }
 
 extension WorkspaceStore {

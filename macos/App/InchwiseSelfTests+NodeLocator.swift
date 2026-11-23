@@ -17,7 +17,7 @@ extension AppDelegate {
             try? fm.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             fm.createFile(atPath: full, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
         }
-        let defaults = UserDefaults(suiteName: "CutLoom.NodeLocatorTest.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(suiteName: "Inchwise.NodeLocatorTest.\(UUID().uuidString)") ?? .standard
         let lookup: (URL) -> String? = { url in versions[String(url.path.dropFirst(home.count))] }
         let found = NodeLocator.locate(defaults: defaults, home: home, environmentPath: "/usr/bin:/bin", askLoginShell: false, versionOf: lookup)
         guard case .found(let url, "v22.23.5") = found, url.path.hasSuffix("/.local/node22/bin/node") else {

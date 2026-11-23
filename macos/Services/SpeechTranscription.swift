@@ -8,7 +8,7 @@ enum SpeechTranscription {
             throw IntegrationError.message("请选择本地音频或视频文件。")
         }
         let files = FileManager.default
-        let directory = files.temporaryDirectory.appendingPathComponent("cutloom-speech-\(UUID().uuidString)", isDirectory: true)
+        let directory = files.temporaryDirectory.appendingPathComponent("inchwise-speech-\(UUID().uuidString)", isDirectory: true)
         try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: directory) }
         try await prepareSpeechAudio(at: resolved, in: directory)

@@ -268,7 +268,7 @@ extension WorkspaceStore {
             }) == true { return }
             if ContinuousClock.now >= deadline {
                 let ownerDesc = owner.map { "PID \($0)" } ?? "未知进程"
-                throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "工作台正在被另一个进程写入（\(ownerDesc)）"])
+                throw NSError(domain: "Inchwise", code: 409, userInfo: [NSLocalizedDescriptionKey: "工作台正在被另一个进程写入（\(ownerDesc)）"])
             }
             Thread.sleep(forTimeInterval: 0.025)
         }
@@ -301,7 +301,7 @@ extension WorkspaceStore {
         if reason == "initialize" || reason == "migrate" {
             let disk = fileManager.fileExists(atPath: stateURL.path) ? try Data(contentsOf: stateURL) : nil
             guard disk == loadedDiskBytes else {
-                throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试", "staleState": true])
+                throw NSError(domain: "Inchwise", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试", "staleState": true])
             }
         }
         if fileManager.fileExists(atPath: stateURL.path) && reason != "initialize" && reason != "migrate" && reason != "recover_backup" {
@@ -314,7 +314,7 @@ extension WorkspaceStore {
                 diskHash = validatedStoredHash(diskState) ?? ""
             }
             guard diskHash == beforeHash else {
-                throw NSError(domain: "MediaWorkbench", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试", "staleState": true])
+                throw NSError(domain: "Inchwise", code: 409, userInfo: [NSLocalizedDescriptionKey: "状态已被另一个进程更新，请重新读取后再试", "staleState": true])
             }
         }
         _ = ensureCoreMeta(calculateHash: false)
@@ -424,7 +424,7 @@ extension WorkspaceStore {
 
     func decodeStateObject(_ data: Data) throws -> [String: Any] {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "MediaWorkbench", code: 1, userInfo: [NSLocalizedDescriptionKey: "JSON 不是对象"])
+            throw NSError(domain: "Inchwise", code: 1, userInfo: [NSLocalizedDescriptionKey: "JSON 不是对象"])
         }
         return object
     }

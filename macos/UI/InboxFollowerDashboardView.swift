@@ -35,7 +35,7 @@ final class InboxFollowerDashboardView: NSView {
         control.segmentStyle = .roundRect
         control.controlSize = .small
         control.selectedSegment = defaults.integer(forKey: Self.chartModeKey) == 1 ? 1 : 0
-        control.identifier = .init("cutloom.today.follower-chart-mode")
+        control.identifier = .init("inchwise.today.follower-chart-mode")
         control.setAccessibilityLabel("曲线显示涨了多少还是粉丝总量")
         control.setToolTip("增量：从区间第一天起涨了多少", forSegment: 0)
         control.setToolTip("总量：每个平台的粉丝数", forSegment: 1)
@@ -62,7 +62,7 @@ final class InboxFollowerDashboardView: NSView {
         self.store = store
         self.defaults = defaults
         super.init(frame: .zero)
-        identifier = .init("cutloom.today.followers")
+        identifier = .init("inchwise.today.followers")
         for column in [stack, grid] {
             column.orientation = .vertical
             column.alignment = .leading
@@ -74,7 +74,7 @@ final class InboxFollowerDashboardView: NSView {
         periodControl.selectedSegment = Self.periods.firstIndex(of: defaults.integer(forKey: Self.periodKey)) ?? 1
         periodControl.target = self
         periodControl.action = #selector(changePeriod)
-        periodControl.identifier = .init("cutloom.today.follower-period")
+        periodControl.identifier = .init("inchwise.today.follower-period")
         periodControl.setAccessibilityLabel("粉丝走势区间")
         periodControl.setContentCompressionResistancePriority(.required, for: .horizontal)
         NotificationCenter.default.addObserver(self, selector: #selector(avatarsChanged), name: .accountAvatarsDidChange, object: nil)
@@ -301,7 +301,7 @@ final class InboxFollowerDashboardView: NSView {
     /// fresher number than the day's automatic fetch. Kept across re-renders so its 「正在刷新…」 survives a reload.
     private(set) lazy var refreshButton: NSButton = {
         let button = PanelUI.makePillButton("刷新粉丝", symbol: "arrow.clockwise", target: self, action: #selector(refreshFollowersTapped))
-        button.identifier = .init("cutloom.today.follower-refresh")
+        button.identifier = .init("inchwise.today.follower-refresh")
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
     }()
@@ -408,7 +408,7 @@ final class FollowerPlatformCard: ThemedLayerView {
     init(platform: String, trend: FollowerTrend, days: Int, defaults: UserDefaults, store: WorkspaceStore, manageButton: NSButton?) {
         self.platform = platform
         super.init(frame: .zero)
-        identifier = .init("cutloom.today.follower-platform.\(platform)")
+        identifier = .init("inchwise.today.follower-platform.\(platform)")
         cornerRadiusValue = ThemeTokens.Radius.lg
         makeRaised()
         focusRingType = .none

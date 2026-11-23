@@ -557,7 +557,7 @@ extension AppDelegate {
         let stateDataBefore = try? Data(contentsOf: root.appendingPathComponent("state.json"))
         let dryCode = AccountAgentCLI.run(
             args: [
-                "CutLoom", "--root", root.path,
+                "Inchwise", "--root", root.path,
                 "account", "snapshot", "add",
                 "--account", targetID, "--date", "2026-11-12",
                 "--followers", "1.3万", "--source", "agent:cli-bot", "--dry-run",

@@ -8,7 +8,7 @@ enum PanelActivity {
         var progress = "进行中"
     }
 
-    static let changed = Notification.Name("CutLoom.panelActivityChanged")
+    static let changed = Notification.Name("Inchwise.panelActivityChanged")
     private(set) static var entries: [UUID: Entry] = [:]
 
     static func begin(_ title: String, cancel: (() -> Void)? = nil) -> UUID {
@@ -35,7 +35,7 @@ extension PanelUI {
     static func makeIconButton(_ symbol: String, title: String, target: AnyObject, action: Selector) -> NSButton {
         let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title) ?? NSImage(), target: target, action: action)
         button.bezelStyle = .rounded
-        button.identifier = NSUserInterfaceItemIdentifier("cutloom.icon-button")
+        button.identifier = NSUserInterfaceItemIdentifier("inchwise.icon-button")
         button.imagePosition = .imageOnly
         button.toolTip = title
         button.setAccessibilityLabel(title)
