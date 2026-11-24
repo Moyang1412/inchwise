@@ -38,7 +38,7 @@ extension AccountsWorkspaceView {
             }
         }
 
-        let collectBtn = PanelUI.makeActionButton("全部账号采集 → 待审", target: self, action: #selector(collectSidecarTapped))
+        let collectBtn = PanelUI.makeActionButton("用登录账号刷新全部", target: self, action: #selector(collectSidecarTapped))
         let widgetBtn = PanelUI.makeActionButton(running ? "停止小组件" : "启动 iPhone 小组件", target: self, action: #selector(toggleWidgetServerTapped))
         let copyWidgetBtn = PanelUI.makeActionButton("复制小组件地址", target: self, action: #selector(copyWidgetInstallURLTapped))
         let scanBtn = PanelUI.makeActionButton("扫描投递", target: self, action: #selector(scanAgentInboxTapped))
@@ -149,6 +149,7 @@ extension AccountsWorkspaceView {
     @objc private func toggleSidecarDetails(_ sender: NSButton) {
         sidecarExpanded.toggle()
         sidecarRenderKey = nil
+        if window != nil { Motion.crossfade(sidecarHost, duration: Motion.reveal, key: "sidecar.toggle") }
         reload()
     }
 

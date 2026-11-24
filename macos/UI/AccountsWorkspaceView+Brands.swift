@@ -112,16 +112,23 @@ extension AccountsWorkspaceView {
         reload()
     }
 
+    func remainingPlatforms(for brand: String) -> [String] {
+        let used = Set(store.accounts.filter { $0.brand == brand }.map(\.platform))
+        return AccountRecord.supportedPlatforms.filter { !used.contains($0) }
+    }
+
     func makeBrandMenu(_ brand: String) -> NSMenu {
         let menu = NSMenu(title: brand)
-        func add(_ title: String, _ action: Selector, _ symbol: String) {
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, _ symbol: String, enabled: Bool = true) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             item.representedObject = brand
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.isEnabled = enabled
             menu.addItem(item)
         }
-        add("添加平台…", #selector(addPlatformTapped(_:)), "plus")
+        add("添加平台…", #selector(addPlatformTapped(_:)), "plus", enabled: !remainingPlatforms(for: brand).isEmpty)
         add("重命名账号…", #selector(renameBrandTapped(_:)), "pencil")
         menu.addItem(.separator())
         add("删除账号…", #selector(deleteBrandTapped(_:)), "trash")
@@ -160,6 +167,9 @@ extension AccountsWorkspaceView {
         titleColumn.spacing = 2
         let add = PanelUI.makePillButton("添加平台…", symbol: "plus", target: self, action: #selector(addPlatformTapped(_:)), style: .quiet)
         add.identifier = NSUserInterfaceItemIdentifier(brand)
+        let hasFreePlatforms = !remainingPlatforms(for: brand).isEmpty
+        add.isEnabled = hasFreePlatforms
+        add.toolTip = hasFreePlatforms ? "给「\(brand)」添加一个还没有的平台" : "已添加全部支持的平台"
         let more = PanelUI.makeMoreMenuButton(Self.detachedItems(makeBrandMenu(brand)).filter { $0.action != #selector(addPlatformTapped(_:)) && !$0.isSeparatorItem })
         titleColumn.setContentCompressionResistancePriority(.init(249), for: .horizontal)
         let spacer = NSView()
@@ -368,11 +378,12 @@ extension AccountsWorkspaceView {
         alert.alertStyle = .warning
         alert.messageText = "删除账号「\(brand)」？"
         alert.informativeText = "它下面的 \(ids.count) 个平台" + (snapshots > 0 ? "和 \(snapshots) 条粉丝快照" : "") + "会一起删除。删错了可以用 ⌘Z 撤销。"
+        alert.addButton(withTitle: "取消")
         let delete = alert.addButton(withTitle: "删除")
         delete.hasDestructiveAction = true
-        alert.addButton(withTitle: "取消")
+        delete.keyEquivalent = ""
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
+            guard let self, response == .alertSecondButtonReturn else { return }
             if let onDeleteBrand = self.onDeleteBrand { onDeleteBrand(ids) }
             else { ids.forEach { _ = self.store.deleteAccount(id: $0) }; self.reload(); self.onMutated?() }
         }

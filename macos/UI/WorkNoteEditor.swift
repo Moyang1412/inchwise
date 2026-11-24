@@ -172,13 +172,15 @@ final class ReviewStepsView: NSStackView {
     func update(videoLinked: Bool, notesFilled: Int) {
         let next: [State] = [.done, videoLinked ? .done : .todo, notesFilled >= 2 ? .done : notesFilled == 1 ? .partial : .todo]
         guard next != states else { return }   // called per keystroke: only touch the labels when a step changes
+        let previous = states
         states = next
-        render()
+        render(previous: previous)
     }
 
-    private func render() {
+    private func render(previous: [State]? = nil) {
         for (index, state) in states.enumerated() {
             let mark = marks[index], label = labels[index]
+            let changed = previous != nil && previous?[index] != state
             switch state {
             case .done:
                 mark.stringValue = "✓"
@@ -193,6 +195,10 @@ final class ReviewStepsView: NSStackView {
                 mark.textColor = .controlAccentColor
                 label.textColor = .labelColor
             }
+            if changed, window != nil {
+                Motion.pop(mark, from: 0.65)
+                Motion.crossfade(label, duration: Motion.quick, key: "step.label.\(index)")
+            }
         }
         let words = ["对照数据", "回看成片", "写笔记"]
         setAccessibilityLabel(zip(words, states).map { "\($0)\($1 == .done ? "已完成" : $1 == .partial ? "写了一半" : "未完成")" }.joined(separator: "，"))
@@ -202,6 +208,12 @@ final class ReviewStepsView: NSStackView {
         for view in arrangedSubviews.dropFirst() where view is NSStackView { addCursorRect(view.frame, cursor: .pointingHand) }
     }
 
-    @objc private func pickTapped() { onPickVideo?() }
-    @objc private func writeTapped() { onWrite?() }
+    @objc private func pickTapped() {
+        if let step = marks[1].superview { Motion.pop(step, from: 0.95) }
+        onPickVideo?()
+    }
+    @objc private func writeTapped() {
+        if let step = marks[2].superview { Motion.pop(step, from: 0.95) }
+        onWrite?()
+    }
 }

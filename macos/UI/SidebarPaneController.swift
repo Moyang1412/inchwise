@@ -86,7 +86,7 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
     @objc private func updateActivity() {
         let count = PanelActivity.entries.count
         activityButton.title = "\(count) 项进行中"
-        activityButton.isHidden = count == 0
+        Motion.setRevealed(activityButton, shown: count > 0)
         if count == 0 { activityPopover.close() }
         else if activityPopover.isShown { populateActivity() }
     }

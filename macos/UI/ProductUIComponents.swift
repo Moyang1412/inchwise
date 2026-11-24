@@ -79,6 +79,7 @@ final class PillBadgeView: ThemedLayerView {
             // A tappable pill is a button to VoiceOver, filled or not.
             setAccessibilityElement(onActivate != nil)
             window?.invalidateCursorRects(for: self)
+            updateTrackingAreas()
             invalidateIntrinsicContentSize()
         }
     }
@@ -95,20 +96,60 @@ final class PillBadgeView: ThemedLayerView {
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill() }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        guard onActivate != nil else { return }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard onActivate != nil, !hovering else { return }
+        hovering = true
+        updateHoverVisual()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard hovering else { return }
+        hovering = false
+        updateHoverVisual()
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let onActivate else { super.mouseDown(with: event); return }
+        Motion.pop(self, from: 0.93)
         window?.makeFirstResponder(self)
         onActivate()
     }
 
     override func keyDown(with event: NSEvent) {
-        if [36, 49, 76].contains(event.keyCode), let onActivate { onActivate() }
-        else { super.keyDown(with: event) }
+        if [36, 49, 76].contains(event.keyCode), let onActivate {
+            Motion.pop(self, from: 0.93)
+            onActivate()
+        } else { super.keyDown(with: event) }
     }
 
     private let label = NSTextField(labelWithString: "")
     private var horizontalInsets: [NSLayoutConstraint] = []
     private(set) var isFilled = false
+    private var baseTint: NSColor = .controlAccentColor
+    private var hovering = false
+
+    private func updateHoverVisual() {
+        if isFilled {
+            let previous = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+            let tint = baseTint, hovered = hovering
+            dynamicBackgroundProvider = { tint.withAlphaComponent(hovered ? 0.19 : 0.12) }
+            animateBackground(from: previous, duration: Motion.quick)
+            return
+        }
+        let duration = Motion.duration(Motion.quick)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            ctx.timingFunction = Motion.easeOut
+            label.animator().alphaValue = hovering ? 0.72 : 1.0
+        }
+    }
 
     init(text: String, tint: NSColor, textColor: NSColor? = nil, attention: Bool = false) {
         super.init(frame: .zero)
@@ -136,12 +177,14 @@ final class PillBadgeView: ThemedLayerView {
 
     func update(text: String, tint: NSColor, textColor: NSColor? = nil, attention: Bool = false) {
         isFilled = attention
+        baseTint = tint
         label.stringValue = text
         label.font = attention ? ThemeTokens.Typography.attention : ThemeTokens.Typography.secondary
         label.textColor = textColor ?? (attention ? tint : .secondaryLabelColor)
         label.toolTip = text
         for inset in horizontalInsets { inset.constant = attention ? ThemeTokens.Spacing.sm : 0 }
-        dynamicBackgroundProvider = attention ? { tint.withAlphaComponent(0.12) } : nil
+        let hovered = hovering
+        dynamicBackgroundProvider = attention ? { tint.withAlphaComponent(hovered ? 0.19 : 0.12) } : nil
         invalidateIntrinsicContentSize()
     }
 

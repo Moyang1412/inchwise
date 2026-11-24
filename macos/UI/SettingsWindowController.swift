@@ -109,8 +109,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         frame.size = target.size
         let duration = animated ? Motion.duration(Motion.reveal) : 0
         if duration > 0 {
+            Motion.crossfade(page, duration: Motion.quick, key: "settings.tab")
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = duration
+                context.timingFunction = Motion.easeOut
                 window.animator().setFrame(frame, display: true)
             }
         } else {

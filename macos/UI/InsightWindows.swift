@@ -111,8 +111,12 @@ class InsightWindowController: NSWindowController, NSWindowDelegate {
 final class WeeklyReportWindowController: InsightWindowController {
     private(set) var weekStart: Date
     private let titleLabel = NSTextField(labelWithString: "")
+    private(set) var nextButton: NSButton?
+    private(set) var copyButton: NSButton?
+    private var copyFeedbackTimer: DispatchSourceTimer?
     private(set) var report: WeeklyReport?
     private var targets: [ClosureTarget] = []
+    private var rowTargets: [ClosureTarget] = []
 
     init(store: WorkspaceStore, openWork: @escaping (String) -> Void, now: Date = Date()) {
         // On Monday the new week has nothing in it yet: open on the week that just ended.
@@ -124,6 +128,8 @@ final class WeeklyReportWindowController: InsightWindowController {
         let next = button("下一周 ›", tip: "看下一周") { [weak self] in self?.move(by: 1) }
         let copy = button("复制", tip: "把周报以 Markdown 文字复制到剪贴板") { [weak self] in self?.copyMarkdown() }
         let save = button("存为 Markdown…", tip: "存成 .md 文件") { [weak self] in self?.saveMarkdown() }
+        nextButton = next
+        copyButton = copy
         [previous, next].forEach { $0.bezelStyle = .texturedRounded }
         for view in [previous, titleLabel, next, NSView(), copy, save] as [NSView] { header.addArrangedSubview(view) }
     }
@@ -143,6 +149,7 @@ final class WeeklyReportWindowController: InsightWindowController {
         guard let moved = calendar.date(byAdding: .weekOfYear, value: weeks, to: weekStart),
               moved <= WeeklyReport.week(containing: Date()).start else { return }
         weekStart = moved
+        if window?.isVisible == true { Motion.crossfade(scroll, duration: Motion.quick, key: "weekly.week") }
         reload()
     }
 
@@ -150,6 +157,18 @@ final class WeeklyReportWindowController: InsightWindowController {
         guard let report else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(report.markdown, forType: .string)
+        guard let copyButton else { return }
+        copyButton.title = "已复制 ✓"
+        Motion.pop(copyButton, from: 0.94)
+        copyFeedbackTimer?.cancel()
+        copyFeedbackTimer = PanelUI.feedbackTimer(after: .milliseconds(1800)) { [weak self] in
+            guard let self else { return }
+            self.copyFeedbackTimer = nil
+            if let btn = self.copyButton {
+                Motion.crossfade(btn, duration: Motion.quick, key: "weekly.copy")
+                btn.title = "复制"
+            }
+        }
     }
 
     private func saveMarkdown() {
@@ -168,6 +187,9 @@ final class WeeklyReportWindowController: InsightWindowController {
         self.report = report
         let thisWeek = WeeklyReport.week(containing: Date()).start == report.interval.start
         titleLabel.stringValue = (thisWeek ? "本周 · " : "") + report.title
+        nextButton?.isEnabled = !thisWeek
+        nextButton?.toolTip = thisWeek ? "已经是本周" : "看下一周"
+        rowTargets.removeAll()
         clearColumn()
 
         addHeading("粉丝")
@@ -228,7 +250,7 @@ final class WeeklyReportWindowController: InsightWindowController {
         title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         title.toolTip = "在复盘里打开这条"
         let target = ClosureTarget { [weak self] _ in self?.openWork(work.id) }
-        targets.append(target)
+        rowTargets.append(target)
         title.target = target
         title.action = #selector(ClosureTarget.fire(_:))
         var meta = "\(work.platform) · \(WeeklyReport.dayText(work.publishedAt))"
@@ -253,6 +275,7 @@ final class ReviewPatternsWindowController: InsightWindowController {
     private let audienceHost = NSStackView()
     private(set) var patterns: ReviewPatterns?
     private var targets: [ClosureTarget] = []
+    private var menuTargets: [ClosureTarget] = []
     private var audienceLoadGeneration = 0
 
     init(store: WorkspaceStore, openWork: @escaping (String) -> Void) {
@@ -260,7 +283,11 @@ final class ReviewPatternsWindowController: InsightWindowController {
         let title = NSTextField(labelWithString: "什么样的作品跑赢平常")
         title.font = NSFont.systemFont(ofSize: 17, weight: .medium)
         brandPopup.controlSize = .small
-        let target = ClosureTarget { [weak self] _ in self?.reload() }
+        let target = ClosureTarget { [weak self] _ in
+            guard let self else { return }
+            if self.window?.isVisible == true { Motion.crossfade(self.scroll, duration: Motion.quick, key: "patterns.brand") }
+            self.reload()
+        }
         targets.append(target)
         brandPopup.target = target
         brandPopup.action = #selector(ClosureTarget.fire(_:))
@@ -280,6 +307,7 @@ final class ReviewPatternsWindowController: InsightWindowController {
 
         let patterns = store.reviewPatterns(brand: brand)
         self.patterns = patterns
+        menuTargets.removeAll()
         clearColumn()
         add(Self.body("每条作品按「它的播放 ÷ 同账号其他作品的中位数」算（不公开播放的平台按赞），只算发布满 7 天的。"
                       + "一组至少 \(ReviewPatterns.minimumGroup) 条才显示。样本少的时候只当参考。",
@@ -312,18 +340,48 @@ final class ReviewPatternsWindowController: InsightWindowController {
             let count = NSTextField(labelWithString: "\(group.count) 条")
             count.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
             count.textColor = .tertiaryLabelColor
-            let row = NSStackView(views: [label, bar, text, count])
+            let row = NSStackView(views: [label, bar, text, count, NSView()])
             row.alignment = .centerY
             row.spacing = 10
-            let titles = group.workIDs.compactMap { store.publishedWork(id: $0)?.title }.prefix(6)
-            row.toolTip = titles.map { "「\($0)」" }.joined(separator: "\n")
-            rows.append(row)
+            let groupRow = PatternGroupRow(content: row)
+            let works = group.workIDs.compactMap { store.publishedWork(id: $0) }
+            let titles = works.prefix(6).map { "「\($0.title)」" }
+            groupRow.toolTip = (titles.isEmpty ? [] : titles + ["点击在复盘中打开"]).joined(separator: "\n")
+            if !works.isEmpty {
+                groupRow.onActivate = { [weak self, weak groupRow] in
+                    guard let self, let groupRow else { return }
+                    if works.count == 1 {
+                        self.openWork(works[0].id)
+                        return
+                    }
+                    self.presentGroupMenu(works: works, anchoredTo: groupRow)
+                }
+            }
+            groupRow.setAccessibilityLabel("\(group.label)，\(versus.text)，\(group.count) 条作品")
+            rows.append(groupRow)
         }
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
+        stack.spacing = 4
+        for row in rows { row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         return stack
+    }
+
+    private func presentGroupMenu(works: [PublishedWork], anchoredTo view: NSView) {
+        menuTargets.removeAll()
+        let menu = NSMenu(title: "作品列表")
+        for work in works.prefix(15) {
+            let basis = work.reviewBasis
+            let metric = basis.value.map { " · \(basis.label) \(PanelUI.formatMetricNumber($0, compact: true))" } ?? ""
+            let item = NSMenuItem(title: "\(work.title)（\(PanelUI.displayPlatformName(work.platform))\(metric)）",
+                                  action: #selector(ClosureTarget.fire(_:)), keyEquivalent: "")
+            let target = ClosureTarget { [weak self] _ in self?.openWork(work.id) }
+            menuTargets.append(target)
+            item.target = target
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 8, y: view.bounds.maxY), in: view)
     }
 
     /// 观众在问: the questions across every video with pulled comments — topics for the next ones.
@@ -347,6 +405,7 @@ final class ReviewPatternsWindowController: InsightWindowController {
     }
 
     private func renderAudience(_ result: (insights: CommentInsights, works: Int)?) {
+        if window?.isVisible == true { Motion.crossfade(audienceHost, duration: Motion.reveal, key: "patterns.audience") }
         audienceHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let (insights, works) = result else {
             PanelUI.addFullWidthRow(Self.body("还没有拉取过评论。在复盘里打开一条作品，点「拉取评论」后，这里会汇总大家在问什么。", color: .secondaryLabelColor, size: 12.5), to: audienceHost)
@@ -392,4 +451,50 @@ final class PatternBarView: NSView {
         NSColor.labelColor.withAlphaComponent(0.35).setFill()
         NSRect(x: mid - 0.5, y: 0, width: 1, height: bounds.height).fill()
     }
+}
+
+/// Interactive pattern row: subtle hover surface, pointing cursor, click opens the group's work(s) in 复盘.
+private final class PatternGroupRow: ThemedLayerView {
+    var onActivate: (() -> Void)?
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            let prev = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+            let over = hovering
+            dynamicBackgroundProvider = over ? { ThemeTokens.cardSurface } : nil
+            if window != nil { animateBackground(from: prev, duration: Motion.quick) }
+        }
+    }
+
+    init(content: NSView) {
+        super.init(frame: .zero)
+        cornerRadiusValue = ThemeTokens.Radius.sm
+        PanelUI.pin(content, inside: self, insets: NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        guard onActivate != nil else { return }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { if onActivate != nil { hovering = true } }
+    override func mouseExited(with event: NSEvent) { Motion.press(self, down: false); hovering = false }
+    override func resetCursorRects() { if onActivate != nil { addCursorRect(bounds, cursor: .pointingHand) } }
+    override func mouseDown(with event: NSEvent) {
+        guard onActivate != nil else { super.mouseDown(with: event); return }
+        Motion.press(self, down: true, amount: 0.992)
+    }
+    override func mouseUp(with event: NSEvent) {
+        Motion.press(self, down: false)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onActivate?() }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func accessibilityPerformPress() -> Bool { guard let onActivate else { return false }; onActivate(); return true }
 }

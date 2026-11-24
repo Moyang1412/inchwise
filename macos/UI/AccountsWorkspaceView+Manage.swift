@@ -66,11 +66,12 @@ extension AccountsWorkspaceView {
         alert.informativeText = snapshots > 0
             ? "它的 \(snapshots) 条粉丝快照会一起删除。删错了可以用 ⌘Z 撤销。"
             : "删错了可以用 ⌘Z 撤销。"
+        alert.addButton(withTitle: "取消")
         let delete = alert.addButton(withTitle: "删除")
         delete.hasDestructiveAction = true
-        alert.addButton(withTitle: "取消")
+        delete.keyEquivalent = ""
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
+            guard let self, response == .alertSecondButtonReturn else { return }
             if let onDeleteAccount = self.onDeleteAccount {
                 onDeleteAccount(id)
             } else {

@@ -1,13 +1,19 @@
 import AppKit
 
 final class AccountTrendChartView: NSView {
-    struct Point {
+    struct Point: Equatable {
         let date: String
         let followers: Int
     }
 
     var chartTitle: String = "粉丝趋势折线" { didSet { needsDisplay = true } }
-    var points: [Point] = [] { didSet { hoveredIndex = nil; needsDisplay = true } }
+    var points: [Point] = [] {
+        didSet {
+            hoveredIndex = nil
+            if window != nil, !oldValue.isEmpty, oldValue != points { Motion.crossfade(self, duration: Motion.quick, key: "account.chart") }
+            needsDisplay = true
+        }
+    }
     /// Platform colour of the account being shown.
     var tint: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
     private(set) var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
@@ -344,12 +350,13 @@ extension AccountsWorkspaceView {
         snapshotsHost.addArrangedSubview(tableHdr)
 
         guard !activeAsc.isEmpty else {
+            let canConnect = FollowerAPI.platforms.contains(acc.platform) && FollowerRefreshCoordinator.binding(for: acc, in: store) == nil
             let emptyCard = PanelUI.makeCard(filled: false)
             let emptyView = PanelUI.makeEmptyState(
                 symbol: "chart.line.uptrend.xyaxis", brand: .insights,
                 title: "暂无已生效快照",
-                subtitle: "在复盘首页确认平台账号后，查询成功的粉丝数会显示在这里。",
-                actionTitle: "查找账号…",
+                subtitle: "连接这个平台或直接在上方录入粉丝数后，历史快照会显示在这里。",
+                actionTitle: canConnect ? "连接平台…" : "去录入数据",
                 target: self,
                 action: #selector(focusManualSnapshotFormTapped),
                 actionProminent: false
@@ -407,6 +414,7 @@ extension AccountsWorkspaceView {
     @objc func toggleAllSnapshotsTapped() {
         showsAllSnapshots.toggle()
         renderedAccountHistory = nil
+        if window != nil { Motion.crossfade(snapshotsHost, duration: Motion.reveal, key: "snapshots.toggle") }
         reloadChartAndSnapshotsTable()
     }
 
@@ -426,7 +434,13 @@ extension AccountsWorkspaceView {
     }
 
     @objc func focusManualSnapshotFormTapped() {
-        onAddPlatform?()
+        if let id = store.selectedAccountID, let acc = store.account(byID: id),
+           FollowerAPI.platforms.contains(acc.platform), FollowerRefreshCoordinator.binding(for: acc, in: store) == nil {
+            onConnectAccount?(acc)
+            return
+        }
+        manualFormCard.scrollToVisible(manualFormCard.bounds.insetBy(dx: 0, dy: -20))
+        window?.makeFirstResponder(followersField)
     }
 
     private func makeSnapshotTableRow(_ snap: AccountSnapshotRecord) -> NSView {
@@ -466,15 +480,14 @@ extension AccountsWorkspaceView {
         sourceLbl.setContentHuggingPriority(.init(1), for: .horizontal)
         sourceLbl.setContentCompressionResistancePriority(.init(249), for: .horizontal)
 
-        let editBtn = PanelUI.makeActionButton("编辑", target: self, action: #selector(editSnapshotRowTapped(_:)))
-        editBtn.controlSize = .small
+        let editBtn = PanelUI.makeInlineButton("编辑", target: self, action: #selector(editSnapshotRowTapped(_:)))
         editBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
         let delBtn = PanelUI.makeInlineButton("删除", target: self, action: #selector(deleteSnapshotRowTapped(_:)))
-        card.revealOnHover([delBtn])
+        card.revealOnHover([editBtn, delBtn])
         delBtn.identifier = NSUserInterfaceItemIdentifier(snap.id)
-        let actRow = NSStackView(views: [delBtn])
+        let actRow = NSStackView(views: [NSView(), editBtn, delBtn])
         actRow.orientation = .horizontal
-        actRow.spacing = 4
+        actRow.spacing = 8
         actRow.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
         actRow.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -506,9 +519,29 @@ extension AccountsWorkspaceView {
         viewsField.stringValue = snap.views.map { "\($0)" } ?? ""
         likesField.stringValue = snap.likes.map { "\($0)" } ?? ""
         worksField.stringValue = snap.works.map { "\($0)" } ?? ""
+        if (snap.views != nil || snap.likes != nil || snap.works != nil), let row = moreFieldsRow.arrangedSubviews.first, row.isHidden {
+            Motion.setRevealed(row, shown: true, in: manualFormCard)
+            moreFieldsButton.title = "收起"
+        }
+        submitButton.title = "保存修改"
+        cancelEditButton.isHidden = false
         editingNoteLabel.stringValue = "正在编辑 \(snap.date) 快照；提交后若同日已存在记录将覆盖并保留旧值备注"
         editingNoteLabel.isHidden = false
         formErrorLabel.isHidden = true
+        manualFormCard.scrollToVisible(manualFormCard.bounds.insetBy(dx: 0, dy: -20))
+        window?.makeFirstResponder(followersField)
+    }
+
+    func updateDateOverwriteHint() {
+        guard editingSnapshotID == nil else { return }
+        guard let accountID = store.selectedAccountID,
+              case .success(let day) = ChineseNumberParser.normalizeDate(dateField.stringValue),
+              let existing = store.existingActiveSnapshot(accountId: accountID, date: day) else {
+            editingNoteLabel.isHidden = true
+            return
+        }
+        editingNoteLabel.stringValue = "该日已有记录（\(PanelUI.formatMetricNumber(existing.followers)) 粉），提交将更新并保留旧值"
+        editingNoteLabel.isHidden = false
     }
 
     @objc func editSnapshotRowTapped(_ sender: NSButton) {
@@ -524,16 +557,23 @@ extension AccountsWorkspaceView {
         alert.alertStyle = .warning
         alert.messageText = "确定删除 \(snap.date) 的账号快照吗？"
         alert.informativeText = "粉丝数：\(PanelUI.formatMetricNumber(snap.followers)) · 来源：\(PanelUI.displayDataSource(snap.source))。删除后不可恢复。"
-        alert.addButton(withTitle: "删除")
         alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
-            if editingSnapshotID == snapID {
-                editingSnapshotID = nil
-                editingNoteLabel.isHidden = true
-            }
-            _ = store.deleteAccountSnapshot(id: snapID)
-            reload()
-            onMutated?()
+        let delete = alert.addButton(withTitle: "删除")
+        delete.hasDestructiveAction = true
+        delete.keyEquivalent = ""
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn else { return }
+            if self.editingSnapshotID == snapID { self.clearFormTapped() }
+            _ = self.store.deleteAccountSnapshot(id: snapID)
+            self.reload()
+            self.onMutated?()
         }
+        if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
+    }
+}
+
+extension AccountsWorkspaceView: NSTextFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) {
+        if (obj.object as? NSTextField) === dateField { updateDateOverwriteHint() }
     }
 }

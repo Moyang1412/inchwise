@@ -398,7 +398,7 @@ final class FollowerPlatformCard: ThemedLayerView {
             active ? NSColor.controlAccentColor.withAlphaComponent(0.75)
                 : hover ? NSColor.controlAccentColor.withAlphaComponent(0.3) : ThemeTokens.raisedBorder
         }
-        borderWidthValue = active ? 1.5 : hover ? 1 : 0.5
+        borderWidthValue = active ? 1.5 : hover ? 1 : 0.5; animateAppearanceChange(duration: Motion.quick)
     }
     /// The range's gain, 「+640 · 近 7 天」, for tests and VoiceOver.
     private(set) var deltaText = ""
@@ -570,7 +570,7 @@ final class FollowerPlatformCard: ThemedLayerView {
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseExited(with event: NSEvent) { Motion.press(self, down: false); hovering = false }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 

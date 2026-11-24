@@ -5,16 +5,24 @@ import AppKit
 /// milestone passed). With 减弱动态效果 on, pages fade and there is no confetti.
 @MainActor
 extension Motion {
-    /// A page you move to: fades in, rises 14 pt and settles from a hair smaller, on a soft spring.
+    /// A page you move to: quick, restrained, centred arrival — fades in with a 6 pt rise and 0.992× centred settle so
+    /// repeated ⌘1–⌘4 switches feel crisp and never drift toward the bottom-left corner.
     static func pageEnter(_ view: NSView) {
-        enter(view, offset: 14)
-        guard !reduced, let layer = view.layer else { return }
-        let settle = CASpringAnimation(keyPath: "transform.scale")
-        settle.fromValue = 0.985
-        settle.toValue = 1
-        settle.stiffness = 220
-        settle.damping = 26
-        settle.duration = settle.settlingDuration
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = layer.animation(forKey: "motion.fade") != nil ? (layer.presentation()?.opacity ?? 0.35) : 0
+        fade.toValue = 1
+        fade.duration = reduced ? quick : reveal
+        fade.timingFunction = easeOut
+        fade.fillMode = .backwards
+        layer.add(fade, forKey: "motion.fade")
+        guard !reduced else { return }
+        let below = (view.superview?.isFlipped ?? false) ? CGFloat(6) : CGFloat(-6)
+        let fromTransform = CATransform3DConcat(scale(0.992, in: layer.bounds), CATransform3DMakeTranslation(0, below, 0))
+        let settle = smoothSpring(keyPath: "transform")
+        settle.fromValue = NSValue(caTransform3D: fromTransform)
+        settle.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         settle.fillMode = .backwards
         layer.add(settle, forKey: "motion.settle")
     }
@@ -41,11 +49,11 @@ extension Motion {
         let turn = CATransition()
         if reduced {
             turn.type = .fade
-            turn.duration = 0.16
+            turn.duration = quick
         } else {
             turn.type = .push
             turn.subtype = forward ? .fromRight : .fromLeft
-            turn.duration = 0.34
+            turn.duration = calm
         }
         turn.timingFunction = easeOut
         layer.add(turn, forKey: "motion.pageTurn")

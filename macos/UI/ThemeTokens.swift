@@ -3,8 +3,12 @@ import Foundation
 import QuartzCore
 
 enum Motion {
-    static let hoverOut = 0.12
-    static let reveal = 0.18
+    static let quick: TimeInterval = 0.12
+    static let hoverOut: TimeInterval = 0.12
+    static let reveal: TimeInterval = 0.18
+    static let standard: TimeInterval = 0.24
+    static let calm: TimeInterval = 0.32
+    static let chartDraw: TimeInterval = 0.56
     static let none: TimeInterval = 0
 
     static func duration(_ value: TimeInterval, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) -> TimeInterval {
@@ -131,8 +135,22 @@ final class ThemedGlassCard: ThemedLayerView {
             dynamicShadowProvider = raised ? { ThemeTokens.raisedShadow } : nil
         }
     }
-    var isSelectedCard: Bool = false { didSet { needsDisplay = true; updateHoverActions(animated: false) } }
-    var isDropHighlighted: Bool = false { didSet { borderWidthValue = isDropHighlighted ? 2 : (raised ? 0.5 : 0) } }
+    var isSelectedCard: Bool = false {
+        didSet {
+            guard isSelectedCard != oldValue else { return }
+            animateAppearanceChange(duration: Motion.reveal)
+            updateHoverActions(animated: true)
+        }
+    }
+    var isDropHighlighted: Bool = false {
+        didSet {
+            guard isDropHighlighted != oldValue else { return }
+            let previousBorder = layer?.presentation()?.borderColor ?? layer?.borderColor
+            let previousWidth = layer?.presentation()?.borderWidth ?? layer?.borderWidth ?? 0
+            borderWidthValue = isDropHighlighted ? 2 : (raised ? 0.5 : 0)
+            animateAppearanceChange(duration: Motion.quick, previousBorder: previousBorder, previousBorderWidth: previousWidth)
+        }
+    }
     var acceptedDropExtensions: [String] = [] {
         didSet {
             if acceptedDropExtensions.isEmpty { unregisterDraggedTypes() }
@@ -159,8 +177,14 @@ final class ThemedGlassCard: ThemedLayerView {
 
     override func mouseDown(with event: NSEvent) {
         guard let onActivate else { super.mouseDown(with: event); return }
+        Motion.press(self, down: true, amount: 0.985)
         window?.makeFirstResponder(self)
         onActivate()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if onActivate != nil { Motion.press(self, down: false) }
+        super.mouseUp(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -219,17 +243,11 @@ final class ThemedGlassCard: ThemedLayerView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        Motion.press(self, down: false)
         let previousColor = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
         pointerOver = false
         updateHoverActions(animated: true)
-        let duration = Motion.duration(Motion.hoverOut)
-        guard duration > 0, let previousColor else { return }
-        updateLayer()
-        let transition = CABasicAnimation(keyPath: "backgroundColor")
-        transition.fromValue = previousColor
-        transition.duration = duration
-        transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer?.add(transition, forKey: "hoverBackground")
+        animateBackground(from: previousColor, duration: Motion.hoverOut)
     }
 
     init(radius: CGFloat, filled: Bool) {
@@ -342,6 +360,53 @@ class ThemedLayerView: NSView {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
+
+    /// Smoothly transitions the layer's background color from a prior color without layout work.
+    func animateBackground(from previousColor: CGColor?, duration: TimeInterval) {
+        let resolved = Motion.duration(duration)
+        guard resolved > 0, let previousColor, let layer else { needsDisplay = true; return }
+        updateLayer()
+        let transition = CABasicAnimation(keyPath: "backgroundColor")
+        transition.fromValue = previousColor
+        transition.toValue = layer.backgroundColor
+        transition.duration = resolved
+        transition.timingFunction = Motion.easeOut
+        layer.add(transition, forKey: "hoverBackground")
+    }
+
+    /// Smoothly transitions background, border colour and border width from their current presentation values.
+    func animateAppearanceChange(duration: TimeInterval = Motion.quick, previousBorder: CGColor? = nil, previousBorderWidth: CGFloat? = nil) {
+        let prevBg = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+        let prevBorder = previousBorder ?? layer?.presentation()?.borderColor ?? layer?.borderColor
+        let prevWidth = previousBorderWidth ?? layer?.presentation()?.borderWidth ?? layer?.borderWidth
+        let resolved = Motion.duration(duration)
+        guard resolved > 0, let layer, window != nil else { needsDisplay = true; return }
+        updateLayer()
+        if let prevBg, prevBg != layer.backgroundColor {
+            let bg = CABasicAnimation(keyPath: "backgroundColor")
+            bg.fromValue = prevBg
+            bg.toValue = layer.backgroundColor
+            bg.duration = resolved
+            bg.timingFunction = Motion.easeOut
+            layer.add(bg, forKey: "hoverBackground")
+        }
+        if let prevBorder, prevBorder != layer.borderColor {
+            let border = CABasicAnimation(keyPath: "borderColor")
+            border.fromValue = prevBorder
+            border.toValue = layer.borderColor
+            border.duration = resolved
+            border.timingFunction = Motion.easeOut
+            layer.add(border, forKey: "hoverBorder")
+        }
+        if let prevWidth, abs(prevWidth - layer.borderWidth) > 0.05 {
+            let width = CABasicAnimation(keyPath: "borderWidth")
+            width.fromValue = prevWidth
+            width.toValue = layer.borderWidth
+            width.duration = resolved
+            width.timingFunction = Motion.easeOut
+            layer.add(width, forKey: "hoverBorderWidth")
+        }
+    }
 }
 
 /// Text editors use the system text surface and native scrolling.
@@ -361,12 +426,15 @@ final class ThemedScrollView: NSScrollView {
 final class ToastBannerView: ThemedLayerView {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
+    private var visibilityToken = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         cornerRadiusValue = ThemeTokens.Radius.lg
         dynamicBackgroundProvider = { ThemeTokens.elevatedSurface }
+        dynamicShadowProvider = { ThemeTokens.raisedShadow }
+        shadowRadiusValue = 14
         isHidden = true
         alphaValue = 0
 
@@ -405,6 +473,8 @@ final class ToastBannerView: ThemedLayerView {
 
     func show(message: String, symbol: String = "checkmark.circle.fill", tint: NSColor = .systemGreen) {
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        visibilityToken &+= 1
+        let wasHidden = isHidden || alphaValue < 0.05
         if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
             iconView.image = sym.withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
             iconView.contentTintColor = tint
@@ -412,22 +482,48 @@ final class ToastBannerView: ThemedLayerView {
         label.stringValue = message
         isHidden = false
         needsDisplay = true
+        layoutSubtreeIfNeeded()
+        if wasHidden, !Motion.reduced, let layer {
+            let from = CATransform3DConcat(Motion.scale(0.96, in: layer.bounds), CATransform3DMakeTranslation(0, -6, 0))
+            let spring = Motion.smoothSpring(keyPath: "transform")
+            spring.fromValue = NSValue(caTransform3D: layer.presentation()?.transform ?? from)
+            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = CATransform3DIdentity
+            CATransaction.commit()
+            layer.add(spring, forKey: "toast.motion")
+        } else if !wasHidden {
+            Motion.crossfade(self, duration: Motion.quick, key: "toast.swap")
+        }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = Motion.duration(Motion.reveal)
+            ctx.timingFunction = Motion.easeOut
             animator().alphaValue = 1.0
         }
     }
 
     func hide() {
         guard !isHidden else { return }
+        visibilityToken &+= 1
+        let token = visibilityToken
+        if !Motion.reduced, let layer {
+            let drop = CABasicAnimation(keyPath: "transform")
+            drop.fromValue = NSValue(caTransform3D: layer.presentation()?.transform ?? CATransform3DIdentity)
+            drop.toValue = NSValue(caTransform3D: CATransform3DConcat(Motion.scale(0.97, in: layer.bounds), CATransform3DMakeTranslation(0, -4, 0)))
+            drop.duration = Motion.reveal
+            drop.timingFunction = Motion.easeOut
+            layer.add(drop, forKey: "toast.motion")
+        }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = Motion.duration(Motion.reveal)
+            ctx.timingFunction = Motion.easeOut
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                if self?.alphaValue == 0 {
-                    self?.isHidden = true
-                }
+                guard let self, self.visibilityToken == token else { return }
+                self.isHidden = true
+                self.layer?.removeAnimation(forKey: "toast.motion")
             }
         })
     }

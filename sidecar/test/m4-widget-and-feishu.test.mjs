@@ -153,6 +153,10 @@ test('Read-only Widget HTTP server enforces token auth, rejects writes, serves d
     assert.match(html, /<title>积微 iPhone 小组件安装<\/title>/);
     assert.match(html, /积微双品牌只读小组件/);
     assert.match(html, /「积微看板」/);
+    assert.match(html, /prefers-color-scheme:\s*dark/);
+    assert.match(html, /prefers-reduced-motion:\s*reduce/);
+    assert.match(html, /safe-area-inset-top/);
+    assert.match(html, /<details id="codeDetails">/);
     const embedded = JSON.parse(html.match(/const code = (".*?");\n/s)[1]);
     assert.match(embedded, /Script\.complete\(\)/);
     assert.ok(!embedded.includes('__WIDGET_TOKEN__') && !embedded.includes('/api/widget/code') && !embedded.includes('AsyncFunction'));

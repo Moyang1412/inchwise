@@ -185,7 +185,13 @@ final class RecentWorkTile: ThemedLayerView {
     var onActivate: (() -> Void)?
     private weak var title: NSTextField?
     private var hovering = false {
-        didSet { dynamicBackgroundProvider = hovering ? { NSColor.labelColor.withAlphaComponent(0.05) } : nil }
+        didSet {
+            guard hovering != oldValue else { return }
+            let previous = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+            let hovered = hovering
+            dynamicBackgroundProvider = hovered ? { NSColor.labelColor.withAlphaComponent(0.05) } : nil
+            if window != nil { animateBackground(from: previous, duration: Motion.quick) }
+        }
     }
 
     init(work: PublishedWork, store: WorkspaceStore) {
@@ -277,7 +283,10 @@ final class RecentWorkTile: ThemedLayerView {
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseExited(with event: NSEvent) {
+        Motion.press(self, down: false)
+        hovering = false
+    }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func mouseDown(with event: NSEvent) { Motion.press(self, down: true) }
 

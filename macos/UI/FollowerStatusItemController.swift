@@ -14,16 +14,19 @@ final class FollowerStatusItemController: NSObject {
     private let store: WorkspaceStore
     private let defaults: UserDefaults
     private let onOpenApp: () -> Void
+    private let onOpenPlatform: ((String) -> Void)?
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var renderedKey: String?
     private var lastRefreshNote: String?
     private var observers: [NSObjectProtocol] = []
 
-    init(store: WorkspaceStore, defaults: UserDefaults = .standard, onOpenApp: @escaping () -> Void) {
+    init(store: WorkspaceStore, defaults: UserDefaults = .standard, onOpenApp: @escaping () -> Void,
+         onOpenPlatform: ((String) -> Void)? = nil) {
         self.store = store
         self.defaults = defaults
         self.onOpenApp = onOpenApp
+        self.onOpenPlatform = onOpenPlatform
         super.init()
         popover.behavior = .transient
         popover.animates = true
@@ -58,7 +61,7 @@ final class FollowerStatusItemController: NSObject {
         observers.append(center.addObserver(forName: FollowerRefreshCoordinator.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.popover.isShown else { return }
-                self.popover.contentViewController = self.makeContent()
+                self.reloadShownPopover()
             }
         })
     }
@@ -174,8 +177,15 @@ final class FollowerStatusItemController: NSObject {
             count.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
             count.alignment = .right
             delta.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+            let item = StatusPlatformRow(content: row) { [weak self] in
+                guard let self else { return }
+                self.popover.close()
+                if let onOpenPlatform = self.onOpenPlatform { onOpenPlatform(platform) } else { self.onOpenApp() }
+            }
+            item.toolTip = "点击在积微中查看「\(PanelUI.displayPlatformName(platform))」"
+            item.setAccessibilityLabel("\(PanelUI.displayPlatformName(platform))，粉丝 \(count.stringValue)\(delta.stringValue.isEmpty ? "" : "，今天 \(delta.stringValue)")")
+            stack.addArrangedSubview(item)
+            item.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         }
 
         let open = NSButton(title: "打开积微", target: self, action: #selector(openApp))
@@ -217,8 +227,14 @@ final class FollowerStatusItemController: NSObject {
             }
             self.renderedKey = nil
             self.refresh()
-            if self.popover.isShown { self.popover.contentViewController = self.makeContent() }
+            if self.popover.isShown { self.reloadShownPopover() }
         }
+    }
+
+    private func reloadShownPopover() {
+        let next = makeContent()
+        popover.contentViewController = next
+        Motion.crossfade(next.view, duration: Motion.quick, key: "status.popover")
     }
 
     @objc private func openApp() {
@@ -229,4 +245,46 @@ final class FollowerStatusItemController: NSObject {
     static func compact(_ value: Int) -> String {
         value >= 10_000 ? String(format: "%.2f 万", Double(value) / 10_000) : value.formatted()
     }
+}
+
+private final class StatusPlatformRow: ThemedLayerView {
+    private let onActivate: () -> Void
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            let prev = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+            let over = hovering
+            dynamicBackgroundProvider = over ? { ThemeTokens.cardSurface } : nil
+            if window != nil { animateBackground(from: prev, duration: Motion.quick) }
+        }
+    }
+
+    init(content: NSView, onActivate: @escaping () -> Void) {
+        self.onActivate = onActivate
+        super.init(frame: .zero)
+        cornerRadiusValue = ThemeTokens.Radius.sm
+        PanelUI.pin(content, inside: self, insets: NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { Motion.press(self, down: false); hovering = false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseDown(with event: NSEvent) { Motion.press(self, down: true, amount: 0.985) }
+    override func mouseUp(with event: NSEvent) {
+        Motion.press(self, down: false)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onActivate() }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func accessibilityPerformPress() -> Bool { onActivate(); return true }
 }

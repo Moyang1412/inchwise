@@ -67,11 +67,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         self.window = win
 
         installMainMenu()
-        let statusItem = FollowerStatusItemController(store: store) { [weak self] in
+        let statusItem = FollowerStatusItemController(store: store, onOpenApp: { [weak self] in
             guard let self else { return }
             self.showMainWindow()
             self.mainSplit?.switchMode(.inbox)
-        }
+        }, onOpenPlatform: { [weak self] platform in
+            guard let self else { return }
+            self.showMainWindow()
+            self.mainSplit?.switchMode(.accounts) {
+                self.mainSplit?.detailController.focusFollowerPlatform(platform)
+            }
+        })
         followerStatusItem = statusItem
         if FollowerStatusItemController.isEnabled() { statusItem.install() }
         if !launchedHidden { NSApp.activate(ignoringOtherApps: true) }

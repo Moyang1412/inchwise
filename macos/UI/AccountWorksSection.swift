@@ -73,7 +73,7 @@ final class AccountWorksSection: NSView {
         guard let account else { return [] }
         let works = store.publishedWorks(accountID: account.id)
         guard sortControl.selectedSegment == 1 else { return works }
-        return works.sorted { ($0.views ?? -1) > ($1.views ?? -1) }
+        return works.sorted { ($0.reviewBasis.value ?? -1) > ($1.reviewBasis.value ?? -1) }
     }
 
     private func render() {
@@ -83,6 +83,8 @@ final class AccountWorksSection: NSView {
         isHidden = false
         // The platform is named in the header above (账号 › the selected platform).
         titleLabel.stringValue = "作品"
+        let privatePlays = PublishedWork.platformsWithoutPublicPlays.contains(account.platform)
+        sortControl.setLabel(privatePlays ? "赞最多" : "播放最多", forSegment: 1)
         let works = sorted
         let bound = isBound(account)
         refreshButton.isHidden = !bound
@@ -114,7 +116,10 @@ final class AccountWorksSection: NSView {
             return
         }
         let total = works.compactMap(\.views).reduce(0, +)
-        var meta = "\(works.count) 条" + (total > 0 ? " · 共 \(PanelUI.formatMetricNumber(total, compact: true)) 播放" : "")
+        let likesTotal = works.compactMap(\.likes).reduce(0, +)
+        let metricSummary = total > 0 ? " · 共 \(PanelUI.formatMetricNumber(total, compact: true)) 播放"
+            : (privatePlays && likesTotal > 0 ? " · 共 \(PanelUI.formatMetricNumber(likesTotal, compact: true)) 赞" : "")
+        var meta = "\(works.count) 条" + metricSummary
         if let fetched = works.compactMap(\.fetchedAt).max() { meta += " · " + Self.relative(fetched) + "更新" }
         metaLabel.stringValue = meta
         PanelUI.addFullWidthRow(PublishedWorkRow.header(leading: 72), to: rowsHost)
@@ -151,10 +156,15 @@ final class AccountWorksSection: NSView {
 
     @objc private func sortChanged() {
         defaults.set(sortControl.selectedSegment, forKey: Self.sortKey)
+        if window != nil { Motion.crossfade(rowsHost, duration: Motion.quick, key: "works.sort") }
         render()
     }
 
-    @objc private func showAll() { expanded = true; render() }
+    @objc private func showAll() {
+        expanded = true
+        if window != nil { Motion.crossfade(rowsHost, duration: Motion.reveal, key: "works.expand") }
+        render()
+    }
     @objc private func mediaChanged() { if !isHiddenOrHasHiddenAncestor, window != nil { render() } }
     @objc private func connectTapped() { if let account { onConnect?(account) } }
 

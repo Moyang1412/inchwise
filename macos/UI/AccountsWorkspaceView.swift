@@ -44,6 +44,8 @@ final class AccountsWorkspaceView: NSView {
     let formErrorLabel = NSTextField(labelWithString: "")
     let editingNoteLabel = PanelUI.makeCaption("", size: 11)
     let submitButton: NSButton
+    lazy var moreFieldsButton = PanelUI.makeInlineButton("更多字段", target: self, action: #selector(toggleMoreFieldsTapped(_:)))
+    lazy var cancelEditButton = PanelUI.makeInlineButton("取消编辑", target: self, action: #selector(clearFormTapped))
     let trendChartView = AccountTrendChartView()
     var editingSnapshotID: String?
 
@@ -145,6 +147,7 @@ final class AccountsWorkspaceView: NSView {
 
         dateField.placeholderString = "YYYY-MM-DD（如 2026-11-14）"
         dateField.stringValue = Self.todayDateString()
+        dateField.delegate = self
         followersField.placeholderString = "必填：如 1.2万 / 12,345 / 1.2w"
         viewsField.placeholderString = "选填：累计播放/阅读"
         likesField.placeholderString = "选填：累计获赞"
@@ -184,8 +187,8 @@ final class AccountsWorkspaceView: NSView {
 
         submitButton.target = self
         submitButton.action = #selector(recordSnapshotTapped)
-        let clearBtn = PanelUI.makeInlineButton("更多字段", target: self, action: #selector(toggleMoreFieldsTapped(_:)))
-        clearBtn.toolTip = "累计播放、获赞、作品数（选填）"
+        moreFieldsButton.toolTip = "累计播放、获赞、作品数（选填）"
+        cancelEditButton.isHidden = true
 
         formErrorLabel.font = ThemeTokens.Typography.attention
         formErrorLabel.textColor = .systemRed
@@ -196,7 +199,7 @@ final class AccountsWorkspaceView: NSView {
 
         editingNoteLabel.isHidden = true
 
-        let btnRow = NSStackView(views: [submitButton, clearBtn, formErrorLabel, NSView()])
+        let btnRow = NSStackView(views: [submitButton, cancelEditButton, moreFieldsButton, formErrorLabel, NSView()])
         btnRow.orientation = .horizontal
         btnRow.alignment = .centerY
         btnRow.spacing = 10
@@ -271,6 +274,10 @@ final class AccountsWorkspaceView: NSView {
         summaryLabel.stringValue = store.accounts.isEmpty ? "一个账号是一个品牌或一个人，下面挂它在各平台的主页" :
             "\(brandOrder.count) 个账号 · \(Set(store.accounts.map(\.platform)).count) 个平台" + (total.map { " · 共 " + FollowerStatusItemController.compact($0) + "粉丝" } ?? "")
         let selection = store.selectedAccountID
+        if let editID = editingSnapshotID {
+            let editSnap = store.accountSnapshots.first { $0.id == editID }
+            if editSnap == nil || editSnap?.accountId != selection { clearFormTapped() }
+        }
         let accounts = store.accounts
         if renderedAccountList?.accounts != accounts || renderedAccountList?.selectedID != selection {
             reloadAccountPopup()
@@ -301,6 +308,7 @@ final class AccountsWorkspaceView: NSView {
         viewsField.isEnabled = hasAccounts
         likesField.isEnabled = hasAccounts
         worksField.isEnabled = hasAccounts
+        updateDateOverwriteHint()
     }
 
     private func reloadAccountPopup() {
@@ -353,6 +361,13 @@ final class AccountsWorkspaceView: NSView {
         let selectedID = (accountPopup.selectedItem?.representedObject as? String) ?? store.selectedAccountID ?? ""
         guard !selectedID.isEmpty else {
             showFormError("请先选择一个目标账号")
+            return false
+        }
+        if let editID = editingSnapshotID,
+           let oldSnap = store.accountSnapshots.first(where: { $0.id == editID }),
+           oldSnap.accountId != selectedID {
+            clearFormTapped()
+            showFormError("已切换到其他平台，请重新选择要编辑的快照")
             return false
         }
         let dateStr: String
@@ -411,6 +426,8 @@ final class AccountsWorkspaceView: NSView {
                 _ = store.deleteAccountSnapshot(id: editID)
             }
             editingSnapshotID = nil
+            submitButton.title = "录入快照"
+            cancelEditButton.isHidden = true
             formErrorLabel.stringValue = ""
             formErrorLabel.isHidden = true
             editingNoteLabel.isHidden = true
@@ -443,8 +460,10 @@ final class AccountsWorkspaceView: NSView {
         _ = submitManualSnapshotForm()
     }
 
-    @objc private func clearFormTapped() {
+    @objc func clearFormTapped() {
         editingSnapshotID = nil
+        submitButton.title = "录入快照"
+        cancelEditButton.isHidden = true
         dateField.stringValue = Self.todayDateString()
         followersField.stringValue = ""
         viewsField.stringValue = ""
@@ -452,7 +471,7 @@ final class AccountsWorkspaceView: NSView {
         worksField.stringValue = ""
         formErrorLabel.stringValue = ""
         formErrorLabel.isHidden = true
-        editingNoteLabel.isHidden = true
+        updateDateOverwriteHint()
     }
 
     @objc private func selectAccountTapped(_ sender: NSButton) {
@@ -469,12 +488,18 @@ final class AccountsWorkspaceView: NSView {
 
     @objc private func toggleMoreFieldsTapped(_ sender: NSButton) {
         guard let row = moreFieldsRow.arrangedSubviews.first else { return }
-        row.isHidden.toggle()
-        sender.title = row.isHidden ? "更多字段" : "收起"
+        let willShow = row.isHidden
+        Motion.setRevealed(row, shown: willShow, in: manualFormCard)
+        sender.title = willShow ? "收起" : "更多字段"
     }
 
     /// New 账号 (`brand == nil`, `existing == nil`), a new 平台 under `brand`, or editing one platform row.
     func presentAccountModal(existing: AccountRecord?, brand: String? = nil) {
+        if existing == nil, let brand, remainingPlatforms(for: brand).isEmpty {
+            store.statusMessage = "「\(brand)」已添加全部支持的平台"
+            onMutated?()
+            return
+        }
         let alert = NSAlert()
         if let existing {
             alert.messageText = "编辑「\(existing.brand)」的 \(PanelUI.displayPlatformName(existing.platform))"

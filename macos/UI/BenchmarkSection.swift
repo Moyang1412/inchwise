@@ -159,16 +159,32 @@ final class BenchmarkSection: NSView {
             open.target = target
             menu.addItem(open)
         }
-        let remove = NSMenuItem(title: "移除「\(account.name)」", action: #selector(ClosureTarget.fire(_:)), keyEquivalent: "")
+        let remove = NSMenuItem(title: "移除「\(account.name)」…", action: #selector(ClosureTarget.fire(_:)), keyEquivalent: "")
         let target = ClosureTarget { [weak self] _ in
-            guard let self else { return }
-            do { try self.store.removeBenchmark(id: account.id); self.status = "" } catch { self.status = error.localizedDescription }
-            self.render()
+            self?.confirmRemoveBenchmark(account)
         }
         targets.append(target)
         remove.target = target
         menu.addItem(remove)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+    }
+
+    private func confirmRemoveBenchmark(_ account: BenchmarkAccount) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "移除对标账号「\(account.name)」？"
+        alert.informativeText = "会删除已缓存的粉丝与近期作品记录，不会影响你自己的账号数据。"
+        alert.addButton(withTitle: "取消")
+        let remove = alert.addButton(withTitle: "移除")
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn else { return }
+            do { try self.store.removeBenchmark(id: account.id); self.status = "" } catch { self.status = error.localizedDescription }
+            if self.window != nil { Motion.crossfade(self.rowsHost, duration: Motion.quick, key: "benchmarks.render") }
+            self.render()
+        }
+        if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 
     @objc private func refreshTapped() {

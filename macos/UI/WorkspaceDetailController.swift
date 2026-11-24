@@ -272,7 +272,7 @@ final class WorkspaceDetailController: NSViewController {
 
     @objc private func closeStartupRecovery() {
         recoveryLabel.stringValue = ""
-        recoveryRow.isHidden = true
+        Motion.setRevealed(recoveryRow, shown: false)
     }
 
     @objc private func restoreDraftsTapped() { onRestoreDrafts?() }

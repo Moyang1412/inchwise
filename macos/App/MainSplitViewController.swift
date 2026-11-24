@@ -132,15 +132,20 @@ final class MainSplitViewController: NSSplitViewController {
         let time = date.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .medium) } ?? "时间未知"
         alert.informativeText = "备份：\(time)。账号、粉丝数据、作品与复盘记录会一起回退；这不是单条撤销，不会恢复外部文件。保存恢复结果前，应用会备份磁盘上的当前状态。"
         alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "恢复整库").hasDestructiveAction = true
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        afterSavingEdits { [self] in
-            let result = store.restoreBackup(at: backup)
-            reloadAll()
-            let feedback = NSAlert()
-            feedback.messageText = result
-            feedback.runModal()
+        let restore = alert.addButton(withTitle: "恢复整库")
+        restore.hasDestructiveAction = true
+        restore.keyEquivalent = ""
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn else { return }
+            self.afterSavingEdits { [self] in
+                let result = self.store.restoreBackup(at: backup)
+                self.reloadAll()
+                let feedback = NSAlert()
+                feedback.messageText = result
+                if let win = self.view.window { feedback.beginSheetModal(for: win) } else { feedback.runModal() }
+            }
         }
+        if let win = view.window { alert.beginSheetModal(for: win, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 
     func setSidebarCollapsed(_ collapsed: Bool) {
@@ -172,11 +177,27 @@ final class MainSplitViewController: NSSplitViewController {
     }
 
     @objc func showCommandPalette() {
+        paletteController.present(over: view.window, actions: buildPaletteActions())
+    }
+
+    func buildPaletteActions() -> [PaletteAction] {
         var actions: [PaletteAction] = WorkspaceMode.allCases.enumerated().map { offset, mode in
             PaletteAction(title: "切换到「\(mode.title)」", subtitle: mode.subtitle, shortcut: "⌘\(offset + 1)") { [weak self] in
                 self?.switchMode(mode)
             }
         }
+        actions.append(PaletteAction(title: "周报", subtitle: "查看本周涨粉、发布作品与下周重点", shortcut: "") { [weak self] in
+            self?.detailController.showWeeklyReport()
+        })
+        actions.append(PaletteAction(title: "复盘规律", subtitle: "什么样的作品跑赢平常，以及观众在问什么", shortcut: "") { [weak self] in
+            self?.detailController.showReviewPatterns()
+        })
+        actions.append(PaletteAction(title: "设置…", subtitle: "自动刷新、外观、API 密钥与数据备份", shortcut: "⌘,") {
+            (NSApp.delegate as? AppDelegate)?.openSettings(tab: 0)
+        })
+        actions.append(PaletteAction(title: "创建整库备份", subtitle: "把当前账号、粉丝快照和复盘记录存一份备份", shortcut: "") { [weak self] in
+            self?.backupWorkspace()
+        })
         actions.append(PaletteAction(title: "AI 与数据工具", subtitle: "DeepSeek 网页搜索、转写、识字、配音与 TikHub 作品查询", shortcut: "") { [weak self] in
             self?.presentIntegrationTools()
         })
@@ -186,7 +207,33 @@ final class MainSplitViewController: NSSplitViewController {
         actions.append(PaletteAction(title: "显示 / 隐藏导航栏", subtitle: "折叠或展开左侧导航", shortcut: "⌃⌘S") { [weak self] in
             self?.toggleSidebarPane()
         })
-        paletteController.present(over: view.window, actions: actions)
+        for account in store.accounts where account.enabled {
+            let platform = PanelUI.displayPlatformName(account.platform)
+            actions.append(PaletteAction(
+                title: "账号：\(account.brand) · \(platform)",
+                subtitle: account.displayName.isEmpty ? "在账号页查看趋势与作品" : account.displayName,
+                shortcut: "账号"
+            ) { [weak self] in
+                self?.switchMode(.accounts) {
+                    self?.store.selectedAccountID = account.id
+                    self?.reloadAll()
+                }
+            })
+        }
+        for work in store.allPublishedWorks().prefix(200) {
+            let platform = PanelUI.displayPlatformName(work.platform)
+            let day = PublishedWorkFormat.day(work.publishedAt)
+            actions.append(PaletteAction(
+                title: work.title,
+                subtitle: "复盘 · \(platform) · \(work.brand) · \(day)",
+                shortcut: "复盘"
+            ) { [weak self] in
+                self?.switchMode(.insights) {
+                    self?.detailController.openWorkReview(work.id)
+                }
+            })
+        }
+        return actions
     }
 
     func presentIntegrationSettings() {

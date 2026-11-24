@@ -72,59 +72,173 @@ export function imageMime(buf) {
   return null;
 }
 
+function escapeHTML(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 function renderWidgetScript(fileName, baseUrl, token) {
   const filePath = path.join(SIDECAR_ROOT, 'widget', fileName);
   return fs.readFileSync(filePath, 'utf8')
-    .replaceAll('__INCHWISE_URL__', baseUrl)
-    .replaceAll('__WIDGET_TOKEN__', token);
+    .replaceAll("'__INCHWISE_URL__'", JSON.stringify(String(baseUrl)))
+    .replaceAll("'__WIDGET_TOKEN__'", JSON.stringify(String(token)));
 }
 
 function renderWidgetInstallHTML(loaderCode, baseUrl) {
   const escapedJSON = JSON.stringify(loaderCode).replace(/</g, '\\u003c');
+  const escapedBaseUrl = escapeHTML(baseUrl);
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>积微 iPhone 小组件安装</title>
 <style>
-  body { font-family: -apple-system, "PingFang SC", sans-serif; margin: 0; padding: 24px 18px 40px; background: #f5f5f7; color: #1d1d1f; line-height: 1.6; }
-  .card { max-width: 640px; margin: 0 auto; background: #fff; border-radius: 16px; padding: 22px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
-  h1 { font-size: 22px; margin: 0 0 8px; }
-  ol { padding-left: 20px; font-size: 14px; }
-  li { margin: 6px 0; }
-  button { width: 100%; height: 46px; border: 0; border-radius: 12px; background: #0071e3; color: #fff; font-size: 16px; font-weight: 600; margin: 14px 0; cursor: pointer; }
-  pre { background: #f2f2f7; border-radius: 10px; padding: 12px; font-size: 11px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
-  .tip { font-size: 12px; color: #6e6e73; }
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --card-border: rgba(0,0,0,0.06);
+    --text: #1d1d1f;
+    --muted: #6e6e73;
+    --code-bg: #f2f2f7;
+    --accent: #0071e3;
+    --accent-hover: #0077ed;
+    --success: #28cd41;
+    --shadow: 0 4px 20px rgba(0,0,0,0.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000;
+      --card: #1c1c1e;
+      --card-border: rgba(255,255,255,0.1);
+      --text: #f5f5f7;
+      --muted: #98989d;
+      --code-bg: #2c2c2e;
+      --accent: #0a84ff;
+      --accent-hover: #409cff;
+      --success: #30d158;
+      --shadow: 0 6px 24px rgba(0,0,0,0.45);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", sans-serif;
+    margin: 0;
+    padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(36px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    max-width: 600px;
+    margin: 0 auto;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 18px;
+    padding: clamp(18px, 4vw, 26px);
+    box-shadow: var(--shadow);
+  }
+  h1 { font-size: clamp(20px, 5vw, 24px); letter-spacing: -0.02em; margin: 0 0 8px; }
+  ol { padding-left: 20px; font-size: 14px; margin: 14px 0; }
+  li { margin: 8px 0; }
+  code {
+    background: var(--code-bg);
+    padding: 1px 5px;
+    border-radius: 5px;
+    font-size: 0.92em;
+    word-break: break-all;
+  }
+  button {
+    width: 100%;
+    min-height: 48px;
+    border: 0;
+    border-radius: 13px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+    margin: 14px 0;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, opacity 0.14s ease;
+  }
+  button:hover { background: var(--accent-hover); }
+  button:active { transform: scale(0.98); }
+  button.copied { background: var(--success); }
+  details { margin-top: 12px; }
+  summary {
+    font-size: 13px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+    padding: 4px 0;
+  }
+  pre {
+    background: var(--code-bg);
+    color: var(--text);
+    border-radius: 12px;
+    padding: 12px;
+    font-size: 11px;
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    margin: 8px 0 0;
+  }
+  .tip { font-size: 12.5px; color: var(--muted); margin: 6px 0; }
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: none; }
+    button:active { transform: none; }
+  }
 </style>
 </head>
 <body>
-<div class="card">
+<main class="card">
   <h1>积微双品牌只读小组件</h1>
-  <p class="tip">服务地址：<code>${baseUrl.replace(/</g, '&lt;')}</code>（仅展示积微已采纳生效的数据）</p>
+  <p class="tip">服务地址：<code>${escapedBaseUrl}</code>（仅展示积微已采纳生效的数据）</p>
   <ol>
     <li>App Store 下载安装 <b>Scriptable</b>（免费）。</li>
     <li>点击下方按钮复制小组件脚本。脚本整段装在手机上，之后只从这里取数字和封面，不再下载代码。</li>
     <li>在 Scriptable 中新建脚本、全选粘贴并命名为「积微看板」。</li>
     <li>在 iPhone 桌面或锁屏添加 Scriptable 小组件，Script 选「积微看板」。</li>
   </ol>
-  <button id="copyBtn">复制小组件脚本</button>
+  <button id="copyBtn" type="button" aria-live="polite">复制小组件脚本</button>
   <p class="tip">该页与接口受只读 <code>widgetToken</code> 保护，不提供任何写入接口。如需失效，修改 <code>sidecar/config.json</code> 的 <code>widgetToken</code> 重启即可。</p>
-  <pre id="codePre"></pre>
-</div>
+  <details id="codeDetails">
+    <summary>查看或手动复制完整脚本</summary>
+    <pre id="codePre"></pre>
+  </details>
+</main>
 <script>
 const code = ${escapedJSON};
-document.getElementById('codePre').textContent = code;
-document.getElementById('copyBtn').onclick = async () => {
+const copyBtn = document.getElementById('copyBtn');
+const codePre = document.getElementById('codePre');
+const codeDetails = document.getElementById('codeDetails');
+codePre.textContent = code;
+let resetTimer = null;
+copyBtn.onclick = async () => {
+  if (resetTimer) { clearTimeout(resetTimer); resetTimer = null; }
   try {
     await navigator.clipboard.writeText(code);
     copyBtn.textContent = '已复制 ✓';
+    copyBtn.classList.add('copied');
+    resetTimer = setTimeout(() => {
+      copyBtn.textContent = '复制小组件脚本';
+      copyBtn.classList.remove('copied');
+    }, 2500);
   } catch {
+    codeDetails.open = true;
     const r = document.createRange();
     r.selectNodeContents(codePre);
     getSelection().removeAllRanges();
     getSelection().addRange(r);
-    copyBtn.textContent = '请手动长按上方代码复制';
+    copyBtn.textContent = '已选中下方代码，请手动复制';
   }
 };
 </script>

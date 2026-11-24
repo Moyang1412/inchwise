@@ -147,9 +147,17 @@ extension WorkReviewView {
             noteBaseline = stored
             if shortcomingsEditor.text != stored.shortcomings { shortcomingsEditor.text = stored.shortcomings }
             if improvementsEditor.text != stored.improvements { improvementsEditor.text = stored.improvements }
-            savedLabel.stringValue = note.updatedAt.map { "上次保存 " + AccountWorksSection.relative($0) } ?? ""
+            setSavedStatus(note.updatedAt.map { "上次保存 " + AccountWorksSection.relative($0) } ?? "")
         }
         updateSteps(checkingVideo: true)
+    }
+
+    func setSavedStatus(_ text: String, tone: NSColor = .tertiaryLabelColor, animated: Bool = false) {
+        if animated, window != nil, savedLabel.stringValue != text {
+            Motion.crossfade(savedLabel, duration: Motion.quick, key: "review.saved")
+        }
+        savedLabel.stringValue = text
+        savedLabel.textColor = tone
     }
 
     /// The three steps' ticks, from what's on screen now (the notes as typed, not only as saved).
@@ -172,7 +180,7 @@ extension WorkReviewView {
 
     func notesChanged() {
         updateSteps()
-        savedLabel.stringValue = "正在输入…"
+        setSavedStatus("正在输入…")
         saveTimer?.cancel()
         saveTimer = PanelUI.feedbackTimer(after: .milliseconds(800)) { [weak self] in self?.commitNotes() }
     }
@@ -187,7 +195,7 @@ extension WorkReviewView {
         let shortcomings = shortcomingsEditor.text, improvements = improvementsEditor.text
         guard hasUnsavedNotes, note.shortcomings != shortcomings || note.improvements != improvements else {
             noteBaseline = (shortcomings, improvements)
-            if savedLabel.stringValue == "正在输入…" { savedLabel.stringValue = "已保存" }
+            if savedLabel.stringValue == "正在输入…" { setSavedStatus("已保存 ✓", tone: .secondaryLabelColor, animated: true) }
             return true
         }
         note.shortcomings = shortcomings
@@ -195,12 +203,12 @@ extension WorkReviewView {
         let wasReviewed = store.publishedWork(id: workID)?.hasReview ?? true
         if store.saveWorkReview(note, workID: workID) {
             noteBaseline = (shortcomings, improvements)
-            savedLabel.stringValue = "已保存"
+            setSavedStatus("已保存 ✓", tone: .systemGreen, animated: true)
             refreshRowBadge(workID, justReviewed: !wasReviewed)
             updateSteps()
             return true
         }
-        savedLabel.stringValue = "没有保存成功，内容还在这里"
+        setSavedStatus("没有保存成功，内容还在这里", tone: .systemOrange, animated: true)
         return false
     }
 
@@ -271,7 +279,7 @@ final class WorkVideoStage: NSView {
     private var stripHeight: NSLayoutConstraint!
     private var fileRowBottom: NSLayoutConstraint!
     private var surfaceBottom: NSLayoutConstraint!
-    private var dragging = false { didSet { updateSurface() } }
+    private var dragging = false { didSet { if dragging != oldValue { updateSurface(animated: true) } } }
     static let videoTypes: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .video]
 
     init(owner: WorkReviewView) {
@@ -365,6 +373,9 @@ final class WorkVideoStage: NSView {
 
     /// Full 16:9 while a video plays; a slim strip for the drop target or a missing file.
     private func setPlaying(_ playing: Bool) {
+        if configured, window != nil, playerView.isHidden == playing {
+            Motion.crossfade(self, duration: Motion.reveal, key: "stage.mode")
+        }
         playerView.isHidden = !playing
         dropHint.isHidden = playing
         if playing {
@@ -412,10 +423,11 @@ final class WorkVideoStage: NSView {
 
     func stop() { playerView.player?.pause() }
 
-    private func updateSurface() {
+    private func updateSurface(animated: Bool = false) {
         let active = dragging
         surface.dynamicBackgroundProvider = { active ? NSColor.controlAccentColor.withAlphaComponent(0.10) : NSColor.labelColor.withAlphaComponent(0.025) }
         surface.dynamicBorderProvider = { active ? NSColor.controlAccentColor : ThemeTokens.hairlineBorder }
+        if animated, window != nil { surface.animateAppearanceChange(duration: Motion.quick) }
     }
 
     func chooseVideo() { chooseTapped() }

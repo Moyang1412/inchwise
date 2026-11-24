@@ -16,7 +16,9 @@ final class PublishCalendarView: NSView {
     private let monthLabel = NSTextField(labelWithString: "")
     private let summaryLabel = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
     private let brandPopup = NSPopUpButton()
+    private(set) var legendView: NSStackView?
     private(set) var todayButton: NSButton!
+    private let dayHeader = NSStackView()
     private let dayTitle = PanelUI.makeSectionTitle("", size: 15)
     private let dayMeta = PanelUI.makeInlineCaption("", size: 12, horizontalCompression: .defaultLow)
     private let dayStack: NSStackView
@@ -64,7 +66,10 @@ final class PublishCalendarView: NSView {
         legend.spacing = 5
         legend.setCustomSpacing(12, after: legend.arrangedSubviews[1])
         legend.setVisibilityPriority(.detachOnlyIfNecessary, for: legend.arrangedSubviews[0])
+        legend.isHidden = true
+        legendView = legend
         let titleRow = NSStackView(views: [monthLabel, prev, next, today, NSView(), legend, brandPopup])
+        titleRow.detachesHiddenViews = true
         titleRow.alignment = .centerY
         titleRow.spacing = 6
         titleRow.setCustomSpacing(12, after: monthLabel)
@@ -79,7 +84,7 @@ final class PublishCalendarView: NSView {
         grid.onOpenEntry = { [weak self] entry in self?.open(entry) }
         grid.onMoveSelection = { [weak self] delta in self?.moveSelection(by: delta) }
 
-        let dayHeader = NSStackView(views: [dayTitle, dayMeta])
+        [dayTitle, dayMeta].forEach(dayHeader.addArrangedSubview)
         dayHeader.orientation = .vertical
         dayHeader.alignment = .leading
         dayHeader.spacing = 3
@@ -157,6 +162,7 @@ final class PublishCalendarView: NSView {
         var all = store.calendarEntries(fromDay: first, toDay: last)
         if let brand = brandFilter { all = all.filter { $0.brand == brand } }
         entries = all
+        legendView?.isHidden = !all.contains { $0.state == .scheduled }
         let monthPrefix = String(FollowerAPI.day(month).prefix(7))
         let inMonth = all.filter { $0.day.hasPrefix(monthPrefix) }
         summaryLabel.stringValue = monthSummary(inMonth)
@@ -170,7 +176,7 @@ final class PublishCalendarView: NSView {
         let thisMonth = Self.firstOfMonth(Date())
         if inMonth.isEmpty {
             if month == thisMonth, case let undated = undatedWorks(), undated > 0 { return "这个月没有带日期的发布记录 · \(undated) 条日期未知，不在日历上" }
-            return month > thisMonth ? "这个月还没有排期" : "这个月没有发布记录"
+            return month > thisMonth ? "这个月还没到" : "这个月没有发布记录"
         }
         let published = inMonth.filter { $0.state == .published }
         let scheduled = inMonth.count - published.count
@@ -201,9 +207,11 @@ final class PublishCalendarView: NSView {
     }
 
     func selectDay(_ day: String) {
+        let changed = selectedDay != day
         selectedDay = day
         grid.selectedDay = day
         todayButton.isHidden = month == Self.firstOfMonth(Date()) && day == FollowerAPI.day(Date())
+        if changed, window != nil { Motion.crossfade(dayHeader, duration: Motion.quick, key: "calendar.day") }
         renderDay()
     }
 
@@ -289,7 +297,8 @@ final class PublishCalendarView: NSView {
         var parts: [String] = []
         let published = todays.filter { $0.state == .published }
         if todays.isEmpty {
-            parts.append(selectedDay > FollowerAPI.day(Date()) ? "还没有排期" : "这天没有发布")
+            let hasScheduledInRange = entries.contains { $0.state == .scheduled }
+            parts.append(selectedDay > FollowerAPI.day(Date()) ? (hasScheduledInRange ? "还没有排期" : "这天还没到") : "这天没有发布")
         } else {
             parts.append("\(todays.count) 条" + (published.count < todays.count && !published.isEmpty ? "（已排 \(todays.count - published.count) 条）" : ""))
         }
@@ -395,6 +404,15 @@ final class PublishCalendarView: NSView {
 /// A 已排期 entry in the day panel: time, account, title; opens the item if it has one.
 private final class ScheduledEntryRow: ThemedLayerView {
     private let action: () -> Void
+    private var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            let prev = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+            let over = hovering
+            dynamicBackgroundProvider = over ? { ThemeTokens.cardSurface } : nil
+            if window != nil { animateBackground(from: prev, duration: Motion.quick) }
+        }
+    }
 
     init(entry: CalendarPublishEntry, store: WorkspaceStore, action: @escaping () -> Void) {
         self.action = action
@@ -434,7 +452,17 @@ private final class ScheduledEntryRow: ThemedLayerView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func mouseDown(with event: NSEvent) { action() }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { Motion.press(self, down: false); hovering = false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseDown(with event: NSEvent) { Motion.press(self, down: true, amount: 0.99); action() }
+    override func mouseUp(with event: NSEvent) { Motion.press(self, down: false); super.mouseUp(with: event) }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func accessibilityPerformPress() -> Bool { action(); return true }
 }

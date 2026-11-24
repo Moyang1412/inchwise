@@ -164,19 +164,12 @@ extension AccountsWorkspaceView {
 
     @objc func scanAgentInboxTapped() {
         let report = store.scanAgentAccountInbox(notifyOnEmpty: true)
+        if report.acceptedFiles == 0 && report.rejectedFiles.isEmpty {
+            sidecarStatusLabel.stringValue = "投递目录暂无新文件（\(store.accountsInboxDirectory.path)）"
+            store.statusMessage = "投递目录暂无新文件"
+        }
         reload()
         onMutated?()
-        if report.acceptedFiles == 0 && report.rejectedFiles.isEmpty {
-            let alert = NSAlert()
-            alert.messageText = "Agent 投递目录暂无新文件"
-            alert.informativeText = "目录位置：\(store.accountsInboxDirectory.path)\n可将符合格式的 .json 文件放入此目录后再次扫描。"
-            alert.addButton(withTitle: "好")
-            if let win = window {
-                alert.beginSheetModal(for: win)
-            } else {
-                alert.runModal()
-            }
-        }
     }
 
     @objc private func approveOnePendingTapped(_ sender: NSButton) {
@@ -208,12 +201,17 @@ extension AccountsWorkspaceView {
         alert.alertStyle = .warning
         alert.messageText = "确认拒绝全部 \(ids.count) 条待确认数据？"
         alert.informativeText = "拒绝后条目将标为「已拒绝」并从待确认队列移除，不会影响当前生效数据。"
-        alert.addButton(withTitle: "全部拒绝")
         alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        _ = store.rejectPendingAccountSnapshots(ids: ids)
-        reload()
-        onMutated?()
+        let reject = alert.addButton(withTitle: "全部拒绝")
+        reject.hasDestructiveAction = true
+        reject.keyEquivalent = ""
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn else { return }
+            _ = self.store.rejectPendingAccountSnapshots(ids: ids)
+            self.reload()
+            self.onMutated?()
+        }
+        if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 
     @objc private func clearRejectedInboxTapped() {

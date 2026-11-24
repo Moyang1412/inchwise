@@ -4,7 +4,15 @@ import AppKit
 /// with a play glyph, so a row never shows a grey hole.
 final class WorkCoverView: NSView {
     private let platform: String
-    var imageURL: URL? { didSet { if imageURL != oldValue { image = imageURL.flatMap(BrandAvatarView.cachedImage); needsDisplay = true } } }
+    var imageURL: URL? {
+        didSet {
+            guard imageURL != oldValue else { return }
+            let hadImage = image != nil
+            image = imageURL.flatMap(BrandAvatarView.cachedImage)
+            if !hadImage, image != nil, window != nil { Motion.crossfade(self, duration: Motion.reveal, key: "cover.load") }
+            needsDisplay = true
+        }
+    }
     private var image: NSImage?
     private let radius: CGFloat
 
@@ -98,8 +106,8 @@ enum PublishedWorkFormat {
 final class PublishedWorkRow: ThemedLayerView {
     let work: PublishedWork
     var onActivate: (() -> Void)?
-    private var hovering = false { didSet { updateFill() } }
-    var isSelectedRow = false { didSet { updateFill() } }
+    private var hovering = false { didSet { if hovering != oldValue { updateFill(animated: true) } } }
+    var isSelectedRow = false { didSet { if isSelectedRow != oldValue { updateFill(animated: true) } } }
 
     static let metricWidths: [CGFloat] = [72, 56, 52]
 
@@ -263,10 +271,14 @@ final class PublishedWorkRow: ThemedLayerView {
         return row
     }
 
-    private func updateFill() {
+    private func updateFill(animated: Bool = false) {
         let selected = isSelectedRow, hover = hovering
+        let previous = animated ? (layer?.presentation()?.backgroundColor ?? layer?.backgroundColor) : nil
         dynamicBackgroundProvider = {
             selected ? NSColor.controlAccentColor.withAlphaComponent(0.12) : hover ? ThemeTokens.cardSurface : .clear
+        }
+        if animated, window != nil {
+            animateBackground(from: previous, duration: Motion.quick)
         }
     }
 
@@ -277,8 +289,18 @@ final class PublishedWorkRow: ThemedLayerView {
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) { onActivate?() }
+    override func mouseExited(with event: NSEvent) {
+        Motion.press(self, down: false)
+        hovering = false
+    }
+    override func mouseDown(with event: NSEvent) {
+        Motion.press(self, down: true, amount: 0.992)
+        onActivate?()
+    }
+    override func mouseUp(with event: NSEvent) {
+        Motion.press(self, down: false)
+        super.mouseUp(with: event)
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func accessibilityPerformPress() -> Bool { onActivate?(); return onActivate != nil }

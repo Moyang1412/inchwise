@@ -29,7 +29,7 @@ final class FollowerGrowthChart: NSView {
             guard mode != oldValue else { return }
             hoverIndex = nil
             updateAccessibility()
-            needsDisplay = true
+            if window != nil { Motion.crossfade(self, duration: Motion.quick) }; needsDisplay = true
         }
     }
     private(set) var series: [Series] = []
@@ -57,7 +57,7 @@ final class FollowerGrowthChart: NSView {
             guard highlightedPlatform != oldValue else { return }
             if mode == .total { hoverIndex = nil }
             updateAccessibility()
-            needsDisplay = true
+            if window != nil { Motion.crossfade(self, duration: Motion.quick) }; needsDisplay = true
         }
     }
     private var trackingArea: NSTrackingArea?
@@ -95,7 +95,7 @@ final class FollowerGrowthChart: NSView {
         dataGeneration &+= 1
         hoverIndex = nil
         updateAccessibility()
-        needsDisplay = true
+        if window != nil, dataGeneration > 1 { Motion.crossfade(self, duration: Motion.quick) }; needsDisplay = true
     }
 
     private func updateAccessibility() {

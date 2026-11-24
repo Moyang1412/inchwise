@@ -330,11 +330,12 @@ final class WorkReviewView: NSView {
         // Notes that didn't save (disk full, a write conflict) live only in the editors; opening another work would
         // load its notes over them. Stay here until they save.
         guard commitNotes() || workID == loadedNoteWorkID else {
-            savedLabel.stringValue = "笔记没有保存成功，先留在这一条，内容还在"
+            setSavedStatus("笔记没有保存成功，先留在这一条，内容还在", tone: .systemOrange, animated: true)
             NSSound.beep()
             listRows.forEach { $0.isSelectedRow = $0.work.id == selectedWorkID }
             return
         }
+        let switched = selectedWorkID != workID
         selectedWorkID = workID
         if !works.contains(where: { $0.id == workID }) {
             // 待复盘 keeps the open work listed; another account's work needs the filters cleared.
@@ -344,6 +345,7 @@ final class WorkReviewView: NSView {
             renderList()
         }
         listRows.forEach { $0.isSelectedRow = $0.work.id == workID }
+        if switched, window != nil { Motion.crossfade(detailScroll, duration: Motion.quick, key: "review.switch") }
         renderDetail()
         revealSelectedRow()
     }
@@ -365,6 +367,7 @@ final class WorkReviewView: NSView {
     /// A new filter: the counts follow it, and if the open work isn't in it any more, the first one that is opens
     /// (after its notes save) — so the list, the counts and the editors never speak of different works.
     @objc private func filterChanged() {
+        let previousWorkID = selectedWorkID
         defaults.set(filterControl.selectedSegment, forKey: Self.filterKey)
         let visible = brandWorks.filter { filterControl.selectedSegment == 0 || !$0.hasReview }
         if !visible.contains(where: { $0.id == selectedWorkID }) {
@@ -381,7 +384,9 @@ final class WorkReviewView: NSView {
         shownFilter = (filterControl.selectedSegment, brandPopup.indexOfSelectedItem)
         works = filteredWorks
         updateProgress()
+        if window != nil { Motion.crossfade(listScroll, duration: Motion.quick, key: "review.filter") }
         renderList()
+        if previousWorkID != selectedWorkID, window != nil { Motion.crossfade(detailScroll, duration: Motion.quick, key: "review.switch") }
         renderDetail()
         revealSelectedRow()
     }

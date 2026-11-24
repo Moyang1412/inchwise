@@ -128,8 +128,8 @@ final class ReviewStatusMark: NSView {
 final class ReviewListRow: ThemedLayerView {
     let work: PublishedWork
     var onActivate: (() -> Void)?
-    var isSelectedRow = false { didSet { updateFill() } }
-    private var hovering = false { didSet { updateFill() } }
+    var isSelectedRow = false { didSet { if isSelectedRow != oldValue { updateFill(animated: true) } } }
+    private var hovering = false { didSet { if hovering != oldValue { updateFill(animated: true) } } }
     private let mark: ReviewStatusMark
     private(set) var titleText = ""
     let pace: ReviewPace?
@@ -270,10 +270,14 @@ final class ReviewListRow: ThemedLayerView {
         return line
     }
 
-    private func updateFill() {
+    private func updateFill(animated: Bool = false) {
         let selected = isSelectedRow, hover = hovering
+        let previous = animated ? (layer?.presentation()?.backgroundColor ?? layer?.backgroundColor) : nil
         dynamicBackgroundProvider = {
             selected ? NSColor.controlAccentColor.withAlphaComponent(0.13) : hover ? ThemeTokens.cardSurface : .clear
+        }
+        if animated, window != nil {
+            animateBackground(from: previous, duration: Motion.quick)
         }
     }
 
@@ -284,27 +288,82 @@ final class ReviewListRow: ThemedLayerView {
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) { onActivate?() }
+    override func mouseExited(with event: NSEvent) {
+        Motion.press(self, down: false)
+        hovering = false
+    }
+    override func mouseDown(with event: NSEvent) {
+        Motion.press(self, down: true, amount: 0.992)
+        onActivate?()
+    }
+    override func mouseUp(with event: NSEvent) {
+        Motion.press(self, down: false)
+        super.mouseUp(with: event)
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func accessibilityPerformPress() -> Bool { onActivate?(); return onActivate != nil }
 }
 
-/// 「已复盘 3 / 30」's bar: a rounded track filled to the share done.
+/// 「已复盘 3 / 30」's bar: a rounded track filled to the share done, gliding smoothly on a spring when progress changes.
 final class ReviewProgressBar: NSView {
-    var fraction: CGFloat = 0 { didSet { needsDisplay = true } }
+    private let track = ThemedLayerView()
+    private let fill = ThemedLayerView()
+    private var lastLayoutSize: CGSize = .zero
+    var fraction: CGFloat = 0 {
+        didSet {
+            let clamped = min(max(fraction, 0), 1)
+            if clamped != fraction { fraction = clamped; return }
+            guard abs(fraction - oldValue) > 0.0005 else { return }
+            updateFill(animated: true)
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        track.dynamicBackgroundProvider = { NSColor.labelColor.withAlphaComponent(0.08) }
+        fill.dynamicBackgroundProvider = { .controlAccentColor }
+        addSubview(track)
+        addSubview(fill)
+        fill.isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 4) }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let track = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        NSColor.labelColor.withAlphaComponent(0.08).setFill()
-        track.fill()
-        guard fraction > 0 else { return }
-        let width = max(bounds.height, bounds.width * min(fraction, 1))
-        NSColor.controlAccentColor.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: width, height: bounds.height),
-                     xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    override func layout() {
+        super.layout()
+        guard bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
+        let radius = bounds.height / 2
+        track.frame = bounds
+        track.cornerRadiusValue = radius
+        fill.cornerRadiusValue = radius
+        updateFill(animated: false)
+    }
+
+    private func updateFill(animated: Bool) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let targetWidth = fraction > 0 ? max(bounds.height, bounds.width * fraction) : 0
+        let currentScale = (fill.layer?.presentation()?.value(forKeyPath: "transform.scale.x") as? CGFloat) ?? 1
+        let visualWidth = fill.isHidden ? 0 : fill.frame.width * currentScale
+        guard targetWidth > 0 else {
+            fill.layer?.removeAnimation(forKey: "review.progress")
+            fill.frame = NSRect(x: 0, y: 0, width: 0, height: bounds.height)
+            fill.isHidden = true
+            return
+        }
+        fill.isHidden = false
+        fill.frame = NSRect(x: 0, y: 0, width: targetWidth, height: bounds.height)
+        guard animated, !Motion.reduced, window != nil, abs(visualWidth - targetWidth) > 0.5, let layer = fill.layer else {
+            fill.layer?.removeAnimation(forKey: "review.progress")
+            return
+        }
+        let spring = Motion.smoothSpring(keyPath: "transform.scale.x")
+        spring.fromValue = max(visualWidth / targetWidth, 0.001)
+        spring.toValue = 1
+        layer.add(spring, forKey: "review.progress")
     }
 }

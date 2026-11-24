@@ -166,16 +166,16 @@ final class FollowerMilestoneView: NSStackView {
         super.viewDidMoveToWindow()
         if window == nil { popper?.cancel(); popper = nil }
         guard window != nil, Self.revealed.insert(milestone.target).inserted else { return }
-        let duration = Motion.duration(0.9)
+        let duration = Motion.duration(Motion.chartDraw)
         guard duration > 0, let layer = fill.layer else { return }
         let grow = CABasicAnimation(keyPath: "transform.scale.x")
         grow.fromValue = 0.02
         grow.toValue = 1
         grow.duration = duration
-        grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        grow.timingFunction = Motion.easeOut
         layer.anchorPoint = .zero
         layer.add(grow, forKey: "milestone.reveal")
-        flutter(after: duration * 0.75)
+        flutter(after: duration * 0.72)
         if milestone.crossedOn != nil {
             popper = PanelUI.feedbackTimer(after: .milliseconds(Int(duration * 700))) { [weak self] in
                 guard let self else { return }
@@ -196,9 +196,9 @@ final class FollowerMilestoneView: NSStackView {
         }
         let wave = CAKeyframeAnimation(keyPath: "transform")
         wave.values = [0, -0.32, 0.22, -0.12, 0.05, 0].map(swing)
-        wave.duration = 1.1
+        wave.duration = 0.85
         wave.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
-        wave.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        wave.timingFunction = Motion.standardCurve
         layer.add(wave, forKey: "milestone.flutter")
     }
 }

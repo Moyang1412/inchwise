@@ -250,6 +250,7 @@ extension WorkReviewView {
     @objc func toggleCommentsExpanded() {
         guard let work = selectedWork else { return }
         commentsExpandedWorkID = commentsExpandedWorkID == work.id ? nil : work.id
+        if window != nil { Motion.crossfade(commentsHost, duration: Motion.reveal, key: "comments.toggle") }
         renderComments(for: work)
     }
 

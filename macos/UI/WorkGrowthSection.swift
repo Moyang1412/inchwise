@@ -95,6 +95,7 @@ final class WorkGrowthChartView: NSView {
     private let maxAge: TimeInterval
     private let maxValue: Double
     private var hovered: WorkGrowthCurve.Point? { didSet { if hovered != oldValue { needsDisplay = true; updateCaption() } } }
+    private var hasAnimatedIn = false
     private static let inset = NSEdgeInsets(top: 8, left: 44, bottom: 20, right: 10)
 
     init(comparison: WorkGrowthComparison, basis: String) {
@@ -232,6 +233,22 @@ final class WorkGrowthChartView: NSView {
         let samples = comparison.curve.points.filter { $0.age > 0 || $0.value > 0 }
         hovered = samples.min { abs(location(of: $0).x - at.x) < abs(location(of: $1).x - at.x) }
             .flatMap { abs(location(of: $0).x - at.x) <= 24 ? $0 : nil }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        animateInIfReady()
+    }
+
+    override func layout() {
+        super.layout()
+        animateInIfReady()
+    }
+
+    private func animateInIfReady() {
+        guard !hasAnimatedIn, window != nil, bounds.width > 0 else { return }
+        hasAnimatedIn = true
+        Motion.drawIn(self, duration: 0.44)
     }
 
     override func mouseExited(with event: NSEvent) { hovered = nil }

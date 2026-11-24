@@ -1,6 +1,34 @@
 import AppKit
 
 @MainActor
+private final class KeyEntryBinder: NSObject, NSTextFieldDelegate {
+    let field: NSSecureTextField
+    let remove: NSButton?
+
+    init(field: NSSecureTextField, remove: NSButton?) {
+        self.field = field
+        self.remove = remove
+        super.init()
+        field.delegate = self
+        remove?.target = self
+        remove?.action = #selector(removeToggled)
+    }
+
+    @objc private func removeToggled() {
+        let removing = remove?.state == .on
+        if removing { field.stringValue = "" }
+        field.isEnabled = !removing
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if !field.stringValue.isEmpty, remove?.state == .on {
+            remove?.state = .off
+            field.isEnabled = true
+        }
+    }
+}
+
+@MainActor
 enum IntegrationSettings {
     static func present(over parent: NSWindow, credentials: IntegrationCredentials, onChange: @escaping () -> Void = {}) {
         guard parent.attachedSheet == nil else { return }
@@ -9,7 +37,7 @@ enum IntegrationSettings {
         alert.informativeText = "DeepSeek 和 TikHub 使用各自的 API 密钥。保存不会发起请求，也不会验证余额或权限。"
         alert.addButton(withTitle: "保存")
         alert.addButton(withTitle: "取消")
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 430, height: credentials.usesKeychain ? 200 : 96))
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 430, height: 100))
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -20,21 +48,29 @@ enum IntegrationSettings {
             stack.topAnchor.constraint(equalTo: accessory.topAnchor, constant: 6),
             stack.leadingAnchor.constraint(equalTo: accessory.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: accessory.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: accessory.bottomAnchor, constant: -4),
         ])
 
-        var entries: [(provider: IntegrationProvider, field: NSSecureTextField, remove: NSButton)] = []
+        var entries: [(provider: IntegrationProvider, field: NSSecureTextField, remove: NSButton?, binder: KeyEntryBinder)] = []
         for provider in IntegrationProvider.allCases {
+            let sourceKind = credentials.configurationSource(for: provider)
             let heading = PanelUI.makeSectionTitle("\(provider.rawValue) · \(credentials.source(for: provider))")
             stack.addArrangedSubview(heading)
             guard credentials.usesKeychain else { continue }
             let field = NSSecureTextField(string: "")
             field.font = ThemeTokens.Typography.body
-            field.placeholderString = "粘贴新密钥，留空则不修改"
+            field.placeholderString = sourceKind == .keychain ? "粘贴新密钥以替换，留空则不修改" : "粘贴完整 API 密钥（不含 Bearer 前缀）"
             stack.addArrangedSubview(field)
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            let remove = NSButton(checkboxWithTitle: "移除这个服务的钥匙串密钥", target: nil, action: nil)
-            stack.addArrangedSubview(remove)
-            entries.append((provider, field, remove))
+            let hasSavedKey = sourceKind == .keychain || sourceKind == .keychainUnreadable
+            var removeBtn: NSButton?
+            if hasSavedKey {
+                let remove = NSButton(checkboxWithTitle: "移除这个服务的钥匙串密钥", target: nil, action: nil)
+                stack.addArrangedSubview(remove)
+                removeBtn = remove
+            }
+            let binder = KeyEntryBinder(field: field, remove: removeBtn)
+            entries.append((provider, field, removeBtn, binder))
         }
         let localOnly = NSTextField(wrappingLabelWithString: credentials.usesKeychain
             ? "密钥仅保存在登录钥匙串。若同时设置了环境变量，优先使用环境变量。"
@@ -43,6 +79,8 @@ enum IntegrationSettings {
         localOnly.textColor = .secondaryLabelColor
         stack.addArrangedSubview(localOnly)
         localOnly.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        accessory.layoutSubtreeIfNeeded()
+        accessory.frame = NSRect(x: 0, y: 0, width: 430, height: max(88, ceil(stack.fittingSize.height) + 12))
         alert.accessoryView = accessory
         alert.buttons.first?.isEnabled = credentials.usesKeychain
         if !credentials.usesKeychain {
@@ -51,13 +89,14 @@ enum IntegrationSettings {
         alert.beginSheetModal(for: parent) { response in
             defer {
                 for entry in entries { entry.field.stringValue = "" }
+                _ = entries.count // keep binders alive for the lifetime of the sheet
                 onChange()
             }
             guard response == .alertFirstButtonReturn else { return }
             do {
                 let changes = try entries.compactMap { entry -> (IntegrationProvider, String?)? in
                     let typed = entry.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if entry.remove.state == .on {
+                    if entry.remove?.state == .on {
                         guard typed.isEmpty else { throw IntegrationError.message("不能同时替换和移除 \(entry.provider.rawValue) 密钥。") }
                         return (entry.provider, nil)
                     }
@@ -79,8 +118,10 @@ enum IntegrationSettings {
                     throw IntegrationError.message(prefix + error.localizedDescription)
                 }
             } catch {
-                let failure = NSAlert(error: error)
-                failure.runModal()
+                Task { @MainActor in
+                    let failure = NSAlert(error: error)
+                    failure.beginSheetModal(for: parent)
+                }
             }
         }
     }

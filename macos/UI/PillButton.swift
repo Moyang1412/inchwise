@@ -109,8 +109,20 @@ final class PillButton: NSButton {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) {
+        guard !hovering else { return }
+        hovering = true
+        if isEnabled, window != nil { Motion.crossfade(self, duration: Motion.quick, key: "pill.hover") }
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        Motion.press(self, down: false)
+        guard hovering else { return }
+        hovering = false
+        if isEnabled, window != nil { Motion.crossfade(self, duration: Motion.hoverOut, key: "pill.hover") }
+        needsDisplay = true
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
@@ -143,12 +155,12 @@ final class PillButton: NSButton {
         if angle != 0 {
             turn.values = [spin(0, 1), spin(angle * 0.85, 1.12), spin(angle, 1)]
             turn.keyTimes = [0, 0.75, 1]
-            turn.duration = 0.55
+            turn.duration = 0.46
         } else {
             // A nod: dip and come back up a little proud.
-            turn.values = [spin(0, 1), spin(0, 0.8), spin(0, 1.15), spin(0, 1)]
+            turn.values = [spin(0, 1), spin(0, 0.84), spin(0, 1.12), spin(0, 1)]
             turn.keyTimes = [0, 0.3, 0.7, 1]
-            turn.duration = 0.4
+            turn.duration = 0.34
         }
         turn.timingFunction = Motion.easeOut
         layer.add(turn, forKey: "pill.symbol")

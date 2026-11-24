@@ -8,11 +8,12 @@ final class PageBackdropView: NSView {
     var mode: WorkspaceMode = .inbox {
         didSet {
             guard mode != oldValue else { return }
-            let duration = Motion.duration(0.28)
+            let duration = Motion.duration(Motion.calm)
             if duration > 0, let layer {
                 let fade = CATransition()
                 fade.type = .fade
                 fade.duration = duration
+                fade.timingFunction = Motion.standardCurve
                 layer.add(fade, forKey: "glow")
             }
             needsDisplay = true
