@@ -41,7 +41,13 @@ enum PlatformLogo {
             // Near-black tiles keep a faint edge so they don't sink into a dark page.
             let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: s * 0.24 - 0.5, yRadius: s * 0.24 - 0.5)
             edge.lineWidth = 1
-            NSColor(white: 1, alpha: 0.22).setStroke()
+            NSColor(white: 1, alpha: 0.28).setStroke()
+            edge.stroke()
+        } else {
+            // Subtle crisp ink rim so every brand stamp matches the monochrome sketchbook line weight.
+            let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: max(1, s * 0.24 - 0.5), yRadius: max(1, s * 0.24 - 0.5))
+            edge.lineWidth = 1
+            NSColor(white: 0.08, alpha: 0.28).setStroke()
             edge.stroke()
         }
         NSGraphicsContext.restoreGraphicsState()

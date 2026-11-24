@@ -8,16 +8,22 @@ extension BrandGlyphs {
     static func animate(_ mode: WorkspaceMode, over view: NSView) {
         guard !Motion.reduced else { return }
         view.wantsLayer = true
-        guard let host = view.layer, host.bounds.width > 0 else { return }
+        guard let host = view.layer, host.bounds.width > 0, host.bounds.height > 0 else { return }
         host.sublayers?.filter { $0.name == "glyph.motion" }.forEach { $0.removeFromSuperlayer() }
 
         let side = min(host.bounds.width, host.bounds.height)
+        guard side > 0 else { return }
         let scale = side / 22
         let overlay = CALayer()
         overlay.name = "glyph.motion"
         overlay.frame = CGRect(x: (host.bounds.width - side) / 2, y: (host.bounds.height - side) / 2, width: side, height: side)
         overlay.contentsScale = view.window?.backingScaleFactor ?? 2
-        overlay.contents = blankTile(for: mode, size: side).layerContents(forContentsScale: overlay.contentsScale)
+        var inkColor = NSColor.labelColor.cgColor
+        let accentColor = gradient(for: mode).0.cgColor
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            overlay.contents = blankTile(for: mode, size: side, appearance: view.effectiveAppearance).layerContents(forContentsScale: overlay.contentsScale)
+            inkColor = SketchStyle.ink.cgColor
+        }
         let art = CALayer()
         art.frame = overlay.bounds
         overlay.addSublayer(art)
@@ -34,8 +40,8 @@ extension BrandGlyphs {
                 let shape = CAShapeLayer()
                 shape.path = path.copy(using: &grow)
                 shape.fillColor = nil
-                shape.strokeColor = NSColor.white.withAlphaComponent(alpha).cgColor
-                shape.lineWidth = 1.6 * scale
+                shape.strokeColor = inkColor.copy(alpha: alpha)
+                shape.lineWidth = 1.5 * scale
                 shape.lineCap = .round
                 shape.lineJoin = .round
                 art.addSublayer(shape)
@@ -54,7 +60,7 @@ extension BrandGlyphs {
                 dot.bounds = CGRect(x: 0, y: 0, width: radius * 2 * scale, height: radius * 2 * scale)
                 dot.position = place
                 dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
-                dot.fillColor = (seed ? Self.seed : .white).cgColor
+                dot.fillColor = seed ? accentColor : inkColor
                 art.addSublayer(dot)
                 dot.add(Motion.bounceIn(at: start + delay, overshoot: seed ? 1.3 : 1.15), forKey: "grow")
                 if spiral, index > 0 {

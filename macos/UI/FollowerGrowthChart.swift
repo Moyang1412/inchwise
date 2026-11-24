@@ -318,12 +318,8 @@ final class FollowerGrowthChart: NSView {
     private func drawGrid() {
         for value in gridValues {
             let level = y(value)
-            let line = NSBezierPath()
-            line.move(to: NSPoint(x: plot.minX, y: level))
-            line.line(to: NSPoint(x: plot.maxX, y: level))
-            line.lineWidth = 0.5
-            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
-            line.stroke()
+            SketchStyle.drawDashedLine(from: NSPoint(x: plot.minX, y: level), to: NSPoint(x: plot.maxX, y: level),
+                                       color: SketchStyle.inkFaint, lineWidth: 0.8, dash: [4, 4])
             let label = Self.text(Self.count(value, step: gridValues.count > 1 ? gridValues[1] - gridValues[0] : nil), size: 10,
                                   color: .tertiaryLabelColor)
             label.draw(at: NSPoint(x: plot.minX - 8 - label.size().width, y: level - 7))
@@ -414,8 +410,8 @@ final class FollowerGrowthChart: NSView {
             if index == values.count - 1 || values[index + 1] == nil {
                 area.line(to: NSPoint(x: point.x, y: fillFloor))
                 area.close()
-                color.withAlphaComponent(mode == .total ? 0.06 : 0.035).setFill()
-                area.fill()
+                if mode == .total { SketchStyle.fillHatch(area, spacing: 6, color: color.withAlphaComponent(0.12), lineWidth: 0.9) }
+                else { color.withAlphaComponent(0.03).setFill(); area.fill() }
             }
         }
         path.lineWidth = 2
@@ -511,10 +507,10 @@ final class FollowerGrowthChart: NSView {
         var box = NSRect(x: x(index) + 10, y: plot.minY, width: width, height: height)
         if box.maxX > bounds.maxX { box.origin.x = max(bounds.minX, x(index) - 10 - width) }
         let background = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
-        NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
+        SketchStyle.cardPaper.setFill()
         background.fill()
-        NSColor.separatorColor.setStroke()
-        background.lineWidth = 0.5
+        SketchStyle.inkStrongBorder.setStroke()
+        background.lineWidth = 1.0
         background.stroke()
         for (offset, line) in lines.enumerated() {
             line.draw(at: NSPoint(x: box.minX + 10, y: box.minY + 6 + CGFloat(offset) * 17))

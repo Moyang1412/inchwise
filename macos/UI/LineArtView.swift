@@ -290,8 +290,8 @@ final class LineArtView: NSView {
 
     private func recolor() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let colors: [Role: CGColor] = [.ink: NSColor.secondaryLabelColor.cgColor, .faint: NSColor.tertiaryLabelColor.cgColor,
-                                           .tint: self.tint.cgColor, .seed: BrandGlyphs.seed.cgColor]
+            let colors: [Role: CGColor] = [.ink: SketchStyle.ink.withAlphaComponent(0.85).cgColor, .faint: SketchStyle.inkBorder.cgColor,
+                                           .tint: SketchStyle.ink.cgColor, .seed: self.tint.cgColor]
             for (layer, role) in self.pieces {
                 // Dots (given a size) are filled; lines are stroked.
                 if layer.bounds.width > 0 { layer.fillColor = colors[role] } else { layer.strokeColor = colors[role] }

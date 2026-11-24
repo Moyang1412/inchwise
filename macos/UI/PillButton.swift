@@ -56,7 +56,13 @@ final class PillButton: NSButton {
         didSet { setAccessibilityLabel(title); invalidateIntrinsicContentSize(); needsDisplay = true }
     }
 
-    override var isEnabled: Bool { didSet { recolor(); needsDisplay = true } }
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { hovering = false }
+            recolor()
+            needsDisplay = true
+        }
+    }
 
     private var textWidth: CGFloat { ceil((title as NSString).size(withAttributes: [.font: Self.font]).width) }
     private var textLeft: CGFloat { symbolView.isHidden ? 12 : 10 + Self.symbolSide + 5 }
@@ -71,34 +77,57 @@ final class PillButton: NSButton {
         invalidateIntrinsicContentSize()
     }
 
+    private var isDestructive: Bool { tint == .systemRed }
+
     private func recolor() {
-        let base: NSColor = style == .tinted ? tint : .labelColor
+        let base: NSColor = isDestructive ? .systemRed : SketchStyle.ink
         ink = isEnabled ? base : .tertiaryLabelColor
         symbolView.contentTintColor = ink
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let base: NSColor = style == .tinted ? tint : .labelColor
-        let strength: CGFloat = !isEnabled ? 0.05 : isHighlighted ? 0.24 : hovering ? 0.17 : 0.1
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        base.withAlphaComponent(style == .quiet ? strength * 0.6 : strength).setFill()
+        guard bounds.width > 1.5, bounds.height > 1.5 else { return }
+        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let radius = max(0, rect.height / 2)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let activeHover = isEnabled && hovering
+        let activeHighlight = isEnabled && isHighlighted
+        SketchStyle.cardPaper.setFill()
         shape.fill()
-        if style == .quiet {
-            NSColor.separatorColor.setStroke()
-            shape.lineWidth = 0.5
+        if isDestructive {
+            let fillAlpha: CGFloat = !isEnabled ? 0.03 : activeHighlight ? 0.14 : activeHover ? 0.09 : 0.04
+            NSColor.systemRed.withAlphaComponent(fillAlpha).setFill()
+            shape.fill()
+            NSColor.systemRed.withAlphaComponent(isEnabled ? ((activeHover || activeHighlight) ? 0.72 : 0.42) : 0.2).setStroke()
+            shape.lineWidth = 1.0
+            shape.stroke()
+        } else {
+            if style == .tinted, isEnabled {
+                SketchStyle.fillHatch(shape, spacing: 6, color: SketchStyle.hatchStroke, lineWidth: 0.9)
+            }
+            if activeHighlight || activeHover {
+                (activeHighlight ? SketchStyle.inkStrongWash : SketchStyle.inkWash).setFill()
+                shape.fill()
+            }
+            let strokeColor: NSColor = !isEnabled ? SketchStyle.inkFaint
+                : (style == .tinted || activeHover || activeHighlight) ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder
+            strokeColor.setStroke()
+            shape.lineWidth = style == .tinted ? 1.15 : 0.95
             shape.stroke()
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: ink, .paragraphStyle: paragraph]
         let height = Self.font.ascender - Self.font.descender
-        let rect = NSRect(x: textLeft, y: (bounds.height - height) / 2 - 0.5, width: max(0, bounds.width - textLeft - 10), height: height)
-        (title as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+        let textRect = NSRect(x: textLeft, y: (bounds.height - height) / 2 - 0.5, width: max(0, bounds.width - textLeft - 10), height: height)
+        (title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
     }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let radius = max(0, bounds.height / 2)
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 
     override var focusRingMaskBounds: NSRect { bounds }
@@ -110,9 +139,9 @@ final class PillButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard !hovering else { return }
+        guard isEnabled, !hovering else { return }
         hovering = true
-        if isEnabled, window != nil { Motion.crossfade(self, duration: Motion.quick, key: "pill.hover") }
+        if window != nil { Motion.crossfade(self, duration: Motion.quick, key: "pill.hover") }
         needsDisplay = true
     }
 

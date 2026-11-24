@@ -395,10 +395,9 @@ final class FollowerPlatformCard: ThemedLayerView {
     private func updateRing() {
         let active = isPeekActive || keyboardFocused, hover = hovering
         dynamicBorderProvider = {
-            active ? NSColor.controlAccentColor.withAlphaComponent(0.75)
-                : hover ? NSColor.controlAccentColor.withAlphaComponent(0.3) : ThemeTokens.raisedBorder
+            active ? SketchStyle.inkStrongBorder : hover ? SketchStyle.inkStrongBorder : ThemeTokens.raisedBorder
         }
-        borderWidthValue = active ? 1.5 : hover ? 1 : 0.5; animateAppearanceChange(duration: Motion.quick)
+        borderWidthValue = active ? 1.5 : hover ? 1.15 : 1.0; animateAppearanceChange(duration: Motion.quick)
     }
     /// The range's gain, 「+640 · 近 7 天」, for tests and VoiceOver.
     private(set) var deltaText = ""

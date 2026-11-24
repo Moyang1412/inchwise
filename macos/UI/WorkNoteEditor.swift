@@ -28,8 +28,8 @@ final class WorkNoteEditor: NSView, NSTextViewDelegate {
         chips.alignment = .centerY
         chips.detachesHiddenViews = true
         for (index, starter) in starters.enumerated() {
-            // Words to tap, in accent colour and unfilled: the verdict's badge is the page's one filled group.
-            let chip = PillBadgeView(text: starter, tint: .controlAccentColor, textColor: .controlAccentColor)
+            // Crisp monochrome ink-outlined paper tags.
+            let chip = PillBadgeView(text: starter, tint: SketchStyle.ink, textColor: SketchStyle.ink)
             chip.onActivate = { [weak self] in self?.insertStarter(starter) }
             chip.toolTip = "写进笔记：「\(starter)」"
             chip.setAccessibilityLabel("插入「\(starter)」")
@@ -42,8 +42,8 @@ final class WorkNoteEditor: NSView, NSTextViewDelegate {
         chips.setHuggingPriority(.defaultLow, for: .horizontal)
 
         let field = ThemedLayerView()
-        field.dynamicBackgroundProvider = { .textBackgroundColor }
-        field.dynamicBorderProvider = { ThemeTokens.hairlineBorder }
+        field.dynamicBackgroundProvider = { SketchStyle.cardPaper }
+        field.dynamicBorderProvider = { SketchStyle.inkBorder }
         field.borderWidthValue = 1
         field.cornerRadiusValue = 8
         scroll.drawsBackground = false
@@ -188,11 +188,11 @@ final class ReviewStepsView: NSStackView {
                 label.textColor = .secondaryLabelColor
             case .partial:
                 mark.stringValue = "◐"
-                mark.textColor = .controlAccentColor
+                mark.textColor = SketchStyle.ink
                 label.textColor = .labelColor
             case .todo:
                 mark.stringValue = "\(index + 1)"
-                mark.textColor = .controlAccentColor
+                mark.textColor = SketchStyle.ink
                 label.textColor = .labelColor
             }
             if changed, window != nil {

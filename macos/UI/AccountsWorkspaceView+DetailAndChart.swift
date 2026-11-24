@@ -15,7 +15,7 @@ final class AccountTrendChartView: NSView {
         }
     }
     /// Platform colour of the account being shown.
-    var tint: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
+    var tint: NSColor = SketchStyle.ink { didSet { needsDisplay = true } }
     private(set) var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
     private var pointCoords: [NSPoint] = []
     private var chartTrackingArea: NSTrackingArea?

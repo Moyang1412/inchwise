@@ -128,7 +128,7 @@ extension AccountsWorkspaceView {
 
         let actionBadge = PillBadgeView(
             text: isOverwrite ? "将覆盖" : "将新增",
-            tint: isOverwrite ? .systemOrange : NSColor.controlAccentColor
+            tint: isOverwrite ? .systemOrange : SketchStyle.ink
         )
         let previewLbl = PanelUI.makeCaption(previewText, size: 12)
         previewLbl.textColor = .labelColor

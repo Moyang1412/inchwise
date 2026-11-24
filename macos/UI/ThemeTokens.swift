@@ -77,41 +77,21 @@ enum ThemeTokens {
 
     static let brandViolet = NSColor.systemPurple
 
-    static let canvasBackground = NSColor.windowBackgroundColor
-    static let cardSurface: NSColor = {
-        if #available(macOS 14, *) { return .quaternarySystemFill }
-        return NSColor.labelColor.withAlphaComponent(0.05)
-    }()
-    /// A top-level card on a page's glow: near-white and a little translucent in light mode (the glow warms it
-    /// slightly), a faint lift in dark mode. Paired with `raisedShadow`.
-    static let raisedSurface = dynamic(
-        "raisedSurface",
-        light: { NSColor.white.withAlphaComponent(0.92) },
-        dark: { NSColor.white.withAlphaComponent(0.065) }
-    )
-    /// The page canvas under the glow: a step off white in light mode so raised white cards read as cards.
-    static let pageCanvas = dynamic(
-        "pageCanvas",
-        light: { NSColor(srgbRed: 0.965, green: 0.965, blue: 0.972, alpha: 1) },
-        dark: { NSColor(srgbRed: 0.118, green: 0.118, blue: 0.125, alpha: 1) }
-    )
-    static let raisedShadow = dynamic(
-        "raisedShadow",
-        light: { NSColor(calibratedRed: 0.10, green: 0.08, blue: 0.20, alpha: 0.12) },
-        dark: { NSColor.black.withAlphaComponent(0.35) }
-    )
-    static let raisedBorder = dynamic(
-        "raisedBorder",
-        light: { NSColor.black.withAlphaComponent(0.05) },
-        dark: { NSColor.white.withAlphaComponent(0.07) }
-    )
-    static let elevatedSurface = NSColor.controlBackgroundColor
-    static let subtleSurface = cardSurface
-    static let inputSurface = NSColor.textBackgroundColor
-    static let hairlineBorder = NSColor.separatorColor
-    static let selectionFill = NSColor.controlAccentColor.withAlphaComponent(0.12)
-    static let selectionBorder = NSColor.controlAccentColor
-    static let dropFill = NSColor.controlAccentColor.withAlphaComponent(0.08)
+    static let canvasBackground = SketchStyle.paper
+    static let cardSurface: NSColor = SketchStyle.subtlePaper
+    /// A top-level card on the sketchpad: crisp white paper (dark: matte charcoal) with fine ink outline.
+    static let raisedSurface = SketchStyle.cardPaper
+    /// The page canvas: pure sketchpad paper in light mode, matte charcoal chalkboard in dark mode.
+    static let pageCanvas = SketchStyle.paper
+    static let raisedShadow = SketchStyle.inkShadow
+    static let raisedBorder = SketchStyle.inkBorder
+    static let elevatedSurface = SketchStyle.cardPaper
+    static let subtleSurface = SketchStyle.subtlePaper
+    static let inputSurface = SketchStyle.cardPaper
+    static let hairlineBorder = SketchStyle.inkFaint
+    static let selectionFill = SketchStyle.inkWash
+    static let selectionBorder = SketchStyle.inkStrongBorder
+    static let dropFill = SketchStyle.inkStrongWash
 }
 
 class ThemedPaneBackgroundView: ThemedLayerView {
@@ -131,13 +111,14 @@ final class ThemedGlassCard: ThemedLayerView {
     /// A top-level card on a page: raised surface with a soft shadow instead of the flat grey fill.
     var raised = false {
         didSet {
-            borderWidthValue = raised ? 0.5 : 0
+            borderWidthValue = raised ? 1.0 : 0
             dynamicShadowProvider = raised ? { ThemeTokens.raisedShadow } : nil
         }
     }
     var isSelectedCard: Bool = false {
         didSet {
             guard isSelectedCard != oldValue else { return }
+            if !isDropHighlighted { borderWidthValue = (isSelectedCard || raised) ? 1.0 : 0 }
             animateAppearanceChange(duration: Motion.reveal)
             updateHoverActions(animated: true)
         }
@@ -147,7 +128,7 @@ final class ThemedGlassCard: ThemedLayerView {
             guard isDropHighlighted != oldValue else { return }
             let previousBorder = layer?.presentation()?.borderColor ?? layer?.borderColor
             let previousWidth = layer?.presentation()?.borderWidth ?? layer?.borderWidth ?? 0
-            borderWidthValue = isDropHighlighted ? 2 : (raised ? 0.5 : 0)
+            borderWidthValue = isDropHighlighted ? 2 : (raised ? 1.0 : 0)
             animateAppearanceChange(duration: Motion.quick, previousBorder: previousBorder, previousBorderWidth: previousWidth)
         }
     }
@@ -263,7 +244,8 @@ final class ThemedGlassCard: ThemedLayerView {
         }
         dynamicBorderProvider = { [weak self] in
             guard let self else { return nil }
-            if isDropHighlighted { return ThemeTokens.selectionBorder }
+            if isDropHighlighted || isSelectedCard { return ThemeTokens.selectionBorder }
+            if raised, pointerOver, onActivate != nil { return SketchStyle.inkStrongBorder }
             return raised ? ThemeTokens.raisedBorder : nil
         }
     }
@@ -305,9 +287,10 @@ class ThemedLayerView: NSView {
     var dynamicBorderProvider: (() -> NSColor?)? { didSet { needsDisplay = true } }
     var cornerRadiusValue: CGFloat = 0 { didSet { layer?.cornerRadius = cornerRadiusValue } }
     var borderWidthValue: CGFloat = 0 { didSet { needsDisplay = true } }
-    /// A soft drop shadow (colour per appearance); nil for none. Raised cards on a page's glow use it.
+    /// A crisp restrained paper-edge shadow (colour per appearance); nil for none.
     var dynamicShadowProvider: (() -> NSColor?)? { didSet { needsDisplay = true } }
-    var shadowRadiusValue: CGFloat = 10
+    var shadowRadiusValue: CGFloat = 1.0
+    var shadowOffsetValue = CGSize(width: 1.5, height: -1.5)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -333,7 +316,7 @@ class ThemedLayerView: NSView {
                 layer?.shadowColor = shadow.cgColor
                 layer?.shadowOpacity = 1
                 layer?.shadowRadius = shadowRadiusValue
-                layer?.shadowOffset = CGSize(width: 0, height: -2)
+                layer?.shadowOffset = shadowOffsetValue
                 layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: cornerRadiusValue, cornerHeight: cornerRadiusValue, transform: nil)
             } else {
                 layer?.shadowOpacity = 0
@@ -348,11 +331,13 @@ class ThemedLayerView: NSView {
         }
     }
 
-    /// Turns this view into a raised card: near-white surface, hairline edge, soft shadow.
+    /// Turns this view into a raised sketch card: crisp paper surface, 1 pt ink outline, subtle offset edge shadow.
     func makeRaised() {
         dynamicBackgroundProvider = { ThemeTokens.raisedSurface }
         dynamicBorderProvider = { ThemeTokens.raisedBorder }
-        borderWidthValue = 0.5
+        borderWidthValue = 1.0
+        shadowRadiusValue = 1.0
+        shadowOffsetValue = CGSize(width: 1.5, height: -1.5)
         dynamicShadowProvider = { ThemeTokens.raisedShadow }
     }
 
@@ -433,8 +418,11 @@ final class ToastBannerView: ThemedLayerView {
         translatesAutoresizingMaskIntoConstraints = false
         cornerRadiusValue = ThemeTokens.Radius.lg
         dynamicBackgroundProvider = { ThemeTokens.elevatedSurface }
+        dynamicBorderProvider = { SketchStyle.inkStrongBorder }
+        borderWidthValue = 1.0
         dynamicShadowProvider = { ThemeTokens.raisedShadow }
-        shadowRadiusValue = 14
+        shadowRadiusValue = 2.0
+        shadowOffsetValue = CGSize(width: 2, height: -2)
         isHidden = true
         alphaValue = 0
 

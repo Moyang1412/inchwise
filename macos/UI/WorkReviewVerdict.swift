@@ -50,7 +50,7 @@ struct WorkVerdict: Equatable {
         switch tone {
         case 1: return .systemGreen
         case -1: return .systemOrange
-        case 0: return .controlAccentColor
+        case 0: return SketchStyle.ink
         default: return .secondaryLabelColor
         }
     }
@@ -64,10 +64,9 @@ extension WorkReviewView {
         card.identifier = NSUserInterfaceItemIdentifier("work-review.verdict")
         card.cornerRadiusValue = ThemeTokens.Radius.lg
         let tint = verdict.color
-        // Green or orange when the video stands out; a plain card (tinted badge only) when it's about usual.
-        let stands = verdict.tone == 1 || verdict.tone == -1
-        card.dynamicBackgroundProvider = { stands ? tint.withAlphaComponent(0.08) : ThemeTokens.cardSurface }
-        card.dynamicBorderProvider = { stands ? tint.withAlphaComponent(0.25) : ThemeTokens.hairlineBorder }
+        // Monochrome sketchbook card with a crisp ink outline; semantic tint stays restrained inside the badge.
+        card.dynamicBackgroundProvider = { SketchStyle.cardPaper }
+        card.dynamicBorderProvider = { SketchStyle.inkBorder }
         card.borderWidthValue = 1
 
         let badge = PillBadgeView(text: verdict.badge, tint: tint, textColor: tint, attention: true)
@@ -195,7 +194,7 @@ final class PeerStripView: NSView {
         }
         if let own = points.first(where: { $0.id == currentID }) {
             let px = x(for: own.views)
-            NSColor.textBackgroundColor.setFill()
+            SketchStyle.cardPaper.setFill()
             NSBezierPath(ovalIn: NSRect(x: px - 7.5, y: trackY - 7.5, width: 15, height: 15)).fill()
             tint.setFill()
             NSBezierPath(ovalIn: NSRect(x: px - 5.5, y: trackY - 5.5, width: 11, height: 11)).fill()

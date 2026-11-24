@@ -59,13 +59,8 @@ enum PanelUI {
         dark: { NSColor(calibratedWhite: 0.88, alpha: 1) }
     )
 
-    /// 全平台 — every platform added up — in a colour no platform uses: a blue-violet, apart from B站's blue, the two
-    /// reds and 抖音's graphite (it used to be the label colour, the same near-black as 抖音).
-    static let allPlatformsColor = ThemeTokens.dynamic(
-        "platform.all",
-        light: { NSColor(srgbRed: 0.42, green: 0.33, blue: 0.86, alpha: 1) },
-        dark: { NSColor(srgbRed: 0.62, green: 0.55, blue: 1.00, alpha: 1) }
-    )
+    /// 全平台 — every platform added up — drawn in crisp charcoal/chalk ink to anchor the monochrome sketchbook chart.
+    static let allPlatformsColor = SketchStyle.ink
 
     static func platformColor(_ platform: String?) -> NSColor {
         switch displayPlatformName(platform) {
@@ -181,7 +176,7 @@ enum PanelUI {
         let button = InlineActionButton(title: title, target: target, action: action)
         button.isBordered = false
         button.font = ThemeTokens.Typography.secondary
-        button.contentTintColor = .controlAccentColor
+        button.contentTintColor = SketchStyle.ink
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -277,15 +272,18 @@ enum PanelUI {
         col.alignment = .centerX
         col.spacing = ThemeTokens.Spacing.sm
 
-        let img = NSImageView()
+        let img: NSImageView
         if let brand {
-            img.image = BrandGlyphs.tile(for: brand, size: 40)
+            img = BrandTileImageView(mode: brand, size: 40)
             img.identifier = NSUserInterfaceItemIdentifier("empty-state.brand.\(brand.rawValue)")
             col.spacing = ThemeTokens.Spacing.md
-        } else if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .regular)
-            img.image = sym.withSymbolConfiguration(cfg)
-            img.contentTintColor = .tertiaryLabelColor
+        } else {
+            img = NSImageView()
+            if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
+                let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+                img.image = sym.withSymbolConfiguration(cfg)
+                img.contentTintColor = .tertiaryLabelColor
+            }
         }
         img.setContentCompressionResistancePriority(.required, for: .vertical)
 
@@ -352,7 +350,7 @@ enum PanelUI {
         tv.allowsUndo = true
         tv.font = font
         tv.textColor = .labelColor
-        tv.insertionPointColor = .controlAccentColor
+        tv.insertionPointColor = SketchStyle.ink
         tv.drawsBackground = false
         tv.textContainerInset = inset
         tv.isVerticallyResizable = true

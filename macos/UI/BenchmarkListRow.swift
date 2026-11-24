@@ -87,24 +87,24 @@ final class BenchmarkVideoListRow: ThemedLayerView {
     }
 
     private func applyStatus(liveProgress: BenchmarkDownloadProgress?, hasLocalFile: Bool) {
-        let accent = BrandGlyphs.gradient(for: .benchmarks).0
+        let ink = SketchStyle.ink
         let hasStudy = !video.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !video.aiBreakdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if let liveProgress {
-            statusDot.dynamicBackgroundProvider = { accent }
+            statusDot.dynamicBackgroundProvider = { ink }
             if let fraction = liveProgress.fraction {
                 statusLabel.stringValue = "\(Int((fraction * 100).rounded()))%"
             } else {
                 statusLabel.stringValue = "下载中"
             }
-            statusLabel.textColor = accent
+            statusLabel.textColor = ink
             return
         }
         switch video.downloadState {
         case .downloading:
-            statusDot.dynamicBackgroundProvider = { accent }
+            statusDot.dynamicBackgroundProvider = { ink }
             statusLabel.stringValue = "下载中"
-            statusLabel.textColor = accent
+            statusLabel.textColor = ink
         case .ready where hasLocalFile:
             statusDot.dynamicBackgroundProvider = { .systemGreen }
             statusLabel.stringValue = hasStudy ? "已拆解" : "可拉片"
@@ -122,12 +122,13 @@ final class BenchmarkVideoListRow: ThemedLayerView {
 
     private func updateFill(animated: Bool = false) {
         let selected = isSelectedRow, hovered = hovering
-        let accent = BrandGlyphs.gradient(for: .benchmarks).0
         dynamicBackgroundProvider = {
-            if selected { return accent.withAlphaComponent(0.14) }
-            if hovered { return NSColor.labelColor.withAlphaComponent(0.045) }
+            if selected { return SketchStyle.cardPaper }
+            if hovered { return SketchStyle.inkWash }
             return .clear
         }
+        dynamicBorderProvider = { selected ? SketchStyle.inkStrongBorder : nil }
+        borderWidthValue = selected ? 1.0 : 0
         if animated, window != nil { animateAppearanceChange(duration: Motion.quick) }
     }
 
@@ -214,12 +215,13 @@ final class BenchmarkBloggerListRow: ThemedLayerView {
 
     private func updateFill(animated: Bool = false) {
         let selected = isSelectedRow, hovered = hovering
-        let accent = BrandGlyphs.gradient(for: .benchmarks).0
         dynamicBackgroundProvider = {
-            if selected { return accent.withAlphaComponent(0.14) }
-            if hovered { return NSColor.labelColor.withAlphaComponent(0.045) }
+            if selected { return SketchStyle.cardPaper }
+            if hovered { return SketchStyle.inkWash }
             return .clear
         }
+        dynamicBorderProvider = { selected ? SketchStyle.inkStrongBorder : nil }
+        borderWidthValue = selected ? 1.0 : 0
         if animated, window != nil { animateAppearanceChange(duration: Motion.quick) }
     }
 

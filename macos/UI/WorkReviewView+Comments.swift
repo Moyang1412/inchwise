@@ -129,7 +129,7 @@ extension WorkReviewView {
         let host = NSView()
         host.translatesAutoresizingMaskIntoConstraints = false
         let rule = ThemedLayerView()
-        rule.dynamicBackgroundProvider = { NSColor.controlAccentColor.withAlphaComponent(0.5) }
+        rule.dynamicBackgroundProvider = { SketchStyle.inkStrongBorder }
         rule.translatesAutoresizingMaskIntoConstraints = false
         card.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(rule)

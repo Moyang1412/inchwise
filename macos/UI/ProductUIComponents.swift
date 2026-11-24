@@ -80,6 +80,7 @@ final class PillBadgeView: ThemedLayerView {
             setAccessibilityElement(onActivate != nil)
             window?.invalidateCursorRects(for: self)
             updateTrackingAreas()
+            updateChipChrome()
             invalidateIntrinsicContentSize()
         }
     }
@@ -143,11 +144,34 @@ final class PillBadgeView: ThemedLayerView {
             animateBackground(from: previous, duration: Motion.quick)
             return
         }
+        if onActivate != nil {
+            let hovered = hovering
+            dynamicBackgroundProvider = { hovered ? SketchStyle.inkWash : SketchStyle.cardPaper }
+            dynamicBorderProvider = { hovered ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder }
+            animateAppearanceChange(duration: Motion.quick)
+            return
+        }
         let duration = Motion.duration(Motion.quick)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = duration
             ctx.timingFunction = Motion.easeOut
             label.animator().alphaValue = hovering ? 0.72 : 1.0
+        }
+    }
+
+    private func updateChipChrome() {
+        guard !isFilled else { return }
+        if onActivate != nil {
+            let hovered = hovering
+            borderWidthValue = 0.9
+            dynamicBackgroundProvider = { hovered ? SketchStyle.inkWash : SketchStyle.cardPaper }
+            dynamicBorderProvider = { hovered ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder }
+            for inset in horizontalInsets { inset.constant = ThemeTokens.Spacing.sm }
+        } else {
+            borderWidthValue = 0
+            dynamicBackgroundProvider = nil
+            dynamicBorderProvider = nil
+            for inset in horizontalInsets { inset.constant = 0 }
         }
     }
 
@@ -182,9 +206,15 @@ final class PillBadgeView: ThemedLayerView {
         label.font = attention ? ThemeTokens.Typography.attention : ThemeTokens.Typography.secondary
         label.textColor = textColor ?? (attention ? tint : .secondaryLabelColor)
         label.toolTip = text
-        for inset in horizontalInsets { inset.constant = attention ? ThemeTokens.Spacing.sm : 0 }
-        let hovered = hovering
-        dynamicBackgroundProvider = attention ? { tint.withAlphaComponent(hovered ? 0.19 : 0.12) } : nil
+        if attention {
+            borderWidthValue = 0
+            dynamicBorderProvider = nil
+            for inset in horizontalInsets { inset.constant = ThemeTokens.Spacing.sm }
+            let hovered = hovering
+            dynamicBackgroundProvider = { tint.withAlphaComponent(hovered ? 0.19 : 0.12) }
+        } else {
+            updateChipChrome()
+        }
         invalidateIntrinsicContentSize()
     }
 
@@ -199,6 +229,8 @@ final class AccentButton: QuietButton {
         super.configure()
         bezelColor = .controlAccentColor
     }
+
+    override var isPrimaryInkStyle: Bool { true }
 }
 
 class InlineActionButton: NSButton {
@@ -274,6 +306,9 @@ final class SoftTextField: NSTextField {
 }
 
 class QuietButton: NSButton {
+    private var hovering = false
+    var isPrimaryInkStyle: Bool { false }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         configure()
@@ -285,13 +320,85 @@ class QuietButton: NSButton {
     }
 
     func configure() {
-        isBordered = true
-        bezelStyle = .rounded
-        setButtonType(.momentaryPushIn)
+        isBordered = false
+        setButtonType(.momentaryChange)
+        font = NSFont.systemFont(ofSize: 12, weight: isPrimaryInkStyle ? .medium : .regular)
+    }
+
+    private var drawFont: NSFont {
+        if controlSize == .small {
+            return NSFont.systemFont(ofSize: 11, weight: isPrimaryInkStyle ? .semibold : .medium)
+        }
+        return font ?? NSFont.systemFont(ofSize: 12, weight: isPrimaryInkStyle ? .medium : .regular)
     }
 
     override var intrinsicContentSize: NSSize {
-        let size = super.intrinsicContentSize
-        return NSSize(width: size.width, height: max(24, size.height))
+        let titleWidth = ceil((title as NSString).size(withAttributes: [.font: drawFont]).width)
+        return NSSize(width: max(48, titleWidth + 24), height: controlSize == .small ? 24 : 28)
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { hovering = false }
+            needsDisplay = true
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled else { return }
+        hovering = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        needsDisplay = true
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let radius = min(7, max(0, min(bounds.width, bounds.height) / 2))
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 1.5, bounds.height > 1.5 else { return }
+        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let radius = min(7, max(0, min(rect.width, rect.height) / 2))
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let activeHover = isEnabled && hovering
+        let activeHighlight = isEnabled && isHighlighted
+        if isPrimaryInkStyle {
+            let fill = isEnabled ? SketchStyle.primaryFill.withAlphaComponent(activeHighlight ? 0.78 : activeHover ? 0.88 : 1.0)
+                : SketchStyle.inkFaint
+            fill.setFill()
+            path.fill()
+            SketchStyle.inkStrongBorder.withAlphaComponent(isEnabled ? 1 : 0.35).setStroke()
+            path.lineWidth = 1.0
+            path.stroke()
+        } else {
+            (activeHighlight ? SketchStyle.inkStrongWash : activeHover ? SketchStyle.inkWash : SketchStyle.cardPaper).setFill()
+            path.fill()
+            (isEnabled ? ((activeHover || activeHighlight) ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder) : SketchStyle.inkFaint).setStroke()
+            path.lineWidth = 1.0
+            path.stroke()
+        }
+        let fg: NSColor = isPrimaryInkStyle ? (isEnabled ? SketchStyle.primaryText : .tertiaryLabelColor)
+            : (isEnabled ? SketchStyle.ink : .tertiaryLabelColor)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [.font: drawFont, .foregroundColor: fg, .paragraphStyle: style]
+        let textHeight = drawFont.ascender - drawFont.descender
+        let textRect = NSRect(x: 6, y: (bounds.height - textHeight) / 2 - 0.5, width: max(0, bounds.width - 12), height: textHeight)
+        (title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
     }
 }

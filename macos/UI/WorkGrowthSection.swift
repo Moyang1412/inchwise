@@ -139,11 +139,16 @@ final class WorkGrowthChartView: NSView {
         let p = plot
         let labelAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
                                                                .foregroundColor: NSColor.tertiaryLabelColor]
-        // Three gridlines: 0, half, top, labelled on the left.
+        // Three gridlines: 0 (solid ink baseline), half & top (dashed sketchbook rules), labelled on the left.
         for fraction in [0.0, 0.5, 1.0] {
             let y = p.minY + CGFloat(fraction) * p.height
-            NSColor.labelColor.withAlphaComponent(fraction == 0 ? 0.16 : 0.07).setFill()
-            NSRect(x: p.minX, y: y - 0.5, width: p.width, height: 1).fill()
+            if fraction == 0 {
+                SketchStyle.inkBorder.setFill()
+                NSRect(x: p.minX, y: y - 0.5, width: p.width, height: 1).fill()
+            } else {
+                SketchStyle.drawDashedLine(from: NSPoint(x: p.minX, y: y), to: NSPoint(x: p.maxX, y: y),
+                                           color: SketchStyle.inkFaint, lineWidth: 0.8, dash: [4, 4])
+            }
             let text = NSAttributedString(string: PanelUI.formatMetricNumber(Int(maxValue * fraction), compact: true), attributes: labelAttributes)
             let size = text.size()
             text.draw(at: NSPoint(x: p.minX - size.width - 6, y: y - size.height / 2))
@@ -182,14 +187,18 @@ final class WorkGrowthChartView: NSView {
         }
         own.lineWidth = 2
         own.lineJoinStyle = .round
-        NSColor.controlAccentColor.setStroke()
+        SketchStyle.ink.setStroke()
         own.stroke()
         let samples = comparison.curve.points.filter { $0.age > 0 || $0.value > 0 }
         for point in samples {
             let c = location(of: point)
-            let r: CGFloat = point == hovered ? 4.5 : point == samples.last ? 3.5 : 2.5
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)).fill()
+            let r: CGFloat = point == hovered ? 4.5 : point == samples.last ? 3.5 : 2.8
+            let dot = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            (point == samples.last ? SketchStyle.ink : SketchStyle.cardPaper).setFill()
+            dot.fill()
+            dot.lineWidth = 1.5
+            SketchStyle.ink.setStroke()
+            dot.stroke()
         }
     }
 

@@ -81,8 +81,8 @@ extension BenchmarkWorkspaceView {
 
     private func makeReadOnlyTextContainer(scroll: NSScrollView, minHeight: CGFloat) -> NSView {
         let box = ThemedLayerView()
-        box.dynamicBackgroundProvider = { .textBackgroundColor }
-        box.dynamicBorderProvider = { ThemeTokens.hairlineBorder }
+        box.dynamicBackgroundProvider = { SketchStyle.cardPaper }
+        box.dynamicBorderProvider = { SketchStyle.inkBorder }
         box.borderWidthValue = 1
         box.cornerRadiusValue = 8
         scroll.drawsBackground = false
@@ -182,7 +182,7 @@ extension BenchmarkWorkspaceView {
         let caption = PanelUI.makeInlineCaption("跳转时间码：", size: 11)
         caption.textColor = .tertiaryLabelColor
         timestampChipsHost.addView(caption, in: .leading)
-        let accent = BrandGlyphs.gradient(for: .benchmarks).0
+        let accent = SketchStyle.ink
         for (index, stamp) in stamps.prefix(8).enumerated() {
             let text = stamp.snippet.isEmpty ? "▶ \(stamp.label)" : "▶ \(stamp.label) \(String(stamp.snippet.prefix(6)))"
             let chip = PillBadgeView(text: text, tint: accent, textColor: accent)

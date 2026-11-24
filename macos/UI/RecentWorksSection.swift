@@ -213,11 +213,11 @@ final class RecentWorkTile: ThemedLayerView {
         fullTitle = title.stringValue
         if let published = work.publishedAt, Calendar.current.isDateInToday(published) {
             let badge = ThemedLayerView()
-            badge.dynamicBackgroundProvider = { .controlAccentColor }
+            badge.dynamicBackgroundProvider = { SketchStyle.primaryFill }
             badge.cornerRadiusValue = 4
             let text = NSTextField(labelWithString: "今天")
             text.font = NSFont.systemFont(ofSize: 10, weight: .medium)   // badges are never bold
-            text.textColor = .white
+            text.textColor = SketchStyle.primaryText
             PanelUI.pin(text, inside: badge, insets: NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6))
             badge.translatesAutoresizingMaskIntoConstraints = false
             cover.addSubview(badge)

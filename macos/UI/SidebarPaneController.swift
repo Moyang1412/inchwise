@@ -38,7 +38,8 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let root = NSView()
+        let root = ThemedLayerView()
+        root.dynamicBackgroundProvider = { SketchStyle.sidebarPaper }
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("workspace"))
         column.resizingMask = .autoresizingMask
         sourceList.addTableColumn(column)
@@ -147,6 +148,10 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
         return false
     }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        SketchSidebarRowView()
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch navigation[row] {
         case .mode(let mode): return makeNavigationCell(for: mode, isSelected: tableView.selectedRow == row)
@@ -168,8 +173,8 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
     }
 
     private func makeNavigationCell(for mode: WorkspaceMode, isSelected: Bool) -> NSTableCellView {
-        // 积微's own glyph set (BrandGlyphs): gradient tile, white strokes, one warm seed dot.
-        let icon = NSImageView(image: BrandGlyphs.tile(for: mode))
+        // 积微's own glyph set (BrandGlyphs): monochrome sketchbook tile refreshed dynamically across appearances.
+        let icon = BrandTileImageView(mode: mode)
         icon.imageScaling = .scaleNone
         icon.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -216,6 +221,22 @@ final class SidebarPaneController: NSViewController, NSTableViewDataSource, NSTa
         guard let previous, previous != mode, view.window?.isVisible == true,
               let icon = (sourceList.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView)?.imageView else { return }
         BrandGlyphs.animate(mode, over: icon)
+    }
+}
+
+private final class SketchSidebarRowView: NSTableRowView {
+    override var isEmphasized: Bool { get { false } set {} }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let rect = bounds.insetBy(dx: 6, dy: 1.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
+        SketchStyle.cardPaper.setFill()
+        path.fill()
+        SketchStyle.fillHatch(path, spacing: 6, color: SketchStyle.hatchStroke, lineWidth: 0.9)
+        SketchStyle.inkStrongBorder.setStroke()
+        path.lineWidth = 1.1
+        path.stroke()
     }
 }
 

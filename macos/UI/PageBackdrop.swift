@@ -46,21 +46,62 @@ final class PageBackdropView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         ThemeTokens.pageCanvas.setFill()
-        bounds.fill()
+        dirtyRect.intersection(bounds).fill()
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let dark = ThemeTokens.isDark(effectiveAppearance)
-        let (first, second) = BrandGlyphs.gradient(for: mode)
-        let (a, b) = Self.strengths(dark: dark)
-        let width = bounds.width
-        // Two overlapping ellipses: a wide one from the top-left in the tile's first colour, a smaller one from the
-        // top-right in its second, both well above the fold so the cards below sit on near-neutral ground.
-        glow(context, color: first, alpha: a, center: CGPoint(x: width * 0.28, y: -60), radii: CGSize(width: max(520, width * 0.62), height: 420))
-        glow(context, color: second, alpha: b, center: CGPoint(x: width * 0.88, y: -40), radii: CGSize(width: max(380, width * 0.42), height: 320))
-        dotField(context, color: first, alpha: Self.dotStrength(dark: dark))
+        drawSketchGrid(context, dark: dark, dirtyRect: dirtyRect)
+        let inkDot = dark ? NSColor(srgbRed: 0.92, green: 0.92, blue: 0.90, alpha: 1) : NSColor(srgbRed: 0.14, green: 0.14, blue: 0.16, alpha: 1)
+        dotField(context, color: inkDot, alpha: Self.dotStrength(dark: dark))
     }
 
-    static func dotStrength(dark: Bool) -> CGFloat { dark ? 0.34 : 0.4 }
+    static func dotStrength(dark: Bool) -> CGFloat { dark ? 0.28 : 0.16 }
     static let dotStep: CGFloat = 16
+    static let gridStep: CGFloat = 24
+
+    /// Faint architectural sketchbook grid lines fading cleanly downward over the top band.
+    /// Culled to `dirtyRect` and uses a single gradient draw clipped to all visible vertical hairlines.
+    private func drawSketchGrid(_ context: CGContext, dark: Bool, dirtyRect: NSRect) {
+        let depth = min(bounds.height, 440)
+        guard depth > 0, bounds.width > 0 else { return }
+        let band = CGRect(x: 0, y: 0, width: bounds.width, height: depth)
+        let visible = dirtyRect.intersection(band)
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return }
+
+        context.saveGState()
+        let baseAlpha: CGFloat = 0.045
+        let gray: CGFloat = dark ? 1.0 : 0.08
+        context.setLineWidth(0.5)
+
+        let firstY = max(Self.gridStep, floor(visible.minY / Self.gridStep) * Self.gridStep)
+        let lastY = min(depth, visible.maxY + 1)
+        var y = firstY
+        while y < lastY {
+            let fade = max(0, 1 - y / depth)
+            context.setStrokeColor(gray: gray, alpha: baseAlpha * fade)
+            context.move(to: CGPoint(x: visible.minX, y: y))
+            context.addLine(to: CGPoint(x: visible.maxX, y: y))
+            context.strokePath()
+            y += Self.gridStep
+        }
+
+        let firstX = max(Self.gridStep, floor(visible.minX / Self.gridStep) * Self.gridStep)
+        let lastX = min(bounds.width, visible.maxX + 1)
+        var verticalRects: [CGRect] = []
+        var x = firstX
+        while x < lastX {
+            verticalRects.append(CGRect(x: x - 0.25, y: 0, width: 0.5, height: depth))
+            x += Self.gridStep
+        }
+        if !verticalRects.isEmpty {
+            let colorSpace = CGColorSpaceCreateDeviceGray()
+            let stops = [CGColor(gray: gray, alpha: baseAlpha), CGColor(gray: gray, alpha: 0)] as CFArray
+            if let gradient = CGGradient(colorsSpace: colorSpace, colors: stops, locations: [0, 1]) {
+                context.clip(to: verticalRects)
+                context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: depth), options: [])
+            }
+        }
+        context.restoreGState()
+    }
 
     /// 1.6 pt dots every 16 pt over the top of the page, fading out downward. Drawing them is not free (a couple of
     /// thousand dots and a fade), so the band is made once as a gray mask — as wide as the window, rounded up to
@@ -117,16 +158,5 @@ final class PageBackdropView: NSView {
         if dotMasks.count > 8 { dotMasks.removeAll() }
         dotMasks[key] = mask
         return mask
-    }
-
-    private func glow(_ context: CGContext, color: NSColor, alpha: CGFloat, center: CGPoint, radii: CGSize) {
-        guard let rgb = color.usingColorSpace(.sRGB) else { return }
-        let stops = [rgb.withAlphaComponent(alpha).cgColor, rgb.withAlphaComponent(alpha * 0.45).cgColor, rgb.withAlphaComponent(0).cgColor] as CFArray
-        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: stops, locations: [0, 0.45, 1]) else { return }
-        context.saveGState()
-        context.translateBy(x: center.x, y: center.y)
-        context.scaleBy(x: radii.width / radii.height, y: 1)
-        context.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: radii.height, options: [])
-        context.restoreGState()
     }
 }

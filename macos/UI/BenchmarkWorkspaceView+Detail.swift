@@ -72,7 +72,7 @@ extension BenchmarkWorkspaceView {
     }
 
     private func makeMetricTile(_ label: String, value: Int?) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: true)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: true, raised: true)
         let caption = PanelUI.makeInlineCaption(label, size: 11)
         caption.textColor = .secondaryLabelColor
         let number = NSTextField(labelWithString: value.map { PanelUI.formatMetricNumber($0, compact: true) } ?? "—")

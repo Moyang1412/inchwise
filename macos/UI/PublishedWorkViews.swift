@@ -37,32 +37,41 @@ final class WorkCoverView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        let clipPath = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         NSGraphicsContext.saveGraphicsState()
-        path.addClip()
+        clipPath.addClip()
         if let image {
             let size = image.size
             let scale = max(bounds.width / max(size.width, 1), bounds.height / max(size.height, 1))
             let drawn = NSSize(width: size.width * scale, height: size.height * scale)
             image.draw(in: NSRect(x: bounds.midX - drawn.width / 2, y: bounds.midY - drawn.height / 2, width: drawn.width, height: drawn.height))
         } else {
-            let tint = PanelUI.platformColor(platform)
-            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            tint.withAlphaComponent(dark ? 0.22 : 0.12).setFill()
-            path.fill()
-            if let glyph = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: min(bounds.height * 0.36, 16), weight: .semibold)) {
-                let tinted = NSImage(size: glyph.size, flipped: false) { rect in
-                    glyph.draw(in: rect)
-                    tint.withAlphaComponent(0.75).set()
-                    rect.fill(using: .sourceAtop)
-                    return true
-                }
-                tinted.draw(at: NSPoint(x: bounds.midX - glyph.size.width / 2, y: bounds.midY - glyph.size.height / 2),
-                            from: .zero, operation: .sourceOver, fraction: 1)
-            }
+            // Minimalist monochrome sketchbook placeholder: paper fill, faint diagonal pencil hatch, wireframe play triangle.
+            SketchStyle.subtlePaper.setFill()
+            clipPath.fill()
+            SketchStyle.drawHatch(in: bounds, spacing: 9, color: SketchStyle.hatchStroke, lineWidth: 0.65)
+
+            let halfH = min(bounds.height * 0.16, 7.5)
+            let halfW = halfH * 0.92
+            let center = NSPoint(x: bounds.midX + halfW * 0.12, y: bounds.midY)
+            let play = NSBezierPath()
+            play.move(to: NSPoint(x: center.x - halfW, y: center.y - halfH))
+            play.line(to: NSPoint(x: center.x + halfW, y: center.y))
+            play.line(to: NSPoint(x: center.x - halfW, y: center.y + halfH))
+            play.close()
+            play.lineWidth = 1.3
+            play.lineJoinStyle = .round
+            play.lineCapStyle = .round
+            SketchStyle.inkMuted.setStroke()
+            play.stroke()
         }
         NSGraphicsContext.restoreGraphicsState()
+
+        let strokeRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let rim = NSBezierPath(roundedRect: strokeRect, xRadius: max(0, radius - 0.5), yRadius: max(0, radius - 0.5))
+        rim.lineWidth = 0.85
+        SketchStyle.inkBorder.setStroke()
+        rim.stroke()
     }
 }
 
@@ -275,7 +284,7 @@ final class PublishedWorkRow: ThemedLayerView {
         let selected = isSelectedRow, hover = hovering
         let previous = animated ? (layer?.presentation()?.backgroundColor ?? layer?.backgroundColor) : nil
         dynamicBackgroundProvider = {
-            selected ? NSColor.controlAccentColor.withAlphaComponent(0.12) : hover ? ThemeTokens.cardSurface : .clear
+            selected ? SketchStyle.inkWash : hover ? ThemeTokens.cardSurface : .clear
         }
         if animated, window != nil {
             animateBackground(from: previous, duration: Motion.quick)

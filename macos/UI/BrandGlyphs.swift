@@ -26,17 +26,24 @@ enum BrandGlyphs {
     private static var cache: [String: NSImage] = [:]
 
     /// A ready-to-use tile image (not a template). `size` in points; drawn on a 22-unit grid.
-    static func tile(for mode: WorkspaceMode, size: CGFloat = 22) -> NSImage {
-        let key = "\(mode.rawValue)@\(size)"
+    /// Bucketed by Light/Dark appearance so switching appearances never reuses stale paper/ink colours.
+    static func tile(for mode: WorkspaceMode, size: CGFloat = 22, appearance: NSAppearance? = nil) -> NSImage {
+        let clampedSize = max(1, size.isFinite ? size : 22)
+        let effective = appearance ?? NSAppearance.currentDrawing()
+        let dark = ThemeTokens.isDark(effective)
+        let key = "\(mode.rawValue)@\(clampedSize)@\(dark ? "dark" : "light")"
         if let cached = cache[key] { return cached }
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.saveGState()
-            let scale = rect.width / 22
-            context.scaleBy(x: scale, y: scale)
-            drawTile(mode)
-            drawGlyph(mode)
-            context.restoreGState()
+        let drawAppearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? effective
+        let image = NSImage(size: NSSize(width: clampedSize, height: clampedSize), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext, rect.width > 0, rect.height > 0 else { return false }
+            drawAppearance.performAsCurrentDrawingAppearance {
+                context.saveGState()
+                let scale = rect.width / 22
+                context.scaleBy(x: scale, y: scale)
+                drawTile(mode)
+                drawGlyph(mode)
+                context.restoreGState()
+            }
             return true
         }
         image.accessibilityDescription = mode.title
@@ -45,15 +52,12 @@ enum BrandGlyphs {
     }
 
     private static func drawTile(_ mode: WorkspaceMode) {
-        let tile = NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 22, height: 22), xRadius: 6, yRadius: 6)
-        let (top, bottom) = gradient(for: mode)
-        NSGradient(starting: top, ending: bottom)?.draw(in: tile, angle: -90)
-        // Soft top sheen so the tile reads as an object, not a flat swatch.
-        NSGraphicsContext.saveGraphicsState()
-        tile.addClip()
-        NSGradient(starting: NSColor.white.withAlphaComponent(0.22), ending: NSColor.white.withAlphaComponent(0))?
-            .draw(in: NSRect(x: 0, y: 11, width: 22, height: 11), angle: -90)
-        NSGraphicsContext.restoreGraphicsState()
+        let tile = NSBezierPath(roundedRect: NSRect(x: 0.75, y: 0.75, width: 20.5, height: 20.5), xRadius: 5.4, yRadius: 5.4)
+        SketchStyle.cardPaper.setFill()
+        tile.fill()
+        SketchStyle.ink.withAlphaComponent(0.78).setStroke()
+        tile.lineWidth = 1.25
+        tile.stroke()
     }
 
     /// One piece of a glyph on the 22-unit grid (y up): a white stroke, or a filled dot. The static tile draws them;
@@ -103,30 +107,71 @@ enum BrandGlyphs {
     }
 
     /// The tile alone (no glyph), for the animated copy to draw its pieces on.
-    static func blankTile(for mode: WorkspaceMode, size: CGFloat = 22) -> NSImage {
-        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.scaleBy(x: rect.width / 22, y: rect.width / 22)
-            drawTile(mode)
+    static func blankTile(for mode: WorkspaceMode, size: CGFloat = 22, appearance: NSAppearance? = nil) -> NSImage {
+        let clampedSize = max(1, size.isFinite ? size : 22)
+        let effective = appearance ?? NSAppearance.currentDrawing()
+        let dark = ThemeTokens.isDark(effective)
+        let drawAppearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? effective
+        return NSImage(size: NSSize(width: clampedSize, height: clampedSize), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext, rect.width > 0, rect.height > 0 else { return false }
+            drawAppearance.performAsCurrentDrawingAppearance {
+                context.saveGState()
+                context.scaleBy(x: rect.width / 22, y: rect.width / 22)
+                drawTile(mode)
+                context.restoreGState()
+            }
             return true
         }
     }
 
     private static func drawGlyph(_ mode: WorkspaceMode) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let ink = SketchStyle.ink
+        let accentDot = gradient(for: mode).0
         for part in parts(for: mode) {
             switch part {
             case let .stroke(path, alpha):
                 context.addPath(path)
-                context.setLineWidth(1.6)
+                context.setLineWidth(1.5)
                 context.setLineCap(.round)
                 context.setLineJoin(.round)
-                context.setStrokeColor(NSColor.white.withAlphaComponent(alpha).cgColor)
+                context.setStrokeColor(ink.withAlphaComponent(alpha).cgColor)
                 context.strokePath()
             case let .dot(center, radius, seed):
-                context.setFillColor((seed ? Self.seed : .white).cgColor)
+                context.setFillColor((seed ? accentDot : ink).cgColor)
                 context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
             }
         }
+    }
+}
+
+/// An `NSImageView` that displays a `BrandGlyphs` tile and refreshes it automatically when the view switches
+/// between Light and Dark appearance.
+final class BrandTileImageView: NSImageView {
+    private let mode: WorkspaceMode
+    private let tileSize: CGFloat
+
+    init(mode: WorkspaceMode, size: CGFloat = 22) {
+        self.mode = mode
+        self.tileSize = size
+        super.init(frame: .zero)
+        refreshTile()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshTile()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTile()
+    }
+
+    private func refreshTile() {
+        image = BrandGlyphs.tile(for: mode, size: tileSize, appearance: effectiveAppearance)
     }
 }

@@ -6,12 +6,54 @@ extension AppDelegate {
     /// 数据解读 card, publish-day markers. Data rules live in +Round3 (Codex).
     @MainActor
     static func verifyCraftRound3UI(store: WorkspaceStore) -> String? {
-        // Icon set: one cached 22 pt tile per workspace, named for VoiceOver.
+        // Icon set: one cached 22 pt tile per workspace & appearance, named for VoiceOver.
+        let aqua = NSAppearance(named: .aqua)
+        let darkAqua = NSAppearance(named: .darkAqua)
         for mode in WorkspaceMode.allCases {
             let tile = BrandGlyphs.tile(for: mode)
+            let lightTile = BrandGlyphs.tile(for: mode, appearance: aqua)
+            let darkTile = BrandGlyphs.tile(for: mode, appearance: darkAqua)
             guard tile.size == NSSize(width: 22, height: 22), tile === BrandGlyphs.tile(for: mode),
+                  lightTile === BrandGlyphs.tile(for: mode, appearance: aqua),
+                  darkTile === BrandGlyphs.tile(for: mode, appearance: darkAqua),
+                  lightTile !== darkTile,
                   tile.accessibilityDescription == mode.title, tile.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil
             else { return "craft-ui3: brand tile for \(mode.title)" }
+        }
+        let tileView = BrandTileImageView(mode: .inbox)
+        tileView.appearance = aqua
+        tileView.viewDidChangeEffectiveAppearance()
+        let lightRef = tileView.image
+        tileView.appearance = darkAqua
+        tileView.viewDidChangeEffectiveAppearance()
+        guard let lightRef, let darkRef = tileView.image, lightRef !== darkRef else {
+            return "craft-ui3: BrandTileImageView must refresh tile on appearance switch"
+        }
+
+        // Sketch buttons & zero-size drawing safety: focus masks, disabled hover clearing, tiny/zero bounds.
+        let quiet = QuietButton(frame: NSRect(x: 0, y: 0, width: 80, height: 28))
+        quiet.title = "测试"
+        quiet.isEnabled = false
+        guard quiet.focusRingMaskBounds == quiet.bounds else { return "craft-ui3: QuietButton focus ring bounds" }
+        let accent = AccentButton(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        accent.title = "主按钮"
+        let tinyPill = PillButton(title: "刷新", symbol: "arrow.clockwise", target: nil, action: nil)
+        tinyPill.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
+        tinyPill.isEnabled = false
+        for tinyView in [quiet, accent, tinyPill] as [NSView] {
+            _ = tinyView.bitmapImageRepForCachingDisplay(in: tinyView.bounds).map { tinyView.cacheDisplay(in: tinyView.bounds, to: $0) }
+        }
+        let zeroHeightGlyph = NSView(frame: NSRect(x: 0, y: 0, width: 22, height: 0))
+        BrandGlyphs.animate(.schedule, over: zeroHeightGlyph)
+        guard (zeroHeightGlyph.layer?.sublayers?.filter { $0.name == "glyph.motion" }.isEmpty ?? true) else {
+            return "craft-ui3: zero-height glyph view must not create motion overlay"
+        }
+        let narrowGrid = PublishCalendarGridView(store: store)
+        narrowGrid.frame = NSRect(x: 0, y: 0, width: 10, height: 10)
+        let weekDays = (0..<7).map { Date(timeIntervalSinceNow: Double($0) * 86_400) }
+        narrowGrid.render(month: Date(), days: weekDays, entries: [], selectedDay: FollowerAPI.day(Date()))
+        if let rep = narrowGrid.bitmapImageRepForCachingDisplay(in: narrowGrid.bounds) {
+            narrowGrid.cacheDisplay(in: narrowGrid.bounds, to: rep)
         }
         guard Set(WorkspaceMode.allCases.map { BrandGlyphs.gradient(for: $0).0 }).count == WorkspaceMode.allCases.count else {
             return "craft-ui3: every workspace tile needs its own colour"

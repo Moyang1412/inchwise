@@ -101,7 +101,7 @@ extension BenchmarkWorkspaceView {
     }
 
     private func makeBloggerWorkCard(_ work: FollowerWork, account: BenchmarkAccount, basis: String) -> NSView {
-        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: true)
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: true, raised: true)
         let titleLabel = NSTextField(wrappingLabelWithString: work.title)
         titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         titleLabel.textColor = .labelColor

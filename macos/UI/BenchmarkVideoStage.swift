@@ -108,7 +108,7 @@ final class BenchmarkVideoStage: NSView {
         playerView.layer?.masksToBounds = true
 
         stripGlyph.symbolConfiguration = .init(pointSize: 18, weight: .regular)
-        stripGlyph.contentTintColor = BrandGlyphs.gradient(for: .benchmarks).0
+        stripGlyph.contentTintColor = SketchStyle.ink
         stripGlyph.setContentHuggingPriority(.required, for: .horizontal)
         stripTitle.font = ThemeTokens.Typography.listTitle
         stripTitle.lineBreakMode = .byTruncatingTail
@@ -319,7 +319,7 @@ final class BenchmarkVideoStage: NSView {
     private func renderStrip(video: BenchmarkVideo, liveProgress: BenchmarkDownloadProgress?) {
         targets.removeAll()
         stripActionHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let accent = BrandGlyphs.gradient(for: .benchmarks).0
+        let accent = SketchStyle.ink
 
         if let liveProgress {
             stripGlyph.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: "下载中")
@@ -379,9 +379,8 @@ final class BenchmarkVideoStage: NSView {
 
     private func updateSurface(animated: Bool = false) {
         let active = dragging
-        let accent = BrandGlyphs.gradient(for: .benchmarks).0
-        surface.dynamicBackgroundProvider = { active ? accent.withAlphaComponent(0.10) : NSColor.labelColor.withAlphaComponent(0.025) }
-        surface.dynamicBorderProvider = { active ? accent : ThemeTokens.hairlineBorder }
+        surface.dynamicBackgroundProvider = { active ? SketchStyle.inkStrongWash : SketchStyle.cardPaper }
+        surface.dynamicBorderProvider = { active ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder }
         if animated, window != nil { surface.animateAppearanceChange(duration: Motion.quick) }
     }
 

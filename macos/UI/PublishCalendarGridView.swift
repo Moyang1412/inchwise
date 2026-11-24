@@ -111,11 +111,18 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         chipRects.removeAll()
         playRects.removeAll()
         removeAllToolTips()
-        guard !days.isEmpty else { return }
+        guard !days.isEmpty, bounds.width > 0, bounds.height > 0 else {
+            window?.invalidateCursorRects(for: self)
+            return
+        }
         let calendar = Calendar.current
         let columns = 7, rows = days.count / 7
         let gap: CGFloat = 4
         let cellW = (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        guard cellW > 2 else {
+            window?.invalidateCursorRects(for: self)
+            return
+        }
         let cellH = max(44, (bounds.height - Self.headerHeight - gap * CGFloat(rows - 1)) / CGFloat(rows))
         for (index, date) in days.enumerated() {
             let key = FollowerAPI.day(date)
@@ -142,14 +149,15 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
                 let top = rect.minY + numberSize.height + 9
                 let available = rect.maxY - 4 - top
                 let fit = max(0, Int((available + 2) / (Self.chipHeight + 2)))
-                let shown = list.count > fit ? max(0, fit - 1) : list.count
+                let chipW = rect.width - 8
+                let shown = chipW > 12 ? (list.count > fit ? max(0, fit - 1) : list.count) : 0
                 for (offset, entry) in list.prefix(shown).enumerated() {
-                    let chip = NSRect(x: rect.minX + 4, y: top + CGFloat(offset) * (Self.chipHeight + 2), width: rect.width - 8, height: Self.chipHeight)
+                    let chip = NSRect(x: rect.minX + 4, y: top + CGFloat(offset) * (Self.chipHeight + 2), width: chipW, height: Self.chipHeight)
                     chips.append((entry, chip))
                     chipRects.append((entry, chip))
                     addToolTip(chip, owner: self, userData: nil)
                 }
-                if list.count > shown {
+                if list.count > shown, rect.width >= 24 {
                     more = ("+\(list.count - shown) 条", NSPoint(x: rect.minX + 8, y: top + CGFloat(shown) * (Self.chipHeight + 2) + 1))
                 }
             }
@@ -167,11 +175,12 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
 
     override func draw(_ dirtyRect: NSRect) {
         layoutCells()
-        guard !days.isEmpty else { return }
+        guard !days.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         let calendar = Calendar.current
         let columns = 7
         let gap: CGFloat = 4
         let cellW = (bounds.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        guard cellW > 2 else { return }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
         if dirtyRect.minY < Self.headerHeight {
@@ -187,33 +196,42 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
 
         for item in cells where item.rect.intersects(dirtyRect) {
             let rect = item.rect, key = item.key
-            let cell = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-            // Days already lived get the full cell; days ahead a fainter one, so 「now」 reads at a glance.
-            let strength: CGFloat = item.isFuture ? 0.5 : 1
-            // White cells on the page's glow (the same surface as the page's cards); days ahead are fainter.
-            let base = item.inMonth ? (dark ? NSColor.white.withAlphaComponent(0.06 * strength) : NSColor.white.withAlphaComponent(item.isFuture ? 0.45 : 0.88)) : NSColor.clear
-            base.setFill()
-            cell.fill()
+            guard rect.width > 2, rect.height > 2 else { continue }
+            let insetRect = rect.insetBy(dx: 0.5, dy: 0.5)
+            let cellRadius = min(7, max(0, min(insetRect.width, insetRect.height) / 2))
+            let cell = NSBezierPath(roundedRect: insetRect, xRadius: cellRadius, yRadius: cellRadius)
+            if item.inMonth {
+                (item.isFuture ? SketchStyle.paper : SketchStyle.cardPaper).setFill()
+                cell.fill()
+                if item.isFuture {
+                    cell.setLineDash([3, 3], count: 2, phase: 0)
+                    SketchStyle.inkFaint.setStroke()
+                } else {
+                    SketchStyle.inkBorder.withAlphaComponent(0.18).setStroke()
+                }
+                cell.lineWidth = 0.85
+                cell.stroke()
+                cell.setLineDash([], count: 0, phase: 0)
+            }
             if key == hoveredDay, key != selectedDay {
-                NSColor.labelColor.withAlphaComponent(dark ? 0.06 : 0.04).setFill()
+                SketchStyle.inkWash.setFill()
                 cell.fill()
             }
             if key == selectedDay {
-                NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
-                cell.fill()
-                NSColor.controlAccentColor.withAlphaComponent(0.7).setStroke()
-                cell.lineWidth = 1.2
+                SketchStyle.fillHatch(cell, spacing: 6, color: SketchStyle.hatchStroke, lineWidth: 0.9)
+                SketchStyle.inkStrongBorder.setStroke()
+                cell.lineWidth = 1.3
                 cell.stroke()
             }
 
             let numberAttrs: [NSAttributedString.Key: Any] = [
                 .font: numberFont(today: item.isToday),
-                .foregroundColor: item.isToday ? NSColor.white : !item.inMonth ? NSColor.tertiaryLabelColor : item.isFuture ? NSColor.secondaryLabelColor : NSColor.labelColor,
+                .foregroundColor: item.isToday ? SketchStyle.primaryText : !item.inMonth ? NSColor.tertiaryLabelColor : item.isFuture ? NSColor.secondaryLabelColor : NSColor.labelColor,
             ]
             let numberSize = item.numberSize, numberOrigin = item.numberOrigin
             if item.isToday {
                 let pill = NSRect(x: numberOrigin.x - 4, y: numberOrigin.y - 1, width: max(numberSize.width + 8, numberSize.height + 2), height: numberSize.height + 2)
-                NSColor.controlAccentColor.setFill()
+                SketchStyle.primaryFill.setFill()
                 NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
                 (item.number as NSString).draw(at: NSPoint(x: pill.midX - numberSize.width / 2, y: numberOrigin.y), withAttributes: numberAttrs)
             } else {
@@ -232,20 +250,25 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     }
 
     private func drawChip(_ entry: CalendarPublishEntry, in rect: NSRect, dark: Bool) {
-        let tint = PanelUI.platformColor(entry.platform)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        guard rect.width > 4, rect.height > 4 else { return }
+        let insetRect = rect.insetBy(dx: 0.5, dy: 0.5)
+        let chipRadius = min(5, max(0, min(insetRect.width, insetRect.height) / 2))
+        let path = NSBezierPath(roundedRect: insetRect, xRadius: chipRadius, yRadius: chipRadius)
         if entry.state == .published {
-            tint.withAlphaComponent(dark ? 0.26 : 0.14).setFill()
+            SketchStyle.subtlePaper.setFill()
             path.fill()
+            SketchStyle.inkBorder.setStroke()
+            path.lineWidth = 0.85
+            path.stroke()
         } else {
-            let dashed = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
-            dashed.setLineDash([3, 2], count: 2, phase: 0)
-            dashed.lineWidth = 1
-            tint.withAlphaComponent(0.8).setStroke()
-            dashed.stroke()
+            path.setLineDash([3, 2], count: 2, phase: 0)
+            path.lineWidth = 0.9
+            SketchStyle.inkStrongBorder.withAlphaComponent(0.65).setStroke()
+            path.stroke()
         }
         // The platform's own tile leads every chip; a wide chip also shows whose account it is.
-        let side = rect.height - 4
+        let side = min(rect.height - 4, rect.width - 6)
+        guard side >= 4 else { return }
         let logo = NSRect(x: rect.minX + 3, y: rect.minY + 2, width: side, height: side)
         PlatformLogo.image(for: entry.platform, size: side)
             .draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -273,7 +296,9 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
         ]
-        let textRect = NSRect(x: textX, y: rect.minY + 2, width: rect.maxX - 4 - textX, height: rect.height - 3)
+        let textWidth = rect.maxX - 4 - textX
+        guard textWidth > 2 else { return }
+        let textRect = NSRect(x: textX, y: rect.minY + 2, width: textWidth, height: rect.height - 3)
         (entry.title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
     }
 

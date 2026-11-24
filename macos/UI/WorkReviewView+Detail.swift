@@ -425,8 +425,8 @@ final class WorkVideoStage: NSView {
 
     private func updateSurface(animated: Bool = false) {
         let active = dragging
-        surface.dynamicBackgroundProvider = { active ? NSColor.controlAccentColor.withAlphaComponent(0.10) : NSColor.labelColor.withAlphaComponent(0.025) }
-        surface.dynamicBorderProvider = { active ? NSColor.controlAccentColor : ThemeTokens.hairlineBorder }
+        surface.dynamicBackgroundProvider = { active ? SketchStyle.inkStrongWash : SketchStyle.cardPaper }
+        surface.dynamicBorderProvider = { active ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder }
         if animated, window != nil { surface.animateAppearanceChange(duration: Motion.quick) }
     }
 

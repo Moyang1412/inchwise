@@ -55,7 +55,11 @@ final class ReviewStatusMark: NSView {
         path.addLines(between: points)
         stroke.path = path
         stroke.fillColor = nil
-        stroke.strokeColor = NSColor.white.cgColor
+        var checkColor = NSColor.white.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            checkColor = SketchStyle.primaryText.cgColor
+        }
+        stroke.strokeColor = checkColor
         stroke.lineWidth = 1.7
         stroke.lineCap = .round
         stroke.lineJoin = .round
@@ -100,15 +104,25 @@ final class ReviewStatusMark: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if let stroke = drawingCheck {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                stroke.strokeColor = SketchStyle.primaryText.cgColor
+            }
+        }
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
         guard reviewed else {
             ring.lineWidth = 1.3
-            NSColor.tertiaryLabelColor.setStroke()
+            SketchStyle.inkBorder.setStroke()
             ring.stroke()
             return
         }
-        NSColor.controlAccentColor.setFill()
+        SketchStyle.primaryFill.setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
         guard drawingCheck == nil else { return }
         let check = NSBezierPath(), points = Self.checkPoints(in: bounds)
@@ -117,7 +131,7 @@ final class ReviewStatusMark: NSView {
         check.lineWidth = 1.7
         check.lineCapStyle = .round
         check.lineJoinStyle = .round
-        NSColor.white.setStroke()
+        SketchStyle.primaryText.setStroke()
         check.stroke()
     }
 }
@@ -272,12 +286,13 @@ final class ReviewListRow: ThemedLayerView {
 
     private func updateFill(animated: Bool = false) {
         let selected = isSelectedRow, hover = hovering
-        let previous = animated ? (layer?.presentation()?.backgroundColor ?? layer?.backgroundColor) : nil
         dynamicBackgroundProvider = {
-            selected ? NSColor.controlAccentColor.withAlphaComponent(0.13) : hover ? ThemeTokens.cardSurface : .clear
+            selected ? SketchStyle.cardPaper : hover ? SketchStyle.inkWash : .clear
         }
+        dynamicBorderProvider = { selected ? SketchStyle.inkStrongBorder : nil }
+        borderWidthValue = selected ? 1.0 : 0
         if animated, window != nil {
-            animateBackground(from: previous, duration: Motion.quick)
+            animateAppearanceChange(duration: Motion.quick)
         }
     }
 
@@ -321,8 +336,10 @@ final class ReviewProgressBar: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        track.dynamicBackgroundProvider = { NSColor.labelColor.withAlphaComponent(0.08) }
-        fill.dynamicBackgroundProvider = { .controlAccentColor }
+        track.dynamicBackgroundProvider = { SketchStyle.cardPaper }
+        track.dynamicBorderProvider = { SketchStyle.inkBorder }
+        track.borderWidthValue = 0.9
+        fill.dynamicBackgroundProvider = { SketchStyle.primaryFill }
         addSubview(track)
         addSubview(fill)
         fill.isHidden = true
@@ -331,7 +348,7 @@ final class ReviewProgressBar: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 4) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 6) }
 
     override func layout() {
         super.layout()

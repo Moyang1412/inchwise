@@ -272,7 +272,7 @@ final class FollowerTrendView: NSView {
             rule.setLineDash([2, 2], count: 2, phase: 0)
             NSColor.tertiaryLabelColor.setStroke()
             rule.stroke()
-            NSColor.controlAccentColor.withAlphaComponent(0.9).setFill()
+            SketchStyle.ink.withAlphaComponent(0.85).setFill()
             NSBezierPath(ovalIn: NSRect(x: x - 2.5, y: plotTop - 1, width: 5, height: 5)).fill()
         }
     }
