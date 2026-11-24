@@ -93,13 +93,47 @@ extension NativeVerification {
         let platform = PanelUI.displayPlatformName(account.platform)
         if let bench = try? store.addBenchmark(platform: platform, binding: "demo-bench", name: "同城骑行志", url: nil, now: now) {
             let works = (0..<6).map { k in
-                FollowerWork(id: "bench\(k)", title: ["夜骑路线合集", "通勤骑行装备", "雨天骑行注意", "城市绿道测评", "一周骑行 Vlog", "新手第一辆车"][k],
-                             url: nil, publishedAt: now.addingTimeInterval(-Double(k * 3 + 2) * 86_400), views: 18_000 + k * 7_300,
+                FollowerWork(id: "BV1bench00\(k)", title: ["夜骑路线合集", "通勤骑行装备", "雨天骑行注意", "城市绿道测评", "一周骑行 Vlog", "新手第一辆车"][k],
+                             url: "https://www.bilibili.com/video/BV1bench00\(k)", publishedAt: now.addingTimeInterval(-Double(k * 3 + 2) * 86_400), views: 18_000 + k * 7_300,
                              likes: 900 + k * 60, comments: 80)
             }
             try? store.recordBenchmark(id: bench.id, followers: 86_000, name: nil, works: nil, at: now.addingTimeInterval(-7 * 86_400))
             try? store.recordBenchmark(id: bench.id, followers: 88_400, name: nil, works: works, at: now.addingTimeInterval(-3_600))
         }
+        if let sampleVideo = try? store.addBenchmarkVideo(
+            platform: "B站",
+            sourceURL: "https://www.bilibili.com/video/BV1demo999",
+            canonicalID: "BV1demo999",
+            author: "同城骑行志",
+            title: "为什么 90% 的夜骑路线都在前 3 公里劝退？",
+            summaryText: "用三条实测夜骑路线拆解红绿灯密度、照明盲区与回头率最高的城市骑行段。",
+            publishedAt: now.addingTimeInterval(-4 * 86_400),
+            views: 128_000,
+            likes: 9_400,
+            comments: 620,
+            shares: 1_850,
+            collects: 4_300,
+            now: now.addingTimeInterval(-7_200)
+        ) {
+            _ = try? store.updateBenchmarkVideo(id: sampleVideo.id, now: now.addingTimeInterval(-3_600)) { video in
+                video.durationSeconds = 214
+                video.notes = "[00:03] 开场直接抛反常识数字与对比地图，前 3 秒留人很强\n[00:28] 切入第一段夜骑实拍 + 速度曲线叠字\n[01:45] 总结可复用的三步选线清单"
+                video.transcript = "大家晚上去骑车，是不是经常刚出小区三公里就被红绿灯和黑灯瞎火的路段劝退了？今天我实测了三条城市夜骑线，用数据告诉你哪条最顺。"
+                video.aiBreakdown = "1. 前 3 秒钩子与留人机制\n用「90%」「前 3 公里劝退」制造强痛点共鸣，并立刻亮出三条路线实测地图。\n\n2. 内容结构与节奏脉络\n总分总结构：00:00 痛点抛出 → 00:28 路线对比 → 01:45 选线清单。\n\n5. 可迁移借鉴清单\n前 3 秒用具体数字和痛点场景开场；对比段给出统一评分维度；结尾给一份可截图保存的清单。"
+            }
+        }
+        _ = try? store.addBenchmarkVideo(
+            platform: "YouTube",
+            sourceURL: "https://youtu.be/demoBench02",
+            canonicalID: "demoBench02",
+            author: "CityRide Studio",
+            title: "How One Opening Shot Doubled Retention",
+            publishedAt: now.addingTimeInterval(-9 * 86_400),
+            views: 245_000,
+            likes: 14_200,
+            comments: 410,
+            now: now.addingTimeInterval(-10_800)
+        )
         guard let work = store.publishedWorks(accountID: account.id).first else { return }
         let texts = [("路线怎么选的？有地图吗？", 42), ("讲得清楚，路线很实用", 18), ("求一份骑行路线图", 11), ("骑行路线第二段太绕了", 6),
                      ("喜欢这种城市骑行", 5), ("晚上骑安全吗？", 9), ("太长了，前面铺垫有点多", 3), ("下次讲讲装备吧", 4)]
@@ -184,14 +218,13 @@ extension NativeVerification {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             try writeSnapshot(window, named: "16b-review-comments", in: directory)
         }
-        // 账号 › 对标账号, scrolled into view.
-        prepareWorkspace(.accounts, split: split, window: window, size: size)
-        let benchmarks = split.detailController.accountsView.benchmarkSection
-        if !benchmarks.isHidden {
-            benchmarks.scrollToVisible(NSRect(x: 0, y: -120, width: benchmarks.bounds.width, height: benchmarks.bounds.height + 240))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            try writeSnapshot(window, named: "07b-accounts-benchmarks", in: directory)
-        }
+        // 对标 › 对标博主 tab, showing followed benchmark bloggers and one-click download actions.
+        prepareWorkspace(.benchmarks, split: split, window: window, size: size)
+        split.detailController.benchmarkStudio.selectSidebarTab(.bloggers)
+        window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        try writeSnapshot(window, named: "08b-benchmarks-bloggers", in: directory)
+        split.detailController.benchmarkStudio.selectSidebarTab(.videos)
         // 周报 and 复盘规律, each in its own window.
         split.detailController.showWeeklyReport()
         split.detailController.showReviewPatterns()

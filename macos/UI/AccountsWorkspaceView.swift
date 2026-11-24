@@ -51,7 +51,6 @@ final class AccountsWorkspaceView: NSView {
 
     let chartHost = NSStackView()
     lazy var worksSection = AccountWorksSection(store: store)
-    lazy var benchmarkSection = BenchmarkSection(store: store)
     var onOpenWork: ((String) -> Void)?
     let snapshotsHost = NSStackView()
     var renderedAccountHistory: (account: AccountRecord, snapshots: [AccountSnapshotRecord])?
@@ -253,8 +252,6 @@ final class AccountsWorkspaceView: NSView {
         PanelUI.addFullWidthRow(worksSection, to: rightStack)
         worksSection.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
         worksSection.onConnect = { [weak self] account in self?.onConnectAccount?(account) }
-        // Other people's accounts on the same platform, right after this one's own videos.
-        PanelUI.addFullWidthRow(benchmarkSection, to: rightStack)
         PanelUI.addFullWidthRow(chartHost, to: rightStack)
         PanelUI.addFullWidthRow(manualFormCard, to: rightStack)
         PanelUI.addFullWidthRow(snapshotsHost, to: rightStack)
@@ -300,7 +297,6 @@ final class AccountsWorkspaceView: NSView {
         }
         reloadChartAndSnapshotsTable()
         worksSection.show(account: selection.flatMap(store.account(byID:)))
-        benchmarkSection.show(account: selection.flatMap(store.account(byID:)))
         let hasAccounts = !store.accounts.isEmpty
         submitButton.isEnabled = hasAccounts
         followersField.isEnabled = hasAccounts

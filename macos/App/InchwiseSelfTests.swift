@@ -84,6 +84,8 @@ extension AppDelegate {
         if let failure = verifyWorksOwnership(root: tmp.appendingPathComponent("works-ownership")) { return fail(failure) }
         // Last: it opens a window and a player whose background work would skew the timing checks above.
         if let failure = verifySimplifiedPages(root: tmp.appendingPathComponent("simplified-pages")) { return fail(failure) }
+        do { try checkBenchmarkStudio(root: tmp.appendingPathComponent("benchmark-studio")) }
+        catch { return fail(error.localizedDescription) }
         print("Self-test passed: canonicalHash=\(store.snapshot.hash) rev=r\(store.snapshot.revision)")
         return 0
     }

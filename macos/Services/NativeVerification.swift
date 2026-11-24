@@ -20,12 +20,13 @@ enum NativeVerification {
         let workspaceVisualMetrics: [WorkspaceVisualMetrics]
     }
 
-    /// What verify-ui and the snapshot dump walk: the four pages.
+    /// What verify-ui and the snapshot dump walk: the five pages.
     static let workspaceCaptures: [(name: String, filename: String, mode: WorkspaceMode)] = [
         ("inbox", "01-inbox", .inbox),
         ("schedule", "04-schedule", .schedule),
         ("insights", "05-insights", .insights),
         ("accounts", "07-accounts", .accounts),
+        ("benchmarks", "08-benchmarks", .benchmarks),
     ]
 
     static let workspaceAppearances: [(tag: String, appearance: NSAppearance.Name, size: NSSize)] = [

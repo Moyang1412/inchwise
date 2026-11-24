@@ -126,7 +126,7 @@ extension AppDelegate {
         }
         let pages = mainMenu.items.compactMap(\.submenu).first(where: { $0.title == "工作区" })?.items
             .filter { $0.action == #selector(AppDelegate.menuSwitchMode(_:)) }.map { "\($0.title)⌘\($0.keyEquivalent)" }
-        guard pages == ["今天⌘1", "排期⌘2", "复盘⌘3", "账号⌘4"] else { return "UI-1 page shortcuts: \(pages ?? [])" }
+        guard pages == ["今天⌘1", "排期⌘2", "复盘⌘3", "账号⌘4", "对标⌘5"] else { return "UI-1 page shortcuts: \(pages ?? [])" }
 
         // The sidebar's default width, following the divider, and its collapse surviving a relaunch.
         let suiteName = SelfTestDefaults.suiteName("ui-polish")

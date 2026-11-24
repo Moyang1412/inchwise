@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-// MARK: - Page host: 今天 · 排期 · 复盘 · 账号
+// MARK: - Page host: 今天 · 排期 · 复盘 · 账号 · 对标
 
 final class WorkspaceDetailController: NSViewController {
     private let store: WorkspaceStore
@@ -34,6 +34,7 @@ final class WorkspaceDetailController: NSViewController {
     lazy var followers = FollowerDashboard(store: store, defaults: defaults)   // account search / claim, shown in a sheet
     lazy var workReview = WorkReviewView(store: store, defaults: defaults)
     lazy var publishCalendar = PublishCalendarView(store: store, defaults: defaults)
+    lazy var benchmarkStudio = BenchmarkWorkspaceView(store: store, defaults: defaults)
     let accountsView: AccountsWorkspaceView
     /// The canvas under every page, with the page's own colour glowing across the top.
     let backdrop = PageBackdropView()
@@ -86,6 +87,7 @@ final class WorkspaceDetailController: NSViewController {
             (.schedule, publishCalendar),
             (.insights, workReview),
             (.accounts, accountsView),
+            (.benchmarks, benchmarkStudio),
         ]
         // A page joins the window the first time it's shown (attachPage): hidden pages still take part in every
         // layout of the window.
@@ -154,6 +156,11 @@ final class WorkspaceDetailController: NSViewController {
         }
         inboxView.onMutated = { [weak self] in self?.onMutated?() }
         inboxView.onSelectScheduleDay = { [weak self] date in self?.onSelectScheduleDay?(date) }
+        benchmarkStudio.onMutated = { [weak self] in
+            self?.pageJustReloaded = .benchmarks
+            self?.onMutated?()
+            self?.pageJustReloaded = nil
+        }
         // 账号 has already redrawn itself when it reports a change: the app-wide pass that follows leaves it alone.
         accountsView.onMutated = { [weak self] in
             self?.pageJustReloaded = .accounts
@@ -167,6 +174,13 @@ final class WorkspaceDetailController: NSViewController {
         workReview.selectedWorkID = workID
         onSelectMode?(.insights)
         workReview.select(workID: workID)
+    }
+
+    /// Any saved benchmark video, from ⌘K palette: show it in 对标.
+    func openBenchmarkVideo(_ videoID: String) {
+        benchmarkStudio.selectedVideoID = videoID
+        onSelectMode?(.benchmarks)
+        benchmarkStudio.openVideo(videoID)
     }
 
     /// 今天 › a platform card: that platform's row in 账号 (the first enabled account on it).
@@ -213,6 +227,7 @@ final class WorkspaceDetailController: NSViewController {
         backdrop.mode = mode
         for (m, page) in pageViews { page.isHidden = m != mode }
         if mode != .insights { _ = workReview.commitNotes(); workReview.stage.stop() }
+        if mode != .benchmarks { _ = benchmarkStudio.commitNotes(); benchmarkStudio.videoStage.stop() }
         attachPage(mode)
         NSLayoutConstraint.activate(modeViewConstraints[mode] ?? [])
         // Moving to another page: it rises into place (not at launch, and not on a reload of the same page).
@@ -227,20 +242,25 @@ final class WorkspaceDetailController: NSViewController {
             // Skipped only when 账号 asked for this pass right after redrawing itself, with nothing changed since
             // (a failed save reloads the workspace from disk without 账号 redrawing).
             if pageJustReloaded != .accounts || accountsView.reloadedAtNotice != store.notifyCount { accountsView.reload() }
+        case .benchmarks:
+            if pageJustReloaded != .benchmarks { benchmarkStudio.reload() }
         }
     }
 
     @objc private func dismissToastTapped() { toastBanner.hide() }
 
-    /// 复盘's notes on their save timer and an account's follower note: saved now.
+    /// 复盘's notes, 对标's breakdown notes, and an account's follower note: saved now.
     @discardableResult
     func commitActiveEdits() -> Bool {
         followers.noteDrafts.flush()
-        return loadedMode == .insights ? workReview.commitNotes() : true
+        if loadedMode == .insights { return workReview.commitNotes() }
+        if loadedMode == .benchmarks { return benchmarkStudio.commitNotes() }
+        return true
     }
 
     func discardPendingEdits() {
         if loadedMode == .insights { workReview.discardPendingNotes() }
+        if loadedMode == .benchmarks { benchmarkStudio.discardPendingNotes() }
     }
 
     func showSaveFailure(_ message: String) {

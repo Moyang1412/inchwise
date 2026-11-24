@@ -19,6 +19,7 @@ enum BrandGlyphs {
         case .schedule: return (c(0x8C6BFF), c(0x5161F0))
         case .insights: return (c(0x2FC79A), c(0x169A86))
         case .accounts: return (c(0x7A7F9E), c(0x4A4E6B))
+        case .benchmarks: return (c(0xFF6B8A), c(0xD93B6B))
         }
     }
 
@@ -91,6 +92,13 @@ enum BrandGlyphs {
             let shoulders = CGMutablePath()
             shoulders.addArc(center: CGPoint(x: 10, y: 5.6), radius: 4.4, startAngle: .pi, endAngle: 0, clockwise: true)
             return [.stroke(head, alpha: 1), .stroke(shoulders, alpha: 1), dot(15.7, 15.2, 1.5)]
+        case .benchmarks:
+            // A breakdown film frame with a play triangle and a golden spark seed.
+            let frame = CGPath(roundedRect: CGRect(x: 4.8, y: 6.2, width: 12.4, height: 9.6), cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)
+            let play = CGMutablePath()
+            play.addLines(between: [CGPoint(x: 9.6, y: 13.0), CGPoint(x: 9.6, y: 9.0), CGPoint(x: 13.0, y: 11.0)])
+            play.closeSubpath()
+            return [.stroke(frame, alpha: 1), .stroke(play, alpha: 0.95), dot(16.6, 15.8, 1.55)]
         }
     }
 

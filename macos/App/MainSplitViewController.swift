@@ -233,6 +233,19 @@ final class MainSplitViewController: NSSplitViewController {
                 }
             })
         }
+        for video in store.benchmarkVideos().prefix(100) {
+            let title = video.title.isEmpty ? BenchmarkVideoListRow.fallbackTitle(for: video) : video.title
+            let subtitle = ["对标", video.platform, video.author.isEmpty ? nil : video.author].compactMap { $0 }.joined(separator: " · ")
+            actions.append(PaletteAction(
+                title: title,
+                subtitle: subtitle,
+                shortcut: "对标"
+            ) { [weak self] in
+                self?.switchMode(.benchmarks) {
+                    self?.detailController.openBenchmarkVideo(video.id)
+                }
+            })
+        }
         return actions
     }
 

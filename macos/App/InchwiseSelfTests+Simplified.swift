@@ -5,7 +5,7 @@ extension AppDelegate {
     /// linked local cut and keeps 哪里不足 / 下次怎么改.
     @MainActor
     static func verifySimplifiedPages(root: URL) -> String? {
-        guard WorkspaceMode.allCases == [.inbox, .schedule, .insights, .accounts] else { return "simplified: the four pages" }
+        guard WorkspaceMode.allCases == [.inbox, .schedule, .insights, .accounts, .benchmarks] else { return "simplified: the five pages" }
 
         let suite = SelfTestDefaults.suiteName("simplified")
         guard let defaults = UserDefaults(suiteName: suite) else { return "simplified: defaults unavailable" }
@@ -81,7 +81,7 @@ extension AppDelegate {
         let window = MainSplitViewController.makeMainWindow(for: split, size: NSSize(width: 1400, height: 850))
         defer { window.close() }
         split.view.layoutSubtreeIfNeeded()
-        guard split.sidebarController.numberOfRows(in: NSTableView()) == 4 else { return "simplified: sidebar should list 4 pages" }
+        guard split.sidebarController.numberOfRows(in: NSTableView()) == 5 else { return "simplified: sidebar should list 5 pages" }
 
         // 今天: a platform card can be hidden (and restored) without touching accounts or data.
         let day = FollowerAPI.day(now)
@@ -318,7 +318,7 @@ extension AppDelegate {
             return "simplified: 排期 entry did not open 复盘"
         }
         guard split.splitViewItems.count == 2 else { return "simplified: the window is the sidebar and the page" }
-        print("simplified-pages: PASS (4 pages, 账号 works, 复盘 notes + local video, 排期 calendar)")
+        print("simplified-pages: PASS (5 pages, 账号 works, 复盘 notes + local video, 排期 calendar)")
         return nil
     }
 

@@ -5,6 +5,7 @@ enum WorkspaceMode: Int, CaseIterable {
     case schedule = 3
     case insights = 4
     case accounts = 5
+    case benchmarks = 6
 
     var symbolName: String {
         switch self {
@@ -12,6 +13,7 @@ enum WorkspaceMode: Int, CaseIterable {
         case .schedule: return "calendar"
         case .insights: return "chart.line.uptrend.xyaxis"
         case .accounts: return "person.crop.rectangle.stack"
+        case .benchmarks: return "film.stack"
         }
     }
 
@@ -21,6 +23,7 @@ enum WorkspaceMode: Int, CaseIterable {
         case .schedule: return "排期"
         case .insights: return "复盘"
         case .accounts: return "账号"
+        case .benchmarks: return "对标"
         }
     }
 
@@ -30,6 +33,7 @@ enum WorkspaceMode: Int, CaseIterable {
         case .schedule: return "月历上的每条作品与每天的播放"
         case .insights: return "每条作品与平常比，评论与复盘笔记"
         case .accounts: return "各平台账号、粉丝数与作品列表"
+        case .benchmarks: return "对标博主、爆款视频下载与拉片拆解"
         }
     }
 }
