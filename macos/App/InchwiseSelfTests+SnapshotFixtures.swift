@@ -3,8 +3,13 @@ import AppKit
 /// Fixture captures for the native app CLI. The standalone quality probe uses only the shared verification code.
 extension NativeVerification {
     static func dumpSnapshots(to directory: URL, rootOverride: URL?) -> Int32 {
+        let validation = validateIsolatedWorkspaceRoot(rootOverride)
+        guard case .success(let isolatedRoot) = validation else {
+            if case .failure(let error) = validation { fputs("dump-snapshots: \(error.message)\n", stderr) }
+            return 1
+        }
         NSApplication.shared.setActivationPolicy(.accessory)
-        let store = WorkspaceStore(rootOverride: rootOverride)
+        let store = WorkspaceStore(rootOverride: isolatedRoot)
         store.load()
         if ProcessInfo.processInfo.environment["INCHWISE_SNAPSHOT_SEED_WORKS"] == "1" { seedDemoWorks(store) }
         let split = MainSplitViewController(store: store, persistLayout: false)
@@ -48,6 +53,10 @@ extension NativeVerification {
     /// Screenshot-only: give every account a page of videos through the normal save path (so the state hash stays
     /// valid). Image files for avatars / covers, if any, are already in the copied workspace.
     private static func seedDemoWorks(_ store: WorkspaceStore) {
+        guard case .success = validateIsolatedWorkspaceRoot(store.appRoot) else {
+            assertionFailure("seedDemoWorks requires an isolated workspace root")
+            return
+        }
         if store.accountSnapshots.isEmpty { seedDemoAccounts(store) }
         let titles = ["城市骑行路线怎么选", "菜市场的摊位为什么这样排", "电梯里的镜子有什么用", "一分钟讲清复利", "为什么同一杯茶喝起来不一样",
                       "三步清理电脑桌面", "地铁换乘为什么总要走很远", "雨天骑车的三个习惯", "便利店的灯为什么这么亮", "早餐摊的定价学问"]

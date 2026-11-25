@@ -158,7 +158,7 @@ final class PlatformPeekController: NSObject, NSPopoverDelegate {
     }
 }
 
-final class PlatformPeekView: NSView {
+final class PlatformPeekView: ThemedLayerView {
     static let width: CGFloat = 348
     /// One account's column. Accounts sit side by side (up to three a row) so a platform with two accounts shows
     /// both at once instead of a tall stack that only fits one under the card.
@@ -185,7 +185,7 @@ final class PlatformPeekView: NSView {
         let columns = Self.columns(for: shown.count)
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width(forColumns: columns), height: 200))
         identifier = NSUserInterfaceItemIdentifier("today.platform-peek.\(platform)")
-        wantsLayer = true
+        dynamicBackgroundProvider = { SketchStyle.paper }
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 12
@@ -216,9 +216,9 @@ final class PlatformPeekView: NSView {
             for (index, account) in rowAccounts.enumerated() {
                 if index > 0 {
                     let divider = ThemedLayerView()
-                    divider.dynamicBackgroundProvider = { ThemeTokens.hairlineBorder }
+                    divider.dynamicBackgroundProvider = { SketchStyle.inkFaint }
                     row.addArrangedSubview(divider)
-                    divider.widthAnchor.constraint(equalToConstant: 0.5).isActive = true
+                    divider.widthAnchor.constraint(equalToConstant: 0.75).isActive = true
                     divider.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true
                 }
                 let column = NSStackView()
@@ -252,8 +252,8 @@ final class PlatformPeekView: NSView {
 
     private static func hairline() -> NSView {
         let line = ThemedLayerView()
-        line.dynamicBackgroundProvider = { ThemeTokens.hairlineBorder }
-        line.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        line.dynamicBackgroundProvider = { SketchStyle.inkFaint }
+        line.heightAnchor.constraint(equalToConstant: 0.75).isActive = true
         return line
     }
 

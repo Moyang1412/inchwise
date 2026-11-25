@@ -64,10 +64,15 @@ enum NativeVerification {
     /// Runs automated layout invariant checks across all workspace modes without burning vision tokens.
     @MainActor
     static func runVerifyUI(rootOverride: URL?, snapshotDir: URL? = nil) -> Int32 {
+        let validation = validateIsolatedWorkspaceRoot(rootOverride)
+        guard case .success(let isolatedRoot) = validation else {
+            if case .failure(let error) = validation { fputs("verify-ui: \(error.message)\n", stderr) }
+            return 1
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 
-        let store = WorkspaceStore(rootOverride: rootOverride)
+        let store = WorkspaceStore(rootOverride: isolatedRoot)
         store.load()
         let split = MainSplitViewController(store: store, persistLayout: false)
         let win = MainSplitViewController.makeMainWindow(for: split, size: workspaceAppearances[0].size)

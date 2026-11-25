@@ -1,6 +1,217 @@
 import Darwin
 import Foundation
 
+struct IsolatedWorkspaceRootError: Error, Equatable, CustomStringConvertible {
+    let message: String
+
+    var description: String { message }
+}
+
+/// Checks a CLI workspace before any WorkspaceStore can create or migrate files.
+/// Both the candidate and protected paths are resolved through the nearest existing ancestor so a symlink cannot
+/// hide a real data directory behind a not-yet-created leaf.
+func validateIsolatedWorkspaceRoot(_ rootOverride: URL?, supportDirectory: URL? = nil,
+                                   homeDirectory: URL? = nil) -> Result<URL, IsolatedWorkspaceRootError> {
+    guard let rootOverride else {
+        return .failure(IsolatedWorkspaceRootError(
+            message: "必须传 --root <临时隔离目录>，截图和 UI 校验禁止触碰真实用户数据目录"
+        ))
+    }
+
+    let fileManager = FileManager.default
+    var supportDirs: [URL]
+    var homeDirs: [URL]
+    if let supportDirectory {
+        supportDirs = [supportDirectory]
+    } else {
+        supportDirs = [fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!]
+        if let envHome = ProcessInfo.processInfo.environment["HOME"], !envHome.isEmpty {
+            supportDirs.append(URL(fileURLWithPath: envHome, isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true))
+        }
+    }
+    if let homeDirectory {
+        homeDirs = [homeDirectory]
+    } else {
+        homeDirs = [URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)]
+        if let envHome = ProcessInfo.processInfo.environment["HOME"], !envHome.isEmpty {
+            homeDirs.append(URL(fileURLWithPath: envHome, isDirectory: true))
+        }
+    }
+    var protected: [URL] = []
+    for support in supportDirs {
+        protected.append(support.appendingPathComponent("Inchwise", isDirectory: true))
+        protected.append(support.appendingPathComponent(DataLocations.legacyMainDirectoryName, isDirectory: true))
+        protected.append(DataLocations.mainRoot(support: support))
+    }
+    for home in homeDirs {
+        protected.append(home.appendingPathComponent(".dsh/media-desk", isDirectory: true))
+    }
+    let candidatePaths: Set<String>
+    switch resolvedWorkspacePaths(rootOverride) {
+    case .success(let paths):
+        candidatePaths = paths
+    case .failure(let error):
+        return .failure(error)
+    }
+
+    for protectedURL in protected {
+        let protectedPaths: Set<String>
+        switch resolvedWorkspacePaths(protectedURL) {
+        case .success(let paths):
+            protectedPaths = paths
+        case .failure(let error):
+            return .failure(error)
+        }
+        if candidatePaths.contains(where: { candidate in
+            protectedPaths.contains { protectedPath in
+                pathsOverlap(candidate, protectedPath) || identityPathsOverlap(candidate, protectedPath)
+            }
+        }) {
+            return .failure(IsolatedWorkspaceRootError(
+                message: "--root \(rootOverride.path) 与受保护的真实数据目录重叠，已拒绝以免污染用户数据"
+            ))
+        }
+    }
+    return .success(rootOverride.standardizedFileURL)
+}
+
+private func resolvedWorkspacePaths(_ url: URL) -> Result<Set<String>, IsolatedWorkspaceRootError> {
+    let standardized = normalizeTemporaryPath(url.standardizedFileURL.path)
+    switch resolveSymlinks(standardized) {
+    case .success(let resolved):
+        return .success([standardized, resolved])
+    case .failure(let error):
+        return .failure(error)
+    }
+}
+
+private func normalizeTemporaryPath(_ path: String) -> String {
+    if path == "/var" || path.hasPrefix("/var/") { return "/private" + path }
+    if path == "/tmp" || path.hasPrefix("/tmp/") { return "/private" + path }
+    return path
+}
+
+private func resolveSymlinks(_ path: String) -> Result<String, IsolatedWorkspaceRootError> {
+    var current = normalizeTemporaryPath(URL(fileURLWithPath: path).standardizedFileURL.path)
+    var visited = Set<String>()
+    let maxHops = 32
+    for hop in 0...maxHops {
+        let components = current.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var prefix = "/"
+        var replaced = false
+        for index in components.indices {
+            let component = components[index]
+            let probe = prefix == "/" ? "/\(component)" : "\(prefix)/\(component)"
+            var info = stat()
+            guard probe.withCString({ lstat($0, &info) == 0 }) else {
+                prefix = probe
+                continue
+            }
+            guard (info.st_mode & S_IFMT) == S_IFLNK else {
+                prefix = probe
+                continue
+            }
+            if hop == maxHops {
+                return .failure(IsolatedWorkspaceRootError(message: "符号链接层数超过 \(maxHops) 层：\(path)"))
+            }
+            guard visited.insert(probe).inserted else {
+                return .failure(IsolatedWorkspaceRootError(message: "无法安全解析符号链接环：\(path)"))
+            }
+            var bytes = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+            let count = probe.withCString { readlink($0, &bytes, bytes.count - 1) }
+            guard count >= 0, count < bytes.count - 1 else {
+                return .failure(IsolatedWorkspaceRootError(message: "无法安全读取符号链接目标：\(path)"))
+            }
+            let target = String(decoding: bytes.prefix(Int(count)).map(UInt8.init(bitPattern:)), as: UTF8.self)
+            let parent = prefix
+            let targetPath = normalizeTemporaryPath(
+                URL(fileURLWithPath: target.hasPrefix("/") ? target : (parent == "/" ? "/\(target)" : "\(parent)/\(target)"))
+                    .standardizedFileURL.path
+            )
+            var targetInfo = stat()
+            guard targetPath.withCString({ lstat($0, &targetInfo) == 0 }) else {
+                return .failure(IsolatedWorkspaceRootError(message: "符号链接目标不存在：\(path)"))
+            }
+            let remainder = components[(index + 1)...].joined(separator: "/")
+            current = normalizeTemporaryPath(
+                URL(fileURLWithPath: remainder.isEmpty ? targetPath : "\(targetPath)/\(remainder)")
+                    .standardizedFileURL.path
+            )
+            replaced = true
+            break
+        }
+        if !replaced { return .success(normalizeTemporaryPath(current)) }
+    }
+    return .failure(IsolatedWorkspaceRootError(message: "符号链接层数超过 32 层：\(path)"))
+}
+
+private func pathsOverlap(_ first: String, _ second: String) -> Bool {
+    if pathsOverlapExactly(first, second) { return true }
+    return pathsOverlapExactly(normalizeComparisonPath(first), normalizeComparisonPath(second))
+}
+
+private func pathsOverlapExactly(_ first: String, _ second: String) -> Bool {
+    if first == "/" || second == "/" { return true }
+    return first == second || first.hasPrefix(second + "/") || second.hasPrefix(first + "/")
+}
+
+private func normalizeComparisonPath(_ path: String) -> String {
+    normalizeTemporaryPath(path).precomposedStringWithCanonicalMapping.lowercased()
+}
+
+private struct FileIdentity: Hashable {
+    let device: UInt64
+    let inode: UInt64
+}
+
+private func identityPathsOverlap(_ candidate: String, _ protected: String) -> Bool {
+    let candidateIdentities = candidatePathIdentities(candidate)
+    guard !candidateIdentities.isEmpty else { return false }
+    let protectedIdentities = existingPathIdentities(protected)
+    return !candidateIdentities.isDisjoint(with: protectedIdentities)
+}
+
+private func candidatePathIdentities(_ path: String) -> Set<FileIdentity> {
+    var identities = Set<FileIdentity>()
+    if let identity = statIdentity(path) {
+        identities.insert(identity)
+    }
+    for prefix in pathPrefixes(path) {
+        guard isSymbolicLink(prefix), let identity = statIdentity(prefix) else { continue }
+        identities.insert(identity)
+    }
+    return identities
+}
+
+private func existingPathIdentities(_ path: String) -> Set<FileIdentity> {
+    Set(pathPrefixes(path).compactMap(statIdentity))
+}
+
+private func pathPrefixes(_ path: String) -> [String] {
+    let standardized = normalizeTemporaryPath(URL(fileURLWithPath: path).standardizedFileURL.path)
+    let components = standardized.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+    var prefix = "/"
+    var prefixes = [prefix]
+    for component in components {
+        prefix = prefix == "/" ? "/\(component)" : "\(prefix)/\(component)"
+        prefixes.append(prefix)
+    }
+    return prefixes
+}
+
+private func isSymbolicLink(_ path: String) -> Bool {
+    var info = stat()
+    guard path.withCString({ lstat($0, &info) }) == 0 else { return false }
+    return (info.st_mode & S_IFMT) == S_IFLNK
+}
+
+private func statIdentity(_ path: String) -> FileIdentity? {
+    var info = stat()
+    guard path.withCString({ cstr in stat(cstr, &info) }) == 0 else { return nil }
+    return FileIdentity(device: UInt64(info.st_dev), inode: UInt64(info.st_ino))
+}
+
 /// The three 3.1 locations share one lstat-based compatibility rule.  This file deliberately does not resolve
 /// symlinks through FileManager so an old application can keep using the compatibility link.
 struct DataLocationResolution: Sendable {
@@ -11,6 +222,7 @@ struct DataLocationResolution: Sendable {
 
 enum DataLocations {
     enum Kind { case main, budget, sidecar }
+    static let legacyMainDirectoryName = "MediaWorkbench"
 
     static func mainRoot(support: URL) -> URL { resolve(kind: .main, support: support).url }
     static func budgetRoot(support: URL) -> URL { resolve(kind: .budget, support: support).url }
@@ -25,7 +237,7 @@ enum DataLocations {
         let oldPath: URL
         switch kind {
         case .main:
-            oldName = "MediaWorkbench"
+            oldName = legacyMainDirectoryName
             oldPath = support.appendingPathComponent(oldName, isDirectory: true)
             newPath = support.appendingPathComponent("Inchwise", isDirectory: true)
         case .budget:
@@ -102,7 +314,7 @@ enum DataLocations {
         if link {
             var bytes = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
             let count = url.path.withCString { readlink($0, &bytes, bytes.count - 1) }
-            if count >= 0 { target = String(decoding: bytes.prefix(Int(count)).map(UInt8.init), as: UTF8.self) }
+            if count >= 0 { target = String(decoding: bytes.prefix(Int(count)).map(UInt8.init(bitPattern:)), as: UTF8.self) }
         }
         return Info(exists: true, isDirectory: (st.st_mode & S_IFMT) == S_IFDIR, isLink: link, target: target)
     }

@@ -181,6 +181,9 @@ final class FollowerTrendView: NSView {
         super.draw(dirtyRect)
         guard !bounds.isEmpty else { return }
         if let minimumFollowers, let maximumFollowers {
+            SketchStyle.drawDashedLine(from: NSPoint(x: plotLeft, y: plotBottom + 0.5),
+                                       to: NSPoint(x: plotRight, y: plotBottom + 0.5),
+                                       color: SketchStyle.inkFaint, lineWidth: 0.75, dash: [2.5, 2.5])
             drawFollowerLine(minimum: minimumFollowers, maximum: maximumFollowers)
         } else {
             let placeholder = line(from: NSPoint(x: plotLeft, y: (plotTop + plotBottom) / 2),
@@ -220,14 +223,14 @@ final class FollowerTrendView: NSView {
 
     private func drawLineRun(_ samples: [NSPoint]) {
         guard let first = samples.first, let last = samples.last else { return }
-        let strokeColor = tint.withAlphaComponent(0.9)
+        let strokeColor = tint.withAlphaComponent(0.92)
         if samples.count == 1 {
             strokeColor.setFill()
-            NSBezierPath(ovalIn: NSRect(x: first.x - 1, y: first.y - 1, width: 2, height: 2)).fill()
+            NSBezierPath(ovalIn: NSRect(x: first.x - 1.5, y: first.y - 1.5, width: 3, height: 3)).fill()
             return
         }
         let curve = NSBezierPath()
-        curve.lineWidth = 2
+        curve.lineWidth = compact ? 1.65 : 1.9
         curve.lineCapStyle = .round
         curve.lineJoinStyle = .round
         curve.move(to: first)
@@ -238,11 +241,17 @@ final class FollowerTrendView: NSView {
         area.line(to: NSPoint(x: last.x, y: plotBottom))
         area.line(to: NSPoint(x: first.x, y: plotBottom))
         area.close()
-        if let fill = NSGradient(starting: tint.withAlphaComponent(0.24), ending: tint.withAlphaComponent(0.02)) {
-            fill.draw(in: area, angle: 90) // flipped view: 90° runs top → bottom, so the colour is strongest under the line
-        }
+        SketchStyle.fillHatch(area, spacing: compact ? 5 : 6, color: SketchStyle.hatchStroke, lineWidth: compact ? 0.65 : 0.8)
         strokeColor.setStroke()
         curve.stroke()
+
+        let dotR: CGFloat = compact ? 2.1 : 2.5
+        let endDot = NSBezierPath(ovalIn: NSRect(x: last.x - dotR, y: last.y - dotR, width: dotR * 2, height: dotR * 2))
+        SketchStyle.cardPaper.setFill()
+        endDot.fill()
+        strokeColor.setStroke()
+        endDot.lineWidth = compact ? 1.3 : 1.5
+        endDot.stroke()
     }
 
     private func drawDailyBars() {
@@ -338,11 +347,11 @@ final class FollowerTrendView: NSView {
         let preferredOrigin = x + 6 + width < bounds.maxX ? x + 6 : x - 6 - width
         let origin = max(bounds.minX + 3, min(preferredOrigin, bounds.maxX - width - 3))
         let box = NSRect(x: origin, y: bounds.minY + 3, width: width, height: height)
-        NSColor.windowBackgroundColor.setFill()
+        SketchStyle.cardPaper.setFill()
         let shape = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
         shape.fill()
-        NSColor.separatorColor.setStroke()
-        shape.lineWidth = 0.5
+        SketchStyle.inkStrongBorder.setStroke()
+        shape.lineWidth = 0.9
         shape.stroke()
         text.draw(with: box.insetBy(dx: 6, dy: 4), options: options, context: nil)
     }

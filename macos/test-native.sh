@@ -12,9 +12,10 @@ export HOME="$TEST_HOME"
 mkdir -p "$TEST_HOME/Library/Application Support"
 HOME_SNAPSHOT_BEFORE="$(mktemp /tmp/inchwise-home-before.XXXXXX)"
 HOME_SNAPSHOT_AFTER="$(mktemp /tmp/inchwise-home-after.XXXXXX)"
+HOME_SNAPSHOT_AFTER_GUARDS="$(mktemp /tmp/inchwise-home-after-guards.XXXXXX)"
 cleanup_roots() {
-  rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}" "${SEEDED_ROOT:-}" "${SEEDED_SHOTS:-}" "${TEST_HOME:-}"
-  rm -f "${HOME_SNAPSHOT_BEFORE:-}" "${HOME_SNAPSHOT_AFTER:-}"
+  rm -rf "${NATIVE_ROOT:-}" "${ROOT:-}" "${SEEDED_ROOT:-}" "${SEEDED_SHOTS:-}" "${SNAPSHOT_GUARD_DIR:-}" "${TEST_HOME:-}"
+  rm -f "${HOME_SNAPSHOT_BEFORE:-}" "${HOME_SNAPSHOT_AFTER:-}" "${HOME_SNAPSHOT_AFTER_GUARDS:-}"
 }
 trap cleanup_roots EXIT
 
@@ -36,6 +37,34 @@ echo 'independent-runtime: PASS'
 "$APP" --self-test-integrations
 
 find "$TEST_HOME/Library/Application Support" -print | sort > "$HOME_SNAPSHOT_BEFORE"
+
+# Snapshot and UI verification must refuse both an omitted root and the real Application Support/Inchwise path.
+SNAPSHOT_GUARD_DIR="$(mktemp -d /tmp/inchwise-snapshot-guard.XXXXXX)"
+if INCHWISE_SNAPSHOT_SEED_WORKS=1 "$APP" --dump-snapshots "$SNAPSHOT_GUARD_DIR" >/dev/null 2>&1; then
+  echo 'isolated-cli-guards: FAIL (dump-snapshots accepted an omitted --root)' >&2
+  exit 1
+fi
+if "$APP" --verify-ui >/dev/null 2>&1; then
+  echo 'isolated-cli-guards: FAIL (verify-ui accepted an omitted --root)' >&2
+  exit 1
+fi
+if INCHWISE_SNAPSHOT_SEED_WORKS=1 "$APP" --dump-snapshots "$SNAPSHOT_GUARD_DIR" \
+    --root "$TEST_HOME/Library/Application Support/Inchwise" >/dev/null 2>&1; then
+  echo 'isolated-cli-guards: FAIL (dump-snapshots accepted the real user data root)' >&2
+  exit 1
+fi
+if INCHWISE_SNAPSHOT_SEED_WORKS=1 "$APP" --dump-snapshots "$SNAPSHOT_GUARD_DIR" \
+    --root "$TEST_HOME/Library/Application Support/inchwise" >/dev/null 2>&1; then
+  echo 'isolated-cli-guards: FAIL (dump-snapshots accepted lowercase real user data root)' >&2
+  exit 1
+fi
+find "$TEST_HOME/Library/Application Support" -print | sort > "$HOME_SNAPSHOT_AFTER_GUARDS"
+if ! cmp -s "$HOME_SNAPSHOT_BEFORE" "$HOME_SNAPSHOT_AFTER_GUARDS"; then
+  echo 'isolated-cli-guards: FAIL (rejected CLI changed Application Support)' >&2
+  diff -u "$HOME_SNAPSHOT_BEFORE" "$HOME_SNAPSHOT_AFTER_GUARDS" >&2 || true
+  exit 1
+fi
+echo 'isolated-cli-guards: PASS (missing and real roots rejected without writes)'
 
 # A fresh workspace: the extended preset accounts, one day of followers through the account CLI, then the
 # read-only exports the widget and the 浏览器助手 use.

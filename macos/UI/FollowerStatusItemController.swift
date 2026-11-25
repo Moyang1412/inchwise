@@ -40,11 +40,9 @@ final class FollowerStatusItemController: NSObject {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = "app.cutloom.followers"
         if let button = item.button {
-            let image = NSImage(systemSymbolName: "chart.line.uptrend.xyaxis", accessibilityDescription: "粉丝")
-            image?.isTemplate = true
-            button.image = image
+            button.image = Self.makeMenuBarIcon()
             button.imagePosition = .imageLeading
-            button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
             button.target = self
             button.action = #selector(togglePopover(_:))
         }
@@ -107,14 +105,46 @@ final class FollowerStatusItemController: NSObject {
     /// Snapshot hook (called by selector from the snapshot fixtures): the real popover content.
     @objc func makeContentForSnapshot() -> NSViewController { makeContent() }
 
+    /// Minimalist 18×18 template menu-bar glyph echoing the A5 wireframe phyllotaxis app icon.
+    private static func makeMenuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext, rect.width > 0, rect.height > 0 else { return false }
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let golden = CGFloat.pi * (3 - sqrt(5))
+            let count = 8
+            let maxR: CGFloat = 6.1
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            for k in 0..<count {
+                let t = CGFloat(k) / CGFloat(count - 1)
+                let r = maxR * sqrt(t)
+                let a = CGFloat(k) * golden - .pi / 2
+                let p = CGPoint(x: center.x + r * cos(a), y: center.y + r * sin(a))
+                if k == 0 {
+                    let dotR: CGFloat = 1.45
+                    ctx.fillEllipse(in: CGRect(x: p.x - dotR, y: p.y - dotR, width: dotR * 2, height: dotR * 2))
+                } else {
+                    let ringR: CGFloat = 1.05 + t * 0.85
+                    ctx.setLineWidth(0.95 + t * 0.35)
+                    ctx.strokeEllipse(in: CGRect(x: p.x - ringR, y: p.y - ringR, width: ringR * 2, height: ringR * 2))
+                }
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "积微粉丝"
+        return image
+    }
+
     private func makeContent() -> NSViewController {
         let day = FollowerAPI.day()
         let all = store.followerTrend(days: 30, endingOn: day)
+        let root = StatusPopoverPaperView()
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = ThemeTokens.Spacing.md
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
+        stack.spacing = ThemeTokens.Spacing.sm
+        stack.edgeInsets = NSEdgeInsets(top: 15, left: 16, bottom: 14, right: 16)
 
         let caption = PanelUI.makeCaption("全平台粉丝")
         let total = NSTextField(labelWithString: all.currentFollowers.map { Self.compact($0) } ?? "—")
@@ -145,6 +175,12 @@ final class FollowerStatusItemController: NSObject {
         stack.addArrangedSubview(caption)
         stack.setCustomSpacing(2, after: caption)
         stack.addArrangedSubview(totalRow)
+        stack.setCustomSpacing(10, after: totalRow)
+
+        let topRule = StatusSketchDivider()
+        stack.addArrangedSubview(topRule)
+        topRule.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        stack.setCustomSpacing(10, after: topRule)
 
         let platforms = Set(all.perAccount.map(\.account.platform))
         let known = AccountRecord.supportedPlatforms.filter { platforms.contains($0) }
@@ -155,6 +191,7 @@ final class FollowerStatusItemController: NSObject {
         for platform in ordered {
             let trend = store.followerTrend(platform: platform, days: 30, endingOn: day)
             let name = StatusDotLabel.platform(platform)
+            name.setContentCompressionResistancePriority(.required, for: .horizontal)
             let count = NSTextField(labelWithString: trend.currentFollowers?.formatted() ?? "—")
             count.font = ThemeTokens.Typography.bodyDigits
             let behind = trend.perAccount.contains { ($0.latestDate ?? "") < day }
@@ -167,14 +204,14 @@ final class FollowerStatusItemController: NSObject {
                                           compact: true, usesOwnFocus: false)
             chart.tint = PanelUI.platformColor(platform)
             chart.translatesAutoresizingMaskIntoConstraints = false
-            chart.widthAnchor.constraint(equalToConstant: 96).isActive = true
-            chart.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            chart.widthAnchor.constraint(equalToConstant: 88).isActive = true
+            chart.heightAnchor.constraint(equalToConstant: 28).isActive = true
             let spacer = NSView()
             spacer.setContentHuggingPriority(.init(1), for: .horizontal)
             let row = NSStackView(views: [name, spacer, chart, count, delta])
             row.alignment = .centerY
             row.spacing = ThemeTokens.Spacing.sm
-            count.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
+            count.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
             count.alignment = .right
             delta.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             let item = StatusPlatformRow(content: row) { [weak self] in
@@ -188,24 +225,32 @@ final class FollowerStatusItemController: NSObject {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         }
 
-        let open = NSButton(title: "打开积微", target: self, action: #selector(openApp))
-        open.bezelStyle = .rounded
+        let bottomRule = StatusSketchDivider()
+        stack.setCustomSpacing(10, after: stack.arrangedSubviews.last ?? topRule)
+        stack.addArrangedSubview(bottomRule)
+        bottomRule.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        stack.setCustomSpacing(10, after: bottomRule)
+
+        let open = AccentButton(title: "打开积微", target: self, action: #selector(openApp))
+        open.controlSize = .small
         open.keyEquivalent = "\r"
         let captured = FollowerFreshness.lastCaptured(accountIDs: all.perAccount.map(\.account.id), in: store)
         let note = PanelUI.makeCaption(lastRefreshNote ?? captured.map { FollowerFreshness.text($0) + " 更新" } ?? "")
         let coordinator = FollowerRefreshCoordinator.shared
-        let refresh = NSButton(title: coordinator.isRunning ? "正在刷新…" : "刷新", target: self, action: #selector(refreshFollowers(_:)))
-        refresh.bezelStyle = .rounded
+        let refresh = QuietButton(title: coordinator.isRunning ? "正在刷新…" : "刷新", target: self, action: #selector(refreshFollowers(_:)))
+        refresh.controlSize = .small
         refresh.isEnabled = !coordinator.isRunning
         refresh.toolTip = "只刷新今天还没更新的账号，走现有的次数预算"
         let footer = NSStackView(views: [note, NSView(), refresh, open])
         footer.alignment = .centerY
+        footer.spacing = ThemeTokens.Spacing.sm
         stack.addArrangedSubview(footer)
         footer.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
 
+        PanelUI.pin(stack, inside: root)
+        root.widthAnchor.constraint(equalToConstant: 372).isActive = true
         let controller = NSViewController()
-        controller.view = stack
-        stack.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        controller.view = root
         return controller
     }
 
@@ -247,6 +292,62 @@ final class FollowerStatusItemController: NSObject {
     }
 }
 
+private final class StatusPopoverPaperView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        SketchStyle.paper.setFill()
+        dirtyRect.intersection(bounds).fill()
+        let band = CGRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, 96))
+        let visible = dirtyRect.intersection(band)
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return }
+        let step: CGFloat = 14
+        let dark = ThemeTokens.isDark(effectiveAppearance)
+        let dotBase: CGFloat = dark ? 0.14 : 0.085
+        let firstX = max(step, floor(visible.minX / step) * step)
+        let firstY = max(step, floor(visible.minY / step) * step)
+        var y = firstY
+        while y < min(band.maxY, visible.maxY + 1) {
+            let fade = max(0, 1 - y / band.height)
+            SketchStyle.ink.withAlphaComponent(dotBase * fade).setFill()
+            var x = firstX
+            while x < min(bounds.width, visible.maxX + 1) {
+                NSBezierPath(ovalIn: NSRect(x: x - 0.65, y: y - 0.65, width: 1.3, height: 1.3)).fill()
+                x += step
+            }
+            y += step
+        }
+    }
+}
+
+private final class StatusSketchDivider: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 1).isActive = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 0 else { return }
+        SketchStyle.drawDashedLine(from: NSPoint(x: 0, y: 0.5), to: NSPoint(x: bounds.width, y: 0.5),
+                                   color: SketchStyle.inkBorder, lineWidth: 0.75, dash: [3, 3])
+    }
+}
+
 private final class StatusPlatformRow: ThemedLayerView {
     private let onActivate: () -> Void
     private var hovering = false {
@@ -254,7 +355,8 @@ private final class StatusPlatformRow: ThemedLayerView {
             guard hovering != oldValue else { return }
             let prev = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
             let over = hovering
-            dynamicBackgroundProvider = over ? { ThemeTokens.cardSurface } : nil
+            dynamicBackgroundProvider = { over ? SketchStyle.inkWash : SketchStyle.cardPaper }
+            dynamicBorderProvider = { over ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder }
             if window != nil { animateBackground(from: prev, duration: Motion.quick) }
         }
     }
@@ -262,8 +364,11 @@ private final class StatusPlatformRow: ThemedLayerView {
     init(content: NSView, onActivate: @escaping () -> Void) {
         self.onActivate = onActivate
         super.init(frame: .zero)
-        cornerRadiusValue = ThemeTokens.Radius.sm
-        PanelUI.pin(content, inside: self, insets: NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4))
+        cornerRadiusValue = ThemeTokens.Radius.md
+        borderWidthValue = 0.85
+        dynamicBackgroundProvider = { SketchStyle.cardPaper }
+        dynamicBorderProvider = { SketchStyle.inkBorder }
+        PanelUI.pin(content, inside: self, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
