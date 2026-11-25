@@ -287,22 +287,22 @@ extension NativeVerification {
             print("SNAPSHOT SKIP 12-followers-popover: FollowerStatusItemController.makeContentForSnapshot() 未提供")
             return
         }
-        guard let content = statusItem.perform(hook)?.takeUnretainedValue() as? NSViewController,
-              let anchor = window.contentView else {
+        guard let content = statusItem.perform(hook)?.takeUnretainedValue() as? NSViewController else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "无法加载菜单栏粉丝面板"])
         }
-        let popover = NSPopover()
-        popover.animates = false
-        popover.contentViewController = content
-        anchor.layoutSubtreeIfNeeded()
-        let position = NSRect(x: anchor.bounds.midX, y: anchor.bounds.maxY - 10, width: 1, height: 1)
-        popover.show(relativeTo: position, of: anchor, preferredEdge: .minY)
-        defer { popover.close() }
-        guard let popoverWindow = content.view.window else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "无法打开菜单栏粉丝面板"])
-        }
-        popoverWindow.appearance = window.appearance
-        try writeSnapshot(popoverWindow, named: "12-followers-popover", in: directory)
+        content.view.layoutSubtreeIfNeeded()
+        let size = content.view.fittingSize
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.appearance = window.appearance
+        panel.contentViewController = content
+        panel.setContentSize(size)
+        panel.orderBack(nil)
+        defer { panel.orderOut(nil) }
+        try writeSnapshot(panel, named: "12-followers-popover", in: directory)
     }
 
     /// 设置 window, one PNG per tab (13-settings-1-通用 …). Leaves the remembered tab as it was.

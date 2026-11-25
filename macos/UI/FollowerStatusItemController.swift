@@ -1,8 +1,7 @@
 import AppKit
 
-/// Menu-bar glance at followers: 「↑412」 for today's gain across platforms; click for a per-platform popover.
-/// Reads `FollowerTrends` only (no network). Refreshes on workspace changes, when the app gains or loses focus,
-/// and when the popover opens — no polling.
+/// Menu-bar glance at followers: 「↑412」 for today's gain across platforms; click for a detached monochrome
+/// sketchbook pocket card. Reads `FollowerTrends` only (no network) and refreshes on workspace/focus changes.
 @MainActor
 final class FollowerStatusItemController: NSObject {
     static let enabledKey = "FollowerStatusItemEnabled"
@@ -16,10 +15,14 @@ final class FollowerStatusItemController: NSObject {
     private let onOpenApp: () -> Void
     private let onOpenPlatform: ((String) -> Void)?
     private var statusItem: NSStatusItem?
-    private let popover = NSPopover()
+    private var panel: StatusPocketPanel?
     private var renderedKey: String?
     private var lastRefreshNote: String?
     private var observers: [NSObjectProtocol] = []
+    private var dismissMonitors: [Any] = []
+    private var resignObserver: NSObjectProtocol?
+    private var lastAutoCloseOnButtonTime: TimeInterval = 0
+    private var presentationToken: UInt64 = 0
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard, onOpenApp: @escaping () -> Void,
          onOpenPlatform: ((String) -> Void)? = nil) {
@@ -28,12 +31,32 @@ final class FollowerStatusItemController: NSObject {
         self.onOpenApp = onOpenApp
         self.onOpenPlatform = onOpenPlatform
         super.init()
-        popover.behavior = .transient
-        popover.animates = true
+    }
+
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        dismissMonitors.forEach(NSEvent.removeMonitor)
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        let activePanel = panel
+        let activeItem = statusItem
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                activePanel?.onCancel = nil
+                activePanel?.orderOut(nil)
+                if let activeItem { NSStatusBar.system.removeStatusItem(activeItem) }
+            }
+        } else if activePanel != nil || activeItem != nil {
+            DispatchQueue.main.async {
+                activePanel?.onCancel = nil
+                activePanel?.orderOut(nil)
+                if let activeItem { NSStatusBar.system.removeStatusItem(activeItem) }
+            }
+        }
     }
 
     var isInstalled: Bool { statusItem != nil }
     var statusTitleForTest: String { statusItem?.button?.title ?? "" }
+    private var isCardShown: Bool { panel?.isVisible == true }
 
     func install() {
         guard statusItem == nil else { refresh(); return }
@@ -55,11 +78,10 @@ final class FollowerStatusItemController: NSObject {
                 MainActor.assumeIsolated { self?.refresh() }
             })
         }
-        // A refresh started anywhere (今天 / 复盘 / here) re-enables the popover button when it ends.
         observers.append(center.addObserver(forName: FollowerRefreshCoordinator.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.popover.isShown else { return }
-                self.reloadShownPopover()
+                guard let self, self.isCardShown else { return }
+                self.reloadShownCard()
             }
         })
     }
@@ -67,7 +89,7 @@ final class FollowerStatusItemController: NSObject {
     func uninstall() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
-        popover.close()
+        closeCard()
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         statusItem = nil
     }
@@ -95,15 +117,148 @@ final class FollowerStatusItemController: NSObject {
     }
 
     @objc private func togglePopover(_ sender: NSStatusBarButton) {
-        if popover.isShown { popover.performClose(sender); return }
+        if isCardShown { closeCard(); return }
+        if ProcessInfo.processInfo.systemUptime - lastAutoCloseOnButtonTime < 0.25 { return }
         refresh()
-        popover.contentViewController = makeContent()
-        PopoverPlacement.showBelow(popover, of: sender)
-        popover.contentViewController?.view.window?.makeKey()
+        showCard(below: sender)
     }
 
-    /// Snapshot hook (called by selector from the snapshot fixtures): the real popover content.
-    @objc func makeContentForSnapshot() -> NSViewController { makeContent() }
+    private func showCard(below button: NSStatusBarButton) {
+        presentationToken &+= 1
+        let token = presentationToken
+        let maxHeight = Self.maxCardHeight(below: button)
+        let controller = makeContent(maxHeight: maxHeight)
+        controller.view.layoutSubtreeIfNeeded()
+        let size = controller.view.fittingSize
+        let pocket = panel ?? StatusPocketPanel()
+        pocket.onCancel = { [weak self] in self?.closeCard() }
+        pocket.contentViewController = controller
+        pocket.setContentSize(size)
+        let targetOrigin = Self.panelOrigin(for: size, below: button)
+        Self.cancelPanelAnimation(pocket)
+        pocket.setFrameOrigin(targetOrigin)
+        pocket.alphaValue = 1
+        pocket.invalidateShadow()
+        panel = pocket
+        installDismissMonitors()
+
+        if Motion.reduced {
+            pocket.orderFrontRegardless()
+            pocket.makeKey()
+            return
+        }
+        pocket.setFrameOrigin(NSPoint(x: targetOrigin.x, y: targetOrigin.y + 4))
+        pocket.alphaValue = 0
+        pocket.orderFrontRegardless()
+        pocket.makeKey()
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = Motion.quick
+            ctx.timingFunction = Motion.standardCurve
+            pocket.animator().alphaValue = 1
+            pocket.animator().setFrameOrigin(targetOrigin)
+        }, completionHandler: { [weak self, weak pocket] in
+            MainActor.assumeIsolated {
+                guard let self, self.presentationToken == token, self.isCardShown else { return }
+                pocket?.invalidateShadow()
+            }
+        })
+    }
+
+    private func closeCard(fromDismiss: Bool = false) {
+        presentationToken &+= 1
+        if fromDismiss, isPointerOverStatusButton() {
+            lastAutoCloseOnButtonTime = ProcessInfo.processInfo.systemUptime
+        }
+        removeDismissMonitors()
+        if let pocket = panel {
+            Self.cancelPanelAnimation(pocket)
+            pocket.orderOut(nil)
+        }
+    }
+
+    private static func cancelPanelAnimation(_ pocket: NSPanel) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            pocket.animator().alphaValue = pocket.alphaValue
+            pocket.animator().setFrameOrigin(pocket.frame.origin)
+        }
+    }
+
+    private func isPointerOverStatusButton() -> Bool {
+        guard let button = statusItem?.button, let buttonWindow = button.window else { return false }
+        let rect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        return rect.contains(NSEvent.mouseLocation)
+    }
+
+    private static func safeVisibleFrame(for screen: NSScreen?) -> NSRect {
+        let base = screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let dx = min(8, max(0, base.width / 4))
+        let dy = min(6, max(0, base.height / 4))
+        return base.insetBy(dx: dx, dy: dy)
+    }
+
+    private static func maxCardHeight(below button: NSStatusBarButton?) -> CGFloat {
+        let visible = safeVisibleFrame(for: button?.window?.screen)
+        return max(180, visible.height)
+    }
+
+    private static func panelOrigin(for size: NSSize, below button: NSStatusBarButton) -> NSPoint {
+        guard let buttonWindow = button.window else {
+            let visible = safeVisibleFrame(for: nil)
+            let x = max(visible.minX, visible.maxX - size.width)
+            let y = max(visible.minY, visible.maxY - size.height)
+            return NSPoint(x: x.rounded(), y: y.rounded())
+        }
+        let anchorInWindow = button.convert(button.bounds, to: nil)
+        let anchorOnScreen = buttonWindow.convertToScreen(anchorInWindow)
+        let visible = safeVisibleFrame(for: buttonWindow.screen)
+        let idealX = anchorOnScreen.midX - size.width / 2
+        let clampedX = min(max(idealX, visible.minX), max(visible.minX, visible.maxX - size.width))
+        let spaceBelow = anchorOnScreen.minY - 6 - visible.minY
+        let spaceAbove = visible.maxY - (anchorOnScreen.maxY + 6)
+        let maxY = max(visible.minY, visible.maxY - size.height)
+        let idealY = (spaceBelow >= size.height || spaceBelow >= spaceAbove)
+            ? (anchorOnScreen.minY - 6 - size.height)
+            : (anchorOnScreen.maxY + 6)
+        let clampedY = min(max(idealY, visible.minY), maxY)
+        return NSPoint(x: clampedX.rounded(), y: clampedY.rounded())
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        if let globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeCard(fromDismiss: true) }
+        }) { dismissMonitors.append(globalClick) }
+        if let localClick = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+            guard let self, let pocket = self.panel, pocket.isVisible else { return event }
+            if event.window === pocket { return event }
+            if let buttonWindow = self.statusItem?.button?.window, event.window === buttonWindow {
+                self.closeCard(fromDismiss: true)
+                return nil
+            }
+            self.closeCard(fromDismiss: true)
+            return event
+        }) { dismissMonitors.append(localClick) }
+        if let escKey = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard let self, self.isCardShown, event.keyCode == 53 else { return event }
+            self.closeCard()
+            return nil
+        }) { dismissMonitors.append(escKey) }
+        resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeCard(fromDismiss: true) }
+        }
+    }
+
+    private func removeDismissMonitors() {
+        dismissMonitors.forEach(NSEvent.removeMonitor)
+        dismissMonitors.removeAll()
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+    }
+
+    /// Snapshot hook (called by selector from snapshot fixtures and self-tests): the real pocket card content.
+    @objc func makeContentForSnapshot() -> NSViewController { makeContent(maxHeight: nil) }
 
     /// Minimalist 18×18 template menu-bar glyph echoing the A5 wireframe phyllotaxis app icon.
     private static func makeMenuBarIcon() -> NSImage {
@@ -136,131 +291,202 @@ final class FollowerStatusItemController: NSObject {
         return image
     }
 
-    private func makeContent() -> NSViewController {
+    private static func makeSpacer() -> NSView {
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        return spacer
+    }
+
+    private func makeContent(maxHeight: CGFloat? = nil) -> NSViewController {
         let day = FollowerAPI.day()
         let all = store.followerTrend(days: 30, endingOn: day)
-        let root = StatusPopoverPaperView()
+        let cardWidth: CGFloat = 344
+        let innerWidth: CGFloat = cardWidth - 28
+        let root = StatusPocketCardView()
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = ThemeTokens.Spacing.sm
-        stack.edgeInsets = NSEdgeInsets(top: 15, left: 16, bottom: 14, right: 16)
+        stack.spacing = 0
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 14, bottom: 14, right: 14)
 
-        let caption = PanelUI.makeCaption("全平台粉丝")
+        // Hero header: editorial 2-column balance (Total on left, hatched today badge + lagging note on right).
+        let caption = PanelUI.makeCaption("全平台粉丝", size: 11)
+        caption.textColor = .secondaryLabelColor
         let total = NSTextField(labelWithString: all.currentFollowers.map { Self.compact($0) } ?? "—")
-        total.font = ThemeTokens.Typography.followerTotal
-        // Today's change from the accounts fetched today, and how many aren't yet — never a bare 「今天暂无数据」 when
-        // most accounts have moved.
+        total.font = NSFont.monospacedDigitSystemFont(ofSize: 25, weight: .bold)
+        total.textColor = .labelColor
+        let leftHero = NSStackView(views: [caption, total])
+        leftHero.orientation = .vertical
+        leftHero.alignment = .leading
+        leftHero.spacing = 2
+
         let lagging = all.laggingAccounts.filter { ($0.latestDate ?? "") < day }
         let partial = all.perAccount.compactMap(\.todayDelta)
         let todayValue = all.todayDelta ?? (partial.isEmpty ? nil : partial.reduce(0, +))
-        var todayText = todayValue.map { "今天 \($0 >= 0 ? "+" : "")\($0.formatted())" } ?? "今天还没取到"
-        if !lagging.isEmpty, todayValue != nil { todayText += " · \(lagging.count) 个账号没更新" }
-        let today = NSTextField(labelWithString: todayText)
-        today.font = ThemeTokens.Typography.secondaryDigits
-        today.textColor = todayValue.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
-        if !lagging.isEmpty, todayValue != nil, let font = today.font {
-            // The change keeps its colour; 「· 1 个账号没更新」 reads as a quiet note after it.
-            let text = NSMutableAttributedString(string: todayText, attributes: [.font: font, .foregroundColor: today.textColor ?? .labelColor])
-            let note = (todayText as NSString).range(of: " · \(lagging.count) 个账号没更新")
-            text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: note)
-            today.attributedStringValue = text
-        }
-        today.toolTip = lagging.isEmpty ? nil : "还没更新：" + lagging.map {
-            "\(PanelUI.displayPlatformName($0.account.platform)) · \($0.account.displayName)"
-        }.joined(separator: "、")
-        let totalRow = NSStackView(views: [total, today])
-        totalRow.alignment = .firstBaseline
-        totalRow.spacing = ThemeTokens.Spacing.sm
-        stack.addArrangedSubview(caption)
-        stack.setCustomSpacing(2, after: caption)
-        stack.addArrangedSubview(totalRow)
-        stack.setCustomSpacing(10, after: totalRow)
+        let badgeText = todayValue.map { "今日 \($0 >= 0 ? "+" : "")\($0.formatted())" } ?? "今日未取数"
+        let badgeColor = todayValue.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? .secondaryLabelColor
+        let deltaBadge = StatusDeltaBadgeView(text: badgeText, textColor: badgeColor)
 
-        let topRule = StatusSketchDivider()
+        var rightViews: [NSView] = [deltaBadge]
+        if !lagging.isEmpty {
+            let lagLabel = PanelUI.makeCaption("\(lagging.count) 个账号未更新", size: 10.5)
+            lagLabel.textColor = .tertiaryLabelColor
+            lagLabel.toolTip = "还没更新：" + lagging.map {
+                "\(PanelUI.displayPlatformName($0.account.platform)) · \($0.account.displayName)"
+            }.joined(separator: "、")
+            rightViews.append(lagLabel)
+        }
+        let rightHero = NSStackView(views: rightViews)
+        rightHero.orientation = .vertical
+        rightHero.alignment = .trailing
+        rightHero.spacing = 4
+
+        let hero = NSStackView(views: [leftHero, Self.makeSpacer(), rightHero])
+        hero.alignment = .centerY
+        hero.distribution = .fill
+        hero.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+        stack.addArrangedSubview(hero)
+        hero.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
+        stack.setCustomSpacing(12, after: hero)
+
+        let topRule = StatusSketchDivider(strong: true)
         stack.addArrangedSubview(topRule)
-        topRule.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
-        stack.setCustomSpacing(10, after: topRule)
+        topRule.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
+        stack.setCustomSpacing(6, after: topRule)
 
-        let platforms = Set(all.perAccount.map(\.account.platform))
-        let known = AccountRecord.supportedPlatforms.filter { platforms.contains($0) }
-        let ordered = known + platforms.subtracting(known).sorted()
-        if ordered.isEmpty {
-            stack.addArrangedSubview(PanelUI.makeCaption("还没有账号数据。在「账号」里添加账号后，这里每天显示涨粉。"))
-        }
-        for platform in ordered {
-            let trend = store.followerTrend(platform: platform, days: 30, endingOn: day)
-            let name = StatusDotLabel.platform(platform)
-            name.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let count = NSTextField(labelWithString: trend.currentFollowers?.formatted() ?? "—")
-            count.font = ThemeTokens.Typography.bodyDigits
-            let behind = trend.perAccount.contains { ($0.latestDate ?? "") < day }
-            let delta = NSTextField(labelWithString: trend.todayDelta.map { "\($0 >= 0 ? "+" : "")\($0.formatted())" } ?? (behind ? "未更新" : ""))
-            delta.font = ThemeTokens.Typography.secondaryDigits
-            delta.textColor = trend.todayDelta.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? (behind ? .systemOrange : .secondaryLabelColor)
-            if trend.todayDelta == nil, behind { delta.toolTip = "这个平台有账号今天还没取到粉丝数" }
-            delta.alignment = .right
-            let chart = FollowerTrendView(points: trend.points, dailyDeltas: trend.dailyDeltas, defaults: defaults,
-                                          compact: true, usesOwnFocus: false)
-            chart.tint = PanelUI.platformColor(platform)
-            chart.translatesAutoresizingMaskIntoConstraints = false
-            chart.widthAnchor.constraint(equalToConstant: 88).isActive = true
-            chart.heightAnchor.constraint(equalToConstant: 28).isActive = true
-            let spacer = NSView()
-            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-            let row = NSStackView(views: [name, spacer, chart, count, delta])
-            row.alignment = .centerY
-            row.spacing = ThemeTokens.Spacing.sm
-            count.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
-            count.alignment = .right
-            delta.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            let item = StatusPlatformRow(content: row) { [weak self] in
-                guard let self else { return }
-                self.popover.close()
-                if let onOpenPlatform = self.onOpenPlatform { onOpenPlatform(platform) } else { self.onOpenApp() }
-            }
-            item.toolTip = "点击在积微中查看「\(PanelUI.displayPlatformName(platform))」"
-            item.setAccessibilityLabel("\(PanelUI.displayPlatformName(platform))，粉丝 \(count.stringValue)\(delta.stringValue.isEmpty ? "" : "，今天 \(delta.stringValue)")")
-            stack.addArrangedSubview(item)
-            item.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
-        }
+        let rowsSection = makePlatformRowsSection(all: all, day: day, innerWidth: innerWidth, maxHeight: maxHeight)
+        stack.addArrangedSubview(rowsSection)
+        rowsSection.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
 
-        let bottomRule = StatusSketchDivider()
-        stack.setCustomSpacing(10, after: stack.arrangedSubviews.last ?? topRule)
+        let bottomRule = StatusSketchDivider(strong: true)
+        stack.setCustomSpacing(6, after: rowsSection)
         stack.addArrangedSubview(bottomRule)
-        bottomRule.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        bottomRule.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
         stack.setCustomSpacing(10, after: bottomRule)
 
-        let open = AccentButton(title: "打开积微", target: self, action: #selector(openApp))
-        open.controlSize = .small
-        open.keyEquivalent = "\r"
         let captured = FollowerFreshness.lastCaptured(accountIDs: all.perAccount.map(\.account.id), in: store)
-        let note = PanelUI.makeCaption(lastRefreshNote ?? captured.map { FollowerFreshness.text($0) + " 更新" } ?? "")
+        let noteText = lastRefreshNote ?? captured.map { FollowerFreshness.text($0) + " 更新" } ?? ""
+        let note = PanelUI.makeCaption(noteText, size: 11)
+        note.textColor = .tertiaryLabelColor
+        note.lineBreakMode = .byTruncatingTail
+        note.maximumNumberOfLines = 1
+        note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if !noteText.isEmpty { note.toolTip = noteText }
+
         let coordinator = FollowerRefreshCoordinator.shared
-        let refresh = QuietButton(title: coordinator.isRunning ? "正在刷新…" : "刷新", target: self, action: #selector(refreshFollowers(_:)))
+        let refresh = QuietButton(title: coordinator.isRunning ? "刷新中…" : "刷新", target: self, action: #selector(refreshFollowers(_:)))
         refresh.controlSize = .small
         refresh.isEnabled = !coordinator.isRunning
         refresh.toolTip = "只刷新今天还没更新的账号，走现有的次数预算"
-        let footer = NSStackView(views: [note, NSView(), refresh, open])
+        refresh.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let open = AccentButton(title: "打开积微 ↗", target: self, action: #selector(openApp))
+        open.controlSize = .small
+        open.keyEquivalent = "\r"
+        open.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let footer = NSStackView(views: [note, Self.makeSpacer(), refresh, open])
         footer.alignment = .centerY
-        footer.spacing = ThemeTokens.Spacing.sm
+        footer.spacing = 8
+        footer.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
         stack.addArrangedSubview(footer)
-        footer.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        footer.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
 
-        PanelUI.pin(stack, inside: root)
-        root.widthAnchor.constraint(equalToConstant: 372).isActive = true
+        PanelUI.pinFill(stack, inside: root)
+        root.widthAnchor.constraint(equalToConstant: cardWidth).isActive = true
         let controller = NSViewController()
         controller.view = root
         return controller
     }
 
-    /// Same flow and budget as the 今天 page's refresh (FollowerRefreshCoordinator); the popover rebuilds when done.
+    private func makePlatformRowsSection(all: FollowerTrend, day: String, innerWidth: CGFloat, maxHeight: CGFloat?) -> NSView {
+        let rowsStack = NSStackView()
+        rowsStack.orientation = .vertical
+        rowsStack.alignment = .leading
+        rowsStack.spacing = 0
+        rowsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let platforms = Set(all.perAccount.map(\.account.platform))
+        let known = AccountRecord.supportedPlatforms.filter { platforms.contains($0) }
+        let ordered = known + platforms.subtracting(known).sorted()
+        if ordered.isEmpty {
+            let empty = PanelUI.makeCaption("还没有账号数据。在「账号」里添加账号后，这里每天显示涨粉。")
+            empty.lineBreakMode = .byWordWrapping
+            empty.preferredMaxLayoutWidth = innerWidth - 12
+            rowsStack.addArrangedSubview(empty)
+            rowsStack.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 10, right: 6)
+            return rowsStack
+        }
+        for (idx, platform) in ordered.enumerated() {
+            if idx > 0 {
+                let sep = StatusSketchDivider(strong: false)
+                rowsStack.addArrangedSubview(sep)
+                sep.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
+            }
+            let trend = store.followerTrend(platform: platform, days: 30, endingOn: day)
+            let name = StatusDotLabel.platform(platform)
+            name.label.font = .systemFont(ofSize: 12.5, weight: .medium)
+            name.label.textColor = .labelColor
+            name.label.lineBreakMode = .byTruncatingTail
+            name.label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            name.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            name.widthAnchor.constraint(lessThanOrEqualToConstant: 112).isActive = true
+            let count = NSTextField(labelWithString: trend.currentFollowers?.formatted() ?? "—")
+            count.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+            count.alignment = .right
+            count.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let behind = trend.perAccount.contains { ($0.latestDate ?? "") < day }
+            let delta = NSTextField(labelWithString: trend.todayDelta.map { "\($0 >= 0 ? "+" : "")\($0.formatted())" } ?? (behind ? "未更新" : ""))
+            delta.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+            delta.textColor = trend.todayDelta.map { FollowerTrendAppearance.deltaColor($0, defaults: defaults) } ?? (behind ? .systemOrange : .secondaryLabelColor)
+            if trend.todayDelta == nil, behind { delta.toolTip = "这个平台有账号今天还没取到粉丝数" }
+            delta.alignment = .right
+            delta.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let spark = StatusMiniSparklineView(points: trend.points, tint: PanelUI.platformColor(platform))
+            spark.widthAnchor.constraint(equalToConstant: 72).isActive = true
+            spark.heightAnchor.constraint(equalToConstant: 20).isActive = true
+
+            let row = NSStackView(views: [name, Self.makeSpacer(), spark, count, delta])
+            row.alignment = .centerY
+            row.spacing = 8
+            count.widthAnchor.constraint(greaterThanOrEqualToConstant: 58).isActive = true
+            delta.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+
+            let item = StatusPlatformRow(content: row) { [weak self] in
+                guard let self else { return }
+                self.closeCard()
+                if let onOpenPlatform = self.onOpenPlatform { onOpenPlatform(platform) } else { self.onOpenApp() }
+            }
+            item.toolTip = "点击在积微中查看「\(PanelUI.displayPlatformName(platform))」"
+            item.setAccessibilityLabel("\(PanelUI.displayPlatformName(platform))，粉丝 \(count.stringValue)\(delta.stringValue.isEmpty ? "" : "，今天 \(delta.stringValue)")")
+            rowsStack.addArrangedSubview(item)
+            item.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
+        }
+        guard let maxHeight else { return rowsStack }
+        let maxRowsHeight = max(84, maxHeight - 152)
+        rowsStack.layoutSubtreeIfNeeded()
+        guard rowsStack.fittingSize.height > maxRowsHeight else { return rowsStack }
+
+        let doc = FlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        PanelUI.pinFill(rowsStack, inside: doc)
+        doc.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = doc
+        scroll.heightAnchor.constraint(equalToConstant: maxRowsHeight).isActive = true
+        return scroll
+    }
+
     @objc private func refreshFollowers(_ sender: NSButton) {
         sender.isEnabled = false
-        sender.title = "正在刷新…"
+        sender.title = "刷新中…"
         let store = self.store
         Task { @MainActor [weak self] in
-            // manual: false — only accounts not yet refreshed today (复盘页「刷新全部」 is the forced path).
             let outcome = await FollowerRefreshCoordinator.shared.refresh(store: store, manual: false)
             guard let self else { return }
             switch outcome {
@@ -272,124 +498,40 @@ final class FollowerStatusItemController: NSObject {
             }
             self.renderedKey = nil
             self.refresh()
-            if self.popover.isShown { self.reloadShownPopover() }
+            if self.isCardShown { self.reloadShownCard() }
         }
     }
 
-    private func reloadShownPopover() {
-        let next = makeContent()
-        popover.contentViewController = next
-        Motion.crossfade(next.view, duration: Motion.quick, key: "status.popover")
+    private func reloadShownCard() {
+        guard isCardShown, let pocket = panel else { return }
+        presentationToken &+= 1
+        Self.cancelPanelAnimation(pocket)
+        pocket.alphaValue = 1
+        let maxHeight = Self.maxCardHeight(below: statusItem?.button)
+        let next = makeContent(maxHeight: maxHeight)
+        next.view.layoutSubtreeIfNeeded()
+        let nextSize = next.view.fittingSize
+        let nextOrigin: NSPoint
+        if let button = statusItem?.button {
+            nextOrigin = Self.panelOrigin(for: nextSize, below: button)
+        } else {
+            let visible = Self.safeVisibleFrame(for: pocket.screen)
+            let clampedX = min(max(pocket.frame.minX, visible.minX), max(visible.minX, visible.maxX - nextSize.width))
+            let clampedY = min(max(pocket.frame.maxY - nextSize.height, visible.minY), max(visible.minY, visible.maxY - nextSize.height))
+            nextOrigin = NSPoint(x: clampedX.rounded(), y: clampedY.rounded())
+        }
+        pocket.contentViewController = next
+        pocket.setFrame(NSRect(origin: nextOrigin, size: nextSize), display: true)
+        pocket.invalidateShadow()
+        Motion.crossfade(next.view, duration: Motion.quick, key: "status.pocket")
     }
 
     @objc private func openApp() {
-        popover.close()
+        closeCard()
         onOpenApp()
     }
 
     static func compact(_ value: Int) -> String {
         value >= 10_000 ? String(format: "%.2f 万", Double(value) / 10_000) : value.formatted()
     }
-}
-
-private final class StatusPopoverPaperView: NSView {
-    override var isFlipped: Bool { true }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        SketchStyle.paper.setFill()
-        dirtyRect.intersection(bounds).fill()
-        let band = CGRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, 96))
-        let visible = dirtyRect.intersection(band)
-        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return }
-        let step: CGFloat = 14
-        let dark = ThemeTokens.isDark(effectiveAppearance)
-        let dotBase: CGFloat = dark ? 0.14 : 0.085
-        let firstX = max(step, floor(visible.minX / step) * step)
-        let firstY = max(step, floor(visible.minY / step) * step)
-        var y = firstY
-        while y < min(band.maxY, visible.maxY + 1) {
-            let fade = max(0, 1 - y / band.height)
-            SketchStyle.ink.withAlphaComponent(dotBase * fade).setFill()
-            var x = firstX
-            while x < min(bounds.width, visible.maxX + 1) {
-                NSBezierPath(ovalIn: NSRect(x: x - 0.65, y: y - 0.65, width: 1.3, height: 1.3)).fill()
-                x += step
-            }
-            y += step
-        }
-    }
-}
-
-private final class StatusSketchDivider: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 1).isActive = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard bounds.width > 0 else { return }
-        SketchStyle.drawDashedLine(from: NSPoint(x: 0, y: 0.5), to: NSPoint(x: bounds.width, y: 0.5),
-                                   color: SketchStyle.inkBorder, lineWidth: 0.75, dash: [3, 3])
-    }
-}
-
-private final class StatusPlatformRow: ThemedLayerView {
-    private let onActivate: () -> Void
-    private var hovering = false {
-        didSet {
-            guard hovering != oldValue else { return }
-            let prev = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
-            let over = hovering
-            dynamicBackgroundProvider = { over ? SketchStyle.inkWash : SketchStyle.cardPaper }
-            dynamicBorderProvider = { over ? SketchStyle.inkStrongBorder : SketchStyle.inkBorder }
-            if window != nil { animateBackground(from: prev, duration: Motion.quick) }
-        }
-    }
-
-    init(content: NSView, onActivate: @escaping () -> Void) {
-        self.onActivate = onActivate
-        super.init(frame: .zero)
-        cornerRadiusValue = ThemeTokens.Radius.md
-        borderWidthValue = 0.85
-        dynamicBackgroundProvider = { SketchStyle.cardPaper }
-        dynamicBorderProvider = { SketchStyle.inkBorder }
-        PanelUI.pin(content, inside: self, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { Motion.press(self, down: false); hovering = false }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func mouseDown(with event: NSEvent) { Motion.press(self, down: true, amount: 0.985) }
-    override func mouseUp(with event: NSEvent) {
-        Motion.press(self, down: false)
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onActivate() }
-    }
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-    override func accessibilityPerformPress() -> Bool { onActivate(); return true }
 }
