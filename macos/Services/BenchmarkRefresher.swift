@@ -60,14 +60,43 @@ enum BenchmarkRefresher {
     }
 
     /// Turns a link only TikHub can read (短链接, @handle) into the account's ID: one request.
-    static func resolve(_ input: String, platform: String, store: WorkspaceStore) async throws -> (id: String, name: String) {
-        guard store.integrationCredentials.usesKeychain else { throw IntegrationError.message("独立工作区不联网。") }
-        guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme?.hasPrefix("http") == true else {
-            throw IntegrationError.message("没认出这个链接。请粘贴对方主页的完整链接。")
+    static func resolve(_ input: String, platform: String, store: WorkspaceStore,
+                        keyOverride: String? = nil,
+                        transport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> (id: String, name: String) {
+        if keyOverride == nil {
+            guard store.integrationCredentials.usesKeychain else { throw IntegrationError.message("独立工作区不联网。") }
         }
         guard platform != "B站" else { throw IntegrationError.message("B站请粘贴 space.bilibili.com/数字 这样的主页链接，或直接填 UID。") }
-        let key = try store.integrationCredentials.credential(for: .tikHub)
-        let (id, name) = try await FollowerAPI.resolve(platform, url: url, key: key)
+        let key = try keyOverride ?? store.integrationCredentials.credential(for: .tikHub)
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if platform == "TikTok" {
+            if let url = URL(string: trimmed), url.scheme?.hasPrefix("http") == true {
+                return try await FollowerAPI.resolve(platform, url: url, key: key, transport: transport)
+            }
+            if trimmed.hasPrefix("MS4") && trimmed.range(of: #"^MS4[A-Za-z0-9_\-]{8,}$"#, options: .regularExpression) != nil {
+                return try await FollowerAPI.tiktokResolveProfile(value: trimmed, key: key, transport: transport)
+            }
+            let handle = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+            if FollowerAPI.isTikTokHandle(handle),
+               let url = URL(string: "https://www.tiktok.com/@\(handle)") {
+                return try await FollowerAPI.resolve(platform, url: url, key: key, transport: transport)
+            }
+            let candidates = try await FollowerLookup.resolveInput(platform: platform, input: trimmed, key: key, workspaceRoot: store.appRoot, transport: transport)
+            guard let first = candidates.first else { throw IntegrationError.message("没找到对应的 TikTok 账号。") }
+            return (first.id, first.name)
+        }
+        if platform == "YouTube" && trimmed.hasPrefix("@") {
+            guard trimmed.range(of: #"^@[A-Za-z0-9_.\-]{1,64}$"#, options: .regularExpression) != nil,
+                  let handleURLString = FollowerLookup.youtubeHandleHomepageURL(in: trimmed),
+                  let handleURL = URL(string: handleURLString) else {
+                throw IntegrationError.message("没认出这个 YouTube @handle。请填写如 @mkbhd，或粘贴完整主页链接。")
+            }
+            return try await FollowerAPI.resolve(platform, url: handleURL, key: key, transport: transport)
+        }
+        guard let url = URL(string: trimmed), url.scheme?.hasPrefix("http") == true else {
+            throw IntegrationError.message("没认出这个链接。请粘贴对方主页的完整链接。")
+        }
+        let (id, name) = try await FollowerAPI.resolve(platform, url: url, key: key, transport: transport)
         return (id, name)
     }
 }

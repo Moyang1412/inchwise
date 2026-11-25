@@ -7,6 +7,18 @@ struct FollowerCandidate: Equatable, Sendable {
     let name: String
     let handle: String
     let avatarURL: URL?
+    let followers: Int?
+    let profileURL: URL?
+
+    init(id: String, name: String, handle: String, avatarURL: URL? = nil,
+         followers: Int? = nil, profileURL: URL? = nil) {
+        self.id = id
+        self.name = name
+        self.handle = handle
+        self.avatarURL = avatarURL
+        self.followers = followers
+        self.profileURL = profileURL
+    }
 }
 
 struct FollowerWork: Equatable {
@@ -42,13 +54,15 @@ enum FollowerAPI {
     enum Operation { case search, profile, works, shorts }
     /// YouTube's Shorts list (channel_id, continuation_token); the videos route lists long-form videos only.
     static let youtubeShorts = "youtube/web/get_channel_short_videos"
-    static let platforms = ["B站", "小红书", "抖音", "YouTube"]
+    static let platforms = ["B站", "小红书", "抖音", "视频号", "YouTube", "TikTok"]
     static let douyinSearch = "douyin/search/fetch_user_search_v2"
     static let routes = [
         "B站": ["bilibili/app/fetch_search_by_type", "bilibili/web/fetch_user_relation_stat", "bilibili/web/fetch_user_post_videos"],
         "小红书": ["xiaohongshu/app_v2/search_users", "xiaohongshu/app_v2/get_user_info", "xiaohongshu/app_v2/get_user_posted_notes"],
         "抖音": [douyinSearch, "douyin/web/handler_user_profile", "douyin/web/fetch_user_post_videos"],
-        "YouTube": ["youtube/web_v2/search_channels", "youtube/web_v2/get_channel_description", "youtube/web_v2/get_channel_videos"]
+        "视频号": [wechatSearch, wechatProfile, wechatVideos],
+        "YouTube": ["youtube/web_v2/search_channels", "youtube/web_v2/get_channel_description", "youtube/web_v2/get_channel_videos"],
+        "TikTok": [tiktokSearch, tiktokProfile, tiktokVideos],
     ]
     static let douyinProfileByUniqueID = "douyin/web/handler_user_profile_v2"
     static let douyinSearchFallback = "douyin/search/fetch_user_search"
@@ -56,9 +70,20 @@ enum FollowerAPI {
     /// B站's refresh route (relation_stat) carries counts only, so its photo comes from the user card — fetched only
     /// for an account that has no photo yet.
     static let bilibiliUserProfile = "bilibili/web/fetch_user_profile"
-    static let knownPaths = Set((routes.values.flatMap { $0 } + ["youtube/web_v2/get_channel_id", youtubeShorts, douyinResolveHomepage, douyinProfileByUniqueID, douyinSearchFallback, bilibiliUserProfile, "bilibili/web/fetch_one_video_v3", "douyin/web/fetch_one_video_by_share_url", "xiaohongshu/app_v2/get_image_note_detail", "wechat_channels/v2/fetch_video_detail", "tiktok/app/v3/fetch_one_video_by_share_url"]).map { "/api/v1/" + $0 })
+    static let knownPaths = Set((routes.values.flatMap { $0 } + [
+        "youtube/web_v2/get_channel_id", youtubeVideoInfo, youtubeShorts,
+        douyinResolveHomepage, douyinProfileByUniqueID, douyinSearchFallback, bilibiliUserProfile,
+        wechatChannelIDToUsername, wechatVideoDetail,
+        "bilibili/web/fetch_one_video_v3", "douyin/web/fetch_one_video_by_share_url",
+        "xiaohongshu/app_v2/get_image_note_detail", "tiktok/app/v3/fetch_one_video_by_share_url",
+        "tikhub/user/get_user_info",
+    ]).map { "/api/v1/" + $0 })
 
-    static func resolve(_ platform: String, url: URL, key: String) async throws -> (String,String) {
+    static func resolve(_ platform: String, url: URL, key: String,
+                        transport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> (String,String) {
+        if platform == "TikTok" {
+            return try await tiktokResolve(url: url, key: key, transport: transport)
+        }
         let path: String, field: String
         switch platform {
         case "YouTube": (path,field) = ("youtube/web_v2/get_channel_id","channel_url")
@@ -66,7 +91,7 @@ enum FollowerAPI {
         case "小红书": (path,field) = ("xiaohongshu/app_v2/get_user_info","share_text")
         default: throw IntegrationError.malformed(.tikHub)
         }
-        let data = try await IntegrationHTTP(provider:.tikHub,key:key).request("/api/v1/" + path,method:"GET",query:[URLQueryItem(name:field,value:url.absoluteString)],timeout: IntegrationLimits.followerRequest).0
+        let data = try await IntegrationHTTP(provider:.tikHub,key:key,transport:transport).request("/api/v1/" + path,method:"GET",query:[URLQueryItem(name:field,value:url.absoluteString)],timeout: IntegrationLimits.followerRequest).0
         guard let envelope = try JSONSerialization.jsonObject(with:data) as? Row, envelope["code"] as? Int == 200, let payload = envelope["data"] else { throw IntegrationError.malformed(.tikHub) }
         if platform == "抖音", let id = payload as? String, id.hasPrefix("MS4") { return (id,id) }
         let keys = platform == "YouTube" ? ["channel_id"] : platform == "小红书" ? ["user_id","userid"] : ["sec_uid","sec_user_id"]
@@ -74,8 +99,10 @@ enum FollowerAPI {
     }
 
     static func avatar(_ row: Row) -> URL? {
-        let keys = ["avatar", "upic", "face", "image", "avatar_url", "imageb", "images", "avatar_hd", "avatar_thumb", "avatar_medium",
-                    "avatar_larger", "profile_image_url", "thumbnails"]
+        let keys = ["avatar", "upic", "face", "image", "avatar_url", "head_url", "headUrl",
+                    "imageb", "images", "avatar_hd", "avatar_thumb", "avatar_medium",
+                    "avatar_larger", "avatarLarger", "avatarMedium", "avatarThumb",
+                    "profile_image_url", "thumbnails"]
         let urls = keys.flatMap { key -> [String] in
             if let value = row[key] as? String { return [value] }
             if let images = row[key] as? [Row] { return images.compactMap { text($0, ["url", "url_default", "url_size_large"]) } }
@@ -87,10 +114,10 @@ enum FollowerAPI {
         return urls.lazy.compactMap(allowedImageURL).first
     }
 
-    /// The author's photo inside a works list (抖音 `author`, 小红书 `user`, B站 `owner`) — never a video's own cover.
+    /// The author's photo inside a works list (抖音 `author`, 小红书 `user`, B站 `owner`, 视频号 `contact`) — never a video's own cover.
     static func authorAvatar(_ payload: Any) -> URL? {
         for row in rows(payload) {
-            for key in ["author", "user", "owner", "user_info"] {
+            for key in ["author", "user", "owner", "user_info", "contact"] {
                 if let author = row[key] as? Row, let url = avatar(author) { return url }
             }
         }
@@ -158,7 +185,9 @@ enum FollowerAPI {
 
     static func allowedImageURL(_ raw: String) -> URL? {
         let domains = ["hdslb.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "douyinpic.com", "douyincdn.com", "byteimg.com",
-                       "xhscdn.com", "xhscdn.net", "xiaohongshu.com", "rednotecdn.com"]
+                       "xhscdn.com", "xhscdn.net", "xiaohongshu.com", "rednotecdn.com",
+                       "qpic.cn", "qlogo.cn", "finder.video.qq.com",
+                       "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com", "musical.ly", "ibytedtos.com"]
         // Platform CDNs (B站 face, 小红书 avatars) still hand out http:// links; the same file is served over https.
         let secured = raw.hasPrefix("//") ? "https:" + raw : raw.lowercased().hasPrefix("http://") ? "https://" + raw.dropFirst(7) : raw
         guard let url = integrationWebURL(secured),
@@ -212,34 +241,62 @@ enum FollowerAPI {
         guard let routes = routes[platform], operation != .shorts || platform == "YouTube" else { throw IntegrationError.message("此平台尚未接入。") }
         let index = operation == .search ? 0 : operation == .profile ? 1 : 2
         let path = "/api/v1/" + (operation == .shorts ? youtubeShorts : routes[index])
-        var params = [String: String]()
-        if operation == .search {
-            params["keyword"] = value
-            if platform == "B站" { params["search_type"] = "user" }
-            if platform == "小红书" { params["page"] = "1" }
-        } else {
-            let field = ["B站":"uid", "小红书":"user_id", "抖音":"sec_user_id", "YouTube":"channel_id"][platform]!
-            params[field] = value
-        }
-        if operation == .works && platform == "B站" {
-            params["pn"] = "1"
-            params["ps"] = "50"
-            params["order"] = "pubdate"
-        }
-        if operation == .works && platform == "抖音" {
-            params["max_cursor"] = "0"
-            params["count"] = "20"
-        }
-        if platform == "YouTube" && operation != .shorts { params["need_format"] = "true" }
-        params.merge(page) { $1 }
         let http = IntegrationHTTP(provider: .tikHub, key: key, transport: transport)
-        let timeout = operation == .works || operation == .shorts ? IntegrationLimits.worksRequest : IntegrationLimits.followerRequest
+        let baseTimeout = operation == .works || operation == .shorts ? IntegrationLimits.worksRequest : IntegrationLimits.followerRequest
+        let timeout = platform == "视频号" ? max(baseTimeout, 30) : baseTimeout
         let data: Data
-        if platform == "抖音" && operation == .search { data = try await http.post(path, json: ["keyword":value,"cursor":0], timeout: timeout).0 }
-        else { data = try await http.request(path, method: "GET", query: params.map { URLQueryItem(name: $0.key, value: $0.value) }, timeout: timeout).0 }
+        if platform == "视频号" {
+            let body = wechatRequestBody(operation: operation, value: value, page: page)
+            data = try await http.post(path, json: body, timeout: timeout).0
+        } else if platform == "抖音" && operation == .search {
+            data = try await http.post(path, json: ["keyword": value, "cursor": 0], timeout: timeout).0
+        } else if platform == "TikTok" {
+            let params = tiktokRequestQuery(operation: operation, value: value, page: page)
+            data = try await http.request(path, method: "GET", query: params.map { URLQueryItem(name: $0.key, value: $0.value) }, timeout: timeout).0
+        } else {
+            var params = [String: String]()
+            if operation == .search {
+                params["keyword"] = value
+                if platform == "B站" { params["search_type"] = "user" }
+                if platform == "小红书" { params["page"] = "1" }
+            } else {
+                guard let field = ["B站": "uid", "小红书": "user_id", "抖音": "sec_user_id", "YouTube": "channel_id"][platform] else {
+                    throw IntegrationError.message("此平台尚未接入。")
+                }
+                params[field] = value
+            }
+            if operation == .works && platform == "B站" {
+                params["pn"] = "1"
+                params["ps"] = "50"
+                params["order"] = "pubdate"
+            }
+            if operation == .works && platform == "抖音" {
+                params["max_cursor"] = "0"
+                params["count"] = "20"
+            }
+            if platform == "YouTube" && operation != .shorts { params["need_format"] = "true" }
+            params.merge(page) { $1 }
+            data = try await http.request(path, method: "GET", query: params.map { URLQueryItem(name: $0.key, value: $0.value) }, timeout: timeout).0
+        }
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? Row, envelope["code"] as? Int == 200, let row = envelope["data"] as? Row else { throw IntegrationError.malformed(.tikHub) }
-        if let code = row["code"] as? Int, code != 0 && code != 200 { throw IntegrationError.toolFailure(.tikHub) }
+        if let code = nonBoolInt(row["code"]), code != 0 && code != 200 { throw IntegrationError.toolFailure(.tikHub) }
+        if platform == "TikTok",
+           let statusCode = nonBoolInt(row["statusCode"]) ?? nonBoolInt(row["status_code"]),
+           statusCode != 0 && statusCode != 200 {
+            throw IntegrationError.toolFailure(.tikHub)
+        }
+        if let base = row["baseResponse"] as? Row, let ret = nonBoolInt(base["ret"]), ret != 0 { throw IntegrationError.toolFailure(.tikHub) }
         return row
+    }
+
+    static func nonBoolInt(_ value: Any?) -> Int? {
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            return number.intValue
+        }
+        if let text = value as? String {
+            return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
     }
 
     static func rows(_ value: Any) -> [Row] {
@@ -267,9 +324,11 @@ enum FollowerAPI {
     }
 
     static func accountCandidates(_ payload: Any, platform: String) -> [FollowerCandidate] {
-        let idKeys = ["B站": ["mid"], "抖音": ["sec_uid", "sec_user_id"], "小红书": ["user_id", "userid", "id"], "YouTube": ["channel_id"]][platform] ?? []
-        let nameKeys = ["nickname", "nick_name", "uname", "name", "title"]
-        let handleKeys = ["handle", "unique_id", "short_id", "red_id", "redid"]
+        if platform == "视频号" { return wechatCandidates(payload) }
+        let idKeys = ["B站": ["mid"], "抖音": ["sec_uid", "sec_user_id"], "TikTok": ["sec_uid", "sec_user_id", "secUid"],
+                      "小红书": ["user_id", "userid", "id"], "YouTube": ["channel_id"]][platform] ?? []
+        let nameKeys = ["nickname", "nickName", "nick_name", "uname", "name", "title"]
+        let handleKeys = ["handle", "unique_id", "uniqueId", "short_id", "red_id", "redid"]
         var candidates = [FollowerCandidate]()
         var indexByID = [String: Int]()
         for row in rows(payload) {
@@ -283,14 +342,18 @@ enum FollowerAPI {
                       let name = text(item, nameKeys).map(stripMarkup), !name.isEmpty else { continue }
                 let handle = handleKeys.lazy.compactMap { text(item, [$0]) }.first(where: { $0 != "0" }) ?? id
                 let url = avatar(item)
+                let followerCount = ["followerCount", "follower_count", "fans", "fans_count", "fansCount", "fans_cnt", "subscriber_count"]
+                    .lazy.compactMap { workCount(item[$0]) }.first
                 if let index = indexByID[id] {
                     let earlier = candidates[index]
                     candidates[index] = FollowerCandidate(id: id, name: earlier.name,
                                                          handle: earlier.handle == id ? handle : earlier.handle,
-                                                         avatarURL: earlier.avatarURL ?? url)
+                                                         avatarURL: earlier.avatarURL ?? url,
+                                                         followers: earlier.followers ?? followerCount,
+                                                         profileURL: earlier.profileURL)
                 } else {
                     indexByID[id] = candidates.count
-                    candidates.append(FollowerCandidate(id: id, name: name, handle: handle, avatarURL: url))
+                    candidates.append(FollowerCandidate(id: id, name: name, handle: handle, avatarURL: url, followers: followerCount))
                 }
             }
         }
@@ -303,6 +366,7 @@ enum FollowerAPI {
     }
 
     private static func candidateRows(_ row: Row, idKeys: [String], platform: String) -> [Row] {
+        if platform == "TikTok" { return tiktokCandidateRows(row, idKeys: idKeys) }
         guard platform == "抖音" else { return [row] }
         let id = text(row, idKeys)
         let children = ["user_info", "user"].compactMap { row[$0] as? Row }
@@ -314,7 +378,10 @@ enum FollowerAPI {
         return nested + [row]
     }
     static func followers(_ row: Row, platform: String) throws -> Int {
-        let keys = ["YouTube":["subscriber_count"],"B站":["follower"],"抖音":["follower_count"],"小红书":["fans","fans_count","fansCount","fans_num"]][platform] ?? []
+        let keys = ["YouTube": ["subscriber_count"], "B站": ["follower"], "抖音": ["follower_count"],
+                    "TikTok": ["followerCount", "follower_count", "fans"],
+                    "小红书": ["fans", "fans_count", "fansCount", "fans_num"],
+                    "视频号": ["fans_count", "fansCount"]][platform] ?? []
         for item in rows(row) {
             guard var raw = text(item,keys) else { continue }
             for suffix in ["位订阅者","位訂閱者"," subscribers"," subscriber"] where raw.hasSuffix(suffix) { raw.removeLast(suffix.count) }
@@ -338,8 +405,9 @@ extension FollowerAPI {
         let idKeys: [String], titleKeys: [String], dateKeys: [String]
         switch platform {
         case "B站": (idKeys, titleKeys, dateKeys) = (["bvid"], ["title"], ["created", "pubdate", "ctime"])
-        case "抖音": (idKeys, titleKeys, dateKeys) = (["aweme_id"], ["desc", "title"], ["create_time"])
+        case "抖音", "TikTok": (idKeys, titleKeys, dateKeys) = (["aweme_id"], ["desc", "title"], ["create_time"])
         case "小红书": (idKeys, titleKeys, dateKeys) = (["note_id", "noteId"], ["display_title", "displayTitle", "title", "desc"], ["time", "create_time", "createTime"])
+        case "视频号": (idKeys, titleKeys, dateKeys) = (["id", "object_id", "objectId"], ["title", "desc", "description", "short_title"], ["create_time", "createtime", "createTime"])
         case "YouTube": (idKeys, titleKeys, dateKeys) = (["video_id", "videoId"], ["title", "headline"],
                                                      ["published_at", "published_time", "publishedTimeText", "published_time_text", "publish_time", "upload_date", "date"])
         default: return []
@@ -347,9 +415,15 @@ extension FollowerAPI {
         var seen = Set<String>()
         let payloadRows = rows(row)
         let noteLists = platform == "小红书" ? payloadRows.compactMap { $0["notes"] as? [Row] } : []
-        let items = noteLists.isEmpty ? payloadRows : noteLists.flatMap { $0 }
+        let items: [Row]
+        if platform == "视频号" {
+            items = wechatWorkItems(in: row)
+        } else {
+            items = noteLists.isEmpty ? payloadRows : noteLists.flatMap { $0 }
+        }
         return items.compactMap { item in
-            let content = platform == "小红书" ? (item["note_card"] as? Row ?? item) : item
+            let content = platform == "小红书" ? (item["note_card"] as? Row ?? item)
+                : platform == "视频号" ? wechatFlattenedWork(item) : item
             let noteID = platform == "小红书" && (!noteLists.isEmpty || item["note_card"] is Row) ? text(item, ["note_id", "id"]) : nil
             guard let id = text(content, idKeys) ?? noteID,
                   let title = (text(content, titleKeys) ?? richText(content, titleKeys))?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -360,15 +434,15 @@ extension FollowerAPI {
             }
             let url = [content, item].lazy.compactMap { source in
                 text(source, ["url", "share_url", "note_url", "short_link"]) ?? (source["share_info"] as? Row).flatMap { text($0, ["share_url"]) }
-            }.first
+            }.first ?? (platform == "TikTok" ? tiktokWorkShareURL(content: content, item: item, id: id) : nil)
             return FollowerWork(
                 id: id, title: title, url: url,
                 publishedAt: (dateKeys + ["publishedAt"]).lazy.compactMap { workDate(content[$0], allowEpoch: true, now: now) }.first,
-                views: count(["view_count", "play_count", "play", "view", "short_view_count"]),
-                likes: count(["digg_count", "liked_count", "like_count", "like", "likes"]),
-                comments: count(["comment_count", "comments_count", "comment", "reply", "comments"]),
-                shares: count(["share_count", "shared_count", "shareCount", "sharedCount", "share", "shares"]),
-                collects: count(["collect_count", "collected_count", "collectCount", "collectedCount", "favorite", "favorite_count", "favorites", "saves"]),
+                views: count(["view_count", "play_count", "play", "view", "short_view_count", "read_count", "readCount"]),
+                likes: count(["digg_count", "liked_count", "like_count", "likeCount", "like", "likes"]),
+                comments: count(["comment_count", "commentCount", "comments_count", "comment", "reply", "comments"]),
+                shares: count(["share_count", "shared_count", "shareCount", "sharedCount", "share", "shares", "forward_count", "forwardCount"]),
+                collects: count(["collect_count", "collected_count", "collectCount", "collectedCount", "favorite", "favorite_count", "favorites", "saves", "fav_count", "favCount"]),
                 coverURL: workCover(content, platform: platform) ?? workCover(item, platform: platform)
             )
         }
@@ -388,12 +462,12 @@ extension FollowerAPI {
     }
 
     private static func workCover(_ row: Row, platform: String) -> URL? {
+        if platform == "视频号" { return wechatWorkCover(row) }
         let candidates: [Any?]
         switch platform {
         case "B站": candidates = [row["pic"], row["cover"]]
-        case "抖音":
-            let video = row["video"] as? Row
-            candidates = [video?["cover"], video?["origin_cover"], row["cover"]]
+        case "抖音", "TikTok":
+            return tiktokWorkCover(row)
         case "小红书": candidates = [row["cover"], row["cover_url"], row["cover_info"], row["images_list"], row["images"], row["image_list"]]
         case "YouTube": candidates = [row["thumbnail"], row["thumbnails"]]
         default: return nil
@@ -401,15 +475,16 @@ extension FollowerAPI {
         return candidates.lazy.compactMap { imageFromWorkValue($0) }.first
     }
 
-    private static func imageFromWorkValue(_ value: Any?) -> URL? {
+    static func imageFromWorkValue(_ value: Any?) -> URL? {
         if let raw = value as? String { return allowedImageURL(raw) }
         if let entries = value as? [Any] { return entries.lazy.compactMap { imageFromWorkValue($0) }.first }
         guard let row = value as? Row else { return nil }
-        return ["url_size_large", "url", "url_default", "url_pre", "url_list", "urlList", "info_list"].lazy
+        return ["url_size_large", "url", "url_default", "url_pre", "thumb_url", "cover_url", "thumbUrl", "coverUrl",
+                "cover_img_url", "full_thumb_url", "url_list", "urlList", "info_list"].lazy
             .compactMap { imageFromWorkValue(row[$0]) }.first
     }
 
-    private static func workCount(_ value: Any?) -> Int? {
+    static func workCount(_ value: Any?) -> Int? {
         if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
         guard var raw = text(["count": value ?? NSNull()], ["count"])?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         for suffix in ["次观看", "次觀看", " views", " view"] where raw.hasSuffix(suffix) { raw.removeLast(suffix.count) }

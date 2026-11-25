@@ -31,6 +31,28 @@ extension AppDelegate {
         guard label.label.stringValue == "抖音", label.intrinsicContentSize.width >= 14 + label.label.intrinsicContentSize.width else {
             return "platform-logos: the platform label has no room for its icon"
         }
+        func pixelAt(_ platform: String, size: CGFloat, x: Int, y: Int) -> NSColor? {
+            let image = PlatformLogo.image(for: platform, size: size)
+            let px = Int(size)
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
+                                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
+            NSGraphicsContext.restoreGraphicsState()
+            return rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+        }
+        guard let tiktokRim = pixelAt("TikTok", size: 40, x: 1, y: 20),
+              let douyinRim = pixelAt("抖音", size: 40, x: 1, y: 20),
+              tiktokRim.greenComponent > 0.65 && tiktokRim.blueComponent > 0.65 && tiktokRim.redComponent < 0.35,
+              abs(tiktokRim.greenComponent - douyinRim.greenComponent) > 0.3 else {
+            return "platform-logos: TikTok must render a cyan rim distinct from 抖音"
+        }
+        guard let tiktokSmall = PlatformLogo.image(for: "TikTok", size: 14).tiffRepresentation,
+              let douyinSmall = PlatformLogo.image(for: "抖音", size: 14).tiffRepresentation,
+              tiktokSmall != douyinSmall else {
+            return "platform-logos: 14pt TikTok and 抖音 tiles must be visually distinct"
+        }
         return nil
     }
 }

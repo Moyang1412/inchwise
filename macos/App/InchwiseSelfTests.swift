@@ -82,6 +82,11 @@ extension AppDelegate {
         if let failure = verifyUXAndMotion(root: tmp.appendingPathComponent("ux-motion")) { return fail(failure) }
         if let failure = verifyWorksPaging(root: tmp.appendingPathComponent("works-paging")) { return fail(failure) }
         if let failure = verifyWorksOwnership(root: tmp.appendingPathComponent("works-ownership")) { return fail(failure) }
+        if let failure = verifyM1Features(root: tmp.appendingPathComponent("m1-features")) { return fail(failure) }
+        if let failure = verifyM2Features(root: tmp.appendingPathComponent("m2-features")) { return fail(failure) }
+        if let failure = verifyM3Features(root: tmp.appendingPathComponent("m3-features")) { return fail(failure) }
+        if let failure = verifyM4Features(root: tmp.appendingPathComponent("m4-features")) { return fail(failure) }
+        if let failure = verifyTier5Features(root: tmp.appendingPathComponent("tier5-features")) { return fail(failure) }
         // Last: it opens a window and a player whose background work would skew the timing checks above.
         if let failure = verifySimplifiedPages(root: tmp.appendingPathComponent("simplified-pages")) { return fail(failure) }
         do { try checkBenchmarkStudio(root: tmp.appendingPathComponent("benchmark-studio")) }

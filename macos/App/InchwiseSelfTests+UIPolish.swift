@@ -49,11 +49,14 @@ extension AppDelegate {
             return "Focus: creation actions are gone from 今天"
         }
 
-        let followers = FollowerDashboard(store: store)
-        followers.reload()
-        guard buttons(in: followers).first(where: { $0.title == "刷新全部" })?.toolTip?.contains(FollowerAPI.monthlyBudgetText) == true,
-              !visibleViews(in: followers).compactMap({ ($0 as? NSTextField)?.stringValue }).contains(where: { $0.contains("每月共用") }) else {
-            return "Focus: the monthly budget explanation must live in the refresh tooltip"
+        let connectSheet = AccountConnectSheet(store: store, mode: .create(preselectedBrand: nil))
+        guard let sheetContent = connectSheet.sheetWindow.contentView else {
+            return "Focus: AccountConnectSheet missing contentView"
+        }
+        sheetContent.layoutSubtreeIfNeeded()
+        let sheetLabels = visibleViews(in: sheetContent).compactMap { ($0 as? NSTextField)?.stringValue }
+        guard !sheetLabels.contains("复盘") else {
+            return "Focus: AccountConnectSheet must not show legacy 复盘 heading"
         }
         return nil
     }
@@ -96,8 +99,12 @@ extension AppDelegate {
             ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { labels(in: $0) }
         }
         let labels = labels(in: accounts.sidecarHost)
-        guard button("扫描投递", in: accounts) != nil, button("补齐视频号 / X / Instagram", in: accounts) != nil,
-              button("登录", in: accounts.sidecarHost) != nil, labels.contains("披露测试品牌"),
+        guard button("扫描投递", in: accounts) != nil,
+              button("补齐视频号 / X / Instagram", in: accounts) == nil,
+              ["登录", "体检", "采集", "拉评论"].allSatisfy({ title in
+                  button(title, in: accounts.sidecarHost)?.isEnabled == true
+              }),
+              labels.contains("披露测试品牌"),
               !labels.contains(where: { $0.contains("7 端") }) else { return "disclosure: account diagnostics not reachable" }
         return verifyNodeLocator()
     }
@@ -182,15 +189,24 @@ extension AppDelegate {
                 collectTexts(in: sub)
             }
         }
-        let dashboard = FollowerDashboard(store: store)
-        dashboard.reload()
-        collectTexts(in: dashboard)
-        guard buttonTitles.contains("添加账号…"), buttonTitles.contains("刷新全部"), !buttonTitles.contains("保存"), !buttonTitles.contains("导入 CSV…") else {
-            return "Follower dashboard entry points"
+        let sheet = AccountConnectSheet(store: store, mode: .create(preselectedBrand: nil))
+        guard AccountConnectSheet.allTilePlatforms.count == 8,
+              sheet.tileButtons["TikTok"]?.isEnabledTile == true else {
+            return "AccountConnectSheet 8-tile grid or TikTok activation mismatch"
         }
-        dashboard.note.stringValue = "下次试一个更短的开场"
-        guard dashboard.note.sendAction(dashboard.note.action, to: dashboard.note.target),
-              (store.rawState["followerReviewNotes"] as? [[String: String]])?.last?["text"] == "下次试一个更短的开场" else { return "One-line review not saved" }
+        sheet.selectPlatform("视频号")
+        collectTexts(in: sheet.sheetWindow.contentView ?? NSView())
+        guard buttonTitles.contains("识别账号"), buttonTitles.contains("打开视频号助手扫码…") else {
+            return "AccountConnectSheet WeChat Channels dual-channel buttons missing"
+        }
+
+        let worksSection = AccountWorksSection(store: store)
+        worksSection.show(account: AccountRecord(id: "u_x", brand: "测试", platform: "X", displayName: "x_user"))
+        buttonTitles.removeAll()
+        collectTexts(in: worksSection)
+        guard !buttonTitles.contains("连接…"), buttonTitles.contains("打开浏览器助手登录…"), buttonTitles.contains("去录入快照") else {
+            return "AccountWorksSection X capability gating mismatch"
+        }
 
         let trend = AccountTrendChartView(frame: NSRect(x: 0, y: 0, width: 640, height: 196))
         trend.points = [

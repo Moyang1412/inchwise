@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
     private let credentials: IntegrationCredentials
-    private let toolPicker = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let voicePicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let toolPicker = SoftPopupButton(frame: .zero, pullsDown: false)
+    private let voicePicker = SoftPopupButton(frame: .zero, pullsDown: false)
     private let fileLabel = NSTextField(labelWithString: "未选择文件")
     private let help = NSTextField(wrappingLabelWithString: "")
     private let status = NSTextField(labelWithString: "")
@@ -14,7 +14,9 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
     private let output = NSTextView()
     private let inputHint = NSTextField(labelWithString: "")
     private var fileRow: NSStackView!
+    private var inputBox: ThemedLayerView!
     private var inputScroll: NSScrollView!
+    private var outputBox: ThemedLayerView!
     private var runButton: NSButton!
     private var cancelButton: NSButton!
     private var copyButton: NSButton!
@@ -36,7 +38,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = "AI 与数据工具"
-        panel.minSize = NSSize(width: 630, height: 570)
+        panel.minSize = NSSize(width: 630, height: 550)
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         buildContent(in: panel)
@@ -93,11 +95,24 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         toolPicker.target = self
         toolPicker.action = #selector(switchTool)
         toolPicker.setAccessibilityLabel("选择工具")
+        toolPicker.setContentHuggingPriority(.required, for: .horizontal)
+        toolPicker.setContentCompressionResistancePriority(.required, for: .horizontal)
         voicePicker.addItems(withTitles: DeepSeekClient.Voice.allCases.map(\.title))
         voicePicker.setAccessibilityLabel("配音音色")
+        voicePicker.setContentHuggingPriority(.required, for: .horizontal)
+        voicePicker.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         richLayout = NSButton(checkboxWithTitle: "读取图表与版面", target: nil, action: nil)
+        richLayout.setContentHuggingPriority(.required, for: .horizontal)
+        richLayout.setContentCompressionResistancePriority(.required, for: .horizontal)
         let settings = PanelUI.makeInlineButton("服务设置…", target: self, action: #selector(showSettings))
-        fullWidth(row([toolPicker, voicePicker, richLayout, NSView(), credentialLabel, settings]))
+        settings.setContentHuggingPriority(.required, for: .horizontal)
+        settings.setContentCompressionResistancePriority(.required, for: .horizontal)
+        credentialLabel.setContentHuggingPriority(.required, for: .horizontal)
+        credentialLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let topSpacer = NSView()
+        topSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        topSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        fullWidth(row([toolPicker, voicePicker, richLayout, topSpacer, credentialLabel, settings]))
         styleSecondary(help)
         styleSecondary(credentialLabel)
         fullWidth(help)
@@ -113,8 +128,8 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         input.delegate = self
         input.setAccessibilityLabel("工具输入")
         inputScroll = scroll(for: input, editable: true)
-        inputScroll.heightAnchor.constraint(equalToConstant: 86).isActive = true
-        fullWidth(inputScroll)
+        inputBox = paperFrame(around: inputScroll, minHeight: 86, fixedHeight: true)
+        fullWidth(inputBox)
 
         runButton = PanelUI.makeActionButton("运行", target: self, action: #selector(runTool), prominent: true)
         runButton.keyEquivalent = "\r"
@@ -131,17 +146,43 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         styleSecondary(status)
         fullWidth(row([runButton, cancelButton, spinner, status]))
 
+        let resultRule = StatusSketchDivider(strong: false)
+        fullWidth(resultRule)
         let resultHeading = PanelUI.makeSectionTitle("结果预览")
         fullWidth(resultHeading)
         output.setAccessibilityLabel("结果预览")
         let outputScroll = scroll(for: output, editable: false)
         outputScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
-        outputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 105).isActive = true
-        fullWidth(outputScroll)
+        outputBox = paperFrame(around: outputScroll, minHeight: 105, fixedHeight: false)
+        outputBox.setContentHuggingPriority(.defaultLow, for: .vertical)
+        fullWidth(outputBox)
 
         copyButton = PanelUI.makeInlineButton("复制文本", target: self, action: #selector(copyResult))
         saveButton = PanelUI.makeActionButton("存为文本…", target: self, action: #selector(saveResult))
-        fullWidth(row([NSView(), copyButton, saveButton]))
+        let bottomSpacer = NSView()
+        bottomSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        bottomSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        fullWidth(row([bottomSpacer, copyButton, saveButton]))
+    }
+
+    private func paperFrame(around scrollView: NSScrollView, minHeight: CGFloat, fixedHeight: Bool) -> ThemedLayerView {
+        let box = ThemedLayerView()
+        box.dynamicBackgroundProvider = { SketchStyle.cardPaper }
+        box.dynamicBorderProvider = { SketchStyle.inkBorder }
+        box.borderWidthValue = 1
+        box.cornerRadiusValue = ThemeTokens.Radius.md
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(scrollView)
+        var constraints = [
+            scrollView.topAnchor.constraint(equalTo: box.topAnchor, constant: 1),
+            scrollView.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 1),
+            scrollView.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -1),
+            scrollView.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -1),
+        ]
+        constraints.append(fixedHeight ? box.heightAnchor.constraint(equalToConstant: minHeight)
+                           : box.heightAnchor.constraint(greaterThanOrEqualToConstant: minHeight))
+        NSLayoutConstraint.activate(constraints)
+        return box
     }
 
     private func row(_ views: [NSView]) -> NSStackView {
@@ -156,10 +197,11 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
     private func scroll(for textView: NSTextView, editable: Bool) -> NSScrollView {
         let scroll = ThemedScrollView(frame: .zero)
         PanelUI.configureScrollView(scroll)
-        scroll.drawsBackground = true
+        scroll.drawsBackground = false
         textView.frame = scroll.contentView.bounds
         textView.font = ThemeTokens.Typography.body
         textView.textColor = .labelColor
+        textView.insertionPointColor = SketchStyle.ink
         textView.drawsBackground = false
         textView.isRichText = false
         textView.isEditable = editable
@@ -190,12 +232,11 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         inputHint.stringValue = tool.placeholder
         help.stringValue = tool.hint
         fileRow.isHidden = !tool.needsFile
-        inputScroll.isHidden = !tool.needsText
+        inputBox.isHidden = !tool.needsText
         inputHint.isHidden = !tool.needsText
         voicePicker.isHidden = tool != .narration
         richLayout.isHidden = tool != .documentQuestion
-        status.stringValue = ""
-        status.toolTip = nil
+        updateStatus("")
         setResult(nil)
         refreshCredential()
     }
@@ -291,14 +332,15 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
         reloadControls()
     }
 
-    private func updateStatus(_ message: String) {
+    private func updateStatus(_ message: String, isError: Bool = false) {
         status.stringValue = message
-        status.toolTip = message
+        status.toolTip = message.isEmpty ? nil : message
+        status.textColor = isError ? .systemRed : SketchStyle.inkMuted
     }
 
     private func showError(_ error: Error) {
         setResult(nil, placeholder: error.localizedDescription)
-        updateStatus("未完成")
+        updateStatus("未完成", isError: true)
     }
 
     private func reloadControls() {
@@ -334,7 +376,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
                 do {
                     try audio.write(to: url, options: .atomic)
                     self?.updateStatus("已导出 WAV：\(url.lastPathComponent)")
-                } catch { self?.updateStatus("导出失败：\(error.localizedDescription)") }
+                } catch { self?.updateStatus("导出失败：\(error.localizedDescription)", isError: true) }
             }
         } else if result.partial {
             let alert = NSAlert()
@@ -364,7 +406,7 @@ final class IntegrationToolsWindow: NSWindowController, NSWindowDelegate, NSText
             do {
                 try (lines.joined(separator: "\n") + result.text + "\n").write(to: url, atomically: true, encoding: .utf8)
                 self?.updateStatus("已存为 \(url.lastPathComponent)")
-            } catch { self?.updateStatus("保存失败：\(error.localizedDescription)") }
+            } catch { self?.updateStatus("保存失败：\(error.localizedDescription)", isError: true) }
         }
     }
 }

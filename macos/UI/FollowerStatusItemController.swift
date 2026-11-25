@@ -4,7 +4,12 @@ import AppKit
 /// sketchbook pocket card. Reads `FollowerTrends` only (no network) and refreshes on workspace/focus changes.
 @MainActor
 final class FollowerStatusItemController: NSObject {
+    private struct UncheckedStatusItemBox: @unchecked Sendable {
+        let item: NSStatusItem
+    }
+
     static let enabledKey = "FollowerStatusItemEnabled"
+    static let brandKey = "Inchwise.statusItem.brand"
     static let storeDidChange = Notification.Name("Inchwise.followerStatusItem.storeDidChange")
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: enabledKey) == nil ? true : defaults.bool(forKey: enabledKey)
@@ -14,6 +19,7 @@ final class FollowerStatusItemController: NSObject {
     private let defaults: UserDefaults
     private let onOpenApp: () -> Void
     private let onOpenPlatform: ((String) -> Void)?
+    private let onOpenBrandPlatform: ((String, String?) -> Void)?
     private var statusItem: NSStatusItem?
     private var panel: StatusPocketPanel?
     private var renderedKey: String?
@@ -25,11 +31,13 @@ final class FollowerStatusItemController: NSObject {
     private var presentationToken: UInt64 = 0
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard, onOpenApp: @escaping () -> Void,
-         onOpenPlatform: ((String) -> Void)? = nil) {
+         onOpenPlatform: ((String) -> Void)? = nil,
+         onOpenBrandPlatform: ((String, String?) -> Void)? = nil) {
         self.store = store
         self.defaults = defaults
         self.onOpenApp = onOpenApp
         self.onOpenPlatform = onOpenPlatform
+        self.onOpenBrandPlatform = onOpenBrandPlatform
         super.init()
     }
 
@@ -38,25 +46,50 @@ final class FollowerStatusItemController: NSObject {
         dismissMonitors.forEach(NSEvent.removeMonitor)
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         let activePanel = panel
-        let activeItem = statusItem
+        let activeItemBox = statusItem.map(UncheckedStatusItemBox.init)
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 activePanel?.onCancel = nil
                 activePanel?.orderOut(nil)
-                if let activeItem { NSStatusBar.system.removeStatusItem(activeItem) }
+                if let activeItem = activeItemBox?.item { NSStatusBar.system.removeStatusItem(activeItem) }
             }
-        } else if activePanel != nil || activeItem != nil {
+        } else if activePanel != nil || activeItemBox != nil {
             DispatchQueue.main.async {
                 activePanel?.onCancel = nil
                 activePanel?.orderOut(nil)
-                if let activeItem { NSStatusBar.system.removeStatusItem(activeItem) }
+                if let activeItem = activeItemBox?.item { NSStatusBar.system.removeStatusItem(activeItem) }
             }
         }
     }
 
     var isInstalled: Bool { statusItem != nil }
     var statusTitleForTest: String { statusItem?.button?.title ?? "" }
+    var availableBrandsForTest: [String] { followerBrands }
+    var selectedBrandForTest: String? { activeBrand }
+    func selectBrandForTest(_ brand: String?) { selectBrand(brand) }
     private var isCardShown: Bool { panel?.isVisible == true }
+
+    private var followerBrands: [String] {
+        var seen = Set<String>()
+        return store.accounts.filter(\.enabled).map(\.brand).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private var activeBrand: String? {
+        let brands = followerBrands
+        guard brands.count > 1,
+              let saved = defaults.string(forKey: Self.brandKey),
+              brands.contains(saved) else { return nil }
+        return saved
+    }
+
+    private func selectBrand(_ brand: String?) {
+        if let brand, followerBrands.contains(brand) {
+            defaults.set(brand, forKey: Self.brandKey)
+        } else {
+            defaults.removeObject(forKey: Self.brandKey)
+        }
+        if isCardShown { reloadShownCard() }
+    }
 
     func install() {
         guard statusItem == nil else { refresh(); return }
@@ -300,7 +333,9 @@ final class FollowerStatusItemController: NSObject {
 
     private func makeContent(maxHeight: CGFloat? = nil) -> NSViewController {
         let day = FollowerAPI.day()
-        let all = store.followerTrend(days: 30, endingOn: day)
+        let brands = followerBrands
+        let currentBrand = activeBrand
+        let all = store.followerTrend(days: 30, endingOn: day, brand: currentBrand)
         let cardWidth: CGFloat = 344
         let innerWidth: CGFloat = cardWidth - 28
         let root = StatusPocketCardView()
@@ -310,8 +345,17 @@ final class FollowerStatusItemController: NSObject {
         stack.spacing = 0
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 14, bottom: 14, right: 14)
 
+        if brands.count > 1 {
+            let brandBar = StatusBrandBar(brands: brands, selectedBrand: currentBrand, maxWidth: innerWidth) { [weak self] chosen in
+                self?.selectBrand(chosen)
+            }
+            stack.addArrangedSubview(brandBar)
+            brandBar.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
+            stack.setCustomSpacing(10, after: brandBar)
+        }
+
         // Hero header: editorial 2-column balance (Total on left, hatched today badge + lagging note on right).
-        let caption = PanelUI.makeCaption("全平台粉丝", size: 11)
+        let caption = PanelUI.makeCaption(currentBrand.map { "\($0) · 粉丝" } ?? "全平台粉丝", size: 11)
         caption.textColor = .secondaryLabelColor
         let total = NSTextField(labelWithString: all.currentFollowers.map { Self.compact($0) } ?? "—")
         total.font = NSFont.monospacedDigitSystemFont(ofSize: 25, weight: .bold)
@@ -355,7 +399,8 @@ final class FollowerStatusItemController: NSObject {
         topRule.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
         stack.setCustomSpacing(6, after: topRule)
 
-        let rowsSection = makePlatformRowsSection(all: all, day: day, innerWidth: innerWidth, maxHeight: maxHeight)
+        let rowsSection = makePlatformRowsSection(all: all, brand: currentBrand, day: day, innerWidth: innerWidth,
+                                                maxHeight: maxHeight, hasBrandBar: brands.count > 1)
         stack.addArrangedSubview(rowsSection)
         rowsSection.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
 
@@ -398,7 +443,8 @@ final class FollowerStatusItemController: NSObject {
         return controller
     }
 
-    private func makePlatformRowsSection(all: FollowerTrend, day: String, innerWidth: CGFloat, maxHeight: CGFloat?) -> NSView {
+    private func makePlatformRowsSection(all: FollowerTrend, brand: String?, day: String, innerWidth: CGFloat,
+                                         maxHeight: CGFloat?, hasBrandBar: Bool) -> NSView {
         let rowsStack = NSStackView()
         rowsStack.orientation = .vertical
         rowsStack.alignment = .leading
@@ -422,7 +468,7 @@ final class FollowerStatusItemController: NSObject {
                 rowsStack.addArrangedSubview(sep)
                 sep.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
             }
-            let trend = store.followerTrend(platform: platform, days: 30, endingOn: day)
+            let trend = store.followerTrend(platform: platform, days: 30, endingOn: day, brand: brand)
             let name = StatusDotLabel.platform(platform)
             name.label.font = .systemFont(ofSize: 12.5, weight: .medium)
             name.label.textColor = .labelColor
@@ -455,7 +501,13 @@ final class FollowerStatusItemController: NSObject {
             let item = StatusPlatformRow(content: row) { [weak self] in
                 guard let self else { return }
                 self.closeCard()
-                if let onOpenPlatform = self.onOpenPlatform { onOpenPlatform(platform) } else { self.onOpenApp() }
+                if let onOpenBrandPlatform = self.onOpenBrandPlatform {
+                    onOpenBrandPlatform(platform, brand)
+                } else if let onOpenPlatform = self.onOpenPlatform {
+                    onOpenPlatform(platform)
+                } else {
+                    self.onOpenApp()
+                }
             }
             item.toolTip = "点击在积微中查看「\(PanelUI.displayPlatformName(platform))」"
             item.setAccessibilityLabel("\(PanelUI.displayPlatformName(platform))，粉丝 \(count.stringValue)\(delta.stringValue.isEmpty ? "" : "，今天 \(delta.stringValue)")")
@@ -463,7 +515,7 @@ final class FollowerStatusItemController: NSObject {
             item.widthAnchor.constraint(equalToConstant: innerWidth).isActive = true
         }
         guard let maxHeight else { return rowsStack }
-        let maxRowsHeight = max(84, maxHeight - 152)
+        let maxRowsHeight = max(84, maxHeight - (hasBrandBar ? 186 : 152))
         rowsStack.layoutSubtreeIfNeeded()
         guard rowsStack.fittingSize.height > maxRowsHeight else { return rowsStack }
 

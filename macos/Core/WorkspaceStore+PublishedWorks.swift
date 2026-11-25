@@ -22,8 +22,8 @@ struct PublishedWork: Equatable, Identifiable {
     /// What the platform sent besides the title: 抖音's text after its title line (see `WorkTitle`). nil elsewhere.
     var caption: String? = nil
 
-    /// 抖音 and 小红书 don't publish plays to anyone but the author: their lists say 0 for every video.
-    static let platformsWithoutPublicPlays: Set<String> = ["抖音", "小红书"]
+    /// 抖音, 小红书 and 视频号 don't publish plays to anyone but the author: their lists may say 0 for videos.
+    static let platformsWithoutPublicPlays: Set<String> = ["抖音", "小红书", "视频号"]
 }
 
 struct CalendarPublishEntry: Equatable {
@@ -37,6 +37,7 @@ struct CalendarPublishEntry: Equatable {
     let state: State
     let workID: String?
     let itemID: String?
+    var scheduleID: String? = nil
 }
 
 struct PublishedWorksIndex {
@@ -213,6 +214,8 @@ extension WorkspaceStore {
             return "https://www.bilibili.com/video/" + workID
         case "抖音" where (15...22).contains(bytes.count) && bytes.allSatisfy(isDigit):
             return "https://www.douyin.com/video/" + workID
+        case "TikTok" where (15...22).contains(bytes.count) && bytes.allSatisfy(isDigit):
+            return "https://www.tiktok.com/video/" + workID
         case "小红书" where bytes.count == 24 && bytes.allSatisfy({ isDigit($0) || (65...70).contains($0) || (97...102).contains($0) }):
             return "https://www.xiaohongshu.com/explore/" + workID
         case "YouTube" where bytes.count == 11 && bytes.allSatisfy({ isDigit($0) || isLetter($0) || $0 == 45 || $0 == 95 }):
@@ -239,9 +242,10 @@ extension WorkspaceStore {
             }
         }
         entries += calendarReleaseEntries(publishedAccounts: publishedAccounts, matchedReleases: works.matchedReleaseIndices, days: &days)
+        entries += calendarScheduleEntries(publishedWorks: works.works)
         entries.sort {
-            ($0.day, $0.time ?? .distantPast, $0.platform, $0.accountID ?? "", $0.workID ?? $0.itemID ?? "")
-                < ($1.day, $1.time ?? .distantPast, $1.platform, $1.accountID ?? "", $1.workID ?? $1.itemID ?? "")
+            ($0.day, $0.time ?? .distantPast, $0.platform, $0.accountID ?? "", $0.workID ?? $0.itemID ?? $0.scheduleID ?? "")
+                < ($1.day, $1.time ?? .distantPast, $1.platform, $1.accountID ?? "", $1.workID ?? $1.itemID ?? $1.scheduleID ?? "")
         }
         let cache = PublishCalendarIndex(revision: snapshot.revision, timeZone: timeZone, entries: entries)
         publishCalendarCache = cache

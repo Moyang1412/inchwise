@@ -25,10 +25,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         var opensAtLogin: (() -> Bool)? = nil
         var setOpensAtLogin: (Bool) -> String? = { _ in nil }
         var preferences: UserDefaults = .standard
+        var budgetSupportDirectory: URL? = nil
+        var tikHubTransport: IntegrationHTTP.Transport = IntegrationHTTP.production
+        var deepSeekTransport: IntegrationHTTP.Transport = IntegrationHTTP.production
+        var environmentChecker: @Sendable () async -> LocalEnvironmentCheck.Report = { await LocalEnvironmentCheck.run() }
+        var credentialOverride: (@Sendable (IntegrationProvider) -> String?)? = nil
     }
 
-    private let hooks: Hooks
+    enum ConnectionTestFeedback: Equatable {
+        case idle
+        case testing
+        case success(String)
+        case failure(String)
+    }
+
+    let hooks: Hooks
     private let tabs = SettingsTabViewController()
+    var targets: [ClosureTarget] = []
+    var connectionTestResults: [IntegrationProvider: ConnectionTestFeedback] = [:]
+    var environmentReport: LocalEnvironmentCheck.Report?
+    var isCheckingEnvironment = false
+    var environmentGeneration: UInt64 = 0
+    var connectionTasks: [IntegrationProvider: Task<Void, Never>] = [:]
+    var connectionGenerations: [IntegrationProvider: UInt64] = [:]
+    var environmentTask: Task<Void, Never>?
 
     init(hooks: Hooks) {
         self.hooks = hooks
@@ -91,8 +111,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
 
+    func windowWillClose(_ notification: Notification) {
+        connectionTasks.values.forEach { $0.cancel() }
+        connectionTasks.removeAll()
+        for provider in IntegrationProvider.allCases {
+            connectionGenerations[provider, default: 0] &+= 1
+            if connectionTestResults[provider] == .testing {
+                connectionTestResults[provider] = .idle
+            }
+        }
+        environmentTask?.cancel()
+        environmentTask = nil
+        environmentGeneration &+= 1
+        isCheckingEnvironment = false
+    }
+
     /// After a control's action returns: a rebuild inside the action would free the control and its target mid-call.
-    private func refreshSoon() {
+    func refreshSoon() {
         Task { @MainActor [weak self] in self?.refresh() }
     }
 
@@ -100,6 +135,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         guard let window, tabs.tabViewItems.indices.contains(index) else { return }
         UserDefaults.standard.set(index, forKey: Self.selectedTabKey)
         window.title = Self.tabTitles[index]
+        if index == Self.connectionsTab {
+            triggerEnvironmentCheckIfNeeded()
+        }
         guard let page = tabs.tabViewItems[index].viewController?.view else { return }
         page.layoutSubtreeIfNeeded()
         let contentHeight = max(160, page.fittingSize.height)
@@ -227,27 +265,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 ("侧栏图标：", Self.stack([Self.note("跟随「系统设置 › 外观 › 侧栏图标大小」。")]))]
     }
 
-    private func connectionRows() -> [(String, NSView)] {
-        let credentials = hooks.store.integrationCredentials
-        var rows: [(String, NSView)] = IntegrationProvider.allCases.map { provider in
-            let source = credentials.source(for: provider)
-            let configured = source.hasPrefix("通过") || source.hasPrefix("已保存")
-            let status = StatusDotLabel(text: source, tint: configured ? .systemGreen : .tertiaryLabelColor)
-            return ("\(provider.rawValue)：", Self.stack([status]))
-        }
-        let change = button("更改密钥…", tip: "粘贴或移除 DeepSeek / TikHub 的 API 密钥（保存在登录钥匙串）") { [weak self] in
-            guard let self, let window = self.window else { return }
-            IntegrationSettings.present(over: window, credentials: credentials) { [weak self] in self?.refresh() }
-        }
-        change.isEnabled = credentials.usesKeychain
-        rows.append(("", Self.stack([change, Self.note(credentials.usesKeychain
-            ? "保存不会发起请求，也不会验证余额或权限。环境变量优先于钥匙串。"
-            : "独立工作区不访问本机钥匙串，请用启动进程的环境变量配置。")])))
-        let accounts = button("管理账号…", tip: "打开「账号」页") { [hooks] in hooks.openAccounts() }
-        rows.append(("平台账号：", Self.stack([accounts, Self.note("添加账号、导入粉丝快照、登录采集都在「账号」页。")])))
-        return rows
-    }
-
     private func advancedRows() -> [(String, NSView)] {
         let backup = button("创建整库备份", tip: "把整个工作区打包到备份目录") { [hooks] in hooks.backup() }
         let restore = button("从最近备份恢复…", tip: "恢复前会再确认一次") { [hooks] in hooks.restore() }
@@ -298,7 +315,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return page
     }
 
-    private static func stack(_ views: [NSView]) -> NSStackView {
+    static func stack(_ views: [NSView]) -> NSStackView {
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -306,7 +323,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return stack
     }
 
-    private static func note(_ text: String) -> NSTextField {
+    static func note(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = ThemeTokens.Typography.secondary
         label.textColor = .secondaryLabelColor
@@ -314,8 +331,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return label
     }
 
-    private var targets: [ClosureTarget] = []
-    private func retain(_ target: ClosureTarget, on _: NSControl) { targets.append(target) }
+    func retain(_ target: ClosureTarget, on _: NSControl) { targets.append(target) }
 
     private func checkbox(_ title: String, on: Bool, _ action: @escaping (Bool) -> Void) -> NSButton {
         let target = ClosureTarget { sender in action((sender as? NSButton)?.state == .on) }
@@ -334,7 +350,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return button
     }
 
-    private func button(_ title: String, tip: String, _ action: @escaping () -> Void) -> NSButton {
+    func button(_ title: String, tip: String, _ action: @escaping () -> Void) -> NSButton {
         let target = ClosureTarget { _ in action() }
         let button = NSButton(title: title, target: target, action: #selector(ClosureTarget.fire(_:)))
         button.bezelStyle = .push

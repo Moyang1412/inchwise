@@ -34,7 +34,7 @@ struct AccountRecord: Equatable {
     var enabled: Bool
     var notes: String
 
-    static let supportedPlatforms = ["B站", "小红书", "抖音", "视频号", "YouTube", "X", "Instagram"]
+    static let supportedPlatforms = ["B站", "小红书", "抖音", "视频号", "YouTube", "X", "Instagram", "TikTok"]
 
     static let presetAccounts: [AccountRecord] = [
         AccountRecord(id: "acct_modian_bilibili", brand: "墨点实验室", platform: "B站", displayName: "墨点实验室", url: "", enabled: true, notes: ""),

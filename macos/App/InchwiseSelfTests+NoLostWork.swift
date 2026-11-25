@@ -19,12 +19,9 @@ extension AppDelegate {
         try require(recoveredSplit.draftBannerText == "发现 1 处上次没保存的文字", "draft banner counted an old item draft (\(recoveredSplit.draftBannerText ?? "none"))")
         recoveredSplit.restoreStartupDrafts()
         try require(recoveredSplit.draftBannerText == nil, "recovery did not hide the banner")
-        recoveredSplit.switchMode(.accounts)
-        let follower = recoveredSplit.detailController.followers
-        guard let action = follower.note.action else { return try require(false, "follower composer missing") }
-        try require(follower.note.stringValue == "Recovered follower note", "follower draft did not load into its composer")
-        _ = NSApplication.shared.sendAction(action, to: follower, from: follower.note)
-        try require(!reopened.pendingDraftBuffers().contains(where: { $0.key == "follower-note:" }), "saved follower draft was not cleared")
+        try require(!reopened.pendingDraftBuffers().contains(where: { $0.key == "follower-note:" }), "migrated follower draft was not cleared")
+        let migratedNotes = reopened.rawState["followerReviewNotes"] as? [[String: String]] ?? []
+        try require(migratedNotes.contains(where: { $0["text"] == "Recovered follower note" }), "follower draft was not migrated to followerReviewNotes")
         print("no-lost-work-ui: follower note recovery OK")
     }
 

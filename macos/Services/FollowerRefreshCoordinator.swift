@@ -28,8 +28,6 @@ final class FollowerRefreshCoordinator {
     /// The same, from bindings already read (for many accounts at once).
     static func binding(for account: AccountRecord, bindings: [String: [String: String]]) -> String? {
         if let bound = bindings[account.id], bound["platform"] == account.platform { return bound["id"] }
-        if account.id == "acct_modian_bilibili", account.displayName == "墨点实验室", account.platform == "B站",
-           account.url.isEmpty || account.url == "https://space.bilibili.com/602666692" { return "602666692" }
         return nil
     }
 

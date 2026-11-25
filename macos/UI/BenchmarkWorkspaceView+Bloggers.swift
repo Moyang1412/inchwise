@@ -18,7 +18,7 @@ extension BenchmarkWorkspaceView {
             bloggerDetailScroll.isHidden = true
             showEmptyDetail(
                 title: "添加同赛道对标博主",
-                subtitle: "支持抖音、B站、小红书、YouTube 主页链接。刷新后可对比作品表现，任意一条作品点「下载拉片」即可收进拉片库。"
+                subtitle: "支持抖音、TikTok、B站、小红书、YouTube 主页链接。刷新后可对比作品表现，任意一条作品点「下载拉片」即可收进拉片库。"
             )
             return
         }
@@ -209,6 +209,7 @@ extension BenchmarkWorkspaceView {
         case "抖音": return work.id.allSatisfy(\.isNumber) ? "https://www.douyin.com/video/\(work.id)" : nil
         case "小红书": return !work.id.isEmpty ? "https://www.xiaohongshu.com/explore/\(work.id)" : nil
         case "YouTube": return !work.id.isEmpty ? "https://www.youtube.com/watch?v=\(work.id)" : nil
+        case "TikTok": return !work.id.isEmpty ? "https://www.tiktok.com/video/\(work.id)" : nil
         default: return nil
         }
     }
@@ -230,75 +231,42 @@ extension BenchmarkWorkspaceView {
 
     @objc func addBloggerTapped() {
         guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "添加对标博主"
-        alert.informativeText = "粘贴抖音、B站、小红书或 YouTube 主页链接（或 B站 UID），系统会自动识别平台。添加后会立即拉取粉丝数和近期作品（2 次 TikHub 额度）。"
-        let platformPopup = NSPopUpButton(frame: NSRect(x: 0, y: 34, width: 320, height: 26))
-        platformPopup.addItems(withTitles: ["自动识别平台", "抖音", "B站", "小红书", "YouTube"])
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.placeholderString = "https://space.bilibili.com/… 或主页分享链接"
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 64))
-        box.addSubview(platformPopup)
-        box.addSubview(field)
-        alert.accessoryView = box
-        alert.addButton(withTitle: "添加")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
-            let chosen = platformPopup.indexOfSelectedItem > 0 ? platformPopup.titleOfSelectedItem : nil
-            self.addBlogger(input: field.stringValue, explicitPlatform: chosen)
+        if let existing = addBloggerSheet {
+            existing.sheetWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        guard window.attachedSheet == nil else { return }
+        let sheet = BenchmarkAccountAddSheet(store: store)
+        sheet.onAdded = { [weak self] account in
+            guard let self else { return }
+            self.selectedBloggerID = account.id
+            self.bloggerBusy = true
+            self.bloggerStatus = "正在拉取「\(account.name)」的粉丝与作品…"
+            self.reload()
+            self.onMutated?()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let outcome = await BenchmarkRefresher.refresh(store: self.store, ids: [account.id])
+                self.bloggerBusy = false
+                self.bloggerStatus = outcome.summary
+                self.reload()
+                self.onMutated?()
+            }
+        }
+        addBloggerSheet = sheet
+        sheet.present(in: window) { [weak self] in
+            self?.addBloggerSheet = nil
         }
     }
 
     static func inferBloggerPlatform(from text: String) -> String? {
         let lower = text.lowercased()
         if lower.contains("bilibili.com") || lower.contains("b23.tv") || (text.allSatisfy(\.isNumber) && !text.isEmpty) { return "B站" }
+        if lower.contains("tiktok.com") || lower.contains("vm.tiktok.") || lower.contains("vt.tiktok.") { return "TikTok" }
         if lower.contains("douyin.com") || lower.hasPrefix("ms4") { return "抖音" }
         if lower.contains("xiaohongshu.com") || lower.contains("xhslink.") || text.range(of: #"^[0-9a-f]{24}$"#, options: .regularExpression) != nil { return "小红书" }
         if lower.contains("youtube.com") || lower.contains("youtu.be") || text.range(of: #"^UC[A-Za-z0-9_\-]{22}$"#, options: .regularExpression) != nil { return "YouTube" }
         return nil
-    }
-
-    private func addBlogger(input: String, explicitPlatform: String?) {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        guard let platform = explicitPlatform ?? Self.inferBloggerPlatform(from: text) else {
-            bloggerStatus = "没识别出平台，请在下拉框中手动选择后再添加。"
-            renderBloggerDetail()
-            return
-        }
-        bloggerBusy = true
-        bloggerStatus = "正在添加 \(platform) 对标博主…"
-        reload()
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.bloggerBusy = false; self.reload() }
-            do {
-                var binding = BenchmarkAccount.parse(text, platform: platform)
-                var name = ""
-                if binding == nil {
-                    let resolved = try await BenchmarkRefresher.resolve(text, platform: platform, store: self.store)
-                    binding = resolved.id
-                    name = resolved.name
-                }
-                guard let binding else { return }
-                if self.store.accounts.contains(where: { PanelUI.displayPlatformName($0.platform) == platform
-                    && FollowerRefreshCoordinator.binding(for: $0, in: self.store) == binding }) {
-                    self.bloggerStatus = "这是你自己的账号，不用加成对标。"
-                    return
-                }
-                let url = text.hasPrefix("http") ? text : nil
-                let account = try self.store.addBenchmark(platform: platform, binding: binding, name: name, url: url)
-                self.selectedBloggerID = account.id
-                self.bloggerStatus = "正在拉取「\(account.name)」的粉丝与作品…"
-                self.reload()
-                self.bloggerStatus = (await BenchmarkRefresher.refresh(store: self.store, ids: [account.id])).summary
-                self.onMutated?()
-            } catch {
-                self.bloggerStatus = error.localizedDescription
-            }
-        }
     }
 
     @objc func refreshAllBloggersTapped() {

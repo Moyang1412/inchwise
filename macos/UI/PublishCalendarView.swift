@@ -9,6 +9,9 @@ final class PublishCalendarView: NSView {
 
     var onOpenWork: ((String) -> Void)?
     var onOpenItem: ((String) -> Void)?
+    var onCreateSchedule: ((String) -> Void)?
+    var onEditSchedule: ((String) -> Void)?
+    var onDeleteSchedule: ((String) -> Void)?
 
     let store: WorkspaceStore
     private let defaults: UserDefaults
@@ -68,12 +71,22 @@ final class PublishCalendarView: NSView {
         legend.setVisibilityPriority(.detachOnlyIfNecessary, for: legend.arrangedSubviews[0])
         legend.isHidden = true
         legendView = legend
-        let titleRow = NSStackView(views: [monthLabel, prev, next, today, NSView(), legend, brandPopup])
+        let newSchedule = PanelUI.makePillButton(
+            "新建排期",
+            symbol: "plus",
+            target: self,
+            action: #selector(newScheduleTapped),
+            tint: BrandGlyphs.gradient(for: .schedule).1,
+            style: .tinted
+        )
+        newSchedule.identifier = NSUserInterfaceItemIdentifier("publish-calendar.new-schedule")
+        let titleRow = NSStackView(views: [monthLabel, prev, next, today, NSView(), legend, brandPopup, newSchedule])
         titleRow.detachesHiddenViews = true
         titleRow.alignment = .centerY
         titleRow.spacing = 6
         titleRow.setCustomSpacing(12, after: monthLabel)
         legend.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        brandPopup.setContentCompressionResistancePriority(.init(220), for: .horizontal)
         let header = NSStackView(views: [titleRow, summaryLabel])
         header.orientation = .vertical
         header.alignment = .leading
@@ -82,6 +95,7 @@ final class PublishCalendarView: NSView {
 
         grid.onSelectDay = { [weak self] day in self?.selectDay(day) }
         grid.onOpenEntry = { [weak self] entry in self?.open(entry) }
+        grid.onCreateScheduleOnDay = { [weak self] day in self?.onCreateSchedule?(day) }
         grid.onMoveSelection = { [weak self] delta in self?.moveSelection(by: delta) }
 
         [dayTitle, dayMeta].forEach(dayHeader.addArrangedSubview)
@@ -140,10 +154,11 @@ final class PublishCalendarView: NSView {
 
     // MARK: Data
 
+    var activeBrandFilter: String? { brandFilter }
     private var brandFilter: String? { brandPopup.indexOfSelectedItem > 0 ? brandPopup.titleOfSelectedItem : nil }
 
     func reload() {
-        let brands = Array(Set(store.accounts.map(\.brand))).sorted()
+        let brands = Array(Set(store.accounts.map(\.brand) + store.publishSchedules().map(\.brand))).sorted()
         let saved = brandFilter ?? defaults.string(forKey: Self.brandKey)
         brandPopup.removeAllItems()
         brandPopup.addItems(withTitles: ["全部账号"] + brands)
@@ -269,9 +284,22 @@ final class PublishCalendarView: NSView {
                 workRow.onActivate = { [weak self] in self?.onOpenWork?(workID) }
                 row = workRow
             } else {
-                row = ScheduledEntryRow(entry: entry, store: store) { [weak self] in
-                    if let itemID = entry.itemID { self?.onOpenItem?(itemID) }
-                }
+                let scheduleID = entry.scheduleID
+                let statusText = scheduleID.flatMap(store.publishSchedule(id:))?.status
+                row = ScheduledEntryRow(
+                    entry: entry,
+                    store: store,
+                    statusText: statusText,
+                    action: { [weak self] in
+                        if let scheduleID {
+                            self?.onEditSchedule?(scheduleID)
+                        } else if let itemID = entry.itemID {
+                            self?.onOpenItem?(itemID)
+                        }
+                    },
+                    onEdit: scheduleID.map { id in { [weak self] in self?.onEditSchedule?(id) } },
+                    onDelete: scheduleID.map { id in { [weak self] in self?.onDeleteSchedule?(id) } }
+                )
             }
             dayRows.append(row)
             PanelUI.addFullWidthRow(row, to: dayStack)
@@ -329,6 +357,16 @@ final class PublishCalendarView: NSView {
         let art = LineArtView(.day, tint: BrandGlyphs.gradient(for: .schedule).0, size: CGSize(width: 126, height: 90))
         PanelUI.addFullWidthRow(NSStackView(views: [art, NSView()]), to: dayStack)
         PanelUI.addFullWidthRow(hint, to: dayStack)
+        let createOnDay = PanelUI.makePillButton(
+            "在此日新建排期",
+            symbol: "plus",
+            target: self,
+            action: #selector(newScheduleOnSelectedDayTapped),
+            tint: BrandGlyphs.gradient(for: .schedule).1,
+            style: .tinted
+        )
+        createOnDay.identifier = NSUserInterfaceItemIdentifier("publish-calendar.empty-day-create")
+        PanelUI.addFullWidthRow(NSStackView(views: [createOnDay, NSView()]), to: dayStack)
         animateDay = false
         let (previous, next) = nearestDays(around: selectedDay)
         let short = DateFormatter()
@@ -371,8 +409,19 @@ final class PublishCalendarView: NSView {
 
     private func open(_ entry: CalendarPublishEntry) {
         selectDay(entry.day)
-        if entry.state == .published, let workID = entry.workID { onOpenWork?(workID) }
+        if entry.state == .published, let workID = entry.workID {
+            onOpenWork?(workID)
+        } else if entry.state == .scheduled {
+            if let scheduleID = entry.scheduleID {
+                onEditSchedule?(scheduleID)
+            } else if let itemID = entry.itemID {
+                onOpenItem?(itemID)
+            }
+        }
     }
+
+    @objc private func newScheduleTapped() { onCreateSchedule?(selectedDay) }
+    @objc private func newScheduleOnSelectedDayTapped() { onCreateSchedule?(selectedDay) }
 
     @objc private func prevMonth() { shiftMonth(-1) }
     @objc private func nextMonth() { shiftMonth(1) }
@@ -399,90 +448,4 @@ final class PublishCalendarView: NSView {
     }
 
     @objc private func mediaChanged() { if !isHiddenOrHasHiddenAncestor, window != nil { reload() } }
-}
-
-/// A 已排期 entry in the day panel: time, account, title; opens the item if it has one.
-private final class ScheduledEntryRow: ThemedLayerView {
-    private let action: () -> Void
-    private var hovering = false {
-        didSet {
-            guard hovering != oldValue else { return }
-            let prev = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
-            let over = hovering
-            dynamicBackgroundProvider = over ? { ThemeTokens.cardSurface } : nil
-            if window != nil { animateBackground(from: prev, duration: Motion.quick) }
-        }
-    }
-
-    init(entry: CalendarPublishEntry, store: WorkspaceStore, action: @escaping () -> Void) {
-        self.action = action
-        super.init(frame: .zero)
-        cornerRadiusValue = ThemeTokens.Radius.md
-        dynamicBorderProvider = { PanelUI.platformColor(entry.platform).withAlphaComponent(0.55) }
-        borderWidthValue = 1
-        let time = entry.time.map { date -> String in
-            let format = DateFormatter()
-            format.dateFormat = "HH:mm"
-            return format.string(from: date)
-        } ?? "待定"
-        var views: [NSView] = []
-        if let id = entry.accountID, let account = store.account(byID: id) {
-            views.append(BrandAvatarView.forAccount(account, store: store, diameter: 20))
-        }
-        let title = NSTextField(labelWithString: entry.title)
-        title.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        title.lineBreakMode = .byTruncatingTail
-        title.setContentCompressionResistancePriority(.init(249), for: .horizontal)
-        let meta = PanelUI.makeInlineCaption("已排 \(time) · \(PanelUI.displayPlatformName(entry.platform)) · \(entry.brand)", size: 11,
-                                             horizontalCompression: .defaultLow)
-        let text = NSStackView(views: [title, meta])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 2
-        views.append(text)
-        let row = NSStackView(views: views)
-        row.alignment = .centerY
-        row.spacing = ThemeTokens.Spacing.sm
-        PanelUI.pin(row, inside: self, insets: NSEdgeInsets(top: 7, left: 8, bottom: 7, right: 10))
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel("已排期，\(time)，\(entry.title)")
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { Motion.press(self, down: false); hovering = false }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func mouseDown(with event: NSEvent) { Motion.press(self, down: true, amount: 0.99); action() }
-    override func mouseUp(with event: NSEvent) { Motion.press(self, down: false); super.mouseUp(with: event) }
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-    override func accessibilityPerformPress() -> Bool { action(); return true }
-}
-
-private final class CalendarLegendSwatch: NSView {
-    let dashed: Bool
-    init(dashed: Bool) { self.dashed = dashed; super.init(frame: .zero) }
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), xRadius: 3, yRadius: 3)
-        if dashed {
-            path.setLineDash([2.5, 2], count: 2, phase: 0)
-            path.lineWidth = 1
-            NSColor.secondaryLabelColor.setStroke()
-            path.stroke()
-        } else {
-            // Neutral: the chips take their platform's colour, so the key shows only solid vs dashed.
-            NSColor.secondaryLabelColor.withAlphaComponent(0.28).setFill()
-            path.fill()
-        }
-    }
 }

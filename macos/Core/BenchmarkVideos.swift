@@ -16,7 +16,7 @@ struct BenchmarkVideoLink: Equatable, Sendable {
         guard input.utf8.count <= 8192 else { throw IntegrationError.message("分享文案太长，请只粘贴作品链接。") }
         let pattern = #"https?://[^\s<>\x{3000}-\x{303F}，。！？；：“”‘’「」『』【】《》()（）\[\]"]+"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            throw IntegrationError.message("未识别到受支持的视频链接（支持抖音、B站、小红书、YouTube）。")
+            throw IntegrationError.message("未识别到受支持的视频链接（支持抖音、TikTok、B站、小红书、YouTube、视频号）。")
         }
         let range = NSRange(input.startIndex..., in: input)
         let candidates = regex.matches(in: input, range: range).compactMap { match -> BenchmarkVideoLink? in
@@ -26,7 +26,7 @@ struct BenchmarkVideoLink: Equatable, Sendable {
             return parse(raw)
         }
         guard let first = candidates.first else {
-            throw IntegrationError.message("未识别到受支持的视频链接（支持抖音、B站、小红书、YouTube）。")
+            throw IntegrationError.message("未识别到受支持的视频链接（支持抖音、TikTok、B站、小红书、YouTube、视频号）。")
         }
         let identities = Set(candidates.map { link in
             "\(link.platform)|\(link.canonicalID ?? link.url.absoluteString)"
@@ -45,6 +45,7 @@ struct BenchmarkVideoLink: Equatable, Sendable {
               let host = original.host?.lowercased(), !host.isEmpty else { return nil }
         var components = URLComponents(url: original, resolvingAgainstBaseURL: false)
         components?.scheme = "https"
+        if components?.port == 80 { components?.port = nil }
         guard let normalized = components?.url else { return nil }
         let path = normalized.path
         let query = URLComponents(url: normalized, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -91,6 +92,23 @@ struct BenchmarkVideoLink: Equatable, Sendable {
             if let id = firstMatch(#"^/(?:shorts|live)/([A-Za-z0-9_-]{1,64})(?:/|$)"#, path) {
                 return .init(url: normalized, platform: "YouTube", canonicalID: id)
             }
+        }
+        if ["vm.tiktok.com", "vt.tiktok.com"].contains(host) && nonEmptyPath() {
+            return .init(url: normalized, platform: "TikTok", canonicalID: nil)
+        }
+        if domain("tiktok.com") {
+            if let id = firstMatch(#"^/@[^/?#]+/video/([0-9]+)(?:/|$)"#, path) {
+                return .init(url: normalized, platform: "TikTok", canonicalID: id)
+            }
+            if let id = firstMatch(#"^/video/([0-9]+)(?:/|$)"#, path) {
+                return .init(url: normalized, platform: "TikTok", canonicalID: id)
+            }
+            if path.lowercased().hasPrefix("/t/") && nonEmptyPath() {
+                return .init(url: normalized, platform: "TikTok", canonicalID: nil)
+            }
+        }
+        if host == "weixin.qq.com", let id = firstMatch(#"^/sph/([^/?#]+)(?:/|$)"#, path) {
+            return .init(url: normalized, platform: "视频号", canonicalID: id)
         }
         return nil
     }
@@ -165,7 +183,7 @@ struct BenchmarkVideo: Equatable, Sendable {
     var updatedAt: Date
 
     static let limit = 200
-    static let platforms = Set(["抖音", "B站", "小红书", "YouTube"])
+    static let platforms = Set(["抖音", "B站", "小红书", "YouTube", "TikTok", "视频号"])
 
     init(id: String, platform: String, sourceURL: String, canonicalID: String? = nil, author: String = "", title: String = "",
          summaryText: String = "", publishedAt: Date? = nil, views: Int? = nil, likes: Int? = nil, comments: Int? = nil,

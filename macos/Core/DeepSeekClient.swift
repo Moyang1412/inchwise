@@ -158,6 +158,22 @@ struct DeepSeekClient: Sendable {
         return answer.text
     }
 
+    func testConnection() async throws -> String {
+        let (data, _) = try await http.request("/models", method: "GET", timeout: IntegrationLimits.quick)
+        guard let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw IntegrationError.malformed(.deepSeek)
+        }
+        if let errorValue = envelope["error"], !(errorValue is NSNull) {
+            struct Empty: Decodable {}
+            _ = try http.decode(Empty.self, from: data)
+            throw IntegrationError.toolFailure(.deepSeek)
+        }
+        guard let models = envelope["data"] as? [Any] else {
+            throw IntegrationError.malformed(.deepSeek)
+        }
+        return "连接正常（可用模型 \(models.count) 个）"
+    }
+
     private func deleteFile(_ id: String) async throws {
         _ = try await http.request("/files/\(id)", method: "DELETE", timeout: 8)
     }

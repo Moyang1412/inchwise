@@ -4,21 +4,31 @@ import Foundation
 enum BenchmarkStudyService {
     static func collect(input: String, store: WorkspaceStore,
                        tikHubTransport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> BenchmarkVideo {
+        try await collectWithPost(input: input, store: store, tikHubTransport: tikHubTransport).video
+    }
+
+    static func collectWithPost(input: String, store: WorkspaceStore,
+                                tikHubTransport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> (video: BenchmarkVideo, post: TikHubClient.Post?) {
         let link = try BenchmarkVideoLink.extract(from: input)
         var details: (title: String, author: String, summary: String, date: Date?, views: Int?, likes: Int?, comments: Int?, shares: Int?, collects: Int?) = ("", "", "", nil, nil, nil, nil, nil, nil)
+        var prefetchedPost: TikHubClient.Post?
         if link.platform != "YouTube", let key = try? store.integrationCredentials.credential(for: .tikHub),
            let platform = TikHubClient.Platform(rawValue: link.platform),
            let post = try? await TikHubClient(key: key, transport: tikHubTransport).post(TikHubClient.Link(url: link.url, platform: platform)) {
+            prefetchedPost = post
             details.title = post.title; details.author = post.author ?? ""; details.summary = post.description ?? ""; details.date = post.publishedAt
             for metric in post.metrics { assign(metric, to: &details) }
         }
-        return try store.addBenchmarkVideo(platform: link.platform, sourceURL: link.url.absoluteString, canonicalID: link.canonicalID,
-                                           author: details.author, title: details.title, summaryText: details.summary, publishedAt: details.date,
-                                           views: details.views, likes: details.likes, comments: details.comments, shares: details.shares, collects: details.collects)
+        let video = try store.addBenchmarkVideo(platform: link.platform, sourceURL: link.url.absoluteString, canonicalID: link.canonicalID,
+                                                author: details.author, title: details.title, summaryText: details.summary, publishedAt: details.date,
+                                                views: details.views, likes: details.likes, comments: details.comments, shares: details.shares, collects: details.collects)
+        return (video, prefetchedPost)
     }
 
     static func download(videoID: String, store: WorkspaceStore, progress: @escaping @MainActor (BenchmarkDownloadProgress) -> Void,
                          runner: BenchmarkVideoDownloader.Runner? = nil,
+                         streamFetch: BenchmarkVideoDownloader.StreamFetch? = nil,
+                         prefetchedPost: TikHubClient.Post? = nil,
                          tikHubTransport: @escaping IntegrationHTTP.Transport = IntegrationHTTP.production) async throws -> BenchmarkVideo {
         guard let video = store.benchmarkVideo(id: videoID) else { throw IntegrationError.message("找不到对标视频。") }
         let link = try BenchmarkVideoLink.extract(from: video.sourceURL)
@@ -27,7 +37,9 @@ enum BenchmarkStudyService {
         do {
             let media = try await BenchmarkVideoDownloader.download(videoID: videoID, link: link, destinationDirectory: store.benchmarkVideosDirectory,
                                                                       tikHubKey: tikHubKey, tikHubTransport: tikHubTransport,
-                                                                      progress: { value in await progress(value) }, runner: runner)
+                                                                      prefetchedPost: prefetchedPost,
+                                                                      progress: { value in await progress(value) },
+                                                                      runner: runner, streamFetch: streamFetch)
             let updated = try store.updateBenchmarkVideo(id: videoID) { item in
                 item.localVideoFilename = media.videoFilename; item.coverFilename = media.coverFilename; item.fileSizeBytes = media.fileSizeBytes
                 item.durationSeconds = media.durationSeconds ?? item.durationSeconds; item.downloadState = .ready; item.downloadError = nil

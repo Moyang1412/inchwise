@@ -42,17 +42,16 @@ extension AccountsWorkspaceView {
         let widgetBtn = PanelUI.makeActionButton(running ? "停止小组件" : "启动 iPhone 小组件", target: self, action: #selector(toggleWidgetServerTapped))
         let copyWidgetBtn = PanelUI.makeActionButton("复制小组件地址", target: self, action: #selector(copyWidgetInstallURLTapped))
         let scanBtn = PanelUI.makeActionButton("扫描投递", target: self, action: #selector(scanAgentInboxTapped))
-        let seedBtn = PanelUI.makeActionButton("补齐视频号 / X / Instagram", target: self, action: #selector(seedExtendedAccountsTapped))
-        let actions = NSStackView(views: [collectBtn, widgetBtn, copyWidgetBtn, scanBtn, seedBtn, NSView()])
+        let actions = NSStackView(views: [collectBtn, widgetBtn, copyWidgetBtn, scanBtn, NSView()])
         actions.orientation = .horizontal
         actions.alignment = .centerY
         actions.spacing = 6
-        for btn in [collectBtn, widgetBtn, copyWidgetBtn, scanBtn, seedBtn] {
+        for btn in [collectBtn, widgetBtn, copyWidgetBtn, scanBtn] {
             btn.controlSize = .small
             btn.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
         actions.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        [seedBtn, scanBtn, copyWidgetBtn].enumerated().forEach { index, view in
+        [scanBtn, copyWidgetBtn].enumerated().forEach { index, view in
             actions.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: Float(800 + index * 50)), for: view)
         }
 
@@ -98,18 +97,17 @@ extension AccountsWorkspaceView {
         let avatar = BrandAvatarView.forBrand(brand, store: store, diameter: 22)
         let name = NSTextField(labelWithString: brand)
         name.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let detail = PanelUI.makeInlineCaption(profile == nil ? "浏览器助手里还没有这个账号的浏览器（在 sidecar/config.json 的 profiles 里加一个同名项）"
-                                                   : platforms.joined(separator: "、"),
-                                               size: 11, horizontalCompression: .defaultLow)
+        let detailText = platforms.joined(separator: "、") + (profile == nil ? " · 首次点击自动开通浏览器" : "")
+        let detail = PanelUI.makeInlineCaption(detailText, size: 11, horizontalCompression: .defaultLow)
         detail.toolTip = detail.stringValue
         var views: [NSView] = [avatar, name, detail, NSView()]
         for (title, action) in [("登录", #selector(sidecarLoginTapped(_:))), ("体检", #selector(sidecarDoctorTapped(_:))),
                                 ("采集", #selector(sidecarCollectTapped(_:))), ("拉评论", #selector(sidecarCommentsTapped(_:)))] {
             let button = PanelUI.makeActionButton(title, target: self, action: action)
             button.controlSize = .small
-            button.identifier = NSUserInterfaceItemIdentifier(profile ?? "")
+            button.identifier = NSUserInterfaceItemIdentifier(profile ?? brand)
             button.toolTip = brand
-            button.isEnabled = profile != nil
+            button.isEnabled = true
             views.append(button)
         }
         let row = NSStackView(views: views)
@@ -118,6 +116,15 @@ extension AccountsWorkspaceView {
         row.alignment = .centerY
         row.spacing = 6
         return row
+    }
+
+    func openSidecarLogin(for account: AccountRecord) {
+        sidecarExpanded = true
+        sidecarRenderKey = nil
+        reload()
+        let profiles = SidecarBridgeService.shared.profileNames()
+        let resolved = SidecarBridgeService.profile(for: account.brand, in: profiles) ?? account.brand
+        runLogin(brand: resolved, shownAs: account.brand)
     }
 
     /// 「选择 node…」: an open panel at the usual folders; the choice is checked (version ≥ 22.5) and remembered.
@@ -236,11 +243,13 @@ extension AccountsWorkspaceView {
         sidecarStatusLabel.stringValue = "正在打开「\(shown)」的专用 Chrome 和已添加平台的登录页…"
         SidecarBridgeService.shared.openBrandLogin(brand: brand, targetBrand: shown, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
+            self.sidecarRenderKey = nil
             if res.ok {
                 self.sidecarStatusLabel.stringValue = res.output
             } else {
                 self.sidecarStatusLabel.stringValue = "打开失败：\(res.errorText.isEmpty ? res.output : res.errorText)"
             }
+            self.reload()
         }
     }
 
@@ -248,6 +257,7 @@ extension AccountsWorkspaceView {
         sidecarStatusLabel.stringValue = "正在检查「\(shown)」的专用 Chrome 里各平台是否还登录着（约 15–60 秒）…"
         SidecarBridgeService.shared.runDoctor(brand: brand, targetBrand: shown, appRoot: store.appRoot) { [weak self] res in
             guard let self else { return }
+            self.sidecarRenderKey = nil
             if !res.output.isEmpty {
                 self.sidecarStatusLabel.stringValue = res.output
                     .replacingOccurrences(of: "：✅ ", with: "：")
@@ -255,6 +265,7 @@ extension AccountsWorkspaceView {
             } else {
                 self.sidecarStatusLabel.stringValue = res.ok ? "体检完成" : "体检失败：\(res.errorText)"
             }
+            self.reload()
         }
     }
 }

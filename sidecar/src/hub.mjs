@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { ALL_PLATFORMS, LOGIN_PAGES, SLUG_TO_CN, loadConfig, resolveBrandProfile } from './config.mjs';
+import { ALL_PLATFORMS, LOGIN_PAGES, SLUG_TO_CN, ensureBrandProfile, loadConfig, resolveBrandProfile } from './config.mjs';
 import { openSidecarDB } from './db.mjs';
 import { ChromeDriver, sleep } from './driver.mjs';
 import { createNotifier } from './feishu.mjs';
@@ -48,8 +48,13 @@ export function createHub({ config = loadConfig(), db = openSidecarDB(), createD
     try {
       await drv.ensure();
       const res = await drv.checkLogin(scope.platforms);
-      const lines = scope.platforms.map((id) => `${SLUG_TO_CN[id]}：${res[id]?.ok ? '✅ 已登录' : `❌ ${res[id]?.reason || '未登录'}`}`);
-      const bad = scope.platforms.filter((id) => !res[id]?.ok);
+      const lines = scope.platforms.map((id) => {
+        const item = res[id];
+        if (item?.ok) return `${SLUG_TO_CN[id]}：✅ 已登录`;
+        if (item?.skipped) return `${SLUG_TO_CN[id]}：⚠️ ${item.reason || '暂不支持体检'}`;
+        return `${SLUG_TO_CN[id]}：❌ ${item?.reason || '未登录'}`;
+      });
+      const bad = scope.platforms.filter((id) => !res[id]?.ok && !res[id]?.skipped);
       console.log(`[${profile.brand}:${profile.chromePort}]\n${lines.join('\n')}`);
       if (shouldNotify || bad.length) {
         await sendNote(`🩺 登录体检（${profile.brand} · 端口 ${profile.chromePort}）\n${lines.join('\n')}`, { brand: profile.brand });
@@ -84,7 +89,11 @@ async function main() {
   const cmd = args[0];
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 
-  const cfg = loadConfig();
+  let cfg = loadConfig();
+  const brandArg = opt('--brand');
+  if (brandArg && ['doctor', 'login', 'collect', 'comments'].includes(cmd)) {
+    cfg = (await ensureBrandProfile(brandArg)).config;
+  }
   const db = openSidecarDB();
   const hub = createHub({ config: cfg, db });
 

@@ -22,6 +22,12 @@ extension WorkReviewView {
         let stamped = supported ? WorkComments.loadStamped(root: store.appRoot, accountID: work.accountID, workID: work.workID) : nil
         let file = stamped?.file
         let fetching = commentsFetchingWorkIDs.contains(work.id)
+        let aiLoading = aiInsightLoadingWorkIDs.contains(work.id)
+        let aiError = aiInsightErrorByWorkID[work.id] ?? ""
+        let cachedAI: AICommentInsight? = {
+            guard let stamp = stamped?.stamp, let entry = aiInsightByWorkID[work.id], entry.stamp == stamp else { return nil }
+            return entry.insight
+        }()
 
         let title = PanelUI.makeSectionTitle("评论区", size: 15)
         var captionText: String
@@ -36,14 +42,37 @@ extension WorkReviewView {
         }
         if fetching { captionText = "正在用浏览器助手读评论（约半分钟到几分钟）…" }
         let caption = PanelUI.makeInlineCaption(captionText, size: 12, horizontalCompression: .defaultLow)
-        let key = [work.id, work.accountID, stamped?.stamp ?? "-", captionText, commentsStatus[work.id] ?? "",
-                   commentsExpandedWorkID == work.id ? "open" : ""].joined(separator: "\u{1}")
+        let key = [
+            work.id,
+            work.accountID,
+            stamped?.stamp ?? "-",
+            captionText,
+            commentsStatus[work.id] ?? "",
+            commentsExpandedWorkID == work.id ? "open" : "",
+            aiLoading ? "ai-loading" : (cachedAI == nil ? "ai-none" : "ai-\(cachedAI!.generatedAt.timeIntervalSince1970)"),
+            aiError,
+        ].joined(separator: "\u{1}")
         if ifChanged, key == renderedCommentsKey, !commentsHost.arrangedSubviews.isEmpty { return }
         renderedCommentsKey = key
         commentsHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         caption.textColor = .secondaryLabelColor
         caption.toolTip = captionText
         var headerViews: [NSView] = [title, caption, NSView()]
+        if let file, !file.comments.isEmpty {
+            let aiButton = PanelUI.makePillButton(
+                aiLoading ? "AI 分析中…" : (cachedAI == nil ? "AI 总结评论洞察" : "重新 AI 总结"),
+                symbol: "sparkles",
+                target: self,
+                action: #selector(summarizeCommentsWithAITapped),
+                tint: BrandGlyphs.gradient(for: .insights).0,
+                style: .tinted
+            )
+            aiButton.controlSize = .small
+            aiButton.isEnabled = !aiLoading
+            aiButton.identifier = NSUserInterfaceItemIdentifier("work-review.ai-comment-insights")
+            aiButton.toolTip = "用 DeepSeek 对已拉取的本地评论提炼观众夸点、痛点与高频追问选题（仅发送匿名评论文本）"
+            headerViews.append(aiButton)
+        }
         if supported {
             let button = PanelUI.makeActionButton(fetching ? "正在拉取…" : (file == nil ? "拉取评论" : "重新拉取"),
                                                   target: self, action: #selector(fetchCommentsTapped))
@@ -71,6 +100,14 @@ extension WorkReviewView {
         }
 
         renderCommentInsights(file.comments)
+        if !aiError.isEmpty && !aiLoading {
+            let errLabel = PanelUI.makeCaption("AI 评论洞察失败：" + aiError, size: 12)
+            errLabel.textColor = .systemOrange
+            PanelUI.addFullWidthRow(errLabel, to: commentsHost)
+        }
+        if let cachedAI {
+            renderAICommentInsightCard(cachedAI)
+        }
         let expanded = commentsExpandedWorkID == work.id
         let ordered = WorkComments.ordered(file.comments)
         var budget = expanded ? Self.maxShownRows : Int.max
@@ -277,5 +314,169 @@ extension WorkReviewView {
             }
             if self.selectedWork?.id == work.id { self.renderComments(for: work) }
         }
+    }
+
+    private func renderAICommentInsightCard(_ insight: AICommentInsight) {
+        let card = PanelUI.makeCard(radius: ThemeTokens.Radius.md, filled: true, raised: false)
+        card.identifier = NSUserInterfaceItemIdentifier("work-review.ai-insight-card")
+        let content = NSStackView()
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 6
+
+        let heading = NSTextField(labelWithString: "AI 评论洞察 · 基于 \(insight.analyzedCommentCount) 条匿名评论")
+        heading.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        heading.textColor = .labelColor
+
+        let fillButton = PanelUI.makePillButton(
+            "一键填入「下次怎么改」",
+            symbol: "square.and.pencil",
+            target: self,
+            action: #selector(fillAIInsightIntoImprovementsTapped),
+            tint: BrandGlyphs.gradient(for: .insights).0,
+            style: .quiet
+        )
+        fillButton.controlSize = .small
+        fillButton.identifier = NSUserInterfaceItemIdentifier("work-review.fill-ai-improvement")
+        let topRow = NSStackView(views: [heading, NSView(), fillButton])
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 8
+        PanelUI.addFullWidthRow(topRow, to: content)
+
+        func addBulletLine(title: String, items: [String]) {
+            guard !items.isEmpty else { return }
+            let line = PanelUI.makeCaption("\(title)：" + items.joined(separator: "；"), size: 12)
+            line.textColor = .secondaryLabelColor
+            PanelUI.addFullWidthRow(line, to: content)
+        }
+        addBulletLine(title: "观众夸点", items: insight.praisePoints)
+        addBulletLine(title: "痛点与槽点", items: insight.painPoints)
+        addBulletLine(title: "高频追问选题", items: insight.topicIdeas)
+        if !insight.nextImprovement.isEmpty {
+            let suggestion = PanelUI.makeCaption("改进建议：" + insight.nextImprovement, size: 12)
+            suggestion.textColor = .labelColor
+            PanelUI.addFullWidthRow(suggestion, to: content)
+        }
+
+        let host = NSView()
+        host.translatesAutoresizingMaskIntoConstraints = false
+        let rule = ThemedLayerView()
+        rule.dynamicBackgroundProvider = { SketchStyle.inkStrongBorder }
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        card.translatesAutoresizingMaskIntoConstraints = false
+        PanelUI.pin(content, inside: card, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
+        host.addSubview(rule)
+        host.addSubview(card)
+        NSLayoutConstraint.activate([
+            rule.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            rule.widthAnchor.constraint(equalToConstant: 2),
+            rule.topAnchor.constraint(equalTo: host.topAnchor, constant: 2),
+            rule.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -2),
+            card.leadingAnchor.constraint(equalTo: rule.trailingAnchor, constant: 8),
+            card.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            card.topAnchor.constraint(equalTo: host.topAnchor),
+            card.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        PanelUI.addFullWidthRow(host, to: commentsHost)
+        commentsHost.setCustomSpacing(12, after: host)
+    }
+
+    @objc func summarizeCommentsWithAITapped() {
+        guard let work = selectedWork,
+              WorkComments.slug(for: work.platform) != nil,
+              let stamped = WorkComments.loadStamped(root: store.appRoot, accountID: work.accountID, workID: work.workID),
+              !stamped.file.comments.isEmpty else { return }
+        aiInsightTasks[work.id]?.cancel()
+        aiInsightGenerations[work.id, default: 0] &+= 1
+        let generation = aiInsightGenerations[work.id, default: 0]
+        aiInsightLoadingWorkIDs.insert(work.id)
+        aiInsightErrorByWorkID[work.id] = nil
+        renderComments(for: work)
+        aiInsightTasks[work.id] = Task { @MainActor [weak self] in
+            await self?.runAICommentSummary(
+                for: work,
+                comments: stamped.file.comments,
+                stamp: stamped.stamp,
+                generation: generation
+            )
+        }
+    }
+
+    @MainActor
+    func runAICommentSummary(for work: PublishedWork, comments: [WorkComment], stamp: String?, generation: UInt64? = nil) async {
+        let activeGeneration: UInt64
+        if let generation {
+            guard generation == aiInsightGenerations[work.id, default: 0] else { return }
+            if Task.isCancelled {
+                aiInsightLoadingWorkIDs.remove(work.id)
+                aiInsightTasks[work.id] = nil
+                if selectedWork?.id == work.id { renderComments(for: work) }
+                return
+            }
+            activeGeneration = generation
+        } else {
+            guard !aiInsightLoadingWorkIDs.contains(work.id) else { return }
+            aiInsightTasks[work.id]?.cancel()
+            aiInsightGenerations[work.id, default: 0] &+= 1
+            activeGeneration = aiInsightGenerations[work.id, default: 0]
+            aiInsightLoadingWorkIDs.insert(work.id)
+            aiInsightErrorByWorkID[work.id] = nil
+            if selectedWork?.id == work.id { renderComments(for: work) }
+        }
+        defer {
+            if activeGeneration == aiInsightGenerations[work.id, default: 0] {
+                aiInsightLoadingWorkIDs.remove(work.id)
+                aiInsightTasks[work.id] = nil
+            }
+        }
+        do {
+            let insight = try await CommentInsightAIService.summarize(
+                work: work,
+                comments: comments,
+                store: store,
+                keyOverride: deepSeekKeyOverrideForTest,
+                deepSeekTransport: deepSeekTransportForTest
+            )
+            guard activeGeneration == aiInsightGenerations[work.id, default: 0], !Task.isCancelled else { return }
+            aiInsightByWorkID[work.id] = (stamp ?? "-", insight)
+            aiInsightErrorByWorkID[work.id] = nil
+        } catch is CancellationError {
+            // Only the active generation may clear loading state and re-render.
+        } catch {
+            guard activeGeneration == aiInsightGenerations[work.id, default: 0], !Task.isCancelled else { return }
+            aiInsightErrorByWorkID[work.id] = error.localizedDescription
+        }
+        guard activeGeneration == aiInsightGenerations[work.id, default: 0] else { return }
+        aiInsightLoadingWorkIDs.remove(work.id)
+        aiInsightTasks[work.id] = nil
+        if selectedWork?.id == work.id { renderComments(for: work) }
+    }
+
+    @objc func fillAIInsightIntoImprovementsTapped() {
+        guard let work = selectedWork,
+              let stamped = WorkComments.loadStamped(root: store.appRoot, accountID: work.accountID, workID: work.workID),
+              let entry = aiInsightByWorkID[work.id],
+              entry.stamp == stamped.stamp else { return }
+        fillAIInsightIntoImprovements(entry.insight)
+    }
+
+    func fillAIInsightIntoImprovements(_ insight: AICommentInsight) {
+        var parts: [String] = []
+        if !insight.nextImprovement.isEmpty {
+            parts.append("【AI 评论洞察】" + insight.nextImprovement)
+        }
+        if !insight.topicIdeas.isEmpty {
+            parts.append("下期选题参考：" + insight.topicIdeas.joined(separator: "；"))
+        }
+        let addition = parts.joined(separator: "\n")
+        guard !addition.isEmpty else { return }
+        let current = improvementsEditor.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.contains(addition) {
+            improvementsEditor.text = current.isEmpty ? addition : current + "\n\n" + addition
+        }
+        notesChanged()
+        _ = commitNotes()
+        improvementsEditor.focus()
     }
 }

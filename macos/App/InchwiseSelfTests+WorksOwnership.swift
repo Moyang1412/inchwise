@@ -57,19 +57,28 @@ extension AppDelegate {
         guard kept.count == 1, store.publishedWorks(accountID: account.id).map(\.workID) == ["BV1"] else {
             return "works-ownership: B站 fetch kept \(kept.count) works"
         }
-        // The built-in channel with no saved binding: its works belong to the default it's fetched for, and works
-        // recorded before that default counted (owner "B站:") stay visible.
+        // Unbound preset account records under "B站:"; once explicitly bound, works switch to "B站:<id>".
         if let preset = store.account(byID: "acct_modian_bilibili") {
+            guard FollowerRefreshCoordinator.binding(for: preset, in: store) == nil else {
+                return "works-ownership: unbound preset must not use hardcoded binding"
+            }
             do {
                 try store.recordFollowerWorks(accountID: preset.id, platform: "B站", works: [work("BV9", observed)], observedAt: observed)
             } catch { return "works-ownership: preset record failed: \(error.localizedDescription)" }
-            var owners = store.rawState["followerWorksOwners"] as? [String: String] ?? [:]
-            guard owners[preset.id] == "B站:602666692", store.followerWorks(accountID: preset.id).count == 1 else {
-                return "works-ownership: preset owner \(owners[preset.id] ?? "none")"
+            let unboundOwners = store.rawState["followerWorksOwners"] as? [String: String] ?? [:]
+            guard unboundOwners[preset.id] == "B站:", store.followerWorks(accountID: preset.id).count == 1 else {
+                return "works-ownership: unbound preset owner \(unboundOwners[preset.id] ?? "none")"
             }
-            owners[preset.id] = "B站:"
-            store.rawState["followerWorksOwners"] = owners
-            guard store.followerWorks(accountID: preset.id).count == 1 else { return "works-ownership: works recorded under the old rule hidden" }
+            guard case .success = store.bindAccount(id: preset.id, platform: "B站", remoteID: "602666692") else {
+                return "works-ownership: preset bindAccount failed"
+            }
+            do {
+                try store.recordFollowerWorks(accountID: preset.id, platform: "B站", works: [work("BV10", observed)], observedAt: observed)
+            } catch { return "works-ownership: bound preset record failed: \(error.localizedDescription)" }
+            let boundOwners = store.rawState["followerWorksOwners"] as? [String: String] ?? [:]
+            guard boundOwners[preset.id] == "B站:602666692", store.followerWorks(accountID: preset.id).count == 1 else {
+                return "works-ownership: bound preset owner \(boundOwners[preset.id] ?? "none")"
+            }
         }
         print("works-ownership: PASS (delete and undo carry list history, platform edit hides then replaces works, undated works named, old owners kept)")
         return nil

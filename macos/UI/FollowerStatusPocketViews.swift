@@ -275,3 +275,162 @@ final class StatusPlatformRow: ThemedLayerView {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override func accessibilityPerformPress() -> Bool { onActivate(); return true }
 }
+
+/// Sketchbook brand chip rendered directly in `draw(_:)` so multi-brand selection stays VisualLanguage-clean.
+final class StatusBrandChip: NSView {
+    let titleText: String
+    let brandValue: String?
+    let isSelected: Bool
+    private let onActivate: () -> Void
+    private var hovering = false
+
+    init(title: String, brandValue: String?, isSelected: Bool, onActivate: @escaping () -> Void) {
+        self.titleText = title
+        self.brandValue = brandValue
+        self.isSelected = isSelected
+        self.onActivate = onActivate
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        identifier = NSUserInterfaceItemIdentifier("status.brand.\(brandValue ?? "all")")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(brandValue == nil ? "切换品牌：全部" : "切换品牌：\(title)")
+        setAccessibilityValue(isSelected ? "已选中" : "未选中")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var labelFont: NSFont {
+        NSFont.systemFont(ofSize: 11, weight: isSelected ? .medium : .regular)
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let width = ceil((titleText as NSString).size(withAttributes: [.font: labelFont]).width)
+        return NSSize(width: max(36, width + 16), height: 22)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        Motion.press(self, down: false)
+        hovering = false
+        needsDisplay = true
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseDown(with event: NSEvent) { Motion.press(self, down: true, amount: 0.96) }
+    override func mouseUp(with event: NSEvent) {
+        Motion.press(self, down: false)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onActivate() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onActivate()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 2, bounds.height > 2 else { return }
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let radius = max(0, rect.height / 2)
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let fill = isSelected ? SketchStyle.inkStrongWash : (hovering ? SketchStyle.inkWash : SketchStyle.cardPaper)
+        let stroke = isSelected ? SketchStyle.inkStrongBorder : (hovering ? SketchStyle.inkBorder : SketchStyle.inkFaint)
+        fill.setFill()
+        path.fill()
+        path.lineWidth = isSelected ? 1.15 : 0.85
+        stroke.setStroke()
+        path.stroke()
+
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: labelFont,
+            .foregroundColor: isSelected ? SketchStyle.ink : SketchStyle.inkMuted,
+            .paragraphStyle: style,
+        ]
+        let textHeight = labelFont.ascender - labelFont.descender
+        let textRect = NSRect(x: 6, y: (bounds.height - textHeight) / 2 - 0.5, width: max(0, bounds.width - 12), height: textHeight)
+        (titleText as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+    }
+}
+
+/// Wrapping sketchbook switcher shown at the top of the status pocket card when 2+ enabled brands exist.
+final class StatusBrandBar: NSView {
+    private(set) var chips: [StatusBrandChip] = []
+
+    init(brands: [String], selectedBrand: String?, maxWidth: CGFloat, onSelect: @escaping (String?) -> Void) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let items: [(title: String, brand: String?)] = [("全部", nil)] + brands.map { ($0, Optional($0)) }
+        let rowsStack = NSStackView()
+        rowsStack.orientation = .vertical
+        rowsStack.alignment = .leading
+        rowsStack.spacing = 5
+
+        let spacing: CGFloat = 6
+        var currentRow = NSStackView()
+        currentRow.orientation = .horizontal
+        currentRow.alignment = .centerY
+        currentRow.spacing = spacing
+        var rowWidth: CGFloat = 0
+
+        for item in items {
+            let chip = StatusBrandChip(title: item.title, brandValue: item.brand, isSelected: selectedBrand == item.brand) {
+                onSelect(item.brand)
+            }
+            chips.append(chip)
+            let chipWidth = min(maxWidth, chip.intrinsicContentSize.width)
+            if !currentRow.arrangedSubviews.isEmpty && rowWidth + spacing + chipWidth > maxWidth {
+                let spacer = NSView()
+                spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+                spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+                currentRow.addArrangedSubview(spacer)
+                rowsStack.addArrangedSubview(currentRow)
+                currentRow.widthAnchor.constraint(equalTo: rowsStack.widthAnchor).isActive = true
+
+                currentRow = NSStackView()
+                currentRow.orientation = .horizontal
+                currentRow.alignment = .centerY
+                currentRow.spacing = spacing
+                rowWidth = 0
+            }
+            if !currentRow.arrangedSubviews.isEmpty { rowWidth += spacing }
+            currentRow.addArrangedSubview(chip)
+            rowWidth += chipWidth
+        }
+        if !currentRow.arrangedSubviews.isEmpty {
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+            currentRow.addArrangedSubview(spacer)
+            rowsStack.addArrangedSubview(currentRow)
+            currentRow.widthAnchor.constraint(equalTo: rowsStack.widthAnchor).isActive = true
+        }
+        PanelUI.pinFill(rowsStack, inside: self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}

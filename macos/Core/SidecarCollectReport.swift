@@ -4,7 +4,7 @@ import Foundation
 /// wait in 待审 because they differ from a number typed in, and for each platform that added nothing, why.
 enum SidecarCollectReport {
     static let platformNames = ["bilibili": "B站", "xhs": "小红书", "douyin": "抖音", "channels": "视频号",
-                                "youtube": "YouTube", "x": "X", "instagram": "Instagram"]
+                                "youtube": "YouTube", "x": "X", "instagram": "Instagram", "tiktok": "TikTok"]
 
     /// nil when the output isn't the collect JSON (an older sidecar, or something printed before it).
     static func summary(from output: String) -> String? {

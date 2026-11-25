@@ -3,12 +3,14 @@ import AppKit
 final class AccountsWorkspaceView: NSView {
     let store: WorkspaceStore
     var onMutated: (() -> Void)?
-    var onAddPlatform: (() -> Void)?
+    var onNewAccount: ((String?) -> Void)?
+    var onEditAccount: ((AccountRecord) -> Void)?
+    var onOpenSidecarLogin: ((AccountRecord) -> Void)?
     /// Undoable delete (⌘Z), owned by the window so the undo survives page switches.
     var onDeleteAccount: ((String) -> Void)?
     /// Deletes a whole 账号 (all its platform rows) as one undo step.
     var onDeleteBrand: (([String]) -> Void)?
-    /// 「连接…」 on a platform row: find the profile through TikHub (lives with the follower search for now).
+    /// 「连接…」 on a platform row: find the profile through TikHub or Sidecar.
     var onConnectAccount: ((AccountRecord) -> Void)?
 
     let headerCard = NSView()
@@ -252,6 +254,14 @@ final class AccountsWorkspaceView: NSView {
         PanelUI.addFullWidthRow(worksSection, to: rightStack)
         worksSection.onOpenWork = { [weak self] id in self?.onOpenWork?(id) }
         worksSection.onConnect = { [weak self] account in self?.onConnectAccount?(account) }
+        worksSection.onOpenSidecarLogin = { [weak self] account in
+            if let handler = self?.onOpenSidecarLogin {
+                handler(account)
+            } else {
+                self?.openSidecarLogin(for: account)
+            }
+        }
+        worksSection.onFocusManualEntry = { [weak self] _ in self?.scrollToManualSnapshotForm() }
         PanelUI.addFullWidthRow(chartHost, to: rightStack)
         PanelUI.addFullWidthRow(manualFormCard, to: rightStack)
         PanelUI.addFullWidthRow(snapshotsHost, to: rightStack)
@@ -476,12 +486,6 @@ final class AccountsWorkspaceView: NSView {
         reload()
     }
 
-    @objc func seedExtendedAccountsTapped() {
-        _ = store.seedExtendedPresetAccounts()
-        reload()
-        onMutated?()
-    }
-
     @objc private func toggleMoreFieldsTapped(_ sender: NSButton) {
         guard let row = moreFieldsRow.arrangedSubviews.first else { return }
         let willShow = row.isHidden
@@ -489,95 +493,9 @@ final class AccountsWorkspaceView: NSView {
         sender.title = willShow ? "收起" : "更多字段"
     }
 
-    /// New 账号 (`brand == nil`, `existing == nil`), a new 平台 under `brand`, or editing one platform row.
-    func presentAccountModal(existing: AccountRecord?, brand: String? = nil) {
-        if existing == nil, let brand, remainingPlatforms(for: brand).isEmpty {
-            store.statusMessage = "「\(brand)」已添加全部支持的平台"
-            onMutated?()
-            return
-        }
-        let alert = NSAlert()
-        if let existing {
-            alert.messageText = "编辑「\(existing.brand)」的 \(PanelUI.displayPlatformName(existing.platform))"
-        } else if let brand {
-            alert.messageText = "给「\(brand)」添加平台"
-        } else {
-            alert.messageText = "新增账号"
-        }
-        alert.informativeText = existing == nil && brand == nil
-            ? "账号是一个品牌或一个人。先填名字和第一个平台，之后可以继续添加平台。"
-            : "填写这个平台上的主页名称；链接和备注可以不填。"
-
-        let brandField = NSTextField(frame: NSRect(x: 0, y: 152, width: 340, height: 24))
-        brandField.placeholderString = "账号名（如 墨点实验室 / 莫扬）"
-        brandField.stringValue = existing?.brand ?? brand ?? ""
-
-        let platformCombo = NSComboBox(frame: NSRect(x: 0, y: 118, width: 340, height: 26))
-        platformCombo.addItems(withObjectValues: AccountRecord.supportedPlatforms)
-        platformCombo.stringValue = existing?.platform ?? "B站"
-
-        let displayField = NSTextField(frame: NSRect(x: 0, y: 84, width: 340, height: 24))
-        displayField.placeholderString = "这个平台上的主页名称（不填则用账号名）"
-        displayField.stringValue = existing?.displayName ?? ""
-
-        let urlField = NSTextField(frame: NSRect(x: 0, y: 50, width: 340, height: 24))
-        urlField.placeholderString = "主页链接（可选）"
-        urlField.stringValue = existing?.url ?? ""
-
-        let notesField = NSTextField(frame: NSRect(x: 0, y: 18, width: 220, height: 24))
-        notesField.placeholderString = "备注（可选）"
-        notesField.stringValue = existing?.notes ?? ""
-
-        let enabledCheck = NSButton(checkboxWithTitle: "启用该账号", target: nil, action: nil)
-        enabledCheck.frame = NSRect(x: 230, y: 20, width: 110, height: 20)
-        enabledCheck.state = (existing?.enabled ?? true) ? .on : .off
-        if let existing {
-            let used = Set(store.accounts.filter { $0.brand == existing.brand && $0.id != existing.id }.map(\.platform))
-            platformCombo.removeAllItems()
-            platformCombo.addItems(withObjectValues: AccountRecord.supportedPlatforms.filter { !used.contains($0) })
-        } else if let brand {
-            // Offer only the platforms this 账号 does not have yet.
-            let used = Set(store.accounts.filter { $0.brand == brand }.map(\.platform))
-            let free = AccountRecord.supportedPlatforms.filter { !used.contains($0) }
-            platformCombo.removeAllItems()
-            platformCombo.addItems(withObjectValues: free)
-            platformCombo.stringValue = free.first ?? ""
-        }
-
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 184))
-        [brandField, platformCombo, displayField, urlField, notesField, enabledCheck].forEach { box.addSubview($0) }
-        alert.accessoryView = box
-        alert.addButton(withTitle: existing == nil ? "创建" : "保存")
-        alert.addButton(withTitle: "取消")
-
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if var target = existing {
-            target.brand = brandField.stringValue
-            target.platform = platformCombo.stringValue
-            target.displayName = displayField.stringValue
-            target.url = urlField.stringValue
-            target.notes = notesField.stringValue
-            target.enabled = (enabledCheck.state == .on)
-            switch store.updateAccount(target) {
-            case .success: break
-            case .failure(let err): store.errorMessage = err.localizedDescription
-            }
-        } else {
-            let display = displayField.stringValue.trimmingCharacters(in: .whitespaces)
-            switch store.createAccount(
-                brand: brandField.stringValue,
-                platform: platformCombo.stringValue,
-                displayName: display.isEmpty ? brandField.stringValue : display,
-                url: urlField.stringValue,
-                enabled: (enabledCheck.state == .on),
-                notes: notesField.stringValue
-            ) {
-            case .success(let created): store.selectedAccountID = created.id
-            case .failure(let err): store.errorMessage = err.localizedDescription
-            }
-        }
-        reload()
-        onMutated?()
+    func scrollToManualSnapshotForm() {
+        manualFormCard.scrollToVisible(manualFormCard.bounds.insetBy(dx: 0, dy: -20))
+        window?.makeFirstResponder(followersField)
     }
 
     static func todayDateString() -> String {

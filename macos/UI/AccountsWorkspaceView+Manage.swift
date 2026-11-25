@@ -41,7 +41,7 @@ extension AccountsWorkspaceView {
 
     @objc func editAccountTapped(_ sender: Any?) {
         guard let id = Self.accountID(from: sender), let acc = store.account(byID: id) else { return }
-        presentAccountModal(existing: acc)
+        onEditAccount?(acc)
     }
 
     @objc func deleteAccountTapped(_ sender: Any?) {

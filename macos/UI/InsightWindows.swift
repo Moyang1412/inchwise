@@ -52,14 +52,18 @@ class InsightWindowController: NSWindowController, NSWindowDelegate {
         if window.frame.origin == .zero { window.center() }
         header.alignment = .centerY
         header.spacing = 8
-        header.edgeInsets = NSEdgeInsets(top: 14, left: 24, bottom: 6, right: 24)
-        let root = NSView()
-        [header, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; root.addSubview($0) }
+        header.edgeInsets = NSEdgeInsets(top: 14, left: 24, bottom: 10, right: 24)
+        let root = ThemedPaneBackgroundView()
+        let rule = StatusSketchDivider(strong: true)
+        [header, rule, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; root.addSubview($0) }
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: root.topAnchor),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
+            rule.topAnchor.constraint(equalTo: header.bottomAnchor),
+            rule.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            rule.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            scroll.topAnchor.constraint(equalTo: rule.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -91,6 +95,7 @@ class InsightWindowController: NSWindowController, NSWindowDelegate {
     static func heading(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.systemFont(ofSize: 15, weight: .medium)
+        label.textColor = SketchStyle.ink
         return label
     }
 
@@ -124,23 +129,27 @@ final class WeeklyReportWindowController: InsightWindowController {
         weekStart = now.timeIntervalSince(current.start) < 86_400 ? WeeklyReport.week(containing: current.start.addingTimeInterval(-1)).start : current.start
         super.init(store: store, title: "周报", autosave: "CutLoomWeeklyReport", openWork: openWork)
         titleLabel.font = NSFont.systemFont(ofSize: 17, weight: .medium)
+        titleLabel.textColor = SketchStyle.ink
         let previous = button("‹ 上一周", tip: "看上一周") { [weak self] in self?.move(by: -1) }
         let next = button("下一周 ›", tip: "看下一周") { [weak self] in self?.move(by: 1) }
         let copy = button("复制", tip: "把周报以 Markdown 文字复制到剪贴板") { [weak self] in self?.copyMarkdown() }
         let save = button("存为 Markdown…", tip: "存成 .md 文件") { [weak self] in self?.saveMarkdown() }
         nextButton = next
         copyButton = copy
-        [previous, next].forEach { $0.bezelStyle = .texturedRounded }
-        for view in [previous, titleLabel, next, NSView(), copy, save] as [NSView] { header.addArrangedSubview(view) }
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        for view in [previous, titleLabel, next, spacer, copy, save] as [NSView] { header.addArrangedSubview(view) }
     }
 
-    private func button(_ title: String, tip: String, _ action: @escaping () -> Void) -> NSButton {
+    private func button(_ title: String, tip: String, _ action: @escaping () -> Void) -> QuietButton {
         let target = ClosureTarget { _ in action() }
         targets.append(target)
-        let button = NSButton(title: title, target: target, action: #selector(ClosureTarget.fire(_:)))
-        button.bezelStyle = .rounded
+        let button = QuietButton(title: title, target: target, action: #selector(ClosureTarget.fire(_:)))
         button.controlSize = .small
         button.toolTip = tip
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
     }
 
@@ -245,7 +254,7 @@ final class WeeklyReportWindowController: InsightWindowController {
         let title = NSButton(title: "「\(work.title)」", target: nil, action: nil)
         title.isBordered = false
         title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        title.contentTintColor = .labelColor
+        title.contentTintColor = SketchStyle.ink
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         title.toolTip = "在复盘里打开这条"
@@ -271,7 +280,7 @@ final class WeeklyReportWindowController: InsightWindowController {
 // MARK: - 复盘规律
 
 final class ReviewPatternsWindowController: InsightWindowController {
-    private let brandPopup = NSPopUpButton()
+    private let brandPopup = SoftPopupButton()
     private let audienceHost = NSStackView()
     private(set) var patterns: ReviewPatterns?
     private var targets: [ClosureTarget] = []
@@ -282,7 +291,10 @@ final class ReviewPatternsWindowController: InsightWindowController {
         super.init(store: store, title: "复盘规律", autosave: "CutLoomReviewPatterns", openWork: openWork)
         let title = NSTextField(labelWithString: "什么样的作品跑赢平常")
         title.font = NSFont.systemFont(ofSize: 17, weight: .medium)
+        title.textColor = SketchStyle.ink
         brandPopup.controlSize = .small
+        brandPopup.setContentHuggingPriority(.required, for: .horizontal)
+        brandPopup.setContentCompressionResistancePriority(.required, for: .horizontal)
         let target = ClosureTarget { [weak self] _ in
             guard let self else { return }
             if self.window?.isVisible == true { Motion.crossfade(self.scroll, duration: Motion.quick, key: "patterns.brand") }
@@ -292,7 +304,10 @@ final class ReviewPatternsWindowController: InsightWindowController {
         brandPopup.target = target
         brandPopup.action = #selector(ClosureTarget.fire(_:))
         brandPopup.setAccessibilityLabel("按账号筛选")
-        for view in [title, NSView(), brandPopup] as [NSView] { header.addArrangedSubview(view) }
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        for view in [title, spacer, brandPopup] as [NSView] { header.addArrangedSubview(view) }
     }
 
     private var brand: String? { brandPopup.indexOfSelectedItem > 0 ? brandPopup.titleOfSelectedItem : nil }
@@ -440,15 +455,20 @@ final class PatternBarView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let mid = bounds.midX
-        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        SketchStyle.inkFaint.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 3), xRadius: 3, yRadius: 3).fill()
         let width = CGFloat(abs(value)) * (bounds.width / 2)
         let rect = NSRect(x: value >= 0 ? mid : mid - width, y: 1, width: max(width, 1.5), height: bounds.height - 2)
         InsightWindowController.toneColor(tone == 0 ? 0 : tone).withAlphaComponent(tone == 0 ? 0.55 : 0.85).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5).fill()
-        NSColor.labelColor.withAlphaComponent(0.35).setFill()
+        SketchStyle.inkBorder.setFill()
         NSRect(x: mid - 0.5, y: 0, width: 1, height: bounds.height).fill()
     }
 }
@@ -461,7 +481,7 @@ private final class PatternGroupRow: ThemedLayerView {
             guard hovering != oldValue else { return }
             let prev = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
             let over = hovering
-            dynamicBackgroundProvider = over ? { ThemeTokens.cardSurface } : nil
+            dynamicBackgroundProvider = over ? { SketchStyle.inkWash } : nil
             if window != nil { animateBackground(from: prev, duration: Motion.quick) }
         }
     }

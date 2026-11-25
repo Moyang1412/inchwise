@@ -41,6 +41,12 @@ enum FollowerLookup {
         if platform == "抖音" {
             return try await findDouyin(spec)
         }
+        if platform == "视频号" {
+            return try await findWeChat(spec)
+        }
+        if platform == "TikTok" {
+            return try await findTikTok(spec)
+        }
         if platform == "B站", let uid = bilibiliUID(in: value) {
             // A UID (or space.bilibili.com/<uid>) names the account exactly: read its card instead of searching.
             return try await spec.fetch(FollowerAPI.bilibiliUserProfile, type: .uid, query: [.init(name: "uid", value: uid)]) { payload in
@@ -149,13 +155,13 @@ enum FollowerLookup {
         return stripped.range(of: #"^\d{1,20}$"#, options: .regularExpression) != nil ? stripped : nil
     }
 
-    private static func isSecID(_ value: String) -> Bool {
+    static func isSecID(_ value: String) -> Bool {
         value.utf8.count <= 256 && value.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
     }
 
-    private enum InputType: String { case link, uniqueID = "unique_id", nickname, uid }
+    enum InputType: String { case link, uniqueID = "unique_id", nickname, uid, videoLink = "video_link" }
 
-    private struct RequestContext {
+    struct RequestContext {
         let platform: String
         let input: String
         let key: String
@@ -181,16 +187,18 @@ enum FollowerLookup {
             do {
                 guard IntegrationCredentials.normalizedKey(key) != nil else { throw IntegrationError.missingKey(.tikHub) }
                 let http = IntegrationHTTP(provider: .tikHub, key: key, transport: transport)
+                let timeout = platform == "视频号" ? max(IntegrationLimits.followerRequest, 30) : IntegrationLimits.followerRequest
                 let (data, httpResponse) = try await http.request(path, method: body == nil ? "GET" : "POST", query: query,
                                                                  body: try body.map { try JSONSerialization.data(withJSONObject: $0) },
-                                                                 timeout: IntegrationLimits.followerRequest, acceptHTTPErrorStatus: true)
+                                                                 timeout: timeout, acceptHTTPErrorStatus: true)
                 response.status = httpResponse.statusCode
                 let envelope = (try? JSONSerialization.jsonObject(with: data)) as? FollowerAPI.Row
                 let payload = envelope?["data"]
                 let upstream = payload as? FollowerAPI.Row
                 let detail = envelope?["detail"] as? FollowerAPI.Row ?? envelope?["error"] as? FollowerAPI.Row
                 response.code = envelope.flatMap { code(in: $0, keys: ["code"]) } ?? detail.flatMap { code(in: $0, keys: ["code"]) }
-                response.upstreamCode = upstream.flatMap { code(in: $0, keys: ["status_code", "code"]) }
+                response.upstreamCode = upstream.flatMap { code(in: $0, keys: ["status_code", "statusCode", "code"]) }
+                    ?? (upstream?["baseResponse"] as? FollowerAPI.Row).flatMap { code(in: $0, keys: ["ret"]) }
                 let upstreamError = response.upstreamCode.map { ![0, 200].contains($0) } ?? false
                 let messageKeys = ["message_zh", "message", "status_msg", "status_message", "detail"]
                 let outerMessage = envelope.flatMap { FollowerAPI.text($0, messageKeys) }
@@ -199,8 +207,9 @@ enum FollowerLookup {
                 response.message = (upstreamError ? innerMessage ?? outerMessage : outerMessage ?? innerMessage).map(sanitize)
                 response.keys = envelope?.keys.sorted().prefix(32).map(sanitize) ?? []
                 let successfulHTTP = (200...299).contains(httpResponse.statusCode)
-                if route == FollowerAPI.douyinProfileByUniqueID, successfulHTTP || httpResponse.statusCode == 404,
-                   [outerMessage, innerMessage].compactMap({ $0 }).contains(where: explainsMissingUniqueID) {
+                if (route == FollowerAPI.douyinProfileByUniqueID || route == FollowerAPI.tiktokProfile),
+                   successfulHTTP || httpResponse.statusCode == 404,
+                   (response.upstreamCode == 10202 || [outerMessage, innerMessage].compactMap({ $0 }).contains(where: explainsMissingUniqueID)) {
                     throw Failure.notFound
                 }
                 guard successfulHTTP, response.code == 200, !upstreamError, let payload else {
@@ -247,7 +256,8 @@ enum FollowerLookup {
 
         private func explainsMissingUniqueID(_ message: String) -> Bool {
             let phrases = ["合法抖音号", "有效抖音号", "抖音号不合法", "抖音号无效", "抖音号不存在", "用户不存在",
-                           "valid douyin id", "invalid unique_id", "invalid unique id", "user not found"]
+                           "valid douyin id", "invalid unique_id", "invalid unique id", "user not found",
+                           "user doesn't exist", "user not exist", "account doesn't exist"]
             return phrases.contains { message.localizedCaseInsensitiveContains($0) }
         }
 

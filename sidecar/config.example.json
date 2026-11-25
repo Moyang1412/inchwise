@@ -22,7 +22,7 @@
   "batches": [
     ["bilibili", "douyin"],
     ["xhs", "channels"],
-    ["youtube", "x", "instagram"]
+    ["youtube", "x", "instagram", "tiktok"]
   ],
   "keepAlive": ["channels", "bilibili"],
   "keepAliveMinutes": 60,

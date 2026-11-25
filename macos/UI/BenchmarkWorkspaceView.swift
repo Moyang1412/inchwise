@@ -15,6 +15,7 @@ final class BenchmarkWorkspaceView: NSView, NSTextFieldDelegate {
     let store: WorkspaceStore
     let defaults: UserDefaults
     var onMutated: (() -> Void)?
+    var onConvertToSchedule: ((BenchmarkVideo) -> Void)?
 
     // MARK: Left column
     private let columnTitle = NSTextField(labelWithString: "对标")
@@ -115,6 +116,7 @@ final class BenchmarkWorkspaceView: NSView, NSTextFieldDelegate {
     var loadedNoteVideoID: String?
     var noteBaseline = ""
     var quickCollectTask: Task<Void, Never>?
+    var addBloggerSheet: BenchmarkAccountAddSheet?
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard) {
         self.store = store
@@ -151,7 +153,7 @@ final class BenchmarkWorkspaceView: NSView, NSTextFieldDelegate {
         let titleRow = NSStackView(views: [columnTitle, NSView(), columnMeta])
         titleRow.alignment = .firstBaseline
 
-        quickAddField.placeholderString = "粘贴抖音、B站、小红书或 YouTube 链接…"
+        quickAddField.placeholderString = "粘贴抖音、TikTok、B站、小红书、YouTube 或视频号链接…"
         quickAddField.delegate = self
         quickAddField.setAccessibilityLabel("粘贴对标视频链接")
         quickAddField.setContentCompressionResistancePriority(.init(249), for: .horizontal)
@@ -169,7 +171,7 @@ final class BenchmarkWorkspaceView: NSView, NSTextFieldDelegate {
         quickStatusLabel.maximumNumberOfLines = 2
 
         platformFilterPopup.controlSize = .small
-        platformFilterPopup.addItems(withTitles: ["全部平台", "抖音", "B站", "小红书", "YouTube"])
+        platformFilterPopup.addItems(withTitles: ["全部平台", "抖音", "TikTok", "B站", "小红书", "YouTube", "视频号"])
         platformFilterPopup.target = self
         platformFilterPopup.action = #selector(platformFilterChanged)
         platformFilterPopup.setAccessibilityLabel("按平台筛选")
@@ -410,7 +412,7 @@ final class BenchmarkWorkspaceView: NSView, NSTextFieldDelegate {
             listEmpty.addArrangedSubview(art)
             listEmpty.addArrangedSubview(PanelUI.makeCaption(
                 selectedPlatformFilter == nil
-                    ? "在上方粘贴一条抖音、B站、小红书或 YouTube 视频链接，自动下载到本地开始拉片拆解。"
+                    ? "在上方粘贴一条抖音、TikTok、B站、小红书、YouTube 或视频号视频链接，自动下载到本地开始拉片拆解。"
                     : "这个平台下还没有收藏对标视频。", size: 12))
             PanelUI.addFullWidthRow(listEmpty, to: listStack)
             return

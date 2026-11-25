@@ -129,6 +129,78 @@ export const followerCollectors = {
     const total = parseMetricNumber(n);
     return total != null ? { total, history: [] } : null;
   },
+
+  async tiktok(drv) {
+    const sleep = drv.sleep || defaultSleep;
+    const r = await drv.withTab('https://www.tiktok.com/tiktokstudio', async (t) => {
+      let studioData = null;
+      for (let i = 0; i < 8; i++) {
+        await sleep(2000);
+        const res = await drv.evaluate(t, `(() => {
+          const href = String(location.href || '');
+          if (/\\/(login|passport|signin)/i.test(href)) return { loggedOut: true };
+          const el = document.querySelector('[data-e2e="followers-count"], [data-e2e="user-followers"]');
+          const domCount = el ? (el.innerText || el.textContent || '').trim() : '';
+          const bodyText = (document.body && document.body.innerText) || '';
+          const navProfile = document.querySelector('a[href^="/@"], [data-e2e="nav-profile"] a[href^="/@"]');
+          const profileHref = navProfile ? (navProfile.getAttribute('href') || '') : '';
+          return { loggedOut: false, domCount, bodyText, profileHref };
+        })()`).catch(() => null);
+        if (!res) continue;
+        if (res.loggedOut) return { loggedOut: true };
+        if (res.domCount || /(?:Total followers|Followers|总粉丝|粉丝数|粉丝)/i.test(res.bodyText || '')) {
+          studioData = res;
+          break;
+        }
+      }
+      const observedAt = new Date().toISOString();
+      let total = null;
+      if (studioData?.domCount) {
+        total = parseMetricNumber(studioData.domCount);
+      }
+      if (total == null && studioData?.bodyText) {
+        const m = studioData.bodyText.match(/(?:Total followers|Followers|总粉丝|粉丝数)\s*[\n:：]?\s*([\d,.]+\s*[万KM]?)/i)
+          || studioData.bodyText.match(/([\d,.]+\s*[万KM]?)\s*(?:Followers|粉丝)/i);
+        if (m) total = parseMetricNumber(m[1]);
+      }
+      if (total == null) {
+        const profileHref = studioData?.profileHref || await drv.evaluate(t, `(() => {
+          const a = document.querySelector('a[href^="/@"]');
+          return a ? a.getAttribute('href') : '';
+        })()`).catch(() => '');
+        if (profileHref && /^\/@[^/?#]+/.test(profileHref)) {
+          const handlePath = profileHref.match(/^\/@[^/?#]+/)[0];
+          await drv.evaluate(t, `(location.href=${JSON.stringify(`https://www.tiktok.com${handlePath}`)},1)`).catch(() => {});
+          for (let j = 0; j < 6; j++) {
+            await sleep(2000);
+            const fallback = await drv.evaluate(t, `(() => {
+              const s = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+              if (s && s.textContent) {
+                try {
+                  const json = JSON.parse(s.textContent);
+                  const cnt = json?.__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo?.stats?.followerCount;
+                  if (cnt != null) return { exact: cnt };
+                } catch {}
+              }
+              const el = document.querySelector('[data-e2e="followers-count"]');
+              return el ? { text: (el.innerText || el.textContent || '').trim() } : null;
+            })()`).catch(() => null);
+            if (fallback?.exact != null) {
+              total = parseMetricNumber(fallback.exact);
+              break;
+            }
+            if (fallback?.text) {
+              total = parseMetricNumber(fallback.text);
+              if (total != null) break;
+            }
+          }
+        }
+      }
+      return { total, observedAt };
+    }, { wait: 6000 });
+    if (!r || r.loggedOut || r.total == null) return null;
+    return { total: r.total, observedAt: r.observedAt, history: [] };
+  },
 };
 
 export function resolveFollowerSeries(rawResult, todayDay = localTodayDay()) {

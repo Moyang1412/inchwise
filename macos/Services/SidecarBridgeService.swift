@@ -32,6 +32,12 @@ final class SidecarBridgeService {
     private let profileCacheLock = NSLock()
     private let nodeQueue = DispatchQueue(label: "inchwise.sidecar.node", qos: .userInitiated)
 
+    func clearProfileCache() {
+        profileCacheLock.lock()
+        profileCache = nil
+        profileCacheLock.unlock()
+    }
+
     /// Finds node off the main thread and answers on it. The search asks the login shell (up to 4 s) and runs
     /// `node --version` on each candidate (3 s each): on the main thread that froze the window on first use. A found
     /// node is kept; a miss is looked for again next time (the user may have just installed it). Callers that ask
@@ -189,11 +195,36 @@ final class SidecarBridgeService {
         return ((object["profiles"] as? [String: Any]) ?? [:]).keys.sorted()
     }
 
-    /// Which sidecar profile serves an account named `brand` in 积微: the same name, or one name containing the
-    /// other (积微 「莫扬Moyang」 ↔ sidecar 「莫扬」). nil when the sidecar has no browser for it yet.
+    /// Exact trimmed/case-folded match (plus explicit 「莫扬」 <-> 「莫扬Moyang」 legacy alias) — never substring matching.
+    static func exactProfile(for brand: String, in profiles: [String]) -> String? {
+        let trimmed = brand.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let exact = profiles.first(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) {
+            return exact
+        }
+        let folded = { (text: String) in
+            text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        let target = folded(trimmed)
+        if let caseFolded = profiles.first(where: { folded($0) == target }) {
+            return caseFolded
+        }
+        if target == "莫扬", let alias = profiles.first(where: { folded($0) == "莫扬moyang" }) {
+            return alias
+        }
+        if target == "莫扬moyang", let alias = profiles.first(where: { folded($0) == "莫扬" }) {
+            return alias
+        }
+        return nil
+    }
+
+    /// Which sidecar profile serves an account named `brand` in 积微: exact/case-folded match (and 莫扬Moyang ↔ 莫扬)
+    /// first, then substring fallback only when no exact match exists. nil when the sidecar has no browser for it yet.
     static func profile(for brand: String, in profiles: [String]) -> String? {
-        if profiles.contains(brand) { return brand }
-        let folded = { (text: String) in text.lowercased().replacingOccurrences(of: " ", with: "") }
+        if let exact = exactProfile(for: brand, in: profiles) { return exact }
+        let folded = { (text: String) in
+            text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "")
+        }
         let target = folded(brand)
         guard !target.isEmpty else { return nil }
         return profiles.filter { !folded($0).isEmpty && (target.contains(folded($0)) || folded($0).contains(target)) }
@@ -217,11 +248,13 @@ final class SidecarBridgeService {
 
     /// Opens only the login pages of the platforms `targetBrand` (the 积微 brand) has accounts on.
     func openBrandLogin(brand: String, targetBrand: String? = nil, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
-        runHubCommand(args: ["login", "--brand", brand] + Self.targetArgs(targetBrand), appRoot: appRoot, timeoutSeconds: 45, completion: completion)
+        let resolvedBrand = ensureBrandProfile(brand: targetBrand ?? brand) ?? ensureBrandProfile(brand: brand) ?? brand
+        runHubCommand(args: ["login", "--brand", resolvedBrand] + Self.targetArgs(targetBrand), appRoot: appRoot, timeoutSeconds: 45, completion: completion)
     }
 
     func runDoctor(brand: String, targetBrand: String? = nil, appRoot: URL, completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
-        runHubCommand(args: ["doctor", "--brand", brand] + Self.targetArgs(targetBrand), appRoot: appRoot, timeoutSeconds: 180, completion: completion)
+        let resolvedBrand = ensureBrandProfile(brand: targetBrand ?? brand) ?? ensureBrandProfile(brand: brand) ?? brand
+        runHubCommand(args: ["doctor", "--brand", resolvedBrand] + Self.targetArgs(targetBrand), appRoot: appRoot, timeoutSeconds: 180, completion: completion)
     }
 
     private static func targetArgs(_ targetBrand: String?) -> [String] {
@@ -233,7 +266,10 @@ final class SidecarBridgeService {
     func collectTelemetry(brand: String?, targetBrand: String? = nil, appRoot: URL,
                           completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
         var args = ["collect"]
-        if let brand, !brand.isEmpty { args += ["--brand", brand] }
+        if let brand, !brand.isEmpty {
+            let resolvedBrand = ensureBrandProfile(brand: targetBrand ?? brand) ?? ensureBrandProfile(brand: brand) ?? brand
+            args += ["--brand", resolvedBrand]
+        }
         if let targetBrand, !targetBrand.isEmpty, brand != nil { args += ["--target-brand", targetBrand] }
         // Every brand is read one after another: give them each the time one gets.
         let brands = brand == nil ? max(1, profileNames().count) : 1
@@ -244,7 +280,8 @@ final class SidecarBridgeService {
     /// work; nil for every listed work of the brand (one after another, with pauses, so it can take a while).
     func collectComments(brand: String, targetBrand: String?, work: String?, appRoot: URL,
                          completion: @escaping @MainActor (SidecarCommandResult) -> Void) {
-        var args = ["comments", "--brand", brand] + Self.targetArgs(targetBrand)
+        let resolvedBrand = ensureBrandProfile(brand: targetBrand ?? brand) ?? ensureBrandProfile(brand: brand) ?? brand
+        var args = ["comments", "--brand", resolvedBrand] + Self.targetArgs(targetBrand)
         if let work, !work.isEmpty { args += ["--work", work] }
         runHubCommand(args: args, appRoot: appRoot, timeoutSeconds: work == nil ? 1800 : 300, completion: completion)
     }
@@ -365,7 +402,7 @@ final class SidecarBridgeService {
     ) {
         guard let sidecarDir = resolveSidecarDirectory(),
               let cfgURL = ensureConfigFile(in: sidecarDir) else {
-            completion(SidecarCommandResult(ok: false, exitCode: 2, output: "", errorText: "没找到浏览器助手的程序目录 sidecar 或它的配置文件（可用环境变量 CUTLOOM_SIDECAR_DIR 指定）"))
+            completion(SidecarCommandResult(ok: false, exitCode: 2, output: "", errorText: "没找到浏览器助手的程序目录 sidecar 或它的配置文件（可用环境变量 INCHWISE_SIDECAR_DIR 指定）"))
             return
         }
         let hubScript = sidecarDir.appendingPathComponent("src/hub.mjs")

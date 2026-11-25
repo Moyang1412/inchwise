@@ -16,6 +16,9 @@ enum IntegrationSelfTests {
             try await documents(directory: directory)
             try await audio(directory: directory)
             try await platformPosts()
+            try await wechatChannelsAndReverseLookup(directory: directory)
+            try await tiktokAndStreamIntegrationChecks(directory: directory)
+            try await m3QuotaAndDiagnosticsChecks(directory: directory)
             let budget = directory.appendingPathComponent("budget")
             let path = "/api/v1/youtube/web_v2/search_channels"
             try check(FollowerAPI.monthlyRequestLimit == 5_000, "US$50 monthly ceiling")
@@ -273,6 +276,156 @@ enum IntegrationSelfTests {
                          text: #"{"code":200,"data":{"filter_detail":{"reason":"fixture"},"aweme_detail":{"aweme_id":"123","desc":"Should not display"}}}"#)
         }
         try await expectFailure("未返回可读") { try await failed.post(link) }
+    }
+
+    private static func wechatChannelsAndReverseLookup(directory: URL) async throws {
+        try check(FollowerAPI.platforms.contains("视频号"), "视频号 in FollowerAPI.platforms")
+        for suffix in ["wechat_search/v2/fetch_search", "wechat_channels/v2/fetch_user_profile",
+                       "wechat_channels/v2/fetch_user_videos", "wechat_channels/v2/fetch_channel_id_to_username",
+                       "youtube/web_v2/get_video_info_v2"] {
+            try check(FollowerAPI.knownPaths.contains("/api/v1/" + suffix), "knownPath \(suffix)")
+        }
+        try check(FollowerAPI.allowedImageURL("http://wx.qlogo.cn/mmhead/abc")?.scheme == "https", "qlogo.cn allowed")
+        try check(FollowerAPI.allowedImageURL("https://finder.video.qq.com/cover.jpg") != nil, "finder.video.qq.com allowed")
+        try check(FollowerAPI.allowedImageURL("https://wx.qpic.cn/avatar.png") != nil, "qpic.cn allowed")
+
+        let searchPayload: [String: Any] = ["items": [
+            ["jumpInfo": ["userName": "gh_official_123"], "nickName": "公众号号"],
+            ["jumpInfo": ["userName": "v2_060000231003b20faec8c4e48b1ac6d4ca05eb35b077@finder"],
+             "nickName": "墨点视频号", "headUrl": "https://wx.qlogo.cn/mmhead/finder1", "fans_count": 3210],
+        ]]
+        let filtered = FollowerAPI.accountCandidates(searchPayload, platform: "视频号")
+        try check(filtered.count == 1 && filtered.first?.id.hasSuffix("@finder") == true && filtered.first?.followers == 3210,
+                  "WeChat search strictly filters v2_...@finder")
+
+        let finderID = "v2_060000231003b20faec8c4e48b1ac6d4ca05eb35b077@finder"
+        let wechatProfileRow = try await FollowerAPI.request(.profile, platform: "视频号", value: finderID, key: fixtureKey) { req in
+            try check(req.timeoutInterval >= 30, "WeChat profile timeout >= 30s")
+            let body = try json(req)
+            try check(body["username"] as? String == finderID && body["raw"] as? Bool == false, "WeChat profile POST body")
+            return try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_user_profile", method: "POST",
+                                text: #"{"code":200,"data":{"username":"\#(finderID)","nickname":"墨点视频号","fans_count":4321,"head_url":"https://wx.qlogo.cn/mmhead/p"}}"#)
+        }
+        try check(try FollowerAPI.followers(wechatProfileRow, platform: "视频号") == 4321, "WeChat fans_count")
+
+        let worksPage1 = try await FollowerAPI.request(.works, platform: "视频号", value: finderID, key: fixtureKey) { req in
+            try check(req.timeoutInterval >= 30, "WeChat works timeout >= 30s")
+            let body = try json(req)
+            try check(body["last_buffer"] as? String == "" && body["raw"] as? Bool == false, "WeChat works POST body")
+            return try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_user_videos", method: "POST",
+                                text: #"{"code":200,"data":{"up_continue":true,"last_buffer":"buf_2","videos":[{"id":"obj1","title":"视频号作品1","read_count":880,"like_count":42,"comment_count":5,"forward_count":11,"fav_count":9,"create_time":1700000000,"media":{"url":"https://finder.video.qq.com/video.mp4","thumb_url":"https://wx.qpic.cn/t1"}}]}}"#)
+        }
+        let parsedWorks = FollowerAPI.workStats(worksPage1, platform: "视频号")
+        try check(parsedWorks.count == 1 && parsedWorks[0].views == 880 && parsedWorks[0].shares == 11
+                  && parsedWorks[0].collects == 9 && parsedWorks[0].coverURL?.absoluteString == "https://wx.qpic.cn/t1",
+                  "WeChat workStats mapping prefers thumb_url over video url")
+        try check(FollowerAPI.nextWorksPage(worksPage1, platform: "视频号") == ["last_buffer": "buf_2"], "WeChat cursor paging")
+
+        // Verify TikHubClient WeChat cover precedence (thumb_url before video url, and video-only url rejected as cover).
+        let wechatLink = try TikHubClient.link(in: "分享视频号链接:https://weixin.qq.com/sph/xyz789.")
+        try check(wechatLink.platform == .wechat && wechatLink.url.absoluteString == "https://weixin.qq.com/sph/xyz789",
+                  "Strip trailing period from share URL")
+        let wcClient = TikHubClient(key: fixtureKey) { req in
+            try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_video_detail", method: "POST",
+                         text: #"{"code":200,"data":{"id":"w2","username":"\#(finderID)","nickname":"墨点视频号","title":"封面优先","media":{"url":"https://finder.video.qq.com/video.mp4","thumb_url":"https://wx.qpic.cn/t1"}}}"#)
+        }
+        let wcPost = try await wcClient.post(wechatLink)
+        try check(wcPost.metadata.coverURL?.absoluteString == "https://wx.qpic.cn/t1"
+                  && wcPost.metadata.noWatermarkVideoURL?.absoluteString == "https://finder.video.qq.com/video.mp4",
+                  "TikHubClient WeChat coverURL prefers thumb_url over mp4 url")
+        let wcNoThumbClient = TikHubClient(key: fixtureKey) { req in
+            try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_video_detail", method: "POST",
+                         text: #"{"code":200,"data":{"id":"w3","username":"\#(finderID)","nickname":"墨点视频号","title":"无封面","media":{"url":"https://finder.video.qq.com/video.mp4"}}}"#)
+        }
+        let wcNoThumbPost = try await wcNoThumbClient.post(wechatLink)
+        try check(wcNoThumbPost.metadata.coverURL == nil, "TikHubClient WeChat coverURL ignores mp4 stream url")
+
+        let root = directory.appendingPathComponent("reverse-lookup")
+        let bVideo = try await FollowerLookup.resolveInput(platform: "B站", input: "https://www.bilibili.com/video/BV1test", key: fixtureKey, workspaceRoot: root) { req in
+            try response(req, .tikHub, "/api/v1/bilibili/web/fetch_one_video_v3", method: "GET",
+                         text: #"{"code":200,"data":{"data":{"View":{"bvid":"BV1test","title":"B站视频","owner":{"mid":602666692,"name":"墨点实验室","face":"http://i0.hdslb.com/bfs/face/a.jpg"},"pubdate":1700000000,"stat":{"view":100}}}}}"#)
+        }
+        try check(bVideo.first?.id == "602666692" && bVideo.first?.name == "墨点实验室" && bVideo.first?.avatarURL?.host == "i0.hdslb.com",
+                  "B站 single-video reverse lookup")
+
+        let wcVideo = try await FollowerLookup.resolveInput(platform: "视频号", input: "https://weixin.qq.com/sph/abc123", key: fixtureKey, workspaceRoot: root) { req in
+            try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_video_detail", method: "POST",
+                         text: #"{"code":200,"data":{"id":"1","username":"\#(finderID)","nickname":"墨点视频号","head_url":"https://wx.qlogo.cn/mmhead/w","title":"视频号分享"}}"#)
+        }
+        try check(wcVideo.first?.id == finderID && wcVideo.first?.avatarURL?.host == "wx.qlogo.cn", "视频号 single-video reverse lookup")
+
+        let ytVideo = try await FollowerLookup.resolveInput(platform: "YouTube", input: "https://youtu.be/dQw4w9WgXcQ", key: fixtureKey, workspaceRoot: root) { req in
+            try response(req, .tikHub, "/api/v1/youtube/web_v2/get_video_info_v2", method: "GET",
+                         text: #"{"code":200,"data":{"channel_id":"UCxyz123456789012345678","channel_name":"MoyangYT","channel_handle":"@moyang","channel_follower_count":"1.5万","thumbnails":[{"url":"https://yt3.ggpht.com/yt1"}]}}"#)
+        }
+        try check(ytVideo.first?.id == "UCxyz123456789012345678" && ytVideo.first?.followers == 15_000, "YouTube single-video reverse lookup")
+
+        let dyVideo = try await FollowerLookup.resolveInput(platform: "抖音", input: "https://www.douyin.com/video/7123456", key: fixtureKey, workspaceRoot: root) { req in
+            try response(req, .tikHub, "/api/v1/douyin/web/fetch_one_video_by_share_url", method: "GET",
+                         text: #"{"code":200,"data":{"aweme_detail":{"aweme_id":"7123456","desc":"抖音作品","author":{"sec_uid":"MS4wDyAuthor","nickname":"抖音作者","unique_id":"dy_handle","avatar_thumb":{"url_list":["https://p1.douyinpic.com/d.jpg"]}},"video":{"play_addr":{"url_list":["https://v26.douyinvod.com/nowm.mp4"]}},"statistics":{"digg_count":9}}}}"#)
+        }
+        try check(dyVideo.first?.id == "MS4wDyAuthor" && dyVideo.first?.handle == "dy_handle", "抖音 single-video reverse lookup")
+
+        let xhsNote = try await FollowerLookup.resolveInput(platform: "小红书", input: "https://www.xiaohongshu.com/explore/65abcdef1234567890abcdef", key: fixtureKey, workspaceRoot: root) { req in
+            try response(req, .tikHub, "/api/v1/xiaohongshu/app_v2/get_image_note_detail", method: "GET",
+                         text: #"{"code":200,"data":{"note_list":[{"id":"65abcdef1234567890abcdef","title":"笔记","user":{"user_id":"5f1234567890abcdef123456","nickname":"小红书作者","red_id":"xhs1","imageb":"https://sns-avatar-qc.xhscdn.com/a.jpg"}}]}}"#)
+        }
+        try check(xhsNote.first?.id == "5f1234567890abcdef123456" && xhsNote.first?.handle == "xhs1", "小红书 single-note reverse lookup")
+
+        let enriched = await FollowerLookup.enrichCandidate(
+            FollowerCandidate(id: finderID, name: "墨点视频号", handle: finderID),
+            platform: "视频号",
+            key: fixtureKey
+        ) { req in
+            try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_user_profile", method: "POST",
+                         text: #"{"code":200,"data":{"username":"\#(finderID)","nickname":"墨点视频号","fans_count":9876,"head_url":"https://wx.qlogo.cn/mmhead/e"}}"#)
+        }
+        try check(enriched.followers == 9876 && enriched.avatarURL?.host == "wx.qlogo.cn", "enrichCandidate populates followers and avatar")
+
+        // Verify http:// share links upgrade to https:// and route to single-video reverse lookup across platforms.
+        let httpCases: [(String, String, String, String, String)] = [
+            ("视频号", "http://weixin.qq.com/sph/abc123", "/api/v1/wechat_channels/v2/fetch_video_detail", "POST",
+             #"{"code":200,"data":{"id":"1","username":"\#(finderID)","nickname":"墨点视频号","title":"视频号HTTP"}}"#),
+            ("B站", "http://b23.tv/abc123", "/api/v1/bilibili/web/fetch_one_video_v3", "GET",
+             #"{"code":200,"data":{"data":{"View":{"bvid":"BVhttp","title":"B站HTTP","owner":{"mid":1001,"name":"UP主"}}}}}"#),
+            ("小红书", "http://xhslink.com/a/abc123", "/api/v1/xiaohongshu/app_v2/get_image_note_detail", "GET",
+             #"{"code":200,"data":{"note_list":[{"id":"n1","title":"笔记HTTP","user":{"user_id":"5f1234567890abcdef123456","nickname":"小红书HTTP"}}]}}"#),
+            ("抖音", "http://v.douyin.com/iRNB5234/", "/api/v1/douyin/web/fetch_one_video_by_share_url", "GET",
+             #"{"code":200,"data":{"aweme_detail":{"aweme_id":"a1","desc":"抖音HTTP","author":{"sec_uid":"MS4wHttp","nickname":"抖音HTTP"}}}}"#),
+        ]
+        for (plat, rawURL, expectedPath, method, payload) in httpCases {
+            let hitPaths = ObservedRequests()
+            let resolved = try await FollowerLookup.resolveInput(platform: plat, input: rawURL, key: fixtureKey, workspaceRoot: root) { req in
+                let path = req.url?.path ?? ""
+                await hitPaths.record(path)
+                if path == "/api/v1/douyin/web/get_sec_user_id" {
+                    return try response(req, .tikHub, path, method: "GET", text: #"{"code":200,"data":{}}"#)
+                }
+                return try response(req, .tikHub, expectedPath, method: method, text: payload)
+            }
+            let recordedPaths = await hitPaths.entries
+            try check(recordedPaths.contains(expectedPath) && !resolved.isEmpty, "http:// share link routed for \(plat)")
+        }
+
+        // Verify baseResponse.ret != 0 (both Int -1 and String "-1") fails in TikHubClient and FollowerAPI.request.
+        for retLiteral in ["-1", "\"-1\""] {
+            let errClient = TikHubClient(key: fixtureKey) { req in
+                try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_video_detail", method: "POST",
+                             text: #"{"code":200,"data":{"baseResponse":{"ret":\#(retLiteral),"errMsg":"err"},"id":"stub","nickname":"stub"}}"#)
+            }
+            try await expectFailure("未返回可读") { try await errClient.post(wechatLink) }
+            try await expectFailure("TikHub") {
+                try await FollowerAPI.request(.profile, platform: "视频号", value: finderID, key: fixtureKey) { req in
+                    try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_user_profile", method: "POST",
+                                 text: #"{"code":200,"data":{"baseResponse":{"ret":\#(retLiteral),"errMsg":"err"}}}"#)
+                }
+            }
+        }
+        let okRetZero = try await FollowerAPI.request(.profile, platform: "视频号", value: finderID, key: fixtureKey) { req in
+            try response(req, .tikHub, "/api/v1/wechat_channels/v2/fetch_user_profile", method: "POST",
+                         text: #"{"code":200,"data":{"baseResponse":{"ret":"0"},"username":"\#(finderID)","fans_count":123}}"#)
+        }
+        try check(try FollowerAPI.followers(okRetZero, platform: "视频号") == 123, "baseResponse.ret == \"0\" succeeds")
     }
 
     private struct FixtureFailure: LocalizedError {

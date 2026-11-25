@@ -48,6 +48,7 @@ struct BenchmarkAccount: Equatable {
         case "抖音": return first(#"(?:(?:^|//)(?:www\.)?)douyin\.com/user/(MS4[A-Za-z0-9_\-]+)(?:[/?#]|$)"#) ?? (text.range(of: #"^MS4[A-Za-z0-9_\-]+$"#, options: .regularExpression) != nil ? text : nil)
         case "小红书": return first(#"(?:(?:^|//)(?:www\.)?)xiaohongshu\.com/user/profile/([0-9a-f]{24})(?:[/?#]|$)"#) ?? (text.range(of: #"^[0-9a-f]{24}$"#, options: .regularExpression) != nil ? text : nil)
         case "YouTube": return first(#"(?:(?:^|//)(?:www\.)?)youtube\.com/channel/(UC[A-Za-z0-9_\-]{22})(?:[/?#]|$)"#) ?? (text.range(of: #"^UC[A-Za-z0-9_\-]{22}$"#, options: .regularExpression) != nil ? text : nil)
+        case "TikTok": return text.range(of: #"^MS4[A-Za-z0-9_\-]+$"#, options: .regularExpression) != nil ? text : nil
         default: return nil
         }
     }

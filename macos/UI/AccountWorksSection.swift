@@ -8,6 +8,8 @@ final class AccountWorksSection: NSView {
 
     var onOpenWork: ((String) -> Void)?
     var onConnect: ((AccountRecord) -> Void)?
+    var onOpenSidecarLogin: ((AccountRecord) -> Void)?
+    var onFocusManualEntry: ((AccountRecord) -> Void)?
 
     private let store: WorkspaceStore
     private let defaults: UserDefaults
@@ -91,18 +93,34 @@ final class AccountWorksSection: NSView {
         sortControl.isHidden = works.count < 2
         if works.isEmpty {
             metaLabel.stringValue = ""
-            let caption: String, button: NSButton
+            let caption: String
+            var buttons: [NSButton] = []
             if bound {
                 caption = fetching ? "正在一页页取这个账号的作品…" : "还没有取过这个账号的作品"
-                button = PanelUI.makePillButton(fetching ? "正在取…" : "取一次作品", symbol: "arrow.down.circle", target: self, action: #selector(refreshTapped))
-                button.isEnabled = !fetching
-            } else {
+                let btn = PanelUI.makePillButton(fetching ? "正在取…" : "取一次作品", symbol: "arrow.down.circle", target: self, action: #selector(refreshTapped))
+                btn.isEnabled = !fetching
+                buttons = [btn]
+            } else if account.platform == "视频号" {
+                caption = "粘贴一条自己的视频号作品链接即可自动绑定并拉取作品，或打开浏览器助手扫码登录视频号助手采集粉丝"
+                let linkBtn = PanelUI.makePillButton("粘贴作品链接绑定…", symbol: "link", target: self, action: #selector(connectTapped))
+                let qrBtn = PanelUI.makeInlineButton("扫码登录视频号助手…", target: self, action: #selector(sidecarLoginTapped))
+                buttons = [linkBtn, qrBtn]
+            } else if FollowerAPI.platforms.contains(account.platform) {
                 caption = "连接这个平台的主页后，这里会列出它发过的视频和每条的数据"
-                button = PanelUI.makePillButton("连接…", symbol: "link", target: self, action: #selector(connectTapped))
+                buttons = [PanelUI.makePillButton("连接…", symbol: "link", target: self, action: #selector(connectTapped))]
+            } else {
+                caption = "此平台暂不支持自动拉取作品列表。可在下方「浏览器助手」登录采集粉丝数，或直接手动录入快照。"
+                let browserBtn = PanelUI.makePillButton("打开浏览器助手登录…", symbol: "globe", target: self, action: #selector(sidecarLoginTapped), style: .quiet)
+                let manualBtn = PanelUI.makeInlineButton("去录入快照", target: self, action: #selector(manualEntryTapped))
+                buttons = [browserBtn, manualBtn]
             }
             let label = PanelUI.makeInlineCaption(caption, size: 12, horizontalCompression: .defaultLow)
             let art = LineArtView(fetching ? .fetching : .works, tint: BrandGlyphs.gradient(for: .accounts).0, size: CGSize(width: 84, height: 60))
-            let words = NSStackView(views: [label, button])
+            let buttonRow = NSStackView(views: buttons)
+            buttonRow.orientation = .horizontal
+            buttonRow.alignment = .centerY
+            buttonRow.spacing = 10
+            let words = NSStackView(views: [label, buttonRow])
             words.orientation = .vertical
             words.alignment = .leading
             words.spacing = 8
@@ -167,6 +185,8 @@ final class AccountWorksSection: NSView {
     }
     @objc private func mediaChanged() { if !isHiddenOrHasHiddenAncestor, window != nil { render() } }
     @objc private func connectTapped() { if let account { onConnect?(account) } }
+    @objc private func sidecarLoginTapped() { if let account { onOpenSidecarLogin?(account) } }
+    @objc private func manualEntryTapped() { if let account { onFocusManualEntry?(account) } }
 
     @objc private func refreshTapped() {
         guard let account, !fetching else { return }

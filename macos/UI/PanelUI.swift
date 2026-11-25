@@ -58,6 +58,11 @@ enum PanelUI {
         light: { NSColor(calibratedWhite: 0.16, alpha: 1) },
         dark: { NSColor(calibratedWhite: 0.88, alpha: 1) }
     )
+    private static let tiktokTeal = ThemeTokens.dynamic(
+        "platform.tiktok",
+        light: { NSColor(srgbRed: 0.00, green: 0.62, blue: 0.62, alpha: 1) },
+        dark: { NSColor(srgbRed: 0.145, green: 0.957, blue: 0.933, alpha: 1) }
+    )
 
     /// 全平台 — every platform added up — drawn in crisp charcoal/chalk ink to anchor the monochrome sketchbook chart.
     static let allPlatformsColor = SketchStyle.ink
@@ -68,7 +73,7 @@ enum PanelUI {
         // (its black-and-white logo). Two blues, or two identical reds, made lines and calendar chips ambiguous.
         case "小红书": return xiaohongshuRed
         case "抖音": return douyinGraphite
-        case "TikTok": return NSColor.systemTeal
+        case "TikTok": return tiktokTeal
         case "B站": return NSColor(calibratedRed: 0.16, green: 0.56, blue: 0.96, alpha: 1)
         case "YouTube": return youtubeRed
         case "视频号": return .systemOrange

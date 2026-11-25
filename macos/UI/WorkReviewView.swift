@@ -4,7 +4,7 @@ import AVKit
 /// 复盘: pick a published video on the left (grouped by the day it went out; ↑/↓ move through them); on the right, its
 /// numbers set against the account's other videos, the local cut playing in place, and two notes — 哪里不足 / 下次怎么改,
 /// with what the previous review said to change. Notes save as you type.
-final class WorkReviewView: NSView {
+final class WorkReviewView: NSView, NSSearchFieldDelegate {
     static let listWidth: CGFloat = 300
     private static let selectionKey = "CutLoom.workReview.selected"
     private static let filterKey = "CutLoom.workReview.filter"
@@ -36,9 +36,12 @@ final class WorkReviewView: NSView {
         control.setAccessibilityLabel("复盘筛选")
         return control
     }()
-    private let brandPopup = NSPopUpButton()
+    let brandPopup = NSPopUpButton()
+    let searchField = NSSearchField()
+    let platformPopup = NSPopUpButton()
+    let performancePopup = NSPopUpButton()
     /// The filter the list shows now: put back when the open work's notes can't be saved before leaving it.
-    private var shownFilter = (segment: 0, brand: 0)
+    private var shownFilter = (segment: 0, brand: 0, platform: "全部平台", performance: 0, search: "")
     private let listStack: NSStackView
     private let listScroll: NSScrollView
     private let listEmpty = NSStackView()
@@ -80,6 +83,13 @@ final class WorkReviewView: NSView {
     var celebrating: (workID: String, until: Date)?
     var commentsFetchingWorkIDs: Set<String> = []
     var commentsStatus: [String: String] = [:]
+    var aiInsightByWorkID: [String: (stamp: String, insight: AICommentInsight)] = [:]
+    var aiInsightLoadingWorkIDs: Set<String> = []
+    var aiInsightErrorByWorkID: [String: String] = [:]
+    var aiInsightTasks: [String: Task<Void, Never>] = [:]
+    var aiInsightGenerations: [String: UInt64] = [:]
+    var deepSeekTransportForTest: IntegrationHTTP.Transport = IntegrationHTTP.production
+    var deepSeekKeyOverrideForTest: String? = nil
     private let detailEmpty = NSView()
 
     init(store: WorkspaceStore, defaults: UserDefaults = .standard) {
@@ -98,19 +108,50 @@ final class WorkReviewView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        aiInsightTasks.values.forEach { $0.cancel() }
+    }
 
     private func buildList() {
         brandPopup.controlSize = .small
         brandPopup.target = self
         brandPopup.action = #selector(filterChanged)
         brandPopup.setAccessibilityLabel("按账号筛选")
+
+        searchField.controlSize = .small
+        searchField.placeholderString = "搜索标题、作者或平台…"
+        searchField.delegate = self
+        searchField.target = self
+        searchField.action = #selector(filterChanged)
+        searchField.setAccessibilityLabel("搜索作品")
+        searchField.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+
+        platformPopup.controlSize = .small
+        platformPopup.target = self
+        platformPopup.action = #selector(filterChanged)
+        platformPopup.addItem(withTitle: "全部平台")
+        platformPopup.setAccessibilityLabel("按平台筛选")
+        platformPopup.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+
+        performancePopup.controlSize = .small
+        performancePopup.target = self
+        performancePopup.action = #selector(filterChanged)
+        performancePopup.addItems(withTitles: ["全部表现", "跑赢平常 ↑", "低迷待诊 ↓"])
+        performancePopup.setAccessibilityLabel("按表现筛选")
+        performancePopup.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+
         progressTitle.font = NSFont.systemFont(ofSize: 15, weight: .medium)   // the work's own title is the bold one
         listMeta.textColor = .secondaryLabelColor
         let titleRow = NSStackView(views: [progressTitle, NSView(), listMeta])
         titleRow.alignment = .firstBaseline
         let filters = NSStackView(views: [filterControl, NSView(), brandPopup])
         filters.alignment = .centerY
+        let subFilters = NSStackView(views: [platformPopup, performancePopup])
+        subFilters.orientation = .horizontal
+        subFilters.distribution = .fillEqually
+        subFilters.alignment = .centerY
+        subFilters.spacing = 6
         // Across all videos rather than one: what kinds do better, and the week at a glance.
         let patterns = PanelUI.makeInlineButton("看规律", target: self, action: #selector(openPatternsTapped))
         patterns.toolTip = "什么样的作品跑赢平常：发布时间、标题、复盘时写下的问题，以及观众在问什么"
@@ -118,14 +159,16 @@ final class WorkReviewView: NSView {
         weekly.toolTip = "这一周的涨粉、发布的作品和下周要做的事"
         let links = NSStackView(views: [patterns, weekly, NSView()])
         links.spacing = 14
-        let header = NSStackView(views: [titleRow, progressBar, filters, links])
+        let header = NSStackView(views: [titleRow, progressBar, searchField, filters, subFilters, links])
         header.orientation = .vertical
         header.alignment = .leading
         header.spacing = 8
-        header.setCustomSpacing(12, after: progressBar)
+        header.setCustomSpacing(10, after: progressBar)
         header.edgeInsets = NSEdgeInsets(top: 20, left: 18, bottom: 8, right: 14)
-        header.setCustomSpacing(10, after: filters)
-        [titleRow, progressBar, filters, links].forEach { $0.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32).isActive = true }
+        header.setCustomSpacing(10, after: subFilters)
+        [titleRow, progressBar, searchField, filters, subFilters, links].forEach {
+            $0.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -32).isActive = true
+        }
 
         let column = NSView()
         let hairline = ThemedLayerView()
@@ -176,11 +219,58 @@ final class WorkReviewView: NSView {
         return list.filter { $0.brand == brand }
     }
 
+    var selectedPlatformFilter: String? {
+        guard platformPopup.indexOfSelectedItem > 0, let title = platformPopup.titleOfSelectedItem else { return nil }
+        return title
+    }
+
+    var trimmedSearchQuery: String {
+        searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func orderedPlatforms(in list: [PublishedWork]) -> [String] {
+        let present = Set(list.map { PanelUI.displayPlatformName($0.platform) })
+        let canonical = AccountRecord.supportedPlatforms.filter { present.contains($0) }
+        let extra = present.subtracting(AccountRecord.supportedPlatforms).sorted()
+        return canonical + extra
+    }
+
+    private func matchesExtraFilters(_ work: PublishedWork) -> Bool {
+        if let platform = selectedPlatformFilter, PanelUI.displayPlatformName(work.platform) != platform {
+            return false
+        }
+        let perfIndex = performancePopup.indexOfSelectedItem
+        if perfIndex == 1 {
+            let tone = ReviewPace.make(value: work.reviewBasis.value, median: medians[work.id])?.tone ?? 0
+            if tone <= 0 { return false }
+        } else if perfIndex == 2 {
+            let tone = ReviewPace.make(value: work.reviewBasis.value, median: medians[work.id])?.tone ?? 0
+            if tone >= 0 { return false }
+        }
+        let query = trimmedSearchQuery
+        if !query.isEmpty {
+            let author = store.account(byID: work.accountID)
+            let hit = work.title.localizedCaseInsensitiveContains(query)
+                || work.brand.localizedCaseInsensitiveContains(query)
+                || work.platform.localizedCaseInsensitiveContains(query)
+                || PanelUI.displayPlatformName(work.platform).localizedCaseInsensitiveContains(query)
+                || (work.caption?.localizedCaseInsensitiveContains(query) ?? false)
+                || (author?.displayName.localizedCaseInsensitiveContains(query) ?? false)
+                || (author?.notes.localizedCaseInsensitiveContains(query) ?? false)
+                || (author?.url.localizedCaseInsensitiveContains(query) ?? false)
+            if !hit { return false }
+        }
+        return true
+    }
+
     /// The list. Under 待复盘 the open work stays listed after its notes save, rather than vanishing mid-sentence.
     private var filteredWorks: [PublishedWork] {
-        let list = brandWorks
-        guard filterControl.selectedSegment == 1 else { return list }
-        return list.filter { !$0.hasReview || $0.id == selectedWorkID }
+        brandWorks.filter { work in
+            if filterControl.selectedSegment == 1, work.hasReview && work.id != selectedWorkID {
+                return false
+            }
+            return matchesExtraFilters(work)
+        }
     }
 
     func reload() {
@@ -192,7 +282,9 @@ final class WorkReviewView: NSView {
         if let chosen, brands.contains(chosen) { brandPopup.selectItem(withTitle: chosen) } else { brandPopup.selectItem(at: 0) }
         brandPopup.isHidden = brands.count < 2
 
-        shownFilter = (filterControl.selectedSegment, brandPopup.indexOfSelectedItem)
+        refreshPlatformPopup(preserving: selectedPlatformFilter)
+
+        syncShownFilter()
         medians = ReviewPace.medians(all)
         updateProgress()
         works = filteredWorks
@@ -223,10 +315,12 @@ final class WorkReviewView: NSView {
         listEmpty.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard !works.isEmpty else {
             let all = store.allPublishedWorks()
+            let hasExtraFilters = selectedPlatformFilter != nil || performancePopup.indexOfSelectedItem > 0 || !trimmedSearchQuery.isEmpty
             // 待复盘 with nothing left: everything is written up, which deserves more than "no works".
-            let allDone = !all.isEmpty && filterControl.selectedSegment == 1 && brandWorks.allSatisfy({ $0.hasReview })
+            let allDone = !all.isEmpty && !hasExtraFilters && filterControl.selectedSegment == 1 && brandWorks.allSatisfy({ $0.hasReview })
             let text = all.isEmpty ? "连接账号、取一次作品后，发过的视频会列在这里。"
-                : allDone ? "这些视频都复盘过了。下一条发出来，记得回来写两句。" : "这个筛选下没有作品。"
+                : allDone ? "这些视频都复盘过了。下一条发出来，记得回来写两句。"
+                : hasExtraFilters ? "当前筛选下没有匹配的视频。" : "这个筛选下没有作品。"
             if all.isEmpty || allDone {
                 let art = LineArtView(allDone ? .allDone : .works, tint: BrandGlyphs.gradient(for: .insights).0, size: CGSize(width: 112, height: 80))
                 listEmpty.addArrangedSubview(art)
@@ -235,6 +329,10 @@ final class WorkReviewView: NSView {
             if all.isEmpty {
                 listEmpty.addArrangedSubview(PanelUI.makePillButton("去账号连接平台", symbol: "link", target: self, action: #selector(openAccountsTapped),
                                                                     tint: BrandGlyphs.gradient(for: .insights).1))
+            } else if hasExtraFilters {
+                listEmpty.addArrangedSubview(PanelUI.makePillButton("清除筛选", symbol: "xmark.circle", target: self,
+                                                                    action: #selector(clearExtraFiltersTapped),
+                                                                    tint: BrandGlyphs.gradient(for: .insights).1, style: .quiet))
             }
             PanelUI.addFullWidthRow(listEmpty, to: listStack)
             return true
@@ -338,11 +436,25 @@ final class WorkReviewView: NSView {
         let switched = selectedWorkID != workID
         selectedWorkID = workID
         if !works.contains(where: { $0.id == workID }) {
-            // 待复盘 keeps the open work listed; another account's work needs the filters cleared.
-            if !brandWorks.contains(where: { $0.id == workID }) { brandPopup.selectItem(at: 0) }
+            // 待复盘 keeps the open work listed; another account/platform/search filter clears so the target opens.
+            if !brandWorks.contains(where: { $0.id == workID }) {
+                brandPopup.selectItem(at: 0)
+                refreshPlatformPopup(preserving: selectedPlatformFilter)
+            }
+            if selectedPlatformFilter != nil || performancePopup.indexOfSelectedItem > 0 || !trimmedSearchQuery.isEmpty {
+                platformPopup.selectItem(at: 0)
+                performancePopup.selectItem(at: 0)
+                searchField.stringValue = ""
+            }
             works = filteredWorks
+            if !works.contains(where: { $0.id == workID }), filterControl.selectedSegment != 0 {
+                filterControl.selectedSegment = 0
+                defaults.set(0, forKey: Self.filterKey)
+                works = filteredWorks
+            }
             updateProgress()
             renderList()
+            syncShownFilter()
         }
         listRows.forEach { $0.isSelectedRow = $0.work.id == workID }
         if switched, window != nil { Motion.crossfade(detailScroll, duration: Motion.quick, key: "review.switch") }
@@ -353,7 +465,7 @@ final class WorkReviewView: NSView {
     /// Scrolls the list to the selected row. Lays the list out first: a fresh list has no row frames yet, and scrolling
     /// to an unplaced row lands somewhere in the middle (复盘 opened from another page showed a list with no selection).
     func revealSelectedRow() {
-        guard let row = listRows.first(where: { $0.work.id == selectedWorkID }) else { return }
+        guard window != nil, let row = listRows.first(where: { $0.work.id == selectedWorkID }) else { return }
         revealedWorkID = selectedWorkID
         listScroll.layoutSubtreeIfNeeded()
         if listRows.first === row {
@@ -364,24 +476,42 @@ final class WorkReviewView: NSView {
         }
     }
 
+    private func refreshPlatformPopup(preserving preferredTitle: String?) {
+        let platforms = orderedPlatforms(in: brandWorks)
+        platformPopup.removeAllItems()
+        platformPopup.addItems(withTitles: ["全部平台"] + platforms)
+        if let preferredTitle, platforms.contains(preferredTitle) {
+            platformPopup.selectItem(withTitle: preferredTitle)
+        } else {
+            platformPopup.selectItem(at: 0)
+        }
+        platformPopup.isEnabled = !platforms.isEmpty
+    }
+
     /// A new filter: the counts follow it, and if the open work isn't in it any more, the first one that is opens
     /// (after its notes save) — so the list, the counts and the editors never speak of different works.
-    @objc private func filterChanged() {
+    @objc func filterChanged() {
         let previousWorkID = selectedWorkID
         defaults.set(filterControl.selectedSegment, forKey: Self.filterKey)
-        let visible = brandWorks.filter { filterControl.selectedSegment == 0 || !$0.hasReview }
+        refreshPlatformPopup(preserving: selectedPlatformFilter)
+        let visible = brandWorks.filter { work in
+            (filterControl.selectedSegment == 0 || !work.hasReview) && matchesExtraFilters(work)
+        }
         if !visible.contains(where: { $0.id == selectedWorkID }) {
             guard commitNotes() else {
                 // Unsaved notes stay with the work they're about: the filter goes back rather than strand them.
                 filterControl.selectedSegment = shownFilter.segment
                 brandPopup.selectItem(at: shownFilter.brand)
+                refreshPlatformPopup(preserving: shownFilter.platform)
+                performancePopup.selectItem(at: shownFilter.performance)
+                searchField.stringValue = shownFilter.search
                 defaults.set(shownFilter.segment, forKey: Self.filterKey)
                 return
             }
             // Nothing left under this filter: an empty detail, not the last brand's work still open for notes.
             selectedWorkID = visible.first?.id
         }
-        shownFilter = (filterControl.selectedSegment, brandPopup.indexOfSelectedItem)
+        syncShownFilter()
         works = filteredWorks
         updateProgress()
         if window != nil { Motion.crossfade(listScroll, duration: Motion.quick, key: "review.filter") }
@@ -389,6 +519,18 @@ final class WorkReviewView: NSView {
         if previousWorkID != selectedWorkID, window != nil { Motion.crossfade(detailScroll, duration: Motion.quick, key: "review.switch") }
         renderDetail()
         revealSelectedRow()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard obj.object as AnyObject? === searchField else { return }
+        filterChanged()
+    }
+
+    @objc private func clearExtraFiltersTapped() {
+        platformPopup.selectItem(at: 0)
+        performancePopup.selectItem(at: 0)
+        searchField.stringValue = ""
+        filterChanged()
     }
 
     @objc private func openAccountsTapped() { onOpenAccounts?() }
@@ -400,6 +542,16 @@ final class WorkReviewView: NSView {
         guard !isHiddenOrHasHiddenAncestor, window != nil else { return }
         listRows.forEach { $0.needsDisplay = true }
         reload()
+    }
+
+    private func syncShownFilter() {
+        shownFilter = (
+            filterControl.selectedSegment,
+            brandPopup.indexOfSelectedItem,
+            platformPopup.titleOfSelectedItem ?? "全部平台",
+            performancePopup.indexOfSelectedItem,
+            searchField.stringValue
+        )
     }
 
     var detailEmptyView: NSView { detailEmpty }

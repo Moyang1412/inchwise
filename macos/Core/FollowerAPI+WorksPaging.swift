@@ -164,6 +164,10 @@ extension FollowerAPI {
             let keys = ["continuation_token", "continuationToken", "continuation", "next_token", "nextToken", "next_page_token"]
             guard let token = all.lazy.compactMap({ text($0, keys) }).first else { return nil }
             return ["continuation_token": token]
+        case "视频号":
+            return wechatNextWorksPage(all)
+        case "TikTok":
+            return tiktokNextWorksPage(all)
         default:
             return nil
         }
@@ -174,7 +178,7 @@ extension FollowerAPI {
         return (value as? String).flatMap { Int($0) }
     }
 
-    private static func truthy(_ value: Any?) -> Bool {
+    static func truthy(_ value: Any?) -> Bool {
         if let flag = value as? Bool { return flag }
         if let number = value as? NSNumber { return number.intValue != 0 }
         if let text = value as? String { return ["1", "true", "yes"].contains(text.lowercased()) }

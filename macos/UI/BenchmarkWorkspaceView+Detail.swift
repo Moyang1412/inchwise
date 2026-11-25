@@ -8,7 +8,7 @@ extension BenchmarkWorkspaceView {
             detailScroll.isHidden = true
             showEmptyDetail(
                 title: "粘贴链接，开始拉片拆解",
-                subtitle: "支持抖音、B站、小红书和 YouTube。下载本地 MP4 后可倍速回看、按 ⌘T 记时间码、一键转写口播并生成 AI 结构拆解。"
+                subtitle: "支持抖音、TikTok、B站、小红书、YouTube 和视频号。下载本地 MP4 后可倍速回看、按 ⌘T 记时间码、一键转写口播并生成 AI 结构拆解。"
             )
             loadedNoteVideoID = nil
             return
@@ -34,6 +34,18 @@ extension BenchmarkWorkspaceView {
         meta.textColor = .secondaryLabelColor
         detailMetaRow.addArrangedSubview(meta)
         detailMetaRow.addArrangedSubview(NSView())
+
+        let scheduleBtn = PanelUI.makePillButton(
+            "转为排期选题",
+            symbol: "calendar.badge.plus",
+            target: self,
+            action: #selector(convertToScheduleTapped),
+            tint: BrandGlyphs.gradient(for: .schedule).1,
+            style: .tinted
+        )
+        scheduleBtn.identifier = NSUserInterfaceItemIdentifier("benchmark.convert-to-schedule")
+        scheduleBtn.toolTip = "将这条对标视频的拆解要点转为排期选题"
+        detailMetaRow.addArrangedSubview(scheduleBtn)
 
         if let url = URL(string: video.sourceURL), ["https", "http"].contains(url.scheme ?? "") {
             let openTarget = ClosureTarget { _ in NSWorkspace.shared.open(url) }
@@ -112,13 +124,13 @@ extension BenchmarkWorkspaceView {
             guard let self else { return }
             defer { self.quickAddButton.isEnabled = true }
             do {
-                let video = try await BenchmarkStudyService.collect(input: raw, store: self.store)
+                let collected = try await BenchmarkStudyService.collectWithPost(input: raw, store: self.store)
                 self.quickAddField.stringValue = ""
                 self.setQuickStatus("已收进拉片库，开始下载本地 MP4…", tone: .systemGreen)
-                self.openVideo(video.id)
+                self.openVideo(collected.video.id)
                 self.onMutated?()
-                if !self.store.benchmarkVideoHasLocalFile(video) {
-                    self.startDownload(videoID: video.id)
+                if !self.store.benchmarkVideoHasLocalFile(collected.video) {
+                    self.startDownload(videoID: collected.video.id, prefetchedPost: collected.post)
                 }
             } catch {
                 self.setQuickStatus(error.localizedDescription, tone: .systemOrange)
@@ -126,7 +138,7 @@ extension BenchmarkWorkspaceView {
         }
     }
 
-    func startDownload(videoID: String) {
+    func startDownload(videoID: String, prefetchedPost: TikHubClient.Post? = nil) {
         guard downloadTasks[videoID] == nil else { return }
         downloadProgressByID[videoID] = BenchmarkDownloadProgress(fraction: nil, stageText: "准备下载…")
         reload()
@@ -137,7 +149,7 @@ extension BenchmarkWorkspaceView {
                 self.downloadProgressByID[videoID] = nil
             }
             do {
-                _ = try await BenchmarkStudyService.download(videoID: videoID, store: self.store) { [weak self] progress in
+                _ = try await BenchmarkStudyService.download(videoID: videoID, store: self.store, progress: { [weak self] progress in
                     guard let self else { return }
                     self.downloadProgressByID[videoID] = progress
                     if let row = self.videoRows.first(where: { $0.video.id == videoID }) {
@@ -146,7 +158,7 @@ extension BenchmarkWorkspaceView {
                     if self.selectedVideoID == videoID {
                         self.videoStage.updateLiveProgress(progress)
                     }
-                }
+                }, prefetchedPost: prefetchedPost)
                 self.setQuickStatus("")
                 self.reload()
                 self.onMutated?()
@@ -223,5 +235,34 @@ extension BenchmarkWorkspaceView {
             }
         }
         if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
+    }
+
+    @objc func convertToScheduleTapped() {
+        guard let video = selectedVideo else { return }
+        onConvertToSchedule?(video)
+    }
+
+    static func schedulePrefill(for video: BenchmarkVideo) -> PublishScheduleSheet.Prefill {
+        let rawTitle = video.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty ? BenchmarkVideoListRow.fallbackTitle(for: video) : rawTitle
+        var sections: [String] = []
+        let notes = video.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !notes.isEmpty {
+            sections.append("【拉片笔记】\n" + String(notes.prefix(800)))
+        }
+        let breakdown = video.aiBreakdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !breakdown.isEmpty {
+            sections.append("【AI 结构拆解】\n" + String(breakdown.prefix(800)))
+        }
+        let url = video.sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !url.isEmpty {
+            sections.append("参考对标：" + url)
+        }
+        return PublishScheduleSheet.Prefill(
+            title: title,
+            platforms: [PanelUI.displayPlatformName(video.platform)],
+            notes: sections.joined(separator: "\n\n"),
+            benchmarkVideoID: video.id
+        )
     }
 }

@@ -345,9 +345,7 @@ final class BenchmarkVideoStage: NSView {
             stripGlyph.image = NSImage(systemSymbolName: "film.stack", accessibilityDescription: "准备下载")
             stripGlyph.contentTintColor = accent
             stripTitle.stringValue = "下载本地 MP4 或拖入视频开始拉片"
-            stripSubtitle.stringValue = BenchmarkVideoDownloader.hasYTDLP
-                ? "支持倍速回看、±3秒微调、快捷键 ⌘T 记时间码与口播转写"
-                : "本机未检测到 yt-dlp，可直接拖入本地 MP4，或运行 brew install yt-dlp"
+            stripSubtitle.stringValue = Self.pendingStripSubtitle(for: video.platform)
             stripSubtitle.textColor = .secondaryLabelColor
         }
 
@@ -358,6 +356,16 @@ final class BenchmarkVideoStage: NSView {
                                                tint: .secondaryLabelColor, style: .quiet)
         stripActionHost.addArrangedSubview(downloadBtn)
         stripActionHost.addArrangedSubview(importBtn)
+    }
+
+    static func pendingStripSubtitle(for platform: String, hasYTDLP: Bool = BenchmarkVideoDownloader.hasYTDLP) -> String {
+        if hasYTDLP {
+            return "支持倍速回看、±3秒微调、快捷键 ⌘T 记时间码与口播转写"
+        }
+        if ["抖音", "TikTok", "视频号", "小红书"].contains(platform) {
+            return "本机未检测到 yt-dlp：将尝试 TikHub 无水印直链下载，也可拖入本地 MP4"
+        }
+        return "本机未检测到 yt-dlp，可直接拖入本地 MP4，或运行 brew install yt-dlp"
     }
 
     private func updateFileCaption(video: BenchmarkVideo, fileURL: URL?) {

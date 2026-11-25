@@ -15,6 +15,29 @@ struct TikHubClient: Sendable {
         let platform: Platform
     }
 
+    struct VideoMetadata: Sendable, Equatable {
+        let authorID: String?
+        let authorName: String?
+        let authorHandle: String?
+        let authorAvatarURL: URL?
+        let coverURL: URL?
+        let noWatermarkVideoURL: URL?
+        let videoStreamURLs: [URL]
+
+        init(authorID: String? = nil, authorName: String? = nil, authorHandle: String? = nil,
+             authorAvatarURL: URL? = nil, coverURL: URL? = nil, noWatermarkVideoURL: URL? = nil,
+             videoStreamURLs: [URL] = []) {
+            self.authorID = authorID
+            self.authorName = authorName
+            self.authorHandle = authorHandle
+            self.authorAvatarURL = authorAvatarURL
+            self.coverURL = coverURL
+            let streams = videoStreamURLs.isEmpty ? (noWatermarkVideoURL.map { [$0] } ?? []) : videoStreamURLs
+            self.videoStreamURLs = streams
+            self.noWatermarkVideoURL = noWatermarkVideoURL ?? streams.first
+        }
+    }
+
     struct Post: Sendable {
         let link: Link
         let title: String
@@ -22,6 +45,19 @@ struct TikHubClient: Sendable {
         let description: String?
         let publishedAt: Date?
         let metrics: [(label: String, value: Int64)]
+        let metadata: VideoMetadata
+
+        init(link: Link, title: String, author: String?, description: String?,
+             publishedAt: Date?, metrics: [(label: String, value: Int64)],
+             metadata: VideoMetadata = .init()) {
+            self.link = link
+            self.title = title
+            self.author = author
+            self.description = description
+            self.publishedAt = publishedAt
+            self.metrics = metrics
+            self.metadata = metadata
+        }
     }
 
     private let http: IntegrationHTTP
@@ -34,30 +70,56 @@ struct TikHubClient: Sendable {
         guard text.utf8.count <= 8192 else { throw IntegrationError.message("分享文案太长，请只粘贴作品链接。") }
         let pattern = try NSRegularExpression(pattern: #"https?://[^\s<>\x{3000}-\x{303F}，。！？；：“”‘’「」『』【】《》()（）\[\]"]+"#, options: [.caseInsensitive])
         let links = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match -> Link? in
-            guard let range = Range(match.range, in: text),
-                  let url = integrationWebURL(String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ",;!"))),
-                  url.scheme?.lowercased() == "https", url.port == nil || url.port == 443,
-                  let host = url.host?.lowercased() else { return nil }
-            let path = url.path.lowercased()
+            guard let range = Range(match.range, in: text) else { return nil }
+            let cleaned = String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;!)]}\"'"))
+            guard let parsed = integrationWebURL(cleaned),
+                  let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  let host = parsed.host?.lowercased() else { return nil }
+            if scheme == "https" {
+                guard parsed.port == nil || parsed.port == 443 else { return nil }
+            } else {
+                guard parsed.port == nil || parsed.port == 80 else { return nil }
+            }
+            let path = parsed.path.lowercased()
             let platform: Platform
             func inDomain(_ domain: String) -> Bool { host == domain || host.hasSuffix(".\(domain)") }
             let hasPath = !path.isEmpty && path != "/"
-            if (host == "v.douyin.com" && hasPath) || (inDomain("douyin.com") && (path.hasPrefix("/video/") || path.hasPrefix("/note/"))) {
+            if (host == "v.douyin.com" && hasPath)
+                || (inDomain("iesdouyin.com") && path.hasPrefix("/share/video/"))
+                || (inDomain("douyin.com") && (path.hasPrefix("/video/") || path.hasPrefix("/note/")
+                                               || (parsed.query?.lowercased().contains("modal_id=") == true))) {
                 platform = .douyin
             } else if ((inDomain("xhslink.com") || inDomain("xhslink.cn")) && hasPath)
-                        || (inDomain("xiaohongshu.com") && (path.hasPrefix("/explore/") || path.hasPrefix("/discovery/item/"))) {
+                        || (inDomain("xiaohongshu.com") && (path.hasPrefix("/explore/") || path.hasPrefix("/discovery/item/")
+                                                            || (path.hasPrefix("/user/profile/") && parsed.pathComponents.count >= 5))) {
                 platform = .xiaohongshu
-            } else if (host == "b23.tv" && hasPath) || (inDomain("bilibili.com") && path.hasPrefix("/video/")) {
+            } else if ((host == "b23.tv" || host == "bili2233.cn") && hasPath)
+                        || (inDomain("bilibili.com") && path.hasPrefix("/video/")) {
                 platform = .bilibili
             } else if host == "weixin.qq.com" && path.hasPrefix("/sph/") && path.count > 5 {
                 platform = .wechat
             } else if (["vm.tiktok.com", "vt.tiktok.com"].contains(host) && hasPath)
-                        || (inDomain("tiktok.com") && (path.hasPrefix("/t/") || (path.hasPrefix("/@") && path.contains("/video/")))) {
+                        || (inDomain("tiktok.com") && (path.hasPrefix("/t/") || path.hasPrefix("/video/") || (path.hasPrefix("/@") && path.contains("/video/")))) {
                 platform = .tiktok
             } else {
                 return nil
             }
-            return Link(url: url, platform: platform)
+            let finalURL: URL
+            if scheme == "http" {
+                if parsed.port == nil, cleaned.lowercased().hasPrefix("http://"),
+                   let upgraded = integrationWebURL("https://" + cleaned.dropFirst(7)) {
+                    finalURL = upgraded
+                } else {
+                    var comps = URLComponents(url: parsed, resolvingAgainstBaseURL: false)
+                    comps?.scheme = "https"
+                    if comps?.port == 80 { comps?.port = nil }
+                    guard let upgraded = comps?.url else { return nil }
+                    finalURL = upgraded
+                }
+            } else {
+                finalURL = parsed
+            }
+            return Link(url: finalURL, platform: platform)
         }
         guard let link = links.first else {
             throw IntegrationError.message("未识别到受支持的 HTTPS 作品链接（小红书、抖音、B站、视频号或 TikTok）。")
@@ -79,7 +141,7 @@ struct TikHubClient: Sendable {
         case .bilibili:
             data = try await get("/api/v1/bilibili/web/fetch_one_video_v3", field: "url", url: url)
         case .wechat:
-            data = try await http.post("/api/v1/wechat_channels/v2/fetch_video_detail", json: ["share_url": url, "raw": false]).0
+            data = try await http.post("/api/v1/wechat_channels/v2/fetch_video_detail", json: ["share_url": url, "raw": false], timeout: max(IntegrationLimits.quick, 30)).0
         case .tiktok:
             data = try await get("/api/v1/tiktok/app/v3/fetch_one_video_by_share_url", field: "share_url", url: url)
         }
@@ -102,15 +164,28 @@ struct TikHubClient: Sendable {
 
         let item: Object
         let author: String?
+        let authorID: String?
+        let authorHandle: String?
+        let authorAvatarURL: URL?
+        let coverURL: URL?
+        let videoStreamURLs: [URL]
         let time: Any?
         let fields: [(String, Any?)]
+        var extraDescription: String?
         switch link.platform {
         case .douyin, .tiktok:
             item = (root["aweme_detail"] as? Object) ?? (root["aweme_info"] as? Object) ?? (root["item"] as? Object)
                 ?? (root["aweme_details"] as? [Object])?.first ?? (root["aweme_list"] as? [Object])?.first
                 ?? (root["item_list"] as? [Object])?.first ?? root
             guard item["aweme_id"] != nil || item["item_id"] != nil else { throw unavailable }
-            author = string((item["author"] as? Object)?["nickname"]) ?? string(item["author"])
+            let authorRow = item["author"] as? Object
+            author = string(authorRow?["nickname"]) ?? string(item["author"])
+            authorID = string(authorRow?["sec_uid"]) ?? string(authorRow?["sec_user_id"])
+            authorHandle = string(authorRow?["unique_id"]) ?? string(authorRow?["short_id"])
+            authorAvatarURL = authorRow.flatMap(FollowerAPI.avatar)
+            let video = item["video"] as? Object
+            coverURL = FollowerAPI.imageFromWorkValue(video?["cover"]) ?? FollowerAPI.imageFromWorkValue(video?["origin_cover"])
+            videoStreamURLs = douyinTikTokStreamURLs(video: video)
             time = item["create_time"]
             let stats = item["statistics"] as? Object ?? [:]
             fields = [("播放", stats["play_count"]), ("点赞", stats["digg_count"]), ("评论", stats["comment_count"]),
@@ -120,7 +195,15 @@ struct TikHubClient: Sendable {
             guard !hasError(payload) else { throw unavailable }
             item = (payload["note_list"] as? [Object])?.first ?? (payload["note"] as? Object) ?? payload
             guard item["id"] != nil || item["note_id"] != nil else { throw unavailable }
-            author = string((item["user"] as? Object)?["nickname"])
+            let userRow = item["user"] as? Object
+            author = string(userRow?["nickname"])
+            authorID = userRow.flatMap { FollowerAPI.text($0, ["user_id", "userid", "id"]) }
+            authorHandle = string(userRow?["red_id"]) ?? string(userRow?["redid"])
+            authorAvatarURL = userRow.flatMap(FollowerAPI.avatar)
+            coverURL = FollowerAPI.imageFromWorkValue(item["cover"])
+                ?? FollowerAPI.imageFromWorkValue(item["images_list"])
+                ?? FollowerAPI.imageFromWorkValue(item["image_list"])
+            videoStreamURLs = xiaohongshuStreamURLs(item: item)
             time = item["time"] ?? item["publish_time"]
             let stats = (item["interact_info"] as? Object) ?? item
             fields = [("浏览", item["view_count"]), ("点赞", stats["liked_count"]), ("评论", stats["comments_count"] ?? stats["comment_count"]),
@@ -130,7 +213,13 @@ struct TikHubClient: Sendable {
             guard !hasError(payload) else { throw unavailable }
             item = (payload["View"] as? Object) ?? (payload["view"] as? Object) ?? (payload["video_info"] as? Object) ?? payload
             guard item["bvid"] != nil || item["aid"] != nil else { throw unavailable }
-            author = string((item["owner"] as? Object)?["name"])
+            let ownerRow = item["owner"] as? Object
+            author = string(ownerRow?["name"])
+            authorID = ownerRow.flatMap { FollowerAPI.text($0, ["mid"]) }
+            authorHandle = authorID
+            authorAvatarURL = ownerRow.flatMap(FollowerAPI.avatar)
+            coverURL = FollowerAPI.imageFromWorkValue(item["pic"]) ?? FollowerAPI.imageFromWorkValue(item["cover"])
+            videoStreamURLs = []
             time = item["pubdate"]
             let stats = item["stat"] as? Object ?? [:]
             fields = [("播放", stats["view"]), ("点赞", stats["like"]), ("评论", stats["reply"]), ("收藏", stats["favorite"]),
@@ -138,18 +227,31 @@ struct TikHubClient: Sendable {
         case .wechat:
             item = root
             guard item["id"] != nil || item["object_id"] != nil || item["objectId"] != nil else { throw unavailable }
-            author = string(item["nickname"])
-            time = item["create_time"]
+            let contactRow = item["contact"] as? Object
+            let objectDesc = item["objectDesc"] as? Object
+            author = string(item["nickname"]) ?? string(contactRow?["nickname"])
+            authorID = string(item["username"]) ?? string(contactRow?["username"])
+            authorHandle = authorID
+            authorAvatarURL = FollowerAPI.avatar(item) ?? contactRow.flatMap(FollowerAPI.avatar)
+            coverURL = FollowerAPI.wechatWorkCover(item)
+            videoStreamURLs = wechatMediaURLs(item["media"]) + wechatMediaURLs(objectDesc?["media"])
+            extraDescription = string(objectDesc?["description"])
+            time = item["create_time"] ?? item["createtime"] ?? objectDesc?["createTime"]
             fields = [("浏览", item["read_count"]), ("点赞", item["like_count"]), ("评论", item["comment_count"]),
                       ("收藏", item["fav_count"]), ("分享", item["forward_count"])]
         }
         guard !hasError(item) else { throw unavailable }
-        let description = string(item["desc"]) ?? string(item["description"])
+        let description = string(item["desc"]) ?? string(item["description"]) ?? extraDescription
         let title = string(item["title"]) ?? string(item["short_title"]) ?? string(item["preview_title"])
             ?? description?.split(whereSeparator: \.isNewline).first.map(String.init)
         guard let title = title ?? author.map({ "\($0)的\(link.platform.rawValue)作品" }) else { throw unavailable }
+        let dedupedStreams = deduplicatedURLs(videoStreamURLs)
+        let metadata = VideoMetadata(authorID: authorID, authorName: author, authorHandle: authorHandle,
+                                     authorAvatarURL: authorAvatarURL, coverURL: coverURL,
+                                     noWatermarkVideoURL: dedupedStreams.first, videoStreamURLs: dedupedStreams)
         return Post(link: link, title: String(title.prefix(160)), author: author, description: description, publishedAt: date(time),
-                    metrics: fields.compactMap { label, value in count(value).flatMap { $0 < 0 ? nil : (label, $0) } })
+                    metrics: fields.compactMap { label, value in count(value).flatMap { $0 < 0 ? nil : (label, $0) } },
+                    metadata: metadata)
     }
 
     private typealias Object = [String: Any]
@@ -161,6 +263,7 @@ struct TikHubClient: Sendable {
             || string(object["filter_detail"]) != nil { return true }
         if let status = count(object["status_code"]), status != 0 && status != 200 { return true }
         if let status = count(object["code"]), status != 0 && status != 200 { return true }
+        if let base = object["baseResponse"] as? Object, let ret = count(base["ret"]), ret != 0 { return true }
         return false
     }
 
@@ -173,6 +276,81 @@ struct TikHubClient: Sendable {
         if let text = value as? String { return Int64(text.trimmingCharacters(in: .whitespaces)) }
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return Int64(number.stringValue) }
         return nil
+    }
+
+    static func httpsUpgradeURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let candidate: String
+        if trimmed.hasPrefix("//") {
+            candidate = "https:" + trimmed
+        } else if trimmed.lowercased().hasPrefix("http://") {
+            candidate = "https://" + trimmed.dropFirst(7)
+        } else {
+            candidate = trimmed
+        }
+        guard let url = integrationWebURL(candidate),
+              url.scheme?.lowercased() == "https",
+              url.port == nil || url.port == 443 else { return nil }
+        return url
+    }
+
+    private func deduplicatedURLs(_ urls: [URL]) -> [URL] {
+        var seen = Set<String>()
+        return urls.filter { seen.insert($0.absoluteString).inserted }
+    }
+
+    private func douyinTikTokStreamURLs(video: Object?) -> [URL] {
+        guard let video else { return [] }
+        var out: [URL] = []
+        for key in ["play_addr", "play_addr_h264", "play_addr_bytevc1"] {
+            if let list = (video[key] as? Object)?["url_list"] as? [Any] {
+                out += list.compactMap { ($0 as? String).flatMap(Self.httpsUpgradeURL) }
+            }
+        }
+        if let bitRates = video["bit_rate"] as? [Object] {
+            for rate in bitRates {
+                if let list = (rate["play_addr"] as? Object)?["url_list"] as? [Any] {
+                    out += list.compactMap { ($0 as? String).flatMap(Self.httpsUpgradeURL) }
+                }
+            }
+        }
+        return out
+    }
+
+    private func xiaohongshuStreamURLs(item: Object) -> [URL] {
+        var out: [URL] = []
+        let video = item["video"] as? Object
+        if let stream = (video?["media"] as? Object)?["stream"] as? Object {
+            for codec in ["h264", "h265"] {
+                let entries = (stream[codec] as? [Object]) ?? (stream[codec] as? Object).map { [$0] } ?? []
+                for entry in entries {
+                    if let master = string(entry["master_url"]).flatMap(Self.httpsUpgradeURL) { out.append(master) }
+                    if let backups = entry["backup_urls"] as? [Any] {
+                        out += backups.compactMap { ($0 as? String).flatMap(Self.httpsUpgradeURL) }
+                    }
+                }
+            }
+        }
+        for raw in [string(video?["url"]), string((item["video_info"] as? Object)?["url"])].compactMap({ $0 }) {
+            if let url = Self.httpsUpgradeURL(raw) { out.append(url) }
+        }
+        return out
+    }
+
+    private func wechatMediaURLs(_ media: Any?) -> [URL] {
+        let imageExts = Set(["jpg", "jpeg", "png", "webp", "gif"])
+        let rows: [Object] = (media as? [Object]) ?? (media as? Object).map { [$0] } ?? []
+        var out: [URL] = []
+        for row in rows {
+            for key in ["full_url", "video_url", "url"] {
+                guard let raw = string(row[key]), let url = Self.httpsUpgradeURL(raw) else { continue }
+                let ext = url.pathExtension.lowercased()
+                guard !imageExts.contains(ext) else { continue }
+                out.append(url)
+            }
+        }
+        return out
     }
 
     private func date(_ value: Any?) -> Date? {

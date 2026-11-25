@@ -269,14 +269,17 @@ extension AccountsWorkspaceView {
             label.toolTip = "每天自动更新" + (today ? "" : "；今天还没取到，显示的是最近一次的数")
             source = label
         } else if stat?.canConnect == true {
-            let connect = PanelUI.makeInlineButton("连接…", target: self, action: #selector(connectPlatformTapped(_:)))
+            let isWeChat = account.platform == "视频号"
+            let connect = PanelUI.makeInlineButton(isWeChat ? "绑定 / 扫码…" : "连接…", target: self, action: #selector(connectPlatformTapped(_:)))
             connect.alignment = .left
             connect.identifier = NSUserInterfaceItemIdentifier(account.id)
-            connect.toolTip = "用 TikHub 找到这个平台上的主页，之后每天自动更新粉丝数"
+            connect.toolTip = isWeChat
+                ? "粘贴视频号作品链接绑定，或扫码登录视频号助手"
+                : "用 TikHub 找到这个平台上的主页，之后每天自动更新粉丝数"
             source = connect
         } else {
             source = StatusDotLabel(text: "手动" + (stat?.latestDate.map { " · " + Self.shortDay($0) } ?? ""), tint: .secondaryLabelColor, dotSize: 6)
-            source.toolTip = "手动录入的粉丝数" + (stat?.latestDate.map { "；最近一条：\($0)" } ?? "")
+            source.toolTip = "可在下方浏览器助手登录采集，或手动录入粉丝数" + (stat?.latestDate.map { "；最近一条：\($0)" } ?? "")
         }
         let more = PanelUI.makeMoreMenuButton(Self.detachedItems(makeAccountMenu(for: account)))
         more.identifier = NSUserInterfaceItemIdentifier("accounts.platform-menu.\(account.id)")
@@ -321,10 +324,10 @@ extension AccountsWorkspaceView {
         return (sender as? NSView)?.identifier?.rawValue
     }
 
-    @objc func newBrandTapped() { presentAccountModal(existing: nil) }
+    @objc func newBrandTapped() { onNewAccount?(nil) }
 
     @objc func addPlatformTapped(_ sender: Any?) {
-        presentAccountModal(existing: nil, brand: Self.brand(from: sender) ?? selectedBrand)
+        onNewAccount?(Self.brand(from: sender) ?? selectedBrand)
     }
 
     @objc func connectPlatformTapped(_ sender: Any?) {

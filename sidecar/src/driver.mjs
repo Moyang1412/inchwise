@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { onAbort } from './abort.mjs';
 import { createChromeShim } from './chrome-shim.mjs';
+import { LOGIN_PAGES } from './config.mjs';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -56,10 +57,62 @@ export class ChromeDriver {
     }
   }
 
+  async checkTikTokLogin() {
+    const url = LOGIN_PAGES.tiktok || 'https://www.tiktok.com/tiktokstudio';
+    const sleepFn = this.deps.sleep || sleep;
+    const t = await this.shim.chrome.tabs.create({ url, active: false });
+    const forget = onAbort(() => this.shim.chrome.tabs.remove(t.id));
+    try {
+      for (let i = 0; i < 8; i++) {
+        await sleepFn(2500);
+        const tabInfo = this.shim.chrome.tabs.get
+          ? await this.shim.chrome.tabs.get(t.id).catch(() => null)
+          : null;
+        const tabUrl = String(tabInfo?.url || '');
+        if (/\/(login|passport|signin)/i.test(tabUrl)) {
+          return { ok: false, reason: 'TikTok 没有登录（跳到了登录页）' };
+        }
+        const state = await this.evaluate(t.id, `(() => {
+          const href = String(location.href || '');
+          const text = (document.body && document.body.innerText) || '';
+          const hasStudio = Boolean(document.querySelector('[data-e2e="profile-icon"], [data-e2e="upload-icon"], a[href^="/@"]'));
+          return { href, text, hasStudio };
+        })()`).catch(() => null);
+        if (!state) continue;
+        if (/\/(login|passport|signin)/i.test(state.href || '')) {
+          return { ok: false, reason: 'TikTok 没有登录（跳到了登录页）' };
+        }
+        if (/Log in to TikTok|Use QR code|扫码登录|Sign up for TikTok/i.test(state.text || '')) {
+          return { ok: false, reason: 'TikTok 没有登录（页面显示登录框）' };
+        }
+        if (state.hasStudio || /TikTok Studio|Upload|Analytics|Followers|上传|数据概览|粉丝/i.test(state.text || '')) {
+          return { ok: true };
+        }
+      }
+      return { ok: false, reason: 'TikTok 登录状态超时未确认' };
+    } finally {
+      forget();
+      await this.shim.chrome.tabs.remove(t.id).catch(() => {});
+    }
+  }
+
   async checkLogin(ids) {
     const libs = await this.loadPlugin();
     await this.ensure();
-    return libs.pub.preflight(ids, { keepTabs: false });
+    const adapters = libs.pub?.ADAPTERS || {};
+    const pluginIds = ids.filter((id) => Boolean(adapters[id]));
+    const nativeIds = ids.filter((id) => !adapters[id]);
+    const out = pluginIds.length > 0
+      ? await libs.pub.preflight(pluginIds, { keepTabs: false })
+      : {};
+    for (const id of nativeIds) {
+      if (id === 'tiktok') {
+        out[id] = await this.checkTikTokLogin();
+      } else {
+        out[id] = { ok: false, skipped: true, reason: '外部发布插件暂不支持该平台登录体检' };
+      }
+    }
+    return out;
   }
 
   async openForLogin(urls) {

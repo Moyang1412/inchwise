@@ -7,6 +7,7 @@ import AppKit
 final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     var onSelectDay: ((String) -> Void)?
     var onOpenEntry: ((CalendarPublishEntry) -> Void)?
+    var onCreateScheduleOnDay: ((String) -> Void)?
     /// Arrow keys: -1/+1 for a day, -7/+7 for a week. The owner may change month.
     var onMoveSelection: ((Int) -> Void)?
     var selectedDay = "" {
@@ -30,6 +31,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     private var playRects: [(day: String, rect: NSRect)] = []
     private var cellRects: [(day: String, rect: NSRect)] = []
     private var chipRects: [(entry: CalendarPublishEntry, rect: NSRect)] = []
+    private var hoveredAddRect: (day: String, rect: NSRect)?
     private static let headerHeight: CGFloat = 22
     private static let chipHeight: CGFloat = 18
 
@@ -80,12 +82,14 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
 
     var entryCountForTest: Int { byDay.values.reduce(0) { $0 + $1.count } }
     func chipRectsForTest() -> [(String, NSRect)] { layoutCells(); return chipRects.map { ($0.entry.title, $0.rect) } }
+    func addRectForTest(day: String) -> NSRect? { layoutCells(); return cells.first { $0.key == day }?.addRect }
 
     /// One day's place in the grid, worked out when the month, its videos or the size change — not on every draw, so
     /// moving the pointer across days repaints just the two cells it leaves and enters.
     private struct Cell {
         let key: String, date: Date, rect: NSRect, inMonth: Bool, isFuture: Bool, isToday: Bool
         let number: String, numberOrigin: NSPoint, numberSize: NSSize
+        let addRect: NSRect?
         let play: (text: String, origin: NSPoint)?
         let chips: [(entry: CalendarPublishEntry, rect: NSRect)]
         let more: (text: String, origin: NSPoint)?
@@ -143,6 +147,17 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
                 playRects.append((key, hit))
                 addToolTip(hit, owner: self, userData: nil)
             }
+            let addRect: NSRect?
+            if rect.width >= 48 {
+                let side: CGFloat = 15
+                let addX = play == nil ? (rect.maxX - 5 - side) : (numberOrigin.x + numberSize.width + (isToday ? 10 : 6))
+                let addY = numberOrigin.y + (numberSize.height - side) / 2
+                let candidate = NSRect(x: addX, y: addY, width: side, height: side)
+                let overlapsPlay = play.map { candidate.maxX > $0.origin.x - 4 } ?? false
+                addRect = overlapsPlay ? nil : candidate
+            } else {
+                addRect = nil
+            }
             var chips: [(entry: CalendarPublishEntry, rect: NSRect)] = []
             var more: (text: String, origin: NSPoint)?
             if let list = byDay[key], !list.isEmpty {
@@ -163,7 +178,7 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
             }
             cells.append(Cell(key: key, date: date, rect: rect, inMonth: calendar.isDate(date, equalTo: month, toGranularity: .month),
                               isFuture: key > todayKey, isToday: isToday, number: number, numberOrigin: numberOrigin,
-                              numberSize: numberSize, play: play, chips: chips, more: more))
+                              numberSize: numberSize, addRect: addRect, play: play, chips: chips, more: more))
         }
         window?.invalidateCursorRects(for: self)
     }
@@ -244,6 +259,26 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
                 ]
                 (play.text as NSString).draw(at: play.origin, withAttributes: attrs)
             }
+            if key == hoveredDay, let addRect = item.addRect {
+                hoveredAddRect = (key, addRect)
+                let addPath = NSBezierPath(roundedRect: addRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+                SketchStyle.paper.setFill()
+                addPath.fill()
+                SketchStyle.inkBorder.setStroke()
+                addPath.lineWidth = 0.85
+                addPath.stroke()
+                let plus = NSBezierPath()
+                plus.move(to: NSPoint(x: addRect.midX - 3, y: addRect.midY))
+                plus.line(to: NSPoint(x: addRect.midX + 3, y: addRect.midY))
+                plus.move(to: NSPoint(x: addRect.midX, y: addRect.midY - 3))
+                plus.line(to: NSPoint(x: addRect.midX, y: addRect.midY + 3))
+                plus.lineWidth = 1.2
+                plus.lineCapStyle = .round
+                SketchStyle.ink.setStroke()
+                plus.stroke()
+            } else if hoveredAddRect?.day == key {
+                hoveredAddRect = nil
+            }
             for chip in item.chips { drawChip(chip.entry, in: chip.rect, dark: dark) }
             if let more = item.more { (more.text as NSString).draw(at: more.origin, withAttributes: Self.moreAttrs) }
         }
@@ -321,7 +356,11 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
         case 126: onMoveSelection?(-7)
         case 125: onMoveSelection?(7)
         case 36, 76:
-            if let entry = byDay[selectedDay]?.first(where: { $0.state == .published }) { onOpenEntry?(entry) } else { NSSound.beep() }
+            if let entry = byDay[selectedDay]?.first(where: { $0.state == .published }) ?? byDay[selectedDay]?.first {
+                onOpenEntry?(entry)
+            } else {
+                NSSound.beep()
+            }
         default: super.keyDown(with: event)
         }
     }
@@ -335,15 +374,29 @@ final class PublishCalendarGridView: NSView, NSViewToolTipOwner {
     override func mouseMoved(with event: NSEvent) {
         layoutCells()
         let point = convert(event.locationInWindow, from: nil)
-        hoveredDay = cellRects.first(where: { $0.rect.contains(point) })?.day
+        let nextDay = cellRects.first(where: { $0.rect.contains(point) })?.day
+        hoveredDay = nextDay
+        if let nextDay, let cell = cells.first(where: { $0.key == nextDay }), let addRect = cell.addRect {
+            hoveredAddRect = (nextDay, addRect)
+        } else {
+            hoveredAddRect = nil
+        }
     }
 
-    override func mouseExited(with event: NSEvent) { hoveredDay = nil }
+    override func mouseExited(with event: NSEvent) {
+        hoveredDay = nil
+        hoveredAddRect = nil
+    }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         layoutCells()
         let point = convert(event.locationInWindow, from: nil)
+        if let hoveredAddRect, hoveredAddRect.day == hoveredDay, hoveredAddRect.rect.contains(point) {
+            onSelectDay?(hoveredAddRect.day)
+            onCreateScheduleOnDay?(hoveredAddRect.day)
+            return
+        }
         if let chip = chipRects.first(where: { $0.rect.contains(point) }) {
             onSelectDay?(chip.entry.day)
             if event.clickCount >= 2 { onOpenEntry?(chip.entry) }

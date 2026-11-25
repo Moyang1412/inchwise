@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { ALL_PLATFORMS, isExecutableFile, resolveDataRoot, resolveInchwiseBin } from './config.mjs';
+import { ALL_PLATFORMS, brandProfileKey, isExecutableFile, resolveDataRoot, resolveInchwiseBin } from './config.mjs';
 
 export function resolveInchwiseRoot(config, rootOverride) {
   return rootOverride || config.inchwiseRoot || resolveDataRoot();
@@ -37,6 +37,7 @@ export function platformSlug(name) {
     channels: ['shipinhao', 'channels', '视频号'],
     x: ['x', 'twitter'],
     instagram: ['instagram', 'ig'],
+    tiktok: ['tiktok'],
   };
   return Object.keys(aliases).find((slug) => aliases[slug].includes(key)) || null;
 }
@@ -110,7 +111,10 @@ export function submitPendingFollowerSnapshot(config, {
 /// over a past day that already has a count. `unchanged` says the day was left as it was.
 export function submitFollowerSnapshot(config, { accountId, date, followers, profileKey, capturedAt = null, rootOverride } = {}) {
   if (!accountId) throw new Error('submitFollowerSnapshot 缺少 accountId');
-  const key = String(profileKey || 'chrome').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40) || 'chrome';
+  const rawKey = String(profileKey || '').trim();
+  const key = /^[a-z0-9-]{1,40}$/.test(rawKey) && /[a-z0-9]/.test(rawKey)
+    ? rawKey
+    : brandProfileKey(rawKey || 'chrome');
   const stdout = runInchwiseCLI(config, [
     'account', 'snapshot', 'add',
     '--account', accountId,

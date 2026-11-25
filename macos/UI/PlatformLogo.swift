@@ -37,7 +37,13 @@ enum PlatformLogo {
         NSGraphicsContext.saveGraphicsState()
         tile.addClip()
         background(name).draw(in: tile, angle: -45)
-        if ["抖音", "TikTok", "X"].contains(name) {
+        if name == "TikTok" {
+            let cyanRim = NSColor(srgbRed: 0.145, green: 0.957, blue: 0.933, alpha: 0.92)
+            let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: max(1, s * 0.24 - 0.5), yRadius: max(1, s * 0.24 - 0.5))
+            edge.lineWidth = max(1.0, s * 0.08)
+            cyanRim.setStroke()
+            edge.stroke()
+        } else if ["抖音", "X"].contains(name) {
             // Near-black tiles keep a faint edge so they don't sink into a dark page.
             let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: s * 0.24 - 0.5, yRadius: s * 0.24 - 0.5)
             edge.lineWidth = 1
@@ -81,7 +87,7 @@ enum PlatformLogo {
             stroke(line(p(0.62, 0.33), p(0.72, 0.20)), 0.08)
             stroke(line(p(0.33, 0.52), p(0.43, 0.56)), 0.075)
             stroke(line(p(0.67, 0.52), p(0.57, 0.56)), 0.075)
-        case "抖音", "TikTok":
+        case "抖音":
             // The note, with its cyan and red shadows.
             let note: (CGFloat) -> [NSBezierPath] = { d in
                 let hook = NSBezierPath()
@@ -97,6 +103,47 @@ enum PlatformLogo {
             note(-0.03).forEach { stroke($0, 0.1, cyan) }
             note(0.03).forEach { stroke($0, 0.1, red) }
             note(0).forEach { stroke($0, 0.1) }
+        case "TikTok":
+            // Cool cyan-accented note shifted slightly when large to leave room for the TK corner badge.
+            let ox: CGFloat = s >= 18 ? -0.05 : -0.02
+            let oy: CGFloat = s >= 18 ? 0.04 : 0.02
+            let note: (CGFloat) -> [NSBezierPath] = { d in
+                let hook = NSBezierPath()
+                hook.move(to: p(0.56 + ox + d, 0.19 + oy + d))
+                hook.line(to: p(0.56 + ox + d, 0.62 + oy + d))
+                let flag = NSBezierPath()
+                flag.move(to: p(0.56 + ox + d, 0.19 + oy + d))
+                flag.curve(to: p(0.76 + ox + d, 0.38 + oy + d),
+                           controlPoint1: p(0.60 + ox + d, 0.31 + oy + d),
+                           controlPoint2: p(0.68 + ox + d, 0.37 + oy + d))
+                return [hook, flag, oval(0.44 + ox + d, 0.63 + oy + d, 0.12, 0.12)]
+            }
+            let cyan = NSColor(srgbRed: 0.145, green: 0.957, blue: 0.933, alpha: 1)
+            let red = NSColor(srgbRed: 0.996, green: 0.173, blue: 0.333, alpha: 1)
+            note(-0.03).forEach { stroke($0, 0.095, cyan) }
+            note(0.03).forEach { stroke($0, 0.095, red) }
+            note(0).forEach { stroke($0, 0.095) }
+            if s >= 18 {
+                let ink = NSColor(srgbRed: 0.051, green: 0.106, blue: 0.118, alpha: 1)
+                let font = NSFont.systemFont(ofSize: s * 0.22, weight: .heavy)
+                let badgeText = NSAttributedString(string: "TK", attributes: [.font: font, .foregroundColor: ink, .kern: -s * 0.01])
+                let textSize = badgeText.size()
+                let padX = s * 0.07
+                let padY = s * 0.03
+                let pillW = textSize.width + padX * 2
+                let pillH = textSize.height + padY * 2
+                let pillRect = NSRect(x: rect.maxX - pillW - s * 0.09, y: rect.minY + s * 0.09, width: pillW, height: pillH)
+                let pill = NSBezierPath(roundedRect: pillRect, xRadius: pillH * 0.35, yRadius: pillH * 0.35)
+                cyan.setFill()
+                pill.fill()
+                badgeText.draw(at: NSPoint(x: pillRect.minX + padX, y: pillRect.minY + padY))
+            } else {
+                let cutout = NSColor(srgbRed: 0.051, green: 0.106, blue: 0.118, alpha: 1)
+                let dot = oval(0.79, 0.21, 0.13, 0.13)
+                cyan.setFill()
+                dot.fill()
+                stroke(dot, 0.05, cutout)
+            }
         case "小红书":
             let font = NSFont.systemFont(ofSize: s * 0.27, weight: .heavy)
             let text = NSAttributedString(string: "小红书", attributes: [.font: font, .foregroundColor: white, .kern: -s * 0.01])
@@ -166,7 +213,8 @@ enum PlatformLogo {
         func solid(_ hex: UInt32) -> NSGradient { NSGradient(starting: rgb(hex), ending: rgb(hex))! }
         switch name {
         case "B站": return solid(0x00AEEC)
-        case "抖音", "TikTok": return solid(0x161823)
+        case "抖音": return solid(0x161823)
+        case "TikTok": return NSGradient(starting: rgb(0x0D1B1E), ending: rgb(0x161823))!
         case "小红书": return solid(0xFF2442)
         case "YouTube": return solid(0xFF0000)
         case "视频号": return solid(0xFA9D3B)

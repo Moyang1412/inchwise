@@ -71,11 +71,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self else { return }
             self.showMainWindow()
             self.mainSplit?.switchMode(.inbox)
-        }, onOpenPlatform: { [weak self] platform in
+        }, onOpenBrandPlatform: { [weak self] platform, brand in
             guard let self else { return }
             self.showMainWindow()
             self.mainSplit?.switchMode(.accounts) {
-                self.mainSplit?.detailController.focusFollowerPlatform(platform)
+                self.mainSplit?.detailController.focusFollowerPlatform(platform, brand: brand)
             }
         })
         followerStatusItem = statusItem

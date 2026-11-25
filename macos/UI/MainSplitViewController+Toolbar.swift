@@ -25,7 +25,7 @@ extension MainSplitViewController: NSToolbarDelegate, NSMenuDelegate {
     }
 
     func makeToolbar() -> NSToolbar {
-        let toolbar = NSToolbar(identifier: "InchwiseMain-\(UUID().uuidString)")
+        let toolbar = NSToolbar(identifier: "InchwiseMainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         return toolbar

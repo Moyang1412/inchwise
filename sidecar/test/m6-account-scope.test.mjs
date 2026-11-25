@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadConfig } from '../src/config.mjs';
+import { ALL_PLATFORMS, loadConfig } from '../src/config.mjs';
 import { collectBrandTelemetry } from '../src/collectors.mjs';
 import { accountPlatforms, matchAccountId, platformSlug } from '../src/inchwise-bridge.mjs';
 import { openSidecarDB } from '../src/db.mjs';
@@ -75,7 +75,7 @@ test('a brand with no accounts opens nothing; an unreadable 积微 still lets yo
   const broken = hubWith(() => { throw new Error('找不到积微可执行文件'); });
   try {
     const res = await broken.hub.login({ brand: '墨点实验室' });
-    assert.equal(res.platforms.length, 7);
+    assert.equal(res.platforms.length, ALL_PLATFORMS.length);
   } finally { broken.done(); }
 });
 

@@ -142,6 +142,7 @@ enum NativeVerification {
                         issues.append(UIIssue(mode: mode, kind: "window-size-overflow", detail: "\(toolsContent.bounds.size) vs \(size)"))
                     }
                     totalViews += auditHierarchy(view: toolsContent, mode: mode, windowRoot: toolsContent, issues: &issues)
+                    _ = auditVisualLanguage(toolsContent, mode: mode, issues: &issues)
                     if let snapshotDir {
                         do {
                             try snapshotWindow(panel, to: snapshotDir.appendingPathComponent("\(name)-integration-\(index).png"))
