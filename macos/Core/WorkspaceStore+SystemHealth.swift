@@ -95,7 +95,7 @@ extension WorkspaceStore {
         let detail: String
         let action: String
         switch source {
-        case .environment, .keychain:
+        case .environment, .localFile, .keychain:
             (level, detail, action) = (.ok, "已配置", "可在设置中查看配置。")
         case .unconfigured:
             (level, detail, action) = (.attention, "未配置", "可在设置中添加密钥。")

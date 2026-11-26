@@ -18,7 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Opened by the login window: stay in the background (menu bar / Dock) until asked for.
     private var launchedHidden = false
     private let rootOverride: URL?
-    private var appearanceObservation: NSKeyValueObservation?
     private static let mainWindowAutosaveName = "CutLoomMainWindow"
 
     init(rootOverride: URL?) {
@@ -31,13 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        updateApplicationIcon(for: NSApp.effectiveAppearance)
-        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] app, _ in
-            MainActor.assumeIsolated {
-                self?.updateApplicationIcon(for: app.effectiveAppearance)
-            }
-        }
-
         if rootOverride == nil {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             let migration = DataDirectoryMigrator.run(
@@ -104,17 +96,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationWillTerminate(_ notification: Notification) {
         SidecarBridgeService.shared.stopWidgetServer()
         mainSplit?.saveLayoutState()
-    }
-
-    private func updateApplicationIcon(for appearance: NSAppearance) {
-        let isDark = ThemeTokens.isDark(appearance)
-        let primaryPath = isDark
-            ? (Bundle.main.path(forResource: "AppIcon-Dark", ofType: "icns") ?? Bundle.main.path(forResource: "BrandMark-Dark", ofType: "png"))
-            : (Bundle.main.path(forResource: "AppIcon", ofType: "icns") ?? Bundle.main.path(forResource: "BrandMark", ofType: "png"))
-        let fallbackPath = Bundle.main.path(forResource: "AppIcon", ofType: "icns") ?? Bundle.main.path(forResource: "BrandMark", ofType: "png")
-        if let path = primaryPath ?? fallbackPath, let img = NSImage(contentsOfFile: path) {
-            NSApp.applicationIconImage = img
-        }
     }
 
     func installMainMenuForTesting() {

@@ -82,6 +82,44 @@ fi
 if [ -f "$ROOT/macos/Assets/AppIcon-Dark-1024.png" ]; then
   cp "$ROOT/macos/Assets/AppIcon-Dark-1024.png" "$STAGE_APP/Contents/Resources/BrandMark-Dark.png"
 fi
+# Native Light/Dark Dock & Finder icon without launch/quit color flashing:
+# 1) When Xcode's actool is installed (local Xcode or GitHub Actions macOS CI), compile a multi-appearance
+#    Assets.car + CFBundleIconName so macOS automatically switches Light/Dark even while the app is quit.
+# 2) On CommandLineTools-only Macs without actool, match the static bundle AppIcon.icns to the host appearance
+#    (override via INCHWISE_STATIC_ICON=light|dark|auto) so the Dock icon never flashes white<->black on launch/quit.
+if xcrun --find actool >/dev/null 2>&1 && [ -f "$ROOT/macos/Assets/AppIcon-1024.png" ] && [ -f "$ROOT/macos/Assets/AppIcon-Dark-1024.png" ]; then
+  XCASSETS="$BUILD_DIR/AppIcon.xcassets"
+  APPICONSET="$XCASSETS/AppIcon.appiconset"
+  mkdir -p "$APPICONSET"
+  printf '{"info":{"author":"xcode","version":1}}\n' > "$XCASSETS/Contents.json"
+  cp "$ROOT/macos/Assets/AppIcon-1024.png" "$APPICONSET/icon_light_1024.png"
+  cp "$ROOT/macos/Assets/AppIcon-Dark-1024.png" "$APPICONSET/icon_dark_1024.png"
+  cat > "$APPICONSET/Contents.json" <<'JSON'
+{
+  "images": [
+    { "filename": "icon_light_1024.png", "idiom": "mac", "scale": "2x", "size": "512x512" },
+    { "appearances": [{ "appearance": "luminosity", "value": "dark" }], "filename": "icon_dark_1024.png", "idiom": "mac", "scale": "2x", "size": "512x512" }
+  ],
+  "info": { "author": "xcode", "version": 1 }
+}
+JSON
+  if xcrun actool --compile "$STAGE_APP/Contents/Resources" --platform macosx --minimum-deployment-target 13.0 \
+      --app-icon AppIcon --output-partial-info-plist "$BUILD_DIR/icon-info.plist" "$XCASSETS" >/dev/null 2>&1; then
+    plutil -replace CFBundleIconName -string AppIcon "$STAGE_APP/Contents/Info.plist"
+  fi
+else
+  STATIC_ICON="${INCHWISE_STATIC_ICON:-auto}"
+  if [ "$STATIC_ICON" = "auto" ]; then
+    if [ "$(defaults read -g AppleInterfaceStyle 2>/dev/null || true)" = "Dark" ]; then
+      STATIC_ICON="dark"
+    else
+      STATIC_ICON="light"
+    fi
+  fi
+  if [ "$STATIC_ICON" = "dark" ] && [ -f "$ROOT/macos/Assets/AppIcon-Dark.icns" ]; then
+    cp "$ROOT/macos/Assets/AppIcon-Dark.icns" "$STAGE_APP/Contents/Resources/AppIcon.icns"
+  fi
+fi
 for LPROJ in "$ROOT"/macos/Assets/*.lproj; do
   [ -d "$LPROJ" ] && cp -R "$LPROJ" "$STAGE_APP/Contents/Resources/"
 done
@@ -99,7 +137,11 @@ fi
 SIGN_IDENTITY="${INCHWISE_SIGN_IDENTITY:-${CUTLOOM_SIGN_IDENTITY:-}}"
 if [ -z "$SIGN_IDENTITY" ]; then
   # The certificate's fingerprint, so two certificates with the same name can't make codesign refuse.
-  SIGN_IDENTITY="$( { security find-identity -p codesigning 2>/dev/null || true; } | awk '/"Inchwise Local Signing"/ && !/CSSMERR_TP_CERT_(EXPIRED|REVOKED)/ { print $2; exit }')"
+  SIGN_LINE="$( { security find-identity -p codesigning 2>/dev/null || true; } | awk '/"Inchwise Local Signing"/ && !/CSSMERR_TP_CERT_(EXPIRED|REVOKED)/ { print; exit }')"
+  SIGN_IDENTITY="$(printf '%s\n' "$SIGN_LINE" | awk '{ print $2 }')"
+  if printf '%s\n' "$SIGN_LINE" | grep -q 'CSSMERR_TP_NOT_TRUSTED'; then
+    echo "note: Inchwise Local Signing is not trusted yet (CSSMERR_TP_NOT_TRUSTED); use Settings -> 转为免密保存 or trust it for Code Signing in Keychain Access" >&2
+  fi
   SIGN_REQUIRED=0
 else
   SIGN_REQUIRED=1

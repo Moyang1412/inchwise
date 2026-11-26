@@ -59,22 +59,30 @@ enum IntegrationSettings {
             guard credentials.usesKeychain else { continue }
             let field = NSSecureTextField(string: "")
             field.font = ThemeTokens.Typography.body
-            field.placeholderString = sourceKind == .keychain ? "粘贴新密钥以替换，留空则不修改" : "粘贴完整 API 密钥（不含 Bearer 前缀）"
+            let isSaved = sourceKind == .localFile || sourceKind == .keychain
+            field.placeholderString = isSaved ? "粘贴新密钥以替换，留空则不修改" : "粘贴完整 API 密钥（不含 Bearer 前缀）"
             stack.addArrangedSubview(field)
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            let hasSavedKey = sourceKind == .keychain || sourceKind == .keychainUnreadable
+            let hasSavedKey = sourceKind == .localFile || sourceKind == .keychain || sourceKind == .keychainUnreadable
             var removeBtn: NSButton?
             if hasSavedKey {
-                let remove = NSButton(checkboxWithTitle: "移除这个服务的钥匙串密钥", target: nil, action: nil)
+                let remove = NSButton(checkboxWithTitle: "移除这个服务的已保存密钥", target: nil, action: nil)
                 stack.addArrangedSubview(remove)
                 removeBtn = remove
             }
             let binder = KeyEntryBinder(field: field, remove: removeBtn)
             entries.append((provider, field, removeBtn, binder))
         }
+        var preferLocalFileBox: NSButton?
+        if credentials.usesKeychain {
+            let box = NSButton(checkboxWithTitle: "免钥匙串弹窗：保存到本机私有文件（仅当前用户 0600 可读，推荐）", target: nil, action: nil)
+            box.state = .on
+            stack.addArrangedSubview(box)
+            preferLocalFileBox = box
+        }
         let localOnly = NSTextField(wrappingLabelWithString: credentials.usesKeychain
-            ? "密钥仅保存在登录钥匙串。若同时设置了环境变量，优先使用环境变量。"
-            : "独立工作区不访问本机钥匙串。可通过启动进程的环境变量配置服务。")
+            ? "默认写入本机私有文件（权限 0600），软件更新后不再反复弹出 macOS 钥匙串密码；取消勾选则保存到登录钥匙串。环境变量始终优先。"
+            : "独立工作区不访问本机凭据。可通过启动进程的环境变量配置服务。")
         localOnly.font = ThemeTokens.Typography.secondary
         localOnly.textColor = .secondaryLabelColor
         stack.addArrangedSubview(localOnly)
@@ -106,10 +114,11 @@ enum IntegrationSettings {
                     }
                     return (entry.provider, valid)
                 }
+                let preferLocal = preferLocalFileBox?.state != .off
                 var saved: [String] = []
                 do {
                     for (provider, value) in changes {
-                        if let value { try credentials.save(value, for: provider) }
+                        if let value { try credentials.save(value, for: provider, preferLocalFile: preferLocal) }
                         else { try credentials.remove(for: provider) }
                         saved.append(provider.rawValue)
                     }

@@ -47,14 +47,43 @@ extension SettingsWindowController {
 
         rows.append(("本月额度：", quotaView(credentials: credentials)))
 
-        let change = button("更改密钥…", tip: "粘贴或移除 DeepSeek / TikHub 的 API 密钥（保存在登录钥匙串）") { [weak self] in
+        let change = button("更改密钥…", tip: "粘贴或移除 DeepSeek / TikHub 的 API 密钥") { [weak self] in
             guard let self, let window = self.window else { return }
             IntegrationSettings.present(over: window, credentials: credentials) { [weak self] in self?.refresh() }
         }
         change.isEnabled = credentials.usesKeychain
-        rows.append(("", Self.stack([change, Self.note(credentials.usesKeychain
-            ? "保存不会发起请求，也不会验证余额或权限。环境变量优先于钥匙串。"
-            : "独立工作区不访问本机钥匙串，请用启动进程的环境变量配置。")])))
+        let hasLegacyKeychain = credentials.usesKeychain && IntegrationProvider.allCases.contains {
+            credentials.configurationSource(for: $0) == .keychain
+        }
+        var keyButtons: [NSView] = [change]
+        if hasLegacyKeychain {
+            let migrate = button("转为免密保存…", tip: "把钥匙串里的现有密钥迁到本机 0600 私有文件，避免更新后反复弹钥匙串密码") { [weak self] in
+                guard let self, let window = self.window else { return }
+                do {
+                    let moved = try credentials.migrateKeychainToLocalFile()
+                    self.refresh()
+                    if !moved.isEmpty {
+                        let alert = NSAlert()
+                        alert.messageText = "已改为免密保存"
+                        alert.informativeText = "已将 \(moved.map(\.rawValue).joined(separator: "、")) 密钥迁入本机私有文件（0600），以后刷新和更新版本不再弹出钥匙串密码。"
+                        alert.beginSheetModal(for: window)
+                    }
+                } catch {
+                    let alert = NSAlert(error: error)
+                    alert.beginSheetModal(for: window)
+                }
+            }
+            keyButtons.append(migrate)
+        }
+        let buttonRow = NSStackView(views: keyButtons)
+        buttonRow.orientation = .horizontal
+        buttonRow.alignment = .centerY
+        buttonRow.spacing = 8
+        rows.append(("", Self.stack([buttonRow, Self.note(credentials.usesKeychain
+            ? (hasLegacyKeychain
+                ? "当前密钥仍在钥匙串中；点「转为免密保存…」解锁最后一次后，后续刷新不再弹密码。"
+                : "密钥默认保存在本机 0600 私有文件（免钥匙串弹窗）；环境变量优先。")
+            : "独立工作区不访问本机凭据，请用启动进程的环境变量配置。")])))
 
         rows.append(("本地环境：", environmentView()))
 

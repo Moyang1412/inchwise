@@ -174,5 +174,37 @@ extension IntegrationSelfTests {
             throw NSError(domain: "IntegrationSelfTests", code: 14, userInfo: [NSLocalizedDescriptionKey: "Expected toolFailure when statusCode is null and status_code is 10202"])
         } catch IntegrationError.toolFailure(.tikHub) {
         }
+
+        // 6. Owner-only 0600 local credential file (no Keychain password prompts across rebuilds), env precedence,
+        //    permission hardening (reject world-readable 0644), and symlink rejection.
+        let credDir = FileManager.default.temporaryDirectory.appendingPathComponent("inchwise-cred-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: credDir) }
+        let credFile = credDir.appendingPathComponent("credentials.json")
+        let localCreds = IntegrationCredentials(usesKeychain: false, environment: [:], localFileURL: credFile)
+        try localCreds.save("tk_local_secret_123", for: .tikHub, preferLocalFile: true)
+        guard localCreds.configurationSource(for: .tikHub) == .localFile,
+              try localCreds.credential(for: .tikHub) == "tk_local_secret_123" else {
+            throw NSError(domain: "IntegrationSelfTests", code: 15, userInfo: [NSLocalizedDescriptionKey: "Local 0600 credentials save/read failed"])
+        }
+        let attrs = try FileManager.default.attributesOfItem(atPath: credFile.path)
+        let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        guard posix == 0o600 else {
+            throw NSError(domain: "IntegrationSelfTests", code: 16, userInfo: [NSLocalizedDescriptionKey: "Expected 0600 credentials file, got \(String(posix, radix: 8))"])
+        }
+        let envOverride = IntegrationCredentials(usesKeychain: false, environment: ["TIKHUB_API_KEY": "env_wins"], localFileURL: credFile)
+        guard envOverride.configurationSource(for: .tikHub) == .environment,
+              try envOverride.credential(for: .tikHub) == "env_wins" else {
+            throw NSError(domain: "IntegrationSelfTests", code: 17, userInfo: [NSLocalizedDescriptionKey: "Environment variable must take precedence over local credentials file"])
+        }
+        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o644)], ofItemAtPath: credFile.path)
+        guard localCreds.configurationSource(for: .tikHub) == .unconfigured else {
+            throw NSError(domain: "IntegrationSelfTests", code: 18, userInfo: [NSLocalizedDescriptionKey: "World-readable 0644 credentials file must be ignored"])
+        }
+        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: credFile.path)
+        try localCreds.remove(for: .tikHub)
+        guard localCreds.configurationSource(for: .tikHub) == .unconfigured,
+              !FileManager.default.fileExists(atPath: credFile.path) else {
+            throw NSError(domain: "IntegrationSelfTests", code: 19, userInfo: [NSLocalizedDescriptionKey: "Removing last local credential must clean up credentials.json"])
+        }
     }
 }
