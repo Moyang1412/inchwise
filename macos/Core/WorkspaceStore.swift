@@ -157,9 +157,10 @@ final class WorkspaceStore {
             let reconciled = reconcileEpisodeProjection()
             let indexed = false
             let seededAccounts = ensurePresetAccountsIfNeeded()
-            let knownHash = (legacyHash || migrated || reconciled || indexed || seededAccounts) ? nil : snapshot.hash
+            let prunedWeChatZeros = readOnlyDryRun ? false : pruneWeChatPlaceholderZeroSnapshots()
+            let knownHash = (legacyHash || migrated || reconciled || indexed || seededAccounts || prunedWeChatZeros) ? nil : snapshot.hash
             let metaUpdated = ensureCoreMeta(knownHash: knownHash)
-            if !readOnlyDryRun && (migrated || reconciled || indexed || seededAccounts || metaUpdated) {
+            if !readOnlyDryRun && (migrated || reconciled || indexed || seededAccounts || prunedWeChatZeros || metaUpdated) {
                 snapshot = preReconcileSnapshot
                 try persist(reason: migrated ? "migrate" : (legacyHash ? "canonical_hash_migration" : "reconcile"))
             } else if knownHash != nil, !metaUpdated, let verifiedStateBytes, verifiedStateBytes.hash == snapshot.hash {

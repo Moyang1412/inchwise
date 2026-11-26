@@ -426,6 +426,16 @@ enum IntegrationSelfTests {
                          text: #"{"code":200,"data":{"baseResponse":{"ret":"0"},"username":"\#(finderID)","fans_count":123}}"#)
         }
         try check(try FollowerAPI.followers(okRetZero, platform: "视频号") == 123, "baseResponse.ret == \"0\" succeeds")
+
+        // WeChat Channels public profiles often return placeholder fans_count: 0 — never write fake 0, and skip nested 0 when real count exists.
+        try await expectFailure("视频号公开主页隐藏粉丝数") {
+            let zeroRow: FollowerAPI.Row = ["username": finderID, "nickname": "墨点实验室", "fans_count": 0]
+            return try FollowerAPI.followers(zeroRow, platform: "视频号")
+        }
+        let nestedPositive: FollowerAPI.Row = ["fans_count": 0, "stats": ["fans_count": 888]]
+        try check(try FollowerAPI.followers(nestedPositive, platform: "视频号") == 888, "WeChat skips placeholder 0 when real count exists")
+        let zeroCand = FollowerAPI.accountCandidates(["username": finderID, "nickname": "墨点实验室", "fans_count": 0], platform: "视频号")
+        try check(zeroCand.first?.followers == nil, "WeChat candidate hides placeholder 0 followers")
     }
 
     private struct FixtureFailure: LocalizedError {

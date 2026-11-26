@@ -408,9 +408,18 @@ extension AccountConnectSheet {
         }
         previewCard.isHidden = false
         previewNameLabel.stringValue = candidate.name
-        let fansText = candidate.followers.map { "\(PanelUI.formatMetricNumber($0)) 粉丝" } ?? "粉丝数将在确认后自动同步"
+        let fansText: String
+        if let followers = candidate.followers {
+            fansText = "\(PanelUI.formatMetricNumber(followers)) 粉丝"
+        } else if selectedPlatform == "视频号" {
+            fansText = "微信公开主页隐藏粉丝数（确认后自动拉取作品）"
+        } else {
+            fansText = "粉丝数将在确认后自动同步"
+        }
         previewMetaLabel.stringValue = "@\(candidate.handle) · \(fansText)"
-        previewDetailLabel.stringValue = "ID: \(candidate.id) · 确认后将自动触发首份粉丝与作品拉取"
+        previewDetailLabel.stringValue = selectedPlatform == "视频号"
+            ? "ID: \(candidate.id) · 确认后自动拉取作品；粉丝数请点「扫码采粉丝…」或浏览器助手采集"
+            : "ID: \(candidate.id) · 确认后将自动触发首份粉丝与作品拉取"
         loadPreviewAvatar(for: candidate)
     }
 

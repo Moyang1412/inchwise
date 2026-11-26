@@ -50,8 +50,17 @@ final class FollowerRefreshCoordinator {
 
     private func accountsToRefresh(store: WorkspaceStore, manual: Bool, day: String) -> [AccountRecord] {
         let attempts = store.rawState["followerAttemptDays"] as? [String: String] ?? [:]
-        return store.accounts.filter {
-            $0.enabled && Self.binding(for: $0, in: store) != nil && (manual || attempts[$0.id] != day)
+        return store.accounts.filter { account in
+            guard account.enabled, Self.binding(for: account, in: store) != nil else { return false }
+            // WeChat Channels public API returns placeholder 0 on most accounts; once real followers arrive from the
+            // signed-in browser helper (or today's manual entry), avoid wasting TikHub quota or raising bogus errors.
+            if account.platform == "视频号" {
+                let active = store.accountSnapshotIndex.activeByAccount[account.id] ?? []
+                if active.contains(where: { $0.followers > 0 && ($0.source.hasPrefix("browser:") || $0.date == day) }) {
+                    return false
+                }
+            }
+            return manual || attempts[account.id] != day
         }
     }
 

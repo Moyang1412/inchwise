@@ -41,6 +41,46 @@ extension AppDelegate {
         guard !xButtons.contains("连接…"), xButtons.contains("打开浏览器助手登录…"), xButtons.contains("去录入快照") else {
             return "M1 gating: X empty state mismatch (\(xButtons))"
         }
+
+        // Bound WeChat account with no real followers shows 「扫码采粉丝…」 in 账号 platform table,
+        // and skips TikHub follower polling once a real browser: snapshot exists.
+        let wcRoot = root.appendingPathComponent("wc_row")
+        let wcStore = WorkspaceStore(rootOverride: wcRoot)
+        wcStore.load()
+        guard case .success(let boundWC) = wcStore.createAccount(
+            brand: "视频号测试", platform: "视频号", displayName: "测试号",
+            followerBindingID: "v2_060000231003b20faec8c4eb8b1cc6d1cd01ed36b07782b05842e61c68d3a1bc839de8ea2ab8@finder"
+        ) else {
+            return "M1 gating: failed to create bound WeChat account"
+        }
+        let accountsView = AccountsWorkspaceView(store: wcStore)
+        accountsView.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        accountsView.reload()
+        guard let wcRow = accountsView.platformRows[boundWC.id],
+              buttonTitles(in: wcRow).contains("扫码采粉丝…") else {
+            return "M1 gating: bound WeChat row without real followers should offer 扫码采粉丝…"
+        }
+        let coordinator = FollowerRefreshCoordinator()
+        guard coordinator.refreshCount(store: wcStore, manual: true) >= 1 else {
+            return "M1 gating: bound WeChat without browser snapshot should still be eligible once"
+        }
+        guard case .success = wcStore.recordAccountSnapshot(
+            accountId: boundWC.id, date: FollowerAPI.day(), followers: 0, source: "api:TikHub"
+        ) else {
+            return "M1 gating: failed to seed placeholder zero snapshot for WeChat"
+        }
+        let reloadedWCStore = WorkspaceStore(rootOverride: wcRoot)
+        if reloadedWCStore.accountSnapshots.contains(where: { $0.accountId == boundWC.id && $0.followers == 0 && $0.source == "api:TikHub" }) {
+            return "M1 gating: reload should prune historical api:TikHub zero snapshots on 视频号"
+        }
+        guard case .success = reloadedWCStore.recordAccountSnapshot(
+            accountId: boundWC.id, date: FollowerAPI.day(), followers: 1280, source: "browser:test"
+        ) else {
+            return "M1 gating: failed to record browser snapshot for WeChat"
+        }
+        if coordinator.refreshCount(store: reloadedWCStore, manual: true) != 0 {
+            return "M1 gating: WeChat with browser follower snapshot should not waste TikHub follower refresh"
+        }
         return nil
     }
 

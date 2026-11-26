@@ -381,15 +381,35 @@ enum FollowerAPI {
         let keys = ["YouTube": ["subscriber_count"], "B站": ["follower"], "抖音": ["follower_count"],
                     "TikTok": ["followerCount", "follower_count", "fans"],
                     "小红书": ["fans", "fans_count", "fansCount", "fans_num"],
-                    "视频号": ["fans_count", "fansCount"]][platform] ?? []
+                    "视频号": ["fans_count", "fansCount", "follower_count", "fans"]][platform] ?? []
+        var sawZero = false
         for item in rows(row) {
-            guard var raw = text(item,keys) else { continue }
-            for suffix in ["位订阅者","位訂閱者"," subscribers"," subscriber"] where raw.hasSuffix(suffix) { raw.removeLast(suffix.count) }
+            guard var raw = text(item, keys) else { continue }
+            for suffix in ["位订阅者", "位訂閱者", " subscribers", " subscriber"] where raw.hasSuffix(suffix) { raw.removeLast(suffix.count) }
             raw = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
-            let multipliers = ["K":1000.0,"M":1000000.0,"万":10000.0,"亿":100000000.0]
-            if let last = raw.last, let multiplier = multipliers[String(last).uppercased()], let amount = Double(raw.dropLast()), amount >= 0, amount * multiplier < Double(Int.max) { return Int((amount * multiplier).rounded()) }
-            if let count = Int(raw), count >= 0 { return count }
-        }; throw IntegrationError.message("接口未返回可用的粉丝数，已保留原数据。")
+            let multipliers = ["K": 1000.0, "M": 1000000.0, "万": 10000.0, "亿": 100000000.0]
+            let parsed: Int?
+            if let last = raw.last, let multiplier = multipliers[String(last).uppercased()], let amount = Double(raw.dropLast()), amount >= 0, amount * multiplier < Double(Int.max) {
+                parsed = Int((amount * multiplier).rounded())
+            } else if let count = Int(raw), count >= 0 {
+                parsed = count
+            } else {
+                parsed = nil
+            }
+            if let count = parsed {
+                // WeChat Channels public profiles hide total followers and return placeholder 0; keep searching for a
+                // real non-zero count and never overwrite/seed real follower metrics with placeholder 0.
+                if platform == "视频号" && count == 0 {
+                    sawZero = true
+                    continue
+                }
+                return count
+            }
+        }
+        if platform == "视频号" && sawZero {
+            throw IntegrationError.message("视频号公开主页隐藏粉丝数，请点「扫码采粉丝…」用浏览器助手采集或手动录入；作品列表仍自动更新。")
+        }
+        throw IntegrationError.message("接口未返回可用的粉丝数，已保留原数据。")
     }
     static func works(_ row: Row) -> [(String,String)] {
         var seen = Set<String>()

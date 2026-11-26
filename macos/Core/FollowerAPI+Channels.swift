@@ -41,7 +41,8 @@ extension FollowerAPI {
                 guard let name = rawName.map(stripMarkup), !name.isEmpty else { continue }
                 let url = avatar(item) ?? avatar(row)
                 let followerCount = ["fans_count", "fansCount", "follower_count", "fans"].lazy
-                    .compactMap { workCount(item[$0] ?? row[$0]) }.first
+                    .compactMap { workCount(item[$0] ?? row[$0]) }
+                    .first(where: { $0 > 0 })
                 if let index = indexByID[id] {
                     let earlier = candidates[index]
                     candidates[index] = FollowerCandidate(

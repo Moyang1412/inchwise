@@ -261,13 +261,23 @@ extension AccountsWorkspaceView {
         if !account.enabled {
             source = StatusDotLabel(text: "已停用", tint: .tertiaryLabelColor, dotSize: 6)
         } else if stat?.connected == true {
-            let today = stat?.latestDate == FollowerAPI.day()
-            let captured = FollowerFreshness.lastCaptured(accountID: account.id, in: store)
-            let when = today ? "今天" + (captured.map { " " + FollowerFreshness.text($0) } ?? "")
-                : stat?.latestDate.map(Self.shortDay) ?? "还没取到"
-            let label = StatusDotLabel(text: when, tint: today ? .systemGreen : .systemOrange, dotSize: 6)
-            label.toolTip = "每天自动更新" + (today ? "" : "；今天还没取到，显示的是最近一次的数")
-            source = label
+            if account.platform == "视频号", (stat?.followers ?? 0) == 0 {
+                let scan = PanelUI.makeInlineButton("扫码采粉丝…", target: self, action: #selector(sidecarScanPlatformTapped(_:)))
+                scan.alignment = .left
+                scan.identifier = NSUserInterfaceItemIdentifier(account.id)
+                scan.toolTip = "微信视频号公开主页隐藏粉丝数（作品已自动同步）；点此打开视频号助手扫码采集精确粉丝与 30 天走势"
+                source = scan
+            } else {
+                let today = stat?.latestDate == FollowerAPI.day()
+                let captured = FollowerFreshness.lastCaptured(accountID: account.id, in: store)
+                let when = today ? "今天" + (captured.map { " " + FollowerFreshness.text($0) } ?? "")
+                    : stat?.latestDate.map(Self.shortDay) ?? "还没取到"
+                let label = StatusDotLabel(text: when, tint: today ? .systemGreen : .systemOrange, dotSize: 6)
+                label.toolTip = account.platform == "视频号"
+                    ? "视频号粉丝由浏览器助手或手动更新（作品列表每天自动更新）"
+                    : "每天自动更新" + (today ? "" : "；今天还没取到，显示的是最近一次的数")
+                source = label
+            }
         } else if stat?.canConnect == true {
             let isWeChat = account.platform == "视频号"
             let connect = PanelUI.makeInlineButton(isWeChat ? "绑定 / 扫码…" : "连接…", target: self, action: #selector(connectPlatformTapped(_:)))
@@ -334,6 +344,12 @@ extension AccountsWorkspaceView {
         guard let id = (sender as? NSView)?.identifier?.rawValue, let account = store.account(byID: id) else { return }
         store.selectedAccountID = id
         onConnectAccount?(account)
+    }
+
+    @objc func sidecarScanPlatformTapped(_ sender: Any?) {
+        guard let id = (sender as? NSView)?.identifier?.rawValue, let account = store.account(byID: id) else { return }
+        store.selectedAccountID = id
+        openSidecarLogin(for: account)
     }
 
     @objc func renameBrandTapped(_ sender: Any?) {

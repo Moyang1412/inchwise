@@ -45,4 +45,28 @@ extension WorkspaceStore {
             return .failure(.message(msg))
         }
     }
+
+    /// Removes historical `api:TikHub` placeholder `followers == 0` snapshots written for WeChat Channels accounts
+    /// before public-profile zero counts were rejected, without touching manual or browser-captured counts.
+    func pruneWeChatPlaceholderZeroSnapshots() -> Bool {
+        guard let accounts = rawState["accounts"] as? [[String: Any]],
+              var snapshots = rawState["accountSnapshots"] as? [[String: Any]] else { return false }
+        let wechatIDs = Set(accounts.compactMap { row -> String? in
+            guard let id = row["id"] as? String,
+                  let platform = row["platform"] as? String,
+                  PanelUI.displayPlatformName(platform) == "视频号" else { return nil }
+            return id
+        })
+        guard !wechatIDs.isEmpty else { return false }
+        let before = snapshots.count
+        snapshots.removeAll { row in
+            guard let accountId = row["accountId"] as? String, wechatIDs.contains(accountId) else { return false }
+            let source = row["source"] as? String ?? ""
+            let followers = MetricCeiling.clamp(row["followers"] as? NSNumber) ?? (row["followers"] as? Int ?? -1)
+            return source == "api:TikHub" && followers == 0
+        }
+        guard snapshots.count != before else { return false }
+        rawState["accountSnapshots"] = snapshots
+        return true
+    }
 }
