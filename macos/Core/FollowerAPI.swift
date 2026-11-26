@@ -137,7 +137,7 @@ enum FollowerAPI {
     /// Key paths in a response that look like they hold a photo, each with its shape — `str@host`, `list`, `obj` —
     /// logged when none was usable. Never the values themselves (no paths, queries or ids).
     static func imageKeyPaths(_ value: Any, prefix: String = "", depth: Int = 0) -> [String] {
-        guard depth < 6 else { return [] }
+        guard depth < 7 else { return [] }
         if let array = value as? [Any] { return array.prefix(1).flatMap { imageKeyPaths($0, prefix: prefix + "[0]", depth: depth + 1) } }
         guard let dict = value as? Row else { return [] }
         return dict.keys.sorted().flatMap { key -> [String] in
@@ -186,8 +186,11 @@ enum FollowerAPI {
     static func allowedImageURL(_ raw: String) -> URL? {
         let domains = ["hdslb.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "douyinpic.com", "douyincdn.com", "byteimg.com",
                        "xhscdn.com", "xhscdn.net", "xiaohongshu.com", "rednotecdn.com",
-                       "qpic.cn", "qlogo.cn", "finder.video.qq.com",
-                       "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com", "musical.ly", "ibytedtos.com"]
+                       "qpic.cn", "qlogo.cn", "finder.video.qq.com", "tc.qq.com",
+                       "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokcdn-in.com",
+                       "tiktokcdn-sg.com", "tiktokcdn-ap.com", "tiktokv.com", "tiktokv.eu", "tiktokv.us",
+                       "tiktok.com", "musical.ly", "muscdn.com", "ibytedtos.com", "ibyteimg.com",
+                       "byteoversea.com", "ttwstatic.com"]
         // Platform CDNs (B站 face, 小红书 avatars) still hand out http:// links; the same file is served over https.
         let secured = raw.hasPrefix("//") ? "https:" + raw : raw.lowercased().hasPrefix("http://") ? "https://" + raw.dropFirst(7) : raw
         guard let url = integrationWebURL(secured),
@@ -454,11 +457,13 @@ extension FollowerAPI {
             }
             let url = [content, item].lazy.compactMap { source in
                 text(source, ["url", "share_url", "note_url", "short_link"]) ?? (source["share_info"] as? Row).flatMap { text($0, ["share_url"]) }
-            }.first ?? (platform == "TikTok" ? tiktokWorkShareURL(content: content, item: item, id: id) : nil)
+            }.first
+                ?? (platform == "TikTok" ? tiktokWorkShareURL(content: content, item: item, id: id) : nil)
+                ?? (platform == "YouTube" && text(content, ["type"])?.uppercased() == "SHORTS" ? "https://www.youtube.com/shorts/\(id)" : nil)
             return FollowerWork(
                 id: id, title: title, url: url,
                 publishedAt: (dateKeys + ["publishedAt"]).lazy.compactMap { workDate(content[$0], allowEpoch: true, now: now) }.first,
-                views: count(["view_count", "play_count", "play", "view", "short_view_count", "read_count", "readCount"]),
+                views: count(["view_count", "play_count", "play", "view", "short_view_count", "number_of_views", "read_count", "readCount"]),
                 likes: count(["digg_count", "liked_count", "like_count", "likeCount", "like", "likes"]),
                 comments: count(["comment_count", "commentCount", "comments_count", "comment", "reply", "comments"]),
                 shares: count(["share_count", "shared_count", "shareCount", "sharedCount", "share", "shares", "forward_count", "forwardCount"]),
@@ -500,7 +505,8 @@ extension FollowerAPI {
         if let entries = value as? [Any] { return entries.lazy.compactMap { imageFromWorkValue($0) }.first }
         guard let row = value as? Row else { return nil }
         return ["url_size_large", "url", "url_default", "url_pre", "thumb_url", "cover_url", "thumbUrl", "coverUrl",
-                "cover_img_url", "full_thumb_url", "url_list", "urlList", "info_list"].lazy
+                "cover_img_url", "full_thumb_url", "display_image", "origin_cover", "img_url", "img_urls",
+                "url_list", "urlList", "info_list"].lazy
             .compactMap { imageFromWorkValue(row[$0]) }.first
     }
 

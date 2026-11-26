@@ -16,19 +16,24 @@ enum AccountWorksRefresher {
     static func run(store: WorkspaceStore, accountIDs: [String]) async -> Outcome {
         do {
             let key = try store.integrationCredentials.credential(for: .tikHub)
-            return await run(store: store, accountIDs: accountIDs, key: key, transport: IntegrationHTTP.production)
+            return await run(store: store, accountIDs: accountIDs, key: key,
+                             transport: IntegrationHTTP.production,
+                             youtubeRSSTransport: IntegrationHTTP.production)
         } catch {
             return Outcome(summary: error.localizedDescription, settled: false)
         }
     }
 
     static func refresh(store: WorkspaceStore, accountIDs: [String], key: String,
-                        transport: @escaping IntegrationHTTP.Transport, observedAt: Date = Date()) async -> String {
-        await run(store: store, accountIDs: accountIDs, key: key, transport: transport, observedAt: observedAt).summary
+                        transport: @escaping IntegrationHTTP.Transport, observedAt: Date = Date(),
+                        youtubeRSSTransport: IntegrationHTTP.Transport? = nil) async -> String {
+        await run(store: store, accountIDs: accountIDs, key: key, transport: transport,
+                  observedAt: observedAt, youtubeRSSTransport: youtubeRSSTransport).summary
     }
 
     static func run(store: WorkspaceStore, accountIDs: [String], key: String,
-                    transport: @escaping IntegrationHTTP.Transport, observedAt: Date = Date()) async -> Outcome {
+                    transport: @escaping IntegrationHTTP.Transport, observedAt: Date = Date(),
+                    youtubeRSSTransport: IntegrationHTTP.Transport? = nil) async -> Outcome {
         var seen = Set<String>()
         let eligible = accountIDs.filter { accountID in
             guard seen.insert(accountID).inserted, let account = store.account(byID: accountID) else { return false }
@@ -80,19 +85,28 @@ enum AccountWorksRefresher {
                                                          "failure": error.localizedDescription])
                     }
                 }
+                var rssWorks: [FollowerWork] = []
+                if account.platform == "YouTube", let rssTransport = youtubeRSSTransport {
+                    rssWorks = await FollowerAPI.fetchYouTubeRSSWorks(channelID: binding, transport: rssTransport)
+                }
                 try Task.checkCancellation()
                 guard stillCurrent() else { throw IntegrationError.message("账号绑定已变化，请重新刷新。") }
                 // Videos and Shorts in one newest-first list (undated works after the dated ones).
-                var taken = Set<String>()
-                let works = (videos.works + (shorts?.works ?? [])).filter { taken.insert($0.id).inserted }
-                    .enumerated().sorted { a, b in
-                        switch (a.element.publishedAt, b.element.publishedAt) {
-                        case let (x?, y?) where x != y: return x > y
-                        case (.some, nil): return true
-                        case (nil, .some): return false
-                        default: return a.offset < b.offset
-                        }
-                    }.map(\.element)
+                let works: [FollowerWork]
+                if account.platform == "YouTube" {
+                    works = FollowerAPI.mergeYouTubeWorks(videos: videos.works, shorts: shorts?.works ?? [], rss: rssWorks)
+                } else {
+                    var taken = Set<String>()
+                    works = (videos.works + (shorts?.works ?? [])).filter { taken.insert($0.id).inserted }
+                        .enumerated().sorted { a, b in
+                            switch (a.element.publishedAt, b.element.publishedAt) {
+                            case let (x?, y?) where x != y: return x > y
+                            case (.some, nil): return true
+                            case (nil, .some): return false
+                            default: return a.offset < b.offset
+                            }
+                        }.map(\.element)
+                }
                 var lists = ["": videos.state]
                 if account.platform == "YouTube" { lists[Self.shortsList] = shortsState }
                 let report: FollowerWorksSyncReport
@@ -114,6 +128,9 @@ enum AccountWorksRefresher {
                                              "withCover": covered, "pages": videos.pages, "complete": videos.state.complete]
                 if videos.works.isEmpty || covered == 0 || (videos.pages == 1 && !videos.state.complete) {
                     entry["structure"] = FollowerAPI.structureSample(videos.first)
+                }
+                if covered == 0 {
+                    entry["imagePaths"] = Array(FollowerAPI.imageKeyPaths(videos.first).prefix(80))
                 }
                 if let shorts {
                     entry["shorts"] = shorts.works.count

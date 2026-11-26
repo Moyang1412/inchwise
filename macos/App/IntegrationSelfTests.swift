@@ -436,6 +436,106 @@ enum IntegrationSelfTests {
         try check(try FollowerAPI.followers(nestedPositive, platform: "视频号") == 888, "WeChat skips placeholder 0 when real count exists")
         let zeroCand = FollowerAPI.accountCandidates(["username": finderID, "nickname": "墨点实验室", "fans_count": 0], platform: "视频号")
         try check(zeroCand.first?.followers == nil, "WeChat candidate hides placeholder 0 followers")
+
+        // WeChat Channels real wxapp.tc.qq.com cover_url + cover_url_token extraction (and video stream rejection).
+        let wechatWorkPayload: FollowerAPI.Row = [
+            "videos": [[
+                "id": "15062467461860040018",
+                "title": "闻到花露水想起的事",
+                "cover_img_url": "",
+                "create_time": 1795586045,
+                "like_count": 2,
+                "media": [
+                    "cover_url": "https://wxapp.tc.qq.com/251/20304/stodownload?encfilekey=abc123",
+                    "cover_url_token": "tok_xyz",
+                    "url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=vid999",
+                    "full_url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=vid999&token=vtok",
+                ],
+            ]],
+        ]
+        let wechatParsed = FollowerAPI.workStats(wechatWorkPayload, platform: "视频号")
+        try check(wechatParsed.first?.coverURL?.absoluteString == "https://wxapp.tc.qq.com/251/20304/stodownload?encfilekey=abc123&token=tok_xyz",
+                  "WeChat wxapp.tc.qq.com cover_url + cover_url_token parsed")
+        let wechatStreamOnly: FollowerAPI.Row = [
+            "media": ["url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=vid999"],
+        ]
+        try check(FollowerAPI.wechatWorkCover(wechatStreamOnly) == nil, "WeChat extensionless wxapp.tc.qq.com video url rejected as cover")
+
+        // TikTok EU/regional CDN domains + cover_original_scale + photo post cover extraction.
+        let tkEUWork: FollowerAPI.Row = [
+            "aweme_list": [
+                [
+                    "aweme_id": "7711976390286904590",
+                    "desc": "TikTok EU cover",
+                    "create_time": 1795584443,
+                    "video": [
+                        "cover_original_scale": ["url_list": ["https://p16-pu-sign-no.tiktokcdn-eu.com/tos-eu/cover.jpeg"]],
+                    ],
+                ],
+                [
+                    "aweme_id": "7711976390286904591",
+                    "desc": "TikTok photo post",
+                    "create_time": 1795584444,
+                    "image_post_info": [
+                        "image_post_cover": ["display_image": ["url_list": ["https://p16.ibyteimg.com/tos/photo.webp"]]],
+                    ],
+                ],
+            ],
+        ]
+        let tkParsed = FollowerAPI.workStats(tkEUWork, platform: "TikTok")
+        try check(tkParsed.count == 2
+                  && tkParsed[0].coverURL?.host == "p16-pu-sign-no.tiktokcdn-eu.com"
+                  && tkParsed[1].coverURL?.host == "p16.ibyteimg.com",
+                  "TikTok EU CDN and photo-post covers parsed")
+
+        // YouTube Shorts number_of_views + /shorts/ URL + Atom RSS parsing & merging.
+        let ytShortsPayload: FollowerAPI.Row = [
+            "videos": [[
+                "video_id": "TKOg6RiC96g",
+                "title": "辞职开店，成了叫魄力，败了为什么就叫鲁莽？",
+                "type": "SHORTS",
+                "number_of_views": 858,
+                "published_time": "",
+                "thumbnails": [["url": "https://i.ytimg.com/vi/TKOg6RiC96g/oar2.jpg"]],
+            ]],
+        ]
+        let ytShortsParsed = FollowerAPI.workStats(ytShortsPayload, platform: "YouTube")
+        try check(ytShortsParsed.first?.views == 858
+                  && ytShortsParsed.first?.url == "https://www.youtube.com/shorts/TKOg6RiC96g",
+                  "YouTube Shorts parses number_of_views and /shorts/ URL")
+        let rssXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+         <entry>
+          <yt:videoId>TKOg6RiC96g</yt:videoId>
+          <title>辞职开店，成了叫魄力，败了为什么就叫鲁莽？</title>
+          <link rel="alternate" href="https://www.youtube.com/shorts/TKOg6RiC96g"/>
+          <published>2026-11-26T03:51:08+00:00</published>
+          <media:group>
+           <media:thumbnail url="https://i1.ytimg.com/vi/TKOg6RiC96g/hqdefault.jpg"/>
+           <media:community>
+            <media:starRating count="24"/>
+            <media:statistics views="120"/>
+           </media:community>
+          </media:group>
+         </entry>
+        </feed>
+        """
+        let rssParsed = FollowerAPI.parseYouTubeRSSWorks(Data(rssXML.utf8))
+        try check(rssParsed.count == 1 && rssParsed[0].publishedAt != nil && rssParsed[0].likes == 24 && rssParsed[0].views == 120,
+                  "YouTube Atom RSS parses publishedAt, views, likes, and /shorts/ URL")
+        let oldLongVideo = FollowerWork(id: "xoqv76O27tw", title: "Old Long Video", url: "https://www.youtube.com/watch?v=xoqv76O27tw",
+                                        publishedAt: Date(timeIntervalSince1970: 1_700_000_000), views: 223, likes: nil, comments: nil)
+        let mergedYT = FollowerAPI.mergeYouTubeWorks(videos: [oldLongVideo], shorts: ytShortsParsed, rss: rssParsed)
+        try check(mergedYT.first?.id == "TKOg6RiC96g"
+                  && mergedYT.first?.publishedAt == rssParsed[0].publishedAt
+                  && mergedYT.first?.views == 858
+                  && mergedYT.first?.likes == 24
+                  && mergedYT.first?.coverURL?.absoluteString == "https://i.ytimg.com/vi/TKOg6RiC96g/oar2.jpg",
+                  "YouTube merge puts RSS-dated Short first with max views and TikHub cover")
+        try check(!FollowerAPI.isYouTubeChannelID("https://evil.example/UC123456789012")
+                  && FollowerAPI.isYouTubeChannelID("UCjW2Avf4Jp82p6sUax7oZAg"),
+                  "YouTube RSS channelID validation blocks SSRF")
     }
 
     private struct FixtureFailure: LocalizedError {

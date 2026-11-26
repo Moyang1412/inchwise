@@ -59,7 +59,10 @@ extension WorkspaceStore {
         let stateID = snapshot.stateID
         remoteImages.record(in: .workCovers, named: workCoverFileKey(platform: platform, workID: workID), url: remoteURL,
                             isCurrent: { [weak self] in self?.snapshot.stateID == stateID },
-                            didInstall: { [weak self] in self?.notifyImageDownloaded() })
+                            didInstall: { [weak self] in self?.notifyImageDownloaded() },
+                            didFail: { [weak self] detail in
+            self?.appendDiagnostic("works", ["platform": platform, "work": workID, "coverFailure": detail])
+        })
     }
 
     /// logs/avatar.jsonl — why a photo didn't land (no field, host, HTTP status), never URLs' queries or keys.

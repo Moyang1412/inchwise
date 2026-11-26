@@ -247,6 +247,75 @@ extension AppDelegate {
               FollowerAPI.nextWorksPage(["has_more": true, "notes": [["cursor": "z"]]], platform: "小红书") == ["cursor": "z"] else {
             return "nextWorksPage end-of-list rules"
         }
+
+        // YouTube Shorts with empty published_time + number_of_views enriched via free official RSS feed:
+        // verifies Shorts land at the top of publishedWorks and on the publish calendar, and in BenchmarkRefresher.
+        let ytRSSXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+         <entry>
+          <yt:videoId>TKOg6RiC96g</yt:videoId>
+          <title>最新 Shorts</title>
+          <link rel="alternate" href="https://www.youtube.com/shorts/TKOg6RiC96g"/>
+          <published>2026-11-26T03:51:08+00:00</published>
+          <media:group>
+           <media:thumbnail url="https://i1.ytimg.com/vi/TKOg6RiC96g/hqdefault.jpg"/>
+           <media:community>
+            <media:starRating count="19"/>
+            <media:statistics views="42"/>
+           </media:community>
+          </media:group>
+         </entry>
+        </feed>
+        """
+        let ytChannelID = "UCjW2Avf4Jp82p6sUax7oZAg"
+        let ytMockTransport: IntegrationHTTP.Transport = { request in
+            guard let url = request.url else { throw URLError(.badURL) }
+            let data: [String: Any]
+            switch url.path {
+            case "/api/v1/youtube/web_v2/get_channel_description":
+                data = ["subscriber_count": "1200", "title": "对标YT"]
+            case "/api/v1/youtube/web_v2/get_channel_videos":
+                data = ["videos": [["video_id": "oldLong0001", "title": "旧长视频", "published_time": "2026-01-01", "view_count": 200]]]
+            case "/api/v1/youtube/web/get_channel_short_videos":
+                data = ["videos": [["video_id": "TKOg6RiC96g", "title": "最新 Shorts", "type": "SHORTS", "number_of_views": 310, "published_time": ""]]]
+            default:
+                throw URLError(.unsupportedURL)
+            }
+            let body = try JSONSerialization.data(withJSONObject: ["code": 200, "data": data])
+            return (body, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let ytRSSTransport: IntegrationHTTP.Transport = { request in
+            guard let url = request.url, url.host == "www.youtube.com", url.path == "/feeds/videos.xml" else {
+                throw URLError(.badURL)
+            }
+            return (Data(ytRSSXML.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        guard case .success(let ytAcct) = store.createAccount(brand: "RSS Shorts", platform: "YouTube", displayName: "YT测试",
+                                                              followerBindingID: ytChannelID) else { return "yt rss account not created" }
+        _ = await AccountWorksRefresher.refresh(store: store, accountIDs: [ytAcct.id], key: "fixture-key",
+                                                transport: ytMockTransport, observedAt: observed, youtubeRSSTransport: ytRSSTransport)
+        let ytWorks = store.publishedWorks(accountID: ytAcct.id)
+        guard ytWorks.first?.workID == "TKOg6RiC96g",
+              ytWorks.first?.views == 310,
+              ytWorks.first?.likes == 19,
+              ytWorks.first?.publishedAt != nil,
+              ytWorks.first?.url == "https://www.youtube.com/shorts/TKOg6RiC96g",
+              store.calendarEntries(fromDay: "2026-11-25", toDay: "2026-11-27").contains(where: { $0.workID == "YouTube:TKOg6RiC96g" }) else {
+            return "YouTube RSS Shorts enrichment failed: \(ytWorks.map { ($0.workID, $0.views, $0.publishedAt) })"
+        }
+        guard let ytBench = try? store.addBenchmark(platform: "YouTube", binding: ytChannelID, name: "YT对标", url: nil) else {
+            return "yt benchmark add failed"
+        }
+        let benchOutcome = await BenchmarkRefresher.refresh(store: store, ids: [ytBench.id], key: "fixture-key",
+                                                            transport: ytMockTransport, now: observed, youtubeRSSTransport: ytRSSTransport)
+        let benchWorks = store.benchmarkSummary(ytBench, now: observed).works
+        guard benchOutcome.updated == 1,
+              benchWorks.first?.id == "TKOg6RiC96g",
+              benchWorks.first?.views == 310,
+              benchWorks.first?.publishedAt != nil else {
+            return "YouTube benchmark Shorts enrichment failed: \(benchOutcome), \(benchWorks.map { ($0.id, $0.views, $0.publishedAt) })"
+        }
         return nil
     }
 }

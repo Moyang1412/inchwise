@@ -63,7 +63,21 @@ extension FollowerAPI {
 
     static func tiktokWorkCover(_ row: Row) -> URL? {
         let video = row["video"] as? Row
-        return [video?["cover"], video?["origin_cover"], video?["dynamic_cover"], row["cover"]]
+        let imagePost = row["image_post_info"] as? Row
+        return [
+            video?["cover"],
+            video?["origin_cover"],
+            video?["cover_original_scale"],
+            video?["dynamic_cover"],
+            video?["ai_dynamic_cover"],
+            video?["animated_cover"],
+            video?["big_thumbs"],
+            imagePost?["image_post_cover"],
+            imagePost?["images"],
+            row["cover"],
+            row["cover_url"],
+            row["coverUrl"],
+        ]
             .lazy
             .compactMap { imageFromWorkValue($0) }
             .first

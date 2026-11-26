@@ -88,11 +88,18 @@ extension FollowerAPI {
 
     static func wechatWorkCover(_ row: Row) -> URL? {
         let desc = row["objectDesc"] as? Row
+        for source in [row, desc].compactMap({ $0 }) {
+            if let tokenized = wechatTokenizedCover(in: source) {
+                return tokenized
+            }
+        }
         let directCandidates: [Any?] = [
             row["thumb_url"], row["cover_url"], row["thumbUrl"], row["coverUrl"],
             row["cover_img_url"], row["full_thumb_url"], row["fullThumbUrl"],
+            row["full_cover_url"], row["fullCoverUrl"],
             desc?["thumb_url"], desc?["cover_url"], desc?["thumbUrl"], desc?["coverUrl"],
             desc?["cover_img_url"], desc?["full_thumb_url"], desc?["fullThumbUrl"],
+            desc?["full_cover_url"], desc?["fullCoverUrl"],
         ]
         if let direct = directCandidates.lazy.compactMap({ imageFromWorkValue($0) }).first {
             return direct
@@ -103,8 +110,8 @@ extension FollowerAPI {
         return imageFromWorkValue(row["cover"])
     }
 
-    /// Extracts cover/thumbnail URLs from WeChat `media` dictionaries/arrays, always checking thumbnail keys
-    /// before falling back and rejecting video stream URLs (e.g. `.mp4` / extensionless `finder.video.qq.com`).
+    /// Extracts cover/thumbnail URLs from WeChat `media` dictionaries/arrays, combining `cover_url` + `cover_url_token`
+    /// (and `thumb_url` + `thumb_url_token`) before falling back, while rejecting video stream URLs.
     static func wechatMediaCover(_ value: Any?) -> URL? {
         if let entries = value as? [Any] {
             return entries.lazy.compactMap { wechatMediaCover($0) }.first
@@ -114,8 +121,12 @@ extension FollowerAPI {
             return url
         }
         guard let row = value as? Row else { return nil }
-        let thumbKeys = ["thumb_url", "cover_url", "thumbUrl", "coverUrl",
-                         "cover_img_url", "full_thumb_url", "fullThumbUrl", "thumb", "cover"]
+        if let tokenized = wechatTokenizedCover(in: row) {
+            return tokenized
+        }
+        let thumbKeys = ["full_cover_url", "fullCoverUrl", "full_thumb_url", "fullThumbUrl",
+                         "thumb_url", "cover_url", "thumbUrl", "coverUrl",
+                         "cover_img_url", "thumb", "cover"]
         if let thumb = thumbKeys.lazy.compactMap({ imageFromWorkValue(row[$0]) }).first {
             return thumb
         }
@@ -123,12 +134,51 @@ extension FollowerAPI {
         return fallbackKeys.lazy.compactMap { wechatMediaCover(row[$0]) }.first
     }
 
+    /// Combines WeChat CDN cover URLs (`wxapp.tc.qq.com` / `finder.video.qq.com`) with their separate token field
+    /// (`cover_url_token` / `thumb_url_token`) when the token is not already embedded in the base URL.
+    private static func wechatTokenizedCover(in row: Row) -> URL? {
+        let pairs: [(urlKey: String, tokenKey: String)] = [
+            ("cover_url", "cover_url_token"),
+            ("coverUrl", "coverUrlToken"),
+            ("thumb_url", "thumb_url_token"),
+            ("thumbUrl", "thumbUrlToken"),
+        ]
+        for pair in pairs {
+            guard let rawBase = text(row, [pair.urlKey])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawBase.isEmpty else { continue }
+            let rawToken = text(row, [pair.tokenKey])?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let combined = appendWeChatToken(base: rawBase, token: rawToken)
+            if let url = allowedImageURL(combined) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    private static func appendWeChatToken(base: String, token: String?) -> String {
+        guard let token, !token.isEmpty else { return base }
+        let lowerBase = base.lowercased()
+        if lowerBase.contains("token=") || base.contains(token) { return base }
+        let hasQuery = base.contains("?")
+        if token.hasPrefix("&") {
+            return hasQuery ? (base + token) : (base + "?" + token.dropFirst())
+        }
+        if token.hasPrefix("?") {
+            return hasQuery ? (base + "&" + token.dropFirst()) : (base + token)
+        }
+        if token.contains("=") {
+            return base + (hasQuery ? "&" : "?") + token
+        }
+        return base + (hasQuery ? "&token=" : "?token=") + token
+    }
+
     private static func isLikelyWeChatVideoStreamURL(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         if ["mp4", "m3u8", "mov", "flv", "webm", "avi", "mkv"].contains(ext) { return true }
         let lower = url.absoluteString.lowercased()
         if lower.contains(".mp4") || lower.contains(".m3u8") { return true }
-        if let host = url.host?.lowercased(), host == "finder.video.qq.com",
+        if let host = url.host?.lowercased(),
+           (host == "finder.video.qq.com" || host == "wxapp.tc.qq.com" || host.hasSuffix(".tc.qq.com")),
            !["jpg", "jpeg", "png", "webp", "gif"].contains(ext) {
             return true
         }

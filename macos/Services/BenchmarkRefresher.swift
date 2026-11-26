@@ -19,14 +19,17 @@ enum BenchmarkRefresher {
         }
         do {
             let key = try store.integrationCredentials.credential(for: .tikHub)
-            return await refresh(store: store, ids: ids, key: key, transport: IntegrationHTTP.production)
+            return await refresh(store: store, ids: ids, key: key,
+                                 transport: IntegrationHTTP.production,
+                                 youtubeRSSTransport: IntegrationHTTP.production)
         } catch {
             return Outcome(summary: error.localizedDescription, updated: 0, failed: 0)
         }
     }
 
     static func refresh(store: WorkspaceStore, ids: [String]?, key: String, transport: @escaping IntegrationHTTP.Transport,
-                        now: Date = Date()) async -> Outcome {
+                        now: Date = Date(),
+                        youtubeRSSTransport: IntegrationHTTP.Transport? = nil) async -> Outcome {
         let accounts = store.benchmarkAccounts().filter { ids?.contains($0.id) ?? true }
         guard !accounts.isEmpty else { return Outcome(summary: "没有对标账号。", updated: 0, failed: 0) }
         guard !running else { return Outcome(summary: "对标账号正在刷新。", updated: 0, failed: 0) }
@@ -44,7 +47,22 @@ enum BenchmarkRefresher {
                     name = FollowerAPI.rows(profile).lazy.compactMap { FollowerAPI.text($0, ["nickname", "uname", "name", "title"]) }.first
                 }
                 let page = try await FollowerAPI.request(.works, platform: account.platform, value: account.binding, key: key, transport: transport)
-                let works = FollowerAPI.workStats(page, platform: account.platform, now: now)
+                var works = FollowerAPI.workStats(page, platform: account.platform, now: now)
+                if account.platform == "YouTube" {
+                    let shortsWorks: [FollowerWork]
+                    if let shortsPage = try? await FollowerAPI.request(.shorts, platform: account.platform, value: account.binding, key: key, transport: transport) {
+                        shortsWorks = FollowerAPI.workStats(shortsPage, platform: account.platform, now: now)
+                    } else {
+                        shortsWorks = []
+                    }
+                    let rssWorks: [FollowerWork]
+                    if let rssTransport = youtubeRSSTransport {
+                        rssWorks = await FollowerAPI.fetchYouTubeRSSWorks(channelID: account.binding, transport: rssTransport)
+                    } else {
+                        rssWorks = []
+                    }
+                    works = FollowerAPI.mergeYouTubeWorks(videos: works, shorts: shortsWorks, rss: rssWorks)
+                }
                 if name == nil { name = FollowerAPI.rows(page).lazy.compactMap { FollowerAPI.text($0, ["author", "nickname"]) }.first }
                 try store.recordBenchmark(id: account.id, followers: followers, name: name, works: works, at: now)
                 updated += 1

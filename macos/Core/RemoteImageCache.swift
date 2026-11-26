@@ -181,8 +181,21 @@ enum RemoteImageDownloader {
     }()
 
     static let fetch: RemoteImageCache.Fetch = { url in
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+        do {
+            return try await performFetch(url, referer: nil)
+        } catch let error as URLError where (error.userInfo["status"] as? Int) == 403 {
+            guard let referer = fallbackReferer(for: url) else { throw error }
+            return try await performFetch(url, referer: referer)
+        }
+    }
+
+    private static func performFetch(_ url: URL, referer: String?) async throws -> Data {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: IntegrationLimits.followerRequest)
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
         let (bytes, response) = try await session.bytes(for: request)
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
@@ -196,6 +209,23 @@ enum RemoteImageDownloader {
             data.append(byte)
         }
         return data
+    }
+
+    private static func fallbackReferer(for url: URL) -> String? {
+        guard let host = url.host?.lowercased() else { return nil }
+        func matches(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+        if matches("tc.qq.com") || matches("finder.video.qq.com") { return "https://channels.weixin.qq.com/" }
+        if matches("tiktokcdn.com") || matches("tiktokcdn-us.com") || matches("tiktokcdn-eu.com")
+            || matches("tiktokcdn-in.com") || matches("tiktokcdn-sg.com") || matches("tiktokcdn-ap.com")
+            || matches("tiktokv.com") || matches("tiktokv.eu") || matches("tiktokv.us")
+            || matches("ibyteimg.com") || matches("byteoversea.com") {
+            return "https://www.tiktok.com/"
+        }
+        if matches("hdslb.com") { return "https://www.bilibili.com/" }
+        if matches("xhscdn.com") || matches("xhscdn.net") || matches("xiaohongshu.com") || matches("rednotecdn.com") {
+            return "https://www.xiaohongshu.com/"
+        }
+        return nil
     }
 
     static func describe(_ error: Error, host: String?) -> String {
