@@ -1,0 +1,254 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Also create/update a GitHub Release (requires tag_name)'
+        required: false
+        default: false
+        type: boolean
+      tag_name:
+        description: 'Release tag when publishing manually (e.g. v4.0.0)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: Build (macos-universal)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Install desktop frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Prepare macOS adaptive Assets.car & Info.icon.plist overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --find actool
+          bash desktop/scripts/prepare-macos-icon.sh
+
+          ICON_OUT_DIR="${GITHUB_WORKSPACE}/desktop/src-tauri/target/macos-icon"
+          test -s "${ICON_OUT_DIR}/Assets.car"
+          grep -q 'CFBundleIconName' "${ICON_OUT_DIR}/Info.icon.plist"
+          test -f "${ICON_OUT_DIR}/tauri.macos-icon.conf.json"
+
+      - name: Build macOS Universal .dmg (conditional signing & notarization)
+        working-directory: desktop
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+        run: |
+          set -euo pipefail
+          for var in \
+            APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
+            APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH; do
+            if [ -z "${!var:-}" ]; then
+              unset "$var"
+            fi
+          done
+
+          if [ -n "${APPLE_CERTIFICATE:-}" ]; then
+            echo "macOS code signing secret detected; Tauri bundler will sign (and notarize if credentials are set)."
+          else
+            echo "APPLE_CERTIFICATE not set; building unsigned macOS Universal .dmg."
+          fi
+
+          npx tauri build \
+            --target universal-apple-darwin \
+            --bundles app,dmg \
+            --ci \
+            --config src-tauri/target/macos-icon/tauri.macos-icon.conf.json
+
+          mkdir -p "${GITHUB_WORKSPACE}/release-assets"
+          shopt -s nullglob
+          dmgs=("${GITHUB_WORKSPACE}"/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          if [ "${#dmgs[@]}" -eq 0 ]; then
+            echo "error: missing macOS Universal .dmg output" >&2
+            exit 1
+          fi
+          for dmg in "${dmgs[@]}"; do
+            test -s "$dmg"
+            cp "$dmg" "${GITHUB_WORKSPACE}/release-assets/"
+          done
+          ls -lh "${GITHUB_WORKSPACE}/release-assets/"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: inchwise-macos-universal
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows:
+    name: Build (windows-x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Install desktop frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Prepare Windows conditional code signing
+        id: win_sign
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
+            Write-Host "WINDOWS_CERTIFICATE not set; skipping Windows code signing."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+
+          $certDir = Join-Path $env:RUNNER_TEMP "inchwise-win-cert"
+          New-Item -ItemType Directory -Force -Path $certDir | Out-Null
+          $pfxPath = Join-Path $certDir "signing.pfx"
+          [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:WINDOWS_CERTIFICATE.Trim()))
+
+          $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $imported = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My" -Password $securePwd)
+          $cert = $imported | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+          if (-not $cert) {
+            throw "Imported PFX does not contain a code-signing certificate with a private key."
+          }
+          Remove-Item -Force $pfxPath
+
+          $overlayDir = Join-Path $env:GITHUB_WORKSPACE "desktop\src-tauri\target"
+          New-Item -ItemType Directory -Force -Path $overlayDir | Out-Null
+          $overlayPath = Join-Path $overlayDir "ci-win-sign.json"
+          @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = $cert.Thumbprint
+                digestAlgorithm = "sha256"
+                timestampUrl = "http://timestamp.digicert.com"
+              }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content -Path $overlayPath -Encoding utf8
+
+          "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "thumbprint=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "overlay=$overlayPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build Windows installers (.exe NSIS & .msi WiX)
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ('${{ steps.win_sign.outputs.signed }}' -eq 'true') {
+            npx tauri build --bundles nsis,msi --ci --config "${{ steps.win_sign.outputs.overlay }}"
+          } else {
+            npx tauri build --bundles nsis,msi --ci
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "release-assets"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $nsisFiles = Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE "desktop\src-tauri\target\release\bundle\nsis") -Filter "*.exe"
+          $msiFiles  = Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE "desktop\src-tauri\target\release\bundle\msi")  -Filter "*.msi"
+          if (-not $nsisFiles) { throw "Missing NSIS .exe output" }
+          if (-not $msiFiles)  { throw "Missing WiX .msi output" }
+          $nsisFiles | Copy-Item -Destination $outDir
+          $msiFiles  | Copy-Item -Destination $outDir
+          Get-ChildItem $outDir
+
+      - name: Cleanup Windows certificate from runner store
+        if: always() && steps.win_sign.outputs.signed == 'true'
+        shell: pwsh
+        run: |
+          $thumb = '${{ steps.win_sign.outputs.thumbprint }}'
+          if ($thumb) {
+            Get-ChildItem "Cert:\CurrentUser\My" | Where-Object { $_.Thumbprint -eq $thumb } | Remove-Item -Force -ErrorAction SilentlyContinue
+          }
+          $certDir = Join-Path $env:RUNNER_TEMP "inchwise-win-cert"
+          if (Test-Path $certDir) { Remove-Item -Recurse -Force $certDir }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: inchwise-windows-x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release && inputs.tag_name != '') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag_name }}
+          name: Inchwise ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag_name }}
+          draft: false
+          prerelease: ${{ contains(startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag_name, '-') }}
+          generate_release_notes: true
+          files: dist-artifacts/*

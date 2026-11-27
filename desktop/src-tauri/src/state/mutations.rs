@@ -1,0 +1,3447 @@
+use super::numeric::{
+    format_iso_utc_millis, format_iso_utc_seconds, is_valid_civil_day, parse_flexible_date,
+    ChineseNumberParser, MetricCeiling,
+};
+use super::{
+    AccountCsvMapping, AccountRecord, AccountSnapshotRecord, AccountSnapshotStatus,
+    BenchmarkAccount, BenchmarkVideo, BenchmarkVideoDownloadState, CachedFollowerWork,
+    FollowerWork, PlatformBinding, PublishScheduleRecord, PublishScheduleStatus, StateError,
+    WorkGrowthSample, WorkReviewNote, WorksListState, WorkspaceState, WorkspaceStore,
+    BENCHMARK_PLATFORMS,
+};
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+pub const FOLLOWER_WORKS_KEPT: usize = 500;
+pub const BENCHMARK_ACCOUNT_LIMIT: usize = 20;
+pub const BENCHMARK_SNAPSHOTS_KEPT: usize = 180;
+pub const BENCHMARK_WORKS_KEPT: usize = 30;
+pub const BENCHMARK_VIDEO_LIMIT: usize = 200;
+pub const WORK_HISTORY_WINDOW_SECS: i64 = 30 * 86_400;
+pub const WORK_HISTORY_MERGE_SECS: i64 = 3 * 3_600;
+pub const WORK_HISTORY_MAX_SAMPLES: usize = 45;
+pub const WORK_HISTORY_KEEP_FOR_SECS: i64 = 120 * 86_400;
+pub const MAX_LOCAL_BENCHMARK_VIDEO_BYTES: u64 = 500 * 1024 * 1024;
+
+type WorkHistoryInput = (String, Option<DateTime<Utc>>, BTreeMap<String, i64>);
+type ParsedCsvMetrics = (String, i64, Option<i64>, Option<i64>, Option<i64>);
+
+pub fn normalize_platform_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed {
+        "B站" | "b站" => "B站".into(),
+        "小红书" => "小红书".into(),
+        "抖音" => "抖音".into(),
+        "视频号" => "视频号".into(),
+        "YouTube" => "YouTube".into(),
+        "TikTok" => "TikTok".into(),
+        "X" => "X".into(),
+        "Instagram" => "Instagram".into(),
+        _ => match trimmed.to_ascii_lowercase().as_str() {
+            "bilibili" => "B站".into(),
+            "xiaohongshu" | "xhs" => "小红书".into(),
+            "douyin" => "抖音".into(),
+            "wechatchannels" | "wechat_channels" | "wechat" => "视频号".into(),
+            "youtube" => "YouTube".into(),
+            "tiktok" => "TikTok".into(),
+            "x" | "twitter" => "X".into(),
+            "instagram" | "ig" => "Instagram".into(),
+            _ => trimmed.to_string(),
+        },
+    }
+}
+
+pub fn is_platform_without_public_plays(platform: &str) -> bool {
+    matches!(
+        normalize_platform_name(platform).as_str(),
+        "抖音" | "小红书" | "视频号"
+    )
+}
+
+pub fn local_civil_day(now: DateTime<Utc>) -> String {
+    now.with_timezone(&Local).format("%Y-%m-%d").to_string()
+}
+
+pub fn parse_snapshot_time(iso: &str) -> Option<DateTime<Utc>> {
+    let trimmed = iso.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    DateTime::parse_from_rfc3339(trimmed)
+        .ok()
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+fn format_audit_note(snap: &AccountSnapshotRecord) -> String {
+    let time_label = if let Some(dt) = parse_snapshot_time(&snap.captured_at) {
+        dt.with_timezone(&Local).format("%m-%d %H:%M").to_string()
+    } else {
+        snap.date.clone()
+    };
+    let mut parts = vec![format!("粉丝={}", snap.followers)];
+    if let Some(v) = snap.views {
+        parts.push(format!("播放={v}"));
+    }
+    if let Some(l) = snap.likes {
+        parts.push(format!("获赞={l}"));
+    }
+    if let Some(w) = snap.works {
+        parts.push(format!("作品={w}"));
+    }
+    parts.push(format!("来源={}", snap.source));
+    format!("覆盖前({time_label}): {}", parts.join(", "))
+}
+
+#[derive(Debug, Clone)]
+pub struct DeletedAccountTombstone {
+    pub undo_id: String,
+    pub account_id: String,
+    pub display_name: String,
+    pub state_id: String,
+    pub array_rows: BTreeMap<String, Vec<(usize, Value)>>,
+    pub map_entries: BTreeMap<String, BTreeMap<String, Value>>,
+    pub avatar_file: Option<(PathBuf, Vec<u8>)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordSnapshotParams {
+    pub account_id: String,
+    pub date: String,
+    pub followers: i64,
+    pub views: Option<i64>,
+    pub likes: Option<i64>,
+    pub works: Option<i64>,
+    pub source: String,
+    pub captured_at: Option<String>,
+    pub status_override: Option<AccountSnapshotStatus>,
+    pub submitted_by: Option<String>,
+    pub submitted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordSnapshotOutcome {
+    pub snapshot: Option<AccountSnapshotRecord>,
+    pub kept_existing: bool,
+    pub conflict_pending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSnapshotView {
+    pub snapshot: AccountSnapshotRecord,
+    pub newer_active_conflict: Option<AccountSnapshotRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInboxScanReport {
+    pub imported_count: usize,
+    pub rejected_files: Vec<String>,
+    pub processed_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelimitedRow {
+    pub line_number: usize,
+    pub fields: Vec<String>,
+    pub raw: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelimitedTable {
+    pub headers: Vec<String>,
+    pub rows: Vec<DelimitedRow>,
+}
+
+impl DelimitedTable {
+    pub fn parse(raw_text: &str, separator: Option<char>) -> Result<Self, String> {
+        let mut text = raw_text.to_string();
+        if text.starts_with('\u{FEFF}') {
+            text.remove(0);
+        }
+        // Normalize CRLF and bare CR to LF so line tracking and quotes behave identically on all OSes.
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let first_line = normalized
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("");
+        let delimiter = separator.unwrap_or_else(|| {
+            if !first_line.contains(',') && first_line.contains('\t') {
+                '\t'
+            } else {
+                ','
+            }
+        });
+
+        let mut parsed_records: Vec<DelimitedRow> = Vec::new();
+        let chars: Vec<(usize, char)> = normalized.char_indices().collect();
+        let mut idx = 0usize;
+        let mut record_start_byte = 0usize;
+        let mut current_fields: Vec<String> = Vec::new();
+        let mut current_cell = String::new();
+        let mut in_quotes = false;
+        let mut line_num = 1usize;
+        let mut record_start_line = 1usize;
+
+        while idx < chars.len() {
+            let (byte_pos, ch) = chars[idx];
+            if in_quotes {
+                if ch == '"' {
+                    if idx + 1 < chars.len() && chars[idx + 1].1 == '"' {
+                        current_cell.push('"');
+                        idx += 2;
+                        continue;
+                    }
+                    in_quotes = false;
+                } else {
+                    if ch == '\n' {
+                        line_num += 1;
+                    }
+                    current_cell.push(ch);
+                }
+            } else if ch == '"' {
+                in_quotes = true;
+            } else if ch == delimiter {
+                current_fields.push(current_cell.trim().to_string());
+                current_cell.clear();
+            } else if ch == '\n' {
+                current_fields.push(current_cell.trim().to_string());
+                current_cell.clear();
+                if current_fields.iter().any(|f| !f.is_empty()) {
+                    parsed_records.push(DelimitedRow {
+                        line_number: record_start_line,
+                        fields: std::mem::take(&mut current_fields),
+                        raw: normalized[record_start_byte..byte_pos].to_string(),
+                    });
+                } else {
+                    current_fields.clear();
+                }
+                line_num += 1;
+                record_start_line = line_num;
+                record_start_byte = byte_pos + ch.len_utf8();
+            } else {
+                current_cell.push(ch);
+            }
+            idx += 1;
+        }
+
+        if in_quotes {
+            return Err(format!(
+                "第{record_start_line}行有未闭合的双引号，请修正后重新选文件。"
+            ));
+        }
+
+        if !current_cell.is_empty() || !current_fields.is_empty() {
+            current_fields.push(current_cell.trim().to_string());
+            if current_fields.iter().any(|f| !f.is_empty()) {
+                parsed_records.push(DelimitedRow {
+                    line_number: record_start_line,
+                    fields: current_fields,
+                    raw: normalized[record_start_byte..].to_string(),
+                });
+            }
+        }
+
+        let Some(first) = parsed_records.first() else {
+            return Ok(Self {
+                headers: Vec::new(),
+                rows: Vec::new(),
+            });
+        };
+        let headers: Vec<String> = first.fields.iter().map(|h| h.trim().to_string()).collect();
+        let rows = parsed_records.into_iter().skip(1).collect();
+        Ok(Self { headers, rows })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvPreviewRow {
+    pub line_number: usize,
+    pub date: String,
+    pub followers: i64,
+    pub views: Option<i64>,
+    pub likes: Option<i64>,
+    pub works: Option<i64>,
+    pub will_overwrite: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvInvalidRow {
+    pub line_number: usize,
+    pub reason: String,
+    pub raw_summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvImportPreview {
+    pub headers: Vec<String>,
+    pub valid_rows: Vec<CsvPreviewRow>,
+    pub invalid_rows: Vec<CsvInvalidRow>,
+    pub will_insert_count: usize,
+    pub will_overwrite_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewStepStatus {
+    Todo,
+    Partial,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkReviewChecklist {
+    pub step1_compare: ReviewStepStatus,
+    pub step2_watch: ReviewStepStatus,
+    pub step3_notes: ReviewStepStatus,
+}
+
+pub fn compute_review_checklist(root_dir: &Path, note: Option<&WorkReviewNote>) -> WorkReviewChecklist {
+    let has_local_video = note
+        .and_then(|n| n.local_video_path.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|raw| {
+            let p = Path::new(raw);
+            let resolved = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                root_dir.join(p)
+            };
+            resolved.is_file()
+        });
+
+    let non_empty_notes = note.map_or(0, |n| {
+        let mut c = 0;
+        if !n.shortcomings.trim().is_empty() {
+            c += 1;
+        }
+        if !n.improvements.trim().is_empty() {
+            c += 1;
+        }
+        c
+    });
+
+    let step3_notes = match non_empty_notes {
+        0 => ReviewStepStatus::Todo,
+        1 => ReviewStepStatus::Partial,
+        _ => ReviewStepStatus::Done,
+    };
+
+    WorkReviewChecklist {
+        step1_compare: ReviewStepStatus::Done,
+        step2_watch: if has_local_video {
+            ReviewStepStatus::Done
+        } else {
+            ReviewStepStatus::Todo
+        },
+        step3_notes,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishedWorkView {
+    pub id: String,
+    pub work_id: String,
+    pub account_id: String,
+    pub brand: String,
+    pub platform: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub published_at: Option<String>,
+    pub views: Option<i64>,
+    pub likes: Option<i64>,
+    pub comments: Option<i64>,
+    pub shares: Option<i64>,
+    pub collects: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarScheduleEntry {
+    pub day: String,
+    pub account_id: Option<String>,
+    pub brand: String,
+    pub platform: String,
+    pub title: String,
+    pub state: String,
+    pub schedule_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciledSchedulesResult {
+    pub reconciled: BTreeMap<String, BTreeMap<String, PublishedWorkView>>,
+    pub calendar_entries: Vec<CalendarScheduleEntry>,
+}
+
+impl WorkspaceState {
+    pub fn find_account(&self, id: &str) -> Option<AccountRecord> {
+        self.accounts().into_iter().find(|a| a.id == id)
+    }
+
+    pub fn status_guarding_zero(
+        &self,
+        status: AccountSnapshotStatus,
+        followers: i64,
+        account_id: &str,
+        source: &str,
+        date: &str,
+    ) -> AccountSnapshotStatus {
+        if status != AccountSnapshotStatus::Active || followers != 0 || source == "manual" {
+            return status;
+        }
+        let had_followers = self.account_snapshots().into_iter().any(|row| {
+            row.account_id == account_id
+                && row.status == AccountSnapshotStatus::Active
+                && row.followers > 0
+                && row.date.as_str() <= date
+        });
+        if had_followers {
+            AccountSnapshotStatus::Pending
+        } else {
+            status
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn browser_capture_keeps(
+        &self,
+        source: &str,
+        account_id: &str,
+        date: &str,
+        followers: i64,
+        captured_at: &str,
+        status: &mut AccountSnapshotStatus,
+        today: &str,
+    ) -> Option<AccountSnapshotRecord> {
+        if !source.starts_with("browser:") || *status != AccountSnapshotStatus::Active {
+            return None;
+        }
+        let live = self.account_snapshots().into_iter().find(|r| {
+            r.account_id == account_id
+                && r.date == date
+                && r.status == AccountSnapshotStatus::Active
+        })?;
+
+        if live.source == "manual" {
+            if live.followers == followers {
+                return Some(live);
+            }
+            *status = AccountSnapshotStatus::Pending;
+            return None;
+        }
+
+        let is_youtube = self
+            .find_account(account_id)
+            .is_some_and(|a| normalize_platform_name(&a.platform) == "YouTube");
+        let rounded_public_count = live.source == "api:TikHub" && is_youtube;
+        if date < today && !rounded_public_count {
+            return Some(live);
+        }
+
+        if let (Some(live_at), Some(in_at)) = (
+            parse_snapshot_time(&live.captured_at),
+            parse_snapshot_time(captured_at),
+        ) {
+            if live_at > in_at {
+                return Some(live);
+            }
+        }
+        None
+    }
+
+    pub fn newer_active(&self, pending: &AccountSnapshotRecord) -> Option<AccountSnapshotRecord> {
+        let live = self.account_snapshots().into_iter().find(|r| {
+            r.account_id == pending.account_id
+                && r.date == pending.date
+                && r.status == AccountSnapshotStatus::Active
+        })?;
+        let live_at = parse_snapshot_time(&live.captured_at)?;
+        let pending_at = parse_snapshot_time(&pending.captured_at)?;
+        if live_at > pending_at {
+            Some(live)
+        } else {
+            None
+        }
+    }
+
+    fn set_account_snapshots_raw(&mut self, rows: Vec<Value>) {
+        self.raw
+            .insert("accountSnapshots".into(), Value::Array(rows));
+    }
+
+    fn drop_pending_duplicate_raw(
+        rows: &mut Vec<Value>,
+        account_id: &str,
+        date: &str,
+        source: &str,
+    ) {
+        rows.retain(|val| {
+            let Some(rec) = AccountSnapshotRecord::from_value(val) else {
+                return true;
+            };
+            !(rec.status == AccountSnapshotStatus::Pending
+                && rec.account_id == account_id
+                && rec.date == date
+                && rec.source == source)
+        });
+    }
+
+    fn upsert_active_snapshot_raw(
+        rows: &mut Vec<Value>,
+        mut incoming: AccountSnapshotRecord,
+    ) -> AccountSnapshotRecord {
+        incoming.status = AccountSnapshotStatus::Active;
+        let existing_idx = rows.iter().position(|val| {
+            AccountSnapshotRecord::from_value(val).is_some_and(|rec| {
+                rec.account_id == incoming.account_id
+                    && rec.date == incoming.date
+                    && rec.status == AccountSnapshotStatus::Active
+            })
+        });
+
+        if let Some(pos) = existing_idx {
+            let existing_map = rows[pos].as_object().cloned();
+            if let Some(prev) = AccountSnapshotRecord::from_value(&rows[pos]) {
+                let audit = format_audit_note(&prev);
+                let mut notes = Vec::new();
+                if !prev.previous_values_note.trim().is_empty() {
+                    notes.push(prev.previous_values_note.trim().to_string());
+                }
+                if !incoming.previous_values_note.trim().is_empty() {
+                    notes.push(incoming.previous_values_note.trim().to_string());
+                }
+                notes.push(audit);
+                incoming.previous_values_note = notes.join("; ");
+
+                let replaces_all = incoming.source == "manual";
+                if !replaces_all {
+                    if incoming.views.is_none() {
+                        incoming.views = prev.views;
+                    }
+                    if incoming.likes.is_none() {
+                        incoming.likes = prev.likes;
+                    }
+                    if incoming.works.is_none() {
+                        incoming.works = prev.works;
+                    }
+                }
+            }
+            rows[pos] = incoming.to_value_preserving(existing_map.as_ref());
+        } else {
+            rows.push(incoming.to_value_preserving(None));
+        }
+
+        incoming
+    }
+
+    pub fn set_follower_attempt_day(&mut self, account_id: &str, day: &str) {
+        let mut map = self
+            .raw
+            .get("followerAttemptDays")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        map.insert(account_id.to_string(), Value::String(day.to_string()));
+        self.raw
+            .insert("followerAttemptDays".into(), Value::Object(map));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn merge_follower_works(
+        &mut self,
+        account_id: &str,
+        platform: &str,
+        binding: &str,
+        list_key_suffix: Option<&str>,
+        works: Vec<FollowerWork>,
+        list_state: WorksListState,
+        observed_at: DateTime<Utc>,
+    ) -> usize {
+        let owner_tag = format!("{}:{binding}", normalize_platform_name(platform));
+        let mut owners = self
+            .raw
+            .get("followerWorksOwners")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let owner_matches = owners
+            .get(account_id)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s == owner_tag);
+        owners.insert(account_id.to_string(), Value::String(owner_tag));
+        self.raw
+            .insert("followerWorksOwners".into(), Value::Object(owners));
+
+        let existing_cached = if owner_matches {
+            self.follower_works(account_id)
+        } else {
+            Vec::new()
+        };
+
+        let existing_raw_map: HashMap<String, Map<String, Value>> = if owner_matches {
+            self.raw
+                .get("followerWorks")
+                .and_then(|v| v.as_object())
+                .and_then(|obj| obj.get(account_id))
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| {
+                            let obj = v.as_object()?;
+                            let id = obj.get("id")?.as_str()?.to_string();
+                            Some((id, obj.clone()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+
+        let mut by_id: HashMap<String, CachedFollowerWork> = existing_cached
+            .into_iter()
+            .map(|c| (c.work.id.clone(), c))
+            .collect();
+
+        let hide_zero_plays = is_platform_without_public_plays(platform);
+        let mut history_inputs: Vec<WorkHistoryInput> = Vec::new();
+
+        for (idx, mut incoming) in works.into_iter().enumerate() {
+            if hide_zero_plays && incoming.views == Some(0) {
+                incoming.views = None;
+            }
+            let mut prev_vals = BTreeMap::new();
+            if let Some(old) = by_id.get(&incoming.id) {
+                if let Some(v) = old.work.views {
+                    prev_vals.insert("views".to_string(), v);
+                }
+                if let Some(v) = old.work.likes {
+                    prev_vals.insert("likes".to_string(), v);
+                }
+                if let Some(v) = old.work.comments {
+                    prev_vals.insert("comments".to_string(), v);
+                }
+                if let Some(v) = old.work.shares {
+                    prev_vals.insert("shares".to_string(), v);
+                }
+                if let Some(v) = old.work.collects {
+                    prev_vals.insert("collects".to_string(), v);
+                }
+                if incoming.published_at.is_none() {
+                    incoming.published_at = old.work.published_at;
+                }
+                if incoming.url.is_none() {
+                    incoming.url = old.work.url.clone();
+                }
+                if incoming.views.is_none() {
+                    incoming.views = old.work.views;
+                }
+                if incoming.likes.is_none() {
+                    incoming.likes = old.work.likes;
+                }
+                if incoming.comments.is_none() {
+                    incoming.comments = old.work.comments;
+                }
+                if incoming.shares.is_none() {
+                    incoming.shares = old.work.shares;
+                }
+                if incoming.collects.is_none() {
+                    incoming.collects = old.work.collects;
+                }
+            }
+
+            let mut hist_vals = BTreeMap::new();
+            if let Some(v) = incoming.views {
+                if !(hide_zero_plays && v == 0) {
+                    hist_vals.insert("views".to_string(), v);
+                }
+            }
+            if let Some(v) = incoming.likes {
+                hist_vals.insert("likes".to_string(), v);
+            }
+            if let Some(v) = incoming.comments {
+                hist_vals.insert("comments".to_string(), v);
+            }
+            if let Some(v) = incoming.shares {
+                hist_vals.insert("shares".to_string(), v);
+            }
+            if let Some(v) = incoming.collects {
+                hist_vals.insert("saves".to_string(), v);
+            }
+            history_inputs.push((incoming.id.clone(), incoming.published_at, hist_vals));
+
+            let cached = CachedFollowerWork {
+                work: incoming.clone(),
+                fetched_at: Some(observed_at),
+                previous_values: if prev_vals.is_empty() {
+                    None
+                } else {
+                    Some(prev_vals)
+                },
+                page_index: Some(idx as i64),
+            };
+            by_id.insert(incoming.id, cached);
+        }
+
+        let mut merged: Vec<CachedFollowerWork> = by_id.into_values().collect();
+        merged.sort_by(|a, b| {
+            b.work
+                .published_at
+                .cmp(&a.work.published_at)
+                .then_with(|| a.page_index.cmp(&b.page_index))
+                .then_with(|| a.work.id.cmp(&b.work.id))
+        });
+        merged.truncate(FOLLOWER_WORKS_KEPT);
+        let kept_count = merged.len();
+
+        let serialized: Vec<Value> = merged
+            .iter()
+            .map(|c| c.to_value_preserving(existing_raw_map.get(&c.work.id)))
+            .collect();
+        let mut fw_map = self
+            .raw
+            .get("followerWorks")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        fw_map.insert(account_id.to_string(), Value::Array(serialized));
+        self.raw.insert("followerWorks".into(), Value::Object(fw_map));
+
+        // Update followerWorksLists
+        let list_key = match list_key_suffix {
+            Some(sfx) if !sfx.is_empty() => format!("{account_id}{sfx}"),
+            _ => account_id.to_string(),
+        };
+        let mut lists_map = self
+            .raw
+            .get("followerWorksLists")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let mut state_obj = Map::new();
+        state_obj.insert("binding".into(), Value::String(list_state.binding));
+        state_obj.insert(
+            "seen".into(),
+            Value::Array(list_state.seen.into_iter().map(Value::String).collect()),
+        );
+        state_obj.insert("complete".into(), Value::Bool(list_state.complete));
+        if let Some(resume) = list_state.resume {
+            let mut rm = Map::new();
+            for (k, v) in resume {
+                rm.insert(k, Value::String(v));
+            }
+            state_obj.insert("resume".into(), Value::Object(rm));
+        }
+        if let Some(retry_after) = list_state.retry_after {
+            state_obj.insert(
+                "retryAfter".into(),
+                Value::String(format_iso_utc_seconds(retry_after)),
+            );
+        }
+        lists_map.insert(list_key, Value::Object(state_obj));
+        self.raw
+            .insert("followerWorksLists".into(), Value::Object(lists_map));
+
+        // Update followerWorkHistory
+        self.append_work_growth_history(account_id, &history_inputs, observed_at, owner_matches);
+
+        kept_count
+    }
+
+    fn append_work_growth_history(
+        &mut self,
+        account_id: &str,
+        works: &[WorkHistoryInput],
+        observed_at: DateTime<Utc>,
+        preserve_existing: bool,
+    ) {
+        let mut all_hist = self
+            .raw
+            .get("followerWorkHistory")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+
+        let existing_account = if preserve_existing {
+            all_hist
+                .get(account_id)
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Map::new()
+        };
+
+        let mut next_account = Map::new();
+        for (work_id, rows_val) in existing_account {
+            let Some(arr) = rows_val.as_array() else {
+                continue;
+            };
+            let samples: Vec<WorkGrowthSample> =
+                arr.iter().filter_map(WorkGrowthSample::from_value).collect();
+            if let Some(last) = samples.last() {
+                if observed_at.signed_duration_since(last.at).num_seconds()
+                    <= WORK_HISTORY_KEEP_FOR_SECS
+                {
+                    next_account.insert(work_id, Value::Array(arr.clone()));
+                }
+            }
+        }
+
+        for (work_id, published_opt, values) in works {
+            let Some(published) = published_opt else {
+                continue;
+            };
+            if values.is_empty() {
+                continue;
+            }
+            let age = observed_at.signed_duration_since(*published).num_seconds();
+            if !(0..=WORK_HISTORY_WINDOW_SECS).contains(&age) {
+                continue;
+            }
+            let mut samples: Vec<WorkGrowthSample> = next_account
+                .get(work_id)
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(WorkGrowthSample::from_value)
+                        .filter(|s| s.at < observed_at)
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            if let Some(last) = samples.last() {
+                if observed_at.signed_duration_since(last.at).num_seconds()
+                    < WORK_HISTORY_MERGE_SECS
+                {
+                    samples.pop();
+                }
+            }
+            samples.push(WorkGrowthSample {
+                at: observed_at,
+                values: values.clone(),
+            });
+            if samples.len() > WORK_HISTORY_MAX_SAMPLES {
+                let start = samples.len() - WORK_HISTORY_MAX_SAMPLES;
+                samples.drain(0..start);
+            }
+            let encoded: Vec<Value> = samples
+                .into_iter()
+                .map(|s| {
+                    let mut m = Map::new();
+                    m.insert("at".into(), Value::String(format_iso_utc_seconds(s.at)));
+                    for (k, v) in s.values {
+                        m.insert(k, json!(v));
+                    }
+                    Value::Object(m)
+                })
+                .collect();
+            next_account.insert(work_id.clone(), Value::Array(encoded));
+        }
+
+        all_hist.insert(account_id.to_string(), Value::Object(next_account));
+        self.raw
+            .insert("followerWorkHistory".into(), Value::Object(all_hist));
+    }
+
+    pub fn all_published_works(&self) -> Vec<PublishedWorkView> {
+        let bindings = self.platform_bindings();
+        let owners = self.follower_works_owners();
+        let mut out = Vec::new();
+
+        for account in self.accounts() {
+            let platform_norm = normalize_platform_name(&account.platform);
+            let Some(binding) = bindings.get(&account.id) else {
+                continue;
+            };
+            if normalize_platform_name(&binding.platform) != platform_norm {
+                continue;
+            }
+            let expected_owner = format!("{platform_norm}:{}", binding.id);
+            if owners.get(&account.id).map(String::as_str) != Some(expected_owner.as_str()) {
+                continue;
+            }
+            let hide_zero_plays = is_platform_without_public_plays(&platform_norm);
+            for cached in self.follower_works(&account.id) {
+                let w = cached.work;
+                let views = if hide_zero_plays && w.views == Some(0) {
+                    None
+                } else {
+                    w.views
+                };
+                out.push(PublishedWorkView {
+                    id: format!("{platform_norm}:{}", w.id),
+                    work_id: w.id,
+                    account_id: account.id.clone(),
+                    brand: account.brand.clone(),
+                    platform: platform_norm.clone(),
+                    title: w.title,
+                    url: w.url,
+                    published_at: w.published_at.map(format_iso_utc_seconds),
+                    views,
+                    likes: w.likes,
+                    comments: w.comments,
+                    shares: w.shares,
+                    collects: w.collects,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn reconcile_publish_schedules(
+        &self,
+        works_override: Option<&[PublishedWorkView]>,
+    ) -> ReconciledSchedulesResult {
+        let mut schedules = self.publish_schedules();
+        schedules.sort_by(|a, b| {
+            a.scheduled_day
+                .cmp(&b.scheduled_day)
+                .then_with(|| a.updated_at.cmp(&b.updated_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        let owned_works;
+        let works = match works_override {
+            Some(w) => w,
+            None => {
+                owned_works = self.all_published_works();
+                &owned_works
+            }
+        };
+
+        let candidates: Vec<&PublishedWorkView> =
+            works.iter().filter(|w| w.published_at.is_some()).collect();
+
+        let mut work_days: HashMap<&str, NaiveDate> = HashMap::new();
+        for w in &candidates {
+            if let Some(ref pub_str) = w.published_at {
+                if let Ok(dt) = DateTime::parse_from_rfc3339(pub_str) {
+                    let local_day = dt.with_timezone(&Local).date_naive();
+                    work_days.insert(w.id.as_str(), local_day);
+                }
+            }
+        }
+
+        struct Pair<'a> {
+            schedule_id: String,
+            platform: String,
+            work: &'a PublishedWorkView,
+            score: i32,
+            day_distance: i64,
+            schedule_day: String,
+        }
+
+        let mut pairs: Vec<Pair<'_>> = Vec::new();
+        for schedule in &schedules {
+            let Ok(sched_civil) = NaiveDate::parse_from_str(&schedule.scheduled_day, "%Y-%m-%d")
+            else {
+                continue;
+            };
+            let clean_title = schedule.title.trim().to_lowercase();
+            for platform in &schedule.platforms {
+                let plat_norm = normalize_platform_name(platform);
+                for work in &candidates {
+                    if work.brand != schedule.brand
+                        || normalize_platform_name(&work.platform) != plat_norm
+                    {
+                        continue;
+                    }
+                    let is_explicit = schedule
+                        .linked_work_id
+                        .as_deref()
+                        .is_some_and(|l| l == work.id || l == work.work_id);
+
+                    let day_distance = if let Some(wd) = work_days.get(work.id.as_str()) {
+                        (*wd - sched_civil).num_days().abs()
+                    } else {
+                        i64::MAX
+                    };
+
+                    if !is_explicit && day_distance > 1 {
+                        continue;
+                    }
+
+                    let work_title = work.title.trim().to_lowercase();
+                    let title_score = if work_title == clean_title {
+                        3
+                    } else if !clean_title.is_empty()
+                        && (work_title.contains(&clean_title) || clean_title.contains(&work_title))
+                    {
+                        2
+                    } else {
+                        0
+                    };
+                    let explicit_score = if is_explicit { 10 } else { 0 };
+                    let day_score = if day_distance == 0 { 1 } else { 0 };
+
+                    pairs.push(Pair {
+                        schedule_id: schedule.id.clone(),
+                        platform: platform.clone(),
+                        work,
+                        score: explicit_score + title_score + day_score,
+                        day_distance,
+                        schedule_day: schedule.scheduled_day.clone(),
+                    });
+                }
+            }
+        }
+
+        pairs.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| a.day_distance.cmp(&b.day_distance))
+                .then_with(|| a.schedule_day.cmp(&b.schedule_day))
+                .then_with(|| a.schedule_id.cmp(&b.schedule_id))
+                .then_with(|| a.work.id.cmp(&b.work.id))
+        });
+
+        let mut consumed_works: HashSet<String> = HashSet::new();
+        let mut reconciled: BTreeMap<String, BTreeMap<String, PublishedWorkView>> =
+            BTreeMap::new();
+
+        for pair in pairs {
+            if consumed_works.contains(&pair.work.id) {
+                continue;
+            }
+            let slot_taken = reconciled
+                .get(&pair.schedule_id)
+                .is_some_and(|m| m.contains_key(&pair.platform));
+            if slot_taken {
+                continue;
+            }
+            consumed_works.insert(pair.work.id.clone());
+            reconciled
+                .entry(pair.schedule_id)
+                .or_default()
+                .insert(pair.platform, pair.work.clone());
+        }
+
+        let mut accounts_by_bp: HashMap<(String, String), Vec<String>> = HashMap::new();
+        for acct in self.accounts().into_iter().filter(|a| a.enabled) {
+            accounts_by_bp
+                .entry((acct.brand, normalize_platform_name(&acct.platform)))
+                .or_default()
+                .push(acct.id);
+        }
+
+        let mut calendar_entries = Vec::new();
+        for schedule in &schedules {
+            let matched_plats = reconciled.get(&schedule.id);
+            for platform in &schedule.platforms {
+                if matched_plats.is_some_and(|m| m.contains_key(platform)) {
+                    continue;
+                }
+                let key = (schedule.brand.clone(), normalize_platform_name(platform));
+                let account_id = accounts_by_bp
+                    .get(&key)
+                    .filter(|v| v.len() == 1)
+                    .and_then(|v| v.first().cloned());
+                calendar_entries.push(CalendarScheduleEntry {
+                    day: schedule.scheduled_day.clone(),
+                    account_id,
+                    brand: schedule.brand.clone(),
+                    platform: platform.clone(),
+                    title: schedule.title.clone(),
+                    state: "scheduled".into(),
+                    schedule_id: schedule.id.clone(),
+                });
+            }
+        }
+
+        ReconciledSchedulesResult {
+            reconciled,
+            calendar_entries,
+        }
+    }
+}
+
+fn validate_optional_http_url(raw: Option<&str>) -> Result<String, StateError> {
+    let trimmed = raw.unwrap_or("").trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err(StateError::Io(
+            "主页链接仅支持 http:// 或 https:// 协议。".into(),
+        ));
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| {
+        StateError::Io("主页链接格式无效，仅支持有效的 http:// 或 https:// 地址。".into())
+    })?;
+    let scheme = parsed.scheme();
+    let has_valid_host = parsed
+        .host_str()
+        .is_some_and(|h| !h.trim().is_empty());
+    if (scheme != "http" && scheme != "https") || !has_valid_host {
+        return Err(StateError::Io(
+            "主页链接必须包含有效的 http:// 或 https:// 主机名。".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+impl WorkspaceStore {
+    pub fn create_account(
+        &mut self,
+        brand: &str,
+        platform: &str,
+        display_name: &str,
+        url: Option<&str>,
+        notes: Option<&str>,
+        follower_binding_id: Option<&str>,
+    ) -> Result<AccountRecord, StateError> {
+        let clean_brand = brand.trim();
+        let clean_platform = normalize_platform_name(platform);
+        let clean_display = display_name.trim();
+        if clean_brand.is_empty() {
+            return Err(StateError::Io("品牌不能为空".into()));
+        }
+        if clean_platform.is_empty() {
+            return Err(StateError::Io("平台不能为空".into()));
+        }
+        if clean_display.is_empty() {
+            return Err(StateError::Io("显示名不能为空".into()));
+        }
+
+        let clean_url = validate_optional_http_url(url)?;
+
+        let id = format!("acct_{}", Uuid::new_v4().hyphenated());
+        let record = AccountRecord {
+            id: id.clone(),
+            brand: clean_brand.to_string(),
+            platform: clean_platform.clone(),
+            display_name: clean_display.to_string(),
+            url: clean_url,
+            enabled: true,
+            notes: notes.unwrap_or("").trim().to_string(),
+        };
+
+        let before = self.state.clone();
+        self.state.upsert_account(&record);
+        if let Some(binding_id) = follower_binding_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut bindings = self
+                .state
+                .raw
+                .get("platformBindings")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let pb = PlatformBinding {
+                id: binding_id.to_string(),
+                platform: clean_platform,
+            };
+            bindings.insert(id, pb.to_value_preserving(None));
+            self.state
+                .raw
+                .insert("platformBindings".into(), Value::Object(bindings));
+        }
+
+        if let Err(err) = self.persist("create_account") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(record)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_account(
+        &mut self,
+        id: &str,
+        brand: Option<&str>,
+        platform: Option<&str>,
+        display_name: Option<&str>,
+        url: Option<&str>,
+        notes: Option<&str>,
+        enabled: Option<bool>,
+    ) -> Result<AccountRecord, StateError> {
+        let Some(mut acct) = self.state.find_account(id) else {
+            return Err(StateError::Io("找不到这个账号。".into()));
+        };
+        if let Some(b) = brand {
+            let clean = b.trim();
+            if clean.is_empty() {
+                return Err(StateError::Io("品牌不能为空".into()));
+            }
+            acct.brand = clean.to_string();
+        }
+        if let Some(p) = platform {
+            let clean = normalize_platform_name(p);
+            if clean.is_empty() {
+                return Err(StateError::Io("平台不能为空".into()));
+            }
+            acct.platform = clean;
+        }
+        if let Some(d) = display_name {
+            let clean = d.trim();
+            if clean.is_empty() {
+                return Err(StateError::Io("显示名不能为空".into()));
+            }
+            acct.display_name = clean.to_string();
+        }
+        if let Some(u) = url {
+            acct.url = validate_optional_http_url(Some(u))?;
+        }
+        if let Some(n) = notes {
+            acct.notes = n.trim().to_string();
+        }
+        if let Some(e) = enabled {
+            acct.enabled = e;
+        }
+
+        let before = self.state.clone();
+        self.state.upsert_account(&acct);
+        if let Err(err) = self.persist("update_account") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(acct)
+    }
+
+    pub fn set_account_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<AccountRecord, StateError> {
+        self.update_account(id, None, None, None, None, None, Some(enabled))
+    }
+
+    pub fn rename_brand(&mut self, from: &str, to: &str) -> Result<Vec<AccountRecord>, StateError> {
+        let clean_from = from.trim();
+        let clean_to = to.trim();
+        if clean_from.is_empty() || clean_to.is_empty() || clean_from == clean_to {
+            return Err(StateError::Io("品牌名无效或未变更。".into()));
+        }
+
+        let existing = self.state.accounts();
+        if !existing.iter().any(|a| a.brand == clean_from) {
+            return Err(StateError::Io("找不到需要重命名的品牌。".into()));
+        }
+        if existing.iter().any(|a| a.brand == clean_to) {
+            return Err(StateError::Io("目标品牌名称已存在。".into()));
+        }
+
+        let before = self.state.clone();
+        let mut arr = self
+            .state
+            .raw
+            .get("accounts")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for item in &mut arr {
+            if let Some(obj) = item.as_object_mut() {
+                if obj.get("brand").and_then(|v| v.as_str()) == Some(clean_from) {
+                    obj.insert("brand".into(), Value::String(clean_to.to_string()));
+                }
+            }
+        }
+        self.state.raw.insert("accounts".into(), Value::Array(arr));
+
+        if let Err(err) = self.persist("rename_brand") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(self.state.accounts())
+    }
+
+    pub fn delete_account_for_undo(
+        &mut self,
+        id: &str,
+    ) -> Result<DeletedAccountTombstone, StateError> {
+        let Some(target) = self.state.find_account(id) else {
+            return Err(StateError::Io("找不到这个账号。".into()));
+        };
+
+        let before = self.state.clone();
+        let state_id = self.snapshot().state_id.clone();
+
+        let mut removed_release_ids: HashSet<String> = HashSet::new();
+        if let Some(releases) = self.state.raw.get("releases").and_then(|v| v.as_array()) {
+            for r in releases {
+                if r.get("accountId").and_then(|v| v.as_str()) == Some(id) {
+                    if let Some(rid) = r.get("id").and_then(|v| v.as_str()) {
+                        removed_release_ids.insert(rid.to_string());
+                    }
+                }
+            }
+        }
+
+        let mut array_rows: BTreeMap<String, Vec<(usize, Value)>> = BTreeMap::new();
+        let keys: Vec<String> = self.state.raw.keys().cloned().collect();
+        for key in keys {
+            let Some(arr) = self.state.raw.get(&key).and_then(|v| v.as_array()).cloned() else {
+                continue;
+            };
+            let mut kept = Vec::with_capacity(arr.len());
+            let mut removed = Vec::new();
+            for (idx, row) in arr.into_iter().enumerate() {
+                let matches = if key == "accounts" {
+                    row.get("id").and_then(|v| v.as_str()) == Some(id)
+                } else if key == "metricSnapshots" {
+                    row.get("accountId").and_then(|v| v.as_str()) == Some(id)
+                        || row
+                            .get("releaseId")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|rid| removed_release_ids.contains(rid))
+                } else {
+                    row.get("accountId").and_then(|v| v.as_str()) == Some(id)
+                };
+                if matches {
+                    removed.push((idx, row));
+                } else {
+                    kept.push(row);
+                }
+            }
+            if !removed.is_empty() {
+                array_rows.insert(key.clone(), removed);
+                self.state.raw.insert(key, Value::Array(kept));
+            }
+        }
+
+        let mut map_entries: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+        let prefix = format!("{id}#");
+        for map_key in [
+            "followerWorks",
+            "followerWorksOwners",
+            "followerWorksLists",
+            "followerAttemptDays",
+            "platformBindings",
+            "followerWorkHistory",
+        ] {
+            let Some(mut map) = self
+                .state
+                .raw
+                .get(map_key)
+                .and_then(|v| v.as_object())
+                .cloned()
+            else {
+                continue;
+            };
+            let mut removed = BTreeMap::new();
+            if let Some(v) = map.remove(id) {
+                removed.insert(id.to_string(), v);
+            }
+            if map_key == "followerWorksLists" {
+                let extra_keys: Vec<String> = map
+                    .keys()
+                    .filter(|k| k.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                for ek in extra_keys {
+                    if let Some(v) = map.remove(&ek) {
+                        removed.insert(ek, v);
+                    }
+                }
+            }
+            if !removed.is_empty() {
+                map_entries.insert(map_key.to_string(), removed);
+                self.state
+                    .raw
+                    .insert(map_key.to_string(), Value::Object(map));
+            }
+        }
+
+        // Capture & remove cached avatar if present
+        let avatar_cache = crate::media::RemoteImageCache::new(&self.paths.root_dir);
+        let avatar_key = crate::media::RemoteImageCache::file_key(id);
+        let avatar_file = avatar_cache
+            .file(crate::media::ImageFolder::Avatars, &avatar_key)
+            .and_then(|p| {
+                let bytes = std::fs::read(&p).ok()?;
+                Some((p, bytes))
+            });
+
+        if let Some((ref p, _)) = avatar_file {
+            let _ = std::fs::remove_file(p);
+        }
+
+        if let Err(err) = self.persist("delete_account") {
+            *self.state_mut() = before;
+            if let Some((ref p, ref bytes)) = avatar_file {
+                let _ = std::fs::write(p, bytes);
+            }
+            return Err(err);
+        }
+
+        Ok(DeletedAccountTombstone {
+            undo_id: format!("undo_{}", Uuid::new_v4().simple()),
+            account_id: id.to_string(),
+            display_name: target.display_name,
+            state_id,
+            array_rows,
+            map_entries,
+            avatar_file,
+        })
+    }
+
+    pub fn restore_deleted_account(
+        &mut self,
+        tombstone: &DeletedAccountTombstone,
+    ) -> Result<AccountRecord, StateError> {
+        if self.snapshot().state_id != tombstone.state_id {
+            return Err(StateError::Io("工作台已切换或重置，无法撤销删除账号。".into()));
+        }
+
+        // Check no restored row IDs or map keys are already occupied.
+        for (array_key, removed_items) in &tombstone.array_rows {
+            if let Some(existing_arr) = self.state.raw.get(array_key).and_then(|v| v.as_array()) {
+                let existing_ids: HashSet<&str> = existing_arr
+                    .iter()
+                    .filter_map(|v| v.get("id").and_then(|x| x.as_str()))
+                    .collect();
+                for (_, row) in removed_items {
+                    if let Some(rid) = row.get("id").and_then(|x| x.as_str()) {
+                        if existing_ids.contains(rid) {
+                            return Err(StateError::Io(
+                                "无法恢复：对应账号或记录编号已被占用。".into(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for (map_key, removed_map) in &tombstone.map_entries {
+            if let Some(existing_map) = self.state.raw.get(map_key).and_then(|v| v.as_object()) {
+                for k in removed_map.keys() {
+                    if existing_map.contains_key(k) {
+                        return Err(StateError::Io(
+                            "无法恢复：账号关联映射键已被占用。".into(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        let before = self.state.clone();
+
+        for (array_key, removed_items) in &tombstone.array_rows {
+            let mut arr = self
+                .state
+                .raw
+                .get(array_key)
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            for (orig_idx, row) in removed_items {
+                let insert_at = (*orig_idx).min(arr.len());
+                arr.insert(insert_at, row.clone());
+            }
+            self.state.raw.insert(array_key.clone(), Value::Array(arr));
+        }
+
+        for (map_key, removed_map) in &tombstone.map_entries {
+            let mut map = self
+                .state
+                .raw
+                .get(map_key)
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            for (k, v) in removed_map {
+                map.insert(k.clone(), v.clone());
+            }
+            self.state.raw.insert(map_key.clone(), Value::Object(map));
+        }
+
+        if let Err(err) = self.persist("restore_deleted_account") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+
+        if let Some((ref p, ref bytes)) = tombstone.avatar_file {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(p, bytes);
+        }
+
+        self.state
+            .find_account(&tombstone.account_id)
+            .ok_or_else(|| StateError::Io("恢复后未找到账号记录。".into()))
+    }
+
+    pub fn bind_account(
+        &mut self,
+        id: &str,
+        platform: &str,
+        remote_id: &str,
+        display_name: Option<&str>,
+        url: Option<&str>,
+    ) -> Result<AccountRecord, StateError> {
+        let Some(mut acct) = self.state.find_account(id) else {
+            return Err(StateError::Io("找不到这个账号。".into()));
+        };
+        let clean_remote = remote_id.trim();
+        if clean_remote.is_empty() {
+            return Err(StateError::Io("绑定账号 ID 不能为空。".into()));
+        }
+        let clean_platform = normalize_platform_name(platform);
+        if clean_platform.is_empty() {
+            return Err(StateError::Io("平台不能为空。".into()));
+        }
+
+        acct.platform = clean_platform.clone();
+        if let Some(dn) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+            acct.display_name = dn.to_string();
+        }
+        if let Some(u) = url.map(str::trim).filter(|s| !s.is_empty()) {
+            acct.url = validate_optional_http_url(Some(u))?;
+        }
+
+        let before = self.state.clone();
+        self.state.upsert_account(&acct);
+        let mut bindings = self
+            .state
+            .raw
+            .get("platformBindings")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let existing_binding = bindings.get(id).and_then(|v| v.as_object()).cloned();
+        let pb = PlatformBinding {
+            id: clean_remote.to_string(),
+            platform: clean_platform,
+        };
+        bindings.insert(id.to_string(), pb.to_value_preserving(existing_binding.as_ref()));
+        self.state
+            .raw
+            .insert("platformBindings".into(), Value::Object(bindings));
+
+        if let Err(err) = self.persist("bind_account") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(acct)
+    }
+
+    pub fn unbind_account(&mut self, id: &str) -> Result<bool, StateError> {
+        if self.state.find_account(id).is_none() {
+            return Err(StateError::Io("找不到这个账号。".into()));
+        }
+        let mut bindings = self
+            .state
+            .raw
+            .get("platformBindings")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        if bindings.remove(id).is_none() {
+            return Ok(false);
+        }
+        let before = self.state.clone();
+        self.state
+            .raw
+            .insert("platformBindings".into(), Value::Object(bindings));
+        if let Err(err) = self.persist("unbind_account") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(true)
+    }
+
+    pub fn prune_wechat_placeholder_zero_snapshots(&mut self) -> Result<usize, StateError> {
+        let wechat_ids: HashSet<String> = self
+            .state
+            .accounts()
+            .into_iter()
+            .filter(|a| normalize_platform_name(&a.platform) == "视频号")
+            .map(|a| a.id)
+            .collect();
+        if wechat_ids.is_empty() {
+            return Ok(0);
+        }
+        let rows = self
+            .state
+            .raw
+            .get("accountSnapshots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let before_count = rows.len();
+        let kept: Vec<Value> = rows
+            .into_iter()
+            .filter(|val| {
+                let Some(rec) = AccountSnapshotRecord::from_value(val) else {
+                    return true;
+                };
+                !(wechat_ids.contains(&rec.account_id)
+                    && rec.source == "api:TikHub"
+                    && rec.followers == 0)
+            })
+            .collect();
+        let removed = before_count.saturating_sub(kept.len());
+        if removed == 0 {
+            return Ok(0);
+        }
+        let before = self.state.clone();
+        self.state.set_account_snapshots_raw(kept);
+        if let Err(err) = self.persist("prune_wechat_placeholder_zero") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(removed)
+    }
+
+    pub fn record_account_snapshot(
+        &mut self,
+        params: RecordSnapshotParams,
+        now: DateTime<Utc>,
+    ) -> Result<RecordSnapshotOutcome, StateError> {
+        if self.state.find_account(&params.account_id).is_none() {
+            return Err(StateError::Io("找不到这个账号。".into()));
+        }
+        let clean_date = ChineseNumberParser::normalize_date(&params.date).map_err(StateError::Io)?;
+        let followers = MetricCeiling::clamp(params.followers);
+        let views = MetricCeiling::clamp_opt(params.views);
+        let likes = MetricCeiling::clamp_opt(params.likes);
+        let works = MetricCeiling::clamp_opt(params.works);
+        let source = if params.source.trim().is_empty() {
+            "manual".to_string()
+        } else {
+            params.source.trim().to_string()
+        };
+        let captured_at = params
+            .captured_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format_iso_utc_millis(now));
+
+        let mut target_status = match params.status_override {
+            Some(s) => s,
+            None => {
+                if source.starts_with("agent:") {
+                    AccountSnapshotStatus::Pending
+                } else {
+                    AccountSnapshotStatus::Active
+                }
+            }
+        };
+
+        target_status = self.state.status_guarding_zero(
+            target_status,
+            followers,
+            &params.account_id,
+            &source,
+            &clean_date,
+        );
+
+        let today = local_civil_day(now);
+        if let Some(kept) = self.state.browser_capture_keeps(
+            &source,
+            &params.account_id,
+            &clean_date,
+            followers,
+            &captured_at,
+            &mut target_status,
+            &today,
+        ) {
+            // dropSettledBrowserPending: if kept is manual, drop matching pending browser rows
+            if kept.source == "manual" {
+                let mut rows = self
+                    .state
+                    .raw
+                    .get("accountSnapshots")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let before_len = rows.len();
+                rows.retain(|val| {
+                    let Some(r) = AccountSnapshotRecord::from_value(val) else {
+                        return true;
+                    };
+                    !(r.status == AccountSnapshotStatus::Pending
+                        && r.account_id == kept.account_id
+                        && r.date == kept.date
+                        && r.source.starts_with("browser:"))
+                });
+                if rows.len() != before_len {
+                    let before = self.state.clone();
+                    self.state.set_account_snapshots_raw(rows);
+                    if let Err(err) = self.persist("drop_settled_browser_pending") {
+                        *self.state_mut() = before;
+                        return Err(err);
+                    }
+                }
+            }
+            return Ok(RecordSnapshotOutcome {
+                snapshot: Some(kept),
+                kept_existing: true,
+                conflict_pending: false,
+            });
+        }
+
+        let conflict_pending = target_status == AccountSnapshotStatus::Pending;
+        let record = AccountSnapshotRecord {
+            id: format!("acctsnap_{}", Uuid::new_v4().hyphenated()),
+            account_id: params.account_id.clone(),
+            date: clean_date.clone(),
+            followers,
+            views,
+            likes,
+            works,
+            source: source.clone(),
+            captured_at,
+            status: target_status,
+            submitted_by: params.submitted_by.unwrap_or_default(),
+            submitted_at: params.submitted_at.unwrap_or_default(),
+            decided_at: String::new(),
+            previous_values_note: String::new(),
+        };
+
+        let before = self.state.clone();
+        let mut rows = self
+            .state
+            .raw
+            .get("accountSnapshots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let saved = if target_status == AccountSnapshotStatus::Pending {
+            WorkspaceState::drop_pending_duplicate_raw(&mut rows, &params.account_id, &clean_date, &source);
+            rows.push(record.to_value_preserving(None));
+            record
+        } else {
+            WorkspaceState::upsert_active_snapshot_raw(&mut rows, record)
+        };
+
+        self.state.set_account_snapshots_raw(rows);
+        if let Err(err) = self.persist("record_account_snapshot") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+
+        Ok(RecordSnapshotOutcome {
+            snapshot: Some(saved),
+            kept_existing: false,
+            conflict_pending,
+        })
+    }
+
+    pub fn delete_account_snapshot(&mut self, id: &str) -> Result<bool, StateError> {
+        let mut rows = self
+            .state
+            .raw
+            .get("accountSnapshots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let before_len = rows.len();
+        rows.retain(|v| v.get("id").and_then(|x| x.as_str()) != Some(id));
+        if rows.len() == before_len {
+            return Ok(false);
+        }
+        let before = self.state.clone();
+        self.state.set_account_snapshots_raw(rows);
+        if let Err(err) = self.persist("delete_account_snapshot") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(true)
+    }
+
+    pub fn list_pending_snapshots(&self, account_id: Option<&str>) -> Vec<PendingSnapshotView> {
+        let mut out: Vec<PendingSnapshotView> = self
+            .state
+            .account_snapshots()
+            .into_iter()
+            .filter(|r| {
+                r.status == AccountSnapshotStatus::Pending
+                    && account_id.is_none_or(|aid| r.account_id == aid)
+            })
+            .map(|snap| {
+                let newer = self.state.newer_active(&snap);
+                PendingSnapshotView {
+                    snapshot: snap,
+                    newer_active_conflict: newer,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.snapshot
+                .date
+                .cmp(&b.snapshot.date)
+                .then_with(|| a.snapshot.submitted_at.cmp(&b.snapshot.submitted_at))
+                .then_with(|| a.snapshot.id.cmp(&b.snapshot.id))
+        });
+        out
+    }
+
+    pub fn approve_pending_snapshot(
+        &mut self,
+        id: &str,
+        force: bool,
+        now: DateTime<Utc>,
+    ) -> Result<AccountSnapshotRecord, StateError> {
+        let mut rows = self
+            .state
+            .raw
+            .get("accountSnapshots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let pos = rows
+            .iter()
+            .position(|val| val.get("id").and_then(|x| x.as_str()) == Some(id))
+            .ok_or_else(|| StateError::Io("找不到待审快照。".into()))?;
+
+        let mut pending = AccountSnapshotRecord::from_value(&rows[pos])
+            .ok_or_else(|| StateError::Io("待审快照格式无效。".into()))?;
+        if pending.status != AccountSnapshotStatus::Pending {
+            return Err(StateError::Io("该快照已不是待审状态。".into()));
+        }
+
+        let now_iso = format_iso_utc_millis(now);
+        pending.decided_at = now_iso;
+
+        let before = self.state.clone();
+        let result_record = if !force {
+            if let Some(live) = self.state.newer_active(&pending) {
+                pending.status = AccountSnapshotStatus::Rejected;
+                let note = if live.followers == pending.followers {
+                    format!("没有采用：这一天已有同样的数，而且更新（{}）", live.source)
+                } else {
+                    format!(
+                        "没有采用：这一天已有更新的数据（{}，{}）",
+                        live.followers, live.source
+                    )
+                };
+                pending.previous_values_note = if pending.previous_values_note.is_empty() {
+                    note
+                } else {
+                    format!("{}; {note}", pending.previous_values_note)
+                };
+                let existing_map = rows[pos].as_object().cloned();
+                rows[pos] = pending.to_value_preserving(existing_map.as_ref());
+                pending
+            } else {
+                rows.remove(pos);
+                WorkspaceState::upsert_active_snapshot_raw(&mut rows, pending)
+            }
+        } else {
+            rows.remove(pos);
+            WorkspaceState::upsert_active_snapshot_raw(&mut rows, pending)
+        };
+
+        self.state.set_account_snapshots_raw(rows);
+        if let Err(err) = self.persist("approve_agent_account_snapshot") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(result_record)
+    }
+
+    pub fn reject_pending_snapshot(
+        &mut self,
+        id: &str,
+        reason: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<AccountSnapshotRecord, StateError> {
+        let mut rows = self
+            .state
+            .raw
+            .get("accountSnapshots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let pos = rows
+            .iter()
+            .position(|val| val.get("id").and_then(|x| x.as_str()) == Some(id))
+            .ok_or_else(|| StateError::Io("找不到待审快照。".into()))?;
+        let mut pending = AccountSnapshotRecord::from_value(&rows[pos])
+            .ok_or_else(|| StateError::Io("待审快照格式无效。".into()))?;
+        if pending.status != AccountSnapshotStatus::Pending {
+            return Err(StateError::Io("该快照已不是待审状态。".into()));
+        }
+
+        pending.status = AccountSnapshotStatus::Rejected;
+        pending.decided_at = format_iso_utc_millis(now);
+        if let Some(clean_reason) = reason.map(str::trim).filter(|s| !s.is_empty()) {
+            let entry = format!("rejected: {clean_reason}");
+            pending.previous_values_note = if pending.previous_values_note.is_empty() {
+                entry
+            } else {
+                format!("{}; {entry}", pending.previous_values_note)
+            };
+        }
+
+        let before = self.state.clone();
+        let existing_map = rows[pos].as_object().cloned();
+        rows[pos] = pending.to_value_preserving(existing_map.as_ref());
+        self.state.set_account_snapshots_raw(rows);
+        if let Err(err) = self.persist("reject_agent_account_snapshot") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(pending)
+    }
+
+    pub fn scan_agent_inbox(&mut self, now: DateTime<Utc>) -> Result<AgentInboxScanReport, StateError> {
+        let inbox_dir = self.paths.root_dir.join("inbox").join("accounts");
+        if !inbox_dir.exists() {
+            return Ok(AgentInboxScanReport {
+                imported_count: 0,
+                rejected_files: Vec::new(),
+                processed_files: Vec::new(),
+            });
+        }
+        if std::fs::symlink_metadata(&inbox_dir)
+            .map(|m| m.file_type().is_symlink() || !m.is_dir())
+            .unwrap_or(true)
+        {
+            return Err(StateError::Io("inbox/accounts 不是有效目录。".into()));
+        }
+
+        let rejected_dir = self.paths.root_dir.join("inbox").join("rejected");
+        let processed_dir = self.paths.root_dir.join("inbox").join("processed");
+        std::fs::create_dir_all(&rejected_dir)
+            .map_err(|e| StateError::Io(format!("无法创建 inbox/rejected：{e}")))?;
+        std::fs::create_dir_all(&processed_dir)
+            .map_err(|e| StateError::Io(format!("无法创建 inbox/processed：{e}")))?;
+
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&inbox_dir)
+            .map_err(|e| StateError::Io(format!("读取 inbox/accounts 失败：{e}")))?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| !n.starts_with('.') && !n.ends_with(".reason.txt"))
+            })
+            .collect();
+        entries.sort();
+
+        let mut imported_count = 0usize;
+        let mut rejected_files = Vec::new();
+        let mut processed_files = Vec::new();
+        let stamp = now.format("%Y%m%d-%H%M%S").to_string();
+
+        for path in entries {
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_string();
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                let dst = rejected_dir.join(&fname);
+                let _ = std::fs::rename(&path, &dst);
+                let _ = std::fs::write(
+                    rejected_dir.join(format!("{fname}.reason.txt")),
+                    "仅支持 .json 文件",
+                );
+                rejected_files.push(fname);
+                continue;
+            }
+
+            let parse_res: Result<Vec<RecordSnapshotParams>, String> = (|| {
+                let bytes = std::fs::read(&path).map_err(|e| format!("读取失败：{e}"))?;
+                let val: Value =
+                    serde_json::from_slice(&bytes).map_err(|e| format!("JSON 解析失败：{e}"))?;
+                let (top_source, top_submitted, items): (
+                    Option<String>,
+                    Option<String>,
+                    Vec<Value>,
+                ) = match val {
+                    Value::Array(arr) => (None, None, arr),
+                    Value::Object(mut obj) => {
+                        if let Some(arr) = obj.remove("snapshots").and_then(|v| v.as_array().cloned())
+                        {
+                            let s = obj
+                                .get("source")
+                                .and_then(|v| v.as_str())
+                                .map(ToString::to_string);
+                            let sub = obj
+                                .get("submittedAt")
+                                .and_then(|v| v.as_str())
+                                .map(ToString::to_string);
+                            (s, sub, arr)
+                        } else {
+                            (None, None, vec![Value::Object(obj)])
+                        }
+                    }
+                    _ => return Err("顶层必须为对象或数组".into()),
+                };
+
+                let mut out = Vec::new();
+                for item in items {
+                    let obj = item
+                        .as_object()
+                        .ok_or_else(|| "快照条目必须为对象".to_string())?;
+                    let account_id = obj
+                        .get("accountId")
+                        .or_else(|| obj.get("account"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| "缺少 accountId".to_string())?;
+                    if self.state.find_account(account_id).is_none() {
+                        return Err(format!("未知账号：{account_id}"));
+                    }
+                    let src = obj
+                        .get("source")
+                        .and_then(|v| v.as_str())
+                        .or(top_source.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| "缺少 source".to_string())?;
+                    if !src.starts_with("agent:") || src["agent:".len()..].trim().is_empty() {
+                        return Err(format!("source 必须以 agent: 开头：{src}"));
+                    }
+                    let date_raw = obj
+                        .get("date")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "缺少 date".to_string())?;
+                    let date = ChineseNumberParser::normalize_date(date_raw)?;
+                    let followers =
+                        ChineseNumberParser::parse_json_int(obj.get("followers"), "粉丝数", true)?
+                            .ok_or_else(|| "缺少粉丝数".to_string())?;
+                    let views =
+                        ChineseNumberParser::parse_json_int(obj.get("views"), "播放", false)?;
+                    let likes =
+                        ChineseNumberParser::parse_json_int(obj.get("likes"), "点赞", false)?;
+                    let works =
+                        ChineseNumberParser::parse_json_int(obj.get("works"), "作品", false)?;
+                    let submitted_at = obj
+                        .get("submittedAt")
+                        .and_then(|v| v.as_str())
+                        .or(top_submitted.as_deref())
+                        .map(ToString::to_string);
+                    let submitted_by = obj
+                        .get("submittedBy")
+                        .and_then(|v| v.as_str())
+                        .map(ToString::to_string);
+                    let captured_at = obj
+                        .get("capturedAt")
+                        .and_then(|v| v.as_str())
+                        .map(ToString::to_string);
+
+                    out.push(RecordSnapshotParams {
+                        account_id: account_id.to_string(),
+                        date,
+                        followers,
+                        views,
+                        likes,
+                        works,
+                        source: src.to_string(),
+                        captured_at,
+                        status_override: Some(AccountSnapshotStatus::Pending),
+                        submitted_by,
+                        submitted_at,
+                    });
+                }
+                Ok(out)
+            })();
+
+            match parse_res {
+                Ok(items) => {
+                    for item in items {
+                        self.record_account_snapshot(item, now)?;
+                        imported_count += 1;
+                    }
+                    let dst = processed_dir.join(format!("{stamp}-{fname}"));
+                    let _ = std::fs::rename(&path, dst);
+                    processed_files.push(fname);
+                }
+                Err(reason) => {
+                    let dst = rejected_dir.join(&fname);
+                    let _ = std::fs::rename(&path, dst);
+                    let _ = std::fs::write(
+                        rejected_dir.join(format!("{fname}.reason.txt")),
+                        reason,
+                    );
+                    rejected_files.push(fname);
+                }
+            }
+        }
+
+        Ok(AgentInboxScanReport {
+            imported_count,
+            rejected_files,
+            processed_files,
+        })
+    }
+
+    pub fn save_csv_mapping(
+        &mut self,
+        mapping: AccountCsvMapping,
+    ) -> Result<AccountCsvMapping, StateError> {
+        let clean = AccountCsvMapping {
+            name: mapping.name.trim().to_string(),
+            platform: normalize_platform_name(&mapping.platform),
+            date_column: mapping.date_column.trim().to_string(),
+            followers_column: mapping.followers_column.trim().to_string(),
+            views_column: mapping.views_column.trim().to_string(),
+            likes_column: mapping.likes_column.trim().to_string(),
+            works_column: mapping.works_column.trim().to_string(),
+        };
+        if clean.name.is_empty()
+            || clean.platform.is_empty()
+            || clean.date_column.is_empty()
+            || clean.followers_column.is_empty()
+        {
+            return Err(StateError::Io("CSV 映射模板名称、平台、日期列和粉丝列不能为空。".into()));
+        }
+
+        let before = self.state.clone();
+        let mut arr = self
+            .state
+            .raw
+            .get("accountCsvMappings")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        if let Some(pos) = arr.iter().position(|val| {
+            AccountCsvMapping::from_value(val)
+                .is_some_and(|m| m.name == clean.name && m.platform == clean.platform)
+        }) {
+            let existing = arr[pos].as_object();
+            arr[pos] = clean.to_value_preserving(existing);
+        } else {
+            arr.push(clean.to_value_preserving(None));
+        }
+
+        self.state
+            .raw
+            .insert("accountCsvMappings".into(), Value::Array(arr));
+        if let Err(err) = self.persist("save_csv_mapping") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(clean)
+    }
+
+    pub fn preview_csv_import(
+        &self,
+        csv_text: &str,
+        account_id: &str,
+        mapping: &AccountCsvMapping,
+    ) -> Result<CsvImportPreview, StateError> {
+        if self.state.find_account(account_id).is_none() {
+            return Err(StateError::Io("找不到目标账号。".into()));
+        }
+        let table = DelimitedTable::parse(csv_text, None).map_err(StateError::Io)?;
+        if table.headers.is_empty() {
+            return Err(StateError::Io("CSV 文件为空或缺少表头。".into()));
+        }
+
+        let mut header_index: HashMap<&str, usize> = HashMap::new();
+        for (idx, h) in table.headers.iter().enumerate() {
+            if h.is_empty() {
+                continue;
+            }
+            if header_index.insert(h.as_str(), idx).is_some() {
+                return Err(StateError::Io(format!("CSV 表头存在重复列名：「{h}」")));
+            }
+        }
+
+        let mut selected_cols: HashSet<String> = HashSet::new();
+        let mut check_col = |col: &str, required: bool| -> Result<Option<usize>, StateError> {
+            let clean = col.trim();
+            if clean.is_empty() {
+                if required {
+                    return Err(StateError::Io("映射缺少必需列名。".into()));
+                }
+                return Ok(None);
+            }
+            if !selected_cols.insert(clean.to_string()) {
+                return Err(StateError::Io(format!("不能把多个字段映射到同一列：「{clean}」")));
+            }
+            let idx = header_index
+                .get(clean)
+                .copied()
+                .ok_or_else(|| StateError::Io(format!("CSV 中找不到列：「{clean}」")))?;
+            Ok(Some(idx))
+        };
+
+        let date_idx = check_col(&mapping.date_column, true)?.expect("required");
+        let followers_idx = check_col(&mapping.followers_column, true)?.expect("required");
+        let views_idx = check_col(&mapping.views_column, false)?;
+        let likes_idx = check_col(&mapping.likes_column, false)?;
+        let works_idx = check_col(&mapping.works_column, false)?;
+
+        let mut active_dates: HashSet<String> = self
+            .state
+            .account_snapshots()
+            .into_iter()
+            .filter(|s| s.account_id == account_id && s.status == AccountSnapshotStatus::Active)
+            .map(|s| s.date)
+            .collect();
+
+        let mut valid_rows = Vec::new();
+        let mut invalid_rows = Vec::new();
+        let mut will_insert_count = 0usize;
+        let mut will_overwrite_count = 0usize;
+
+        for row in table.rows {
+            let cell = |idx: usize| row.fields.get(idx).map(String::as_str).unwrap_or("");
+            let parse_res: Result<ParsedCsvMetrics, String> = (|| {
+                let date = ChineseNumberParser::normalize_date(cell(date_idx))?;
+                let followers = ChineseNumberParser::parse_int(cell(followers_idx), "粉丝数")?;
+                let views = match views_idx {
+                    Some(i) => ChineseNumberParser::parse_optional_int(cell(i), "播放")?,
+                    None => None,
+                };
+                let likes = match likes_idx {
+                    Some(i) => ChineseNumberParser::parse_optional_int(cell(i), "获赞")?,
+                    None => None,
+                };
+                let works = match works_idx {
+                    Some(i) => ChineseNumberParser::parse_optional_int(cell(i), "作品")?,
+                    None => None,
+                };
+                Ok((date, followers, views, likes, works))
+            })();
+
+            match parse_res {
+                Ok((date, followers, views, likes, works)) => {
+                    let will_overwrite = !active_dates.insert(date.clone());
+                    if will_overwrite {
+                        will_overwrite_count += 1;
+                    } else {
+                        will_insert_count += 1;
+                    }
+                    valid_rows.push(CsvPreviewRow {
+                        line_number: row.line_number,
+                        date,
+                        followers,
+                        views,
+                        likes,
+                        works,
+                        will_overwrite,
+                    });
+                }
+                Err(reason) => {
+                    invalid_rows.push(CsvInvalidRow {
+                        line_number: row.line_number,
+                        reason,
+                        raw_summary: row.raw.chars().take(120).collect(),
+                    });
+                }
+            }
+        }
+
+        Ok(CsvImportPreview {
+            headers: table.headers,
+            valid_rows,
+            invalid_rows,
+            will_insert_count,
+            will_overwrite_count,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_csv_import(
+        &mut self,
+        csv_text: &str,
+        account_id: &str,
+        mapping: &AccountCsvMapping,
+        file_name: &str,
+        source_override: Option<&str>,
+        status_override: Option<AccountSnapshotStatus>,
+        now: DateTime<Utc>,
+    ) -> Result<usize, StateError> {
+        let preview = self.preview_csv_import(csv_text, account_id, mapping)?;
+        if preview.valid_rows.is_empty() {
+            return Err(StateError::Io("没有可导入的有效数据行。".into()));
+        }
+
+        let source = source_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("csv:{}:{}", mapping.platform.trim(), file_name.trim()));
+        let default_status = status_override.unwrap_or_else(|| {
+            if source.starts_with("agent:") {
+                AccountSnapshotStatus::Pending
+            } else {
+                AccountSnapshotStatus::Active
+            }
+        });
+        let captured_at = format_iso_utc_millis(now);
+        let today = local_civil_day(now);
+
+        let before = self.state.clone();
+        let mut rows = self
+            .state
+            .raw
+            .get("accountSnapshots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let mut imported = 0usize;
+        let mut valid_sorted = preview.valid_rows;
+        valid_sorted.sort_by_key(|r| r.line_number);
+
+        for item in valid_sorted {
+            let mut status = default_status;
+            if self
+                .state
+                .browser_capture_keeps(
+                    &source,
+                    account_id,
+                    &item.date,
+                    item.followers,
+                    &captured_at,
+                    &mut status,
+                    &today,
+                )
+                .is_some()
+            {
+                continue;
+            }
+            let record = AccountSnapshotRecord {
+                id: format!("acctsnap_{}", Uuid::new_v4().hyphenated()),
+                account_id: account_id.to_string(),
+                date: item.date.clone(),
+                followers: MetricCeiling::clamp(item.followers),
+                views: MetricCeiling::clamp_opt(item.views),
+                likes: MetricCeiling::clamp_opt(item.likes),
+                works: MetricCeiling::clamp_opt(item.works),
+                source: source.clone(),
+                captured_at: captured_at.clone(),
+                status,
+                submitted_by: String::new(),
+                submitted_at: String::new(),
+                decided_at: String::new(),
+                previous_values_note: String::new(),
+            };
+            if status == AccountSnapshotStatus::Pending {
+                WorkspaceState::drop_pending_duplicate_raw(&mut rows, account_id, &item.date, &source);
+                rows.push(record.to_value_preserving(None));
+            } else {
+                WorkspaceState::upsert_active_snapshot_raw(&mut rows, record);
+            }
+            // Keep self.state snapshots in sync for subsequent duplicate rows within the same CSV
+            self.state.set_account_snapshots_raw(rows.clone());
+            imported += 1;
+        }
+
+        if let Err(err) = self.persist("import_account_csv") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(imported)
+    }
+
+    pub fn save_work_review(
+        &mut self,
+        work_id: &str,
+        local_video_path: Option<&str>,
+        shortcomings: &str,
+        improvements: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<WorkReviewNote>, StateError> {
+        let clean_id = work_id.trim();
+        if clean_id.is_empty() {
+            return Err(StateError::Io("作品编号不能为空。".into()));
+        }
+        let clean_path = local_video_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let clean_short = shortcomings.trim().to_string();
+        let clean_imp = improvements.trim().to_string();
+
+        let existing_reviews = self.state.work_reviews();
+        let existing = existing_reviews.get(clean_id);
+
+        if clean_path.is_none() && clean_short.is_empty() && clean_imp.is_empty() {
+            if existing.is_none() {
+                return Ok(None);
+            }
+            let before = self.state.clone();
+            let mut map = self
+                .state
+                .raw
+                .get("workReviews")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            map.remove(clean_id);
+            self.state.raw.insert("workReviews".into(), Value::Object(map));
+            if let Err(err) = self.persist("save_work_review") {
+                *self.state_mut() = before;
+                return Err(err);
+            }
+            return Ok(None);
+        }
+
+        if let Some(prev) = existing {
+            if prev.local_video_path == clean_path
+                && prev.shortcomings == clean_short
+                && prev.improvements == clean_imp
+            {
+                return Ok(Some(prev.clone()));
+            }
+        }
+
+        let note = WorkReviewNote {
+            local_video_path: clean_path,
+            shortcomings: clean_short,
+            improvements: clean_imp,
+            updated_at: Some(now),
+        };
+
+        let before = self.state.clone();
+        let mut map = self
+            .state
+            .raw
+            .get("workReviews")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let existing_raw = map.get(clean_id).and_then(|v| v.as_object()).cloned();
+        map.insert(
+            clean_id.to_string(),
+            note.to_value_preserving(existing_raw.as_ref()),
+        );
+        self.state.raw.insert("workReviews".into(), Value::Object(map));
+
+        if let Err(err) = self.persist("save_work_review") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(Some(note))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_publish_schedule(
+        &mut self,
+        title: &str,
+        brand: &str,
+        platforms: Vec<String>,
+        scheduled_day: &str,
+        status: Option<&str>,
+        notes: Option<&str>,
+        benchmark_video_id: Option<&str>,
+        linked_work_id: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<PublishScheduleRecord, StateError> {
+        let clean_title = title.trim();
+        if clean_title.is_empty() {
+            return Err(StateError::Io("请填写选题标题。".into()));
+        }
+        let clean_brand = brand.trim();
+        if clean_brand.is_empty() {
+            return Err(StateError::Io("请选择或填写品牌名称。".into()));
+        }
+        let mut seen = BTreeSet::new();
+        let clean_platforms: Vec<String> = platforms
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty() && seen.insert(p.clone()))
+            .collect();
+        if clean_platforms.is_empty() {
+            return Err(StateError::Io("请至少选择一个发布平台。".into()));
+        }
+        let clean_day = scheduled_day.trim();
+        if !is_valid_civil_day(clean_day) {
+            return Err(StateError::Io(
+                "预计发布日期无效，请使用 YYYY-MM-DD 格式。".into(),
+            ));
+        }
+
+        let clean_status = status
+            .map(PublishScheduleStatus::from_str_lossy)
+            .unwrap_or(PublishScheduleStatus::Scheduled);
+        let stamp = format_iso_utc_millis(now);
+        let id = format!("sched_{}", &Uuid::new_v4().simple().to_string()[..12]);
+
+        let record = PublishScheduleRecord {
+            id,
+            title: clean_title.to_string(),
+            brand: clean_brand.to_string(),
+            platforms: clean_platforms,
+            scheduled_day: clean_day.to_string(),
+            status: clean_status,
+            notes: notes.unwrap_or("").trim().to_string(),
+            benchmark_video_id: benchmark_video_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            linked_work_id: linked_work_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        };
+
+        let before = self.state.clone();
+        self.state.upsert_publish_schedule(&record);
+        if let Err(err) = self.persist("create_publish_schedule") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(record)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_publish_schedule(
+        &mut self,
+        id: &str,
+        title: Option<&str>,
+        brand: Option<&str>,
+        platforms: Option<Vec<String>>,
+        scheduled_day: Option<&str>,
+        status: Option<&str>,
+        notes: Option<&str>,
+        benchmark_video_id: Option<Option<&str>>,
+        linked_work_id: Option<Option<&str>>,
+        now: DateTime<Utc>,
+    ) -> Result<PublishScheduleRecord, StateError> {
+        let Some(mut rec) = self
+            .state
+            .publish_schedules()
+            .into_iter()
+            .find(|r| r.id == id)
+        else {
+            return Err(StateError::Io("找不到这条排期记录。".into()));
+        };
+
+        if let Some(t) = title {
+            rec.title = t.trim().to_string();
+        }
+        if let Some(b) = brand {
+            rec.brand = b.trim().to_string();
+        }
+        if let Some(plats) = platforms {
+            let mut seen = BTreeSet::new();
+            rec.platforms = plats
+                .into_iter()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty() && seen.insert(p.clone()))
+                .collect();
+        }
+        if let Some(day) = scheduled_day {
+            rec.scheduled_day = day.trim().to_string();
+        }
+        if let Some(st) = status {
+            rec.status = PublishScheduleStatus::from_str_lossy(st);
+        }
+        if let Some(n) = notes {
+            rec.notes = n.trim().to_string();
+        }
+        if let Some(bvid) = benchmark_video_id {
+            rec.benchmark_video_id = bvid
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+        }
+        if let Some(lwid) = linked_work_id {
+            rec.linked_work_id = lwid
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+        }
+
+        if rec.title.is_empty() {
+            return Err(StateError::Io("请填写选题标题。".into()));
+        }
+        if rec.brand.is_empty() {
+            return Err(StateError::Io("请选择或填写品牌名称。".into()));
+        }
+        if rec.platforms.is_empty() {
+            return Err(StateError::Io("请至少选择一个发布平台。".into()));
+        }
+        if !is_valid_civil_day(&rec.scheduled_day) {
+            return Err(StateError::Io(
+                "预计发布日期无效，请使用 YYYY-MM-DD 格式。".into(),
+            ));
+        }
+
+        rec.updated_at = format_iso_utc_millis(now);
+        let before = self.state.clone();
+        self.state.upsert_publish_schedule(&rec);
+        if let Err(err) = self.persist("update_publish_schedule") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(rec)
+    }
+
+    pub fn delete_publish_schedule(&mut self, id: &str) -> Result<bool, StateError> {
+        let mut arr = self
+            .state
+            .raw
+            .get("publishSchedules")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let before_len = arr.len();
+        arr.retain(|v| v.get("id").and_then(|x| x.as_str()) != Some(id));
+        if arr.len() == before_len {
+            return Err(StateError::Io("找不到这条排期记录。".into()));
+        }
+        let before = self.state.clone();
+        self.state
+            .raw
+            .insert("publishSchedules".into(), Value::Array(arr));
+        if let Err(err) = self.persist("delete_publish_schedule") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(true)
+    }
+
+    pub fn add_benchmark_account(
+        &mut self,
+        platform: &str,
+        binding: &str,
+        name: &str,
+        url: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<BenchmarkAccount, StateError> {
+        let clean_platform = normalize_platform_name(platform);
+        let clean_binding = binding.trim();
+        if clean_platform.is_empty() || clean_binding.is_empty() {
+            return Err(StateError::Io("对标账号平台和标识不能为空。".into()));
+        }
+
+        let existing = self.state.benchmark_accounts();
+        if let Some(found) = existing
+            .iter()
+            .find(|a| a.platform == clean_platform && a.binding == clean_binding)
+        {
+            return Ok(found.clone());
+        }
+        if existing.len() >= BENCHMARK_ACCOUNT_LIMIT {
+            return Err(StateError::Io(format!(
+                "对标账号最多 {BENCHMARK_ACCOUNT_LIMIT} 个。"
+            )));
+        }
+
+        let id = format!("bench_{}", &Uuid::new_v4().simple().to_string()[..12]);
+        let clean_name = if name.trim().is_empty() {
+            clean_binding.to_string()
+        } else {
+            name.trim().to_string()
+        };
+        let account = BenchmarkAccount {
+            id,
+            platform: clean_platform,
+            binding: clean_binding.to_string(),
+            name: clean_name,
+            url: url
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            added_at: DateTime::from_timestamp(now.timestamp(), 0).unwrap_or(now),
+        };
+
+        let before = self.state.clone();
+        let mut arr = self
+            .state
+            .raw
+            .get("benchmarkAccounts")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        arr.push(account.to_value_preserving(None));
+        self.state
+            .raw
+            .insert("benchmarkAccounts".into(), Value::Array(arr));
+
+        if let Err(err) = self.persist("benchmarks") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(account)
+    }
+
+    pub fn remove_benchmark_account(&mut self, id: &str) -> Result<bool, StateError> {
+        let before = self.state.clone();
+        let mut arr = self
+            .state
+            .raw
+            .get("benchmarkAccounts")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let before_len = arr.len();
+        arr.retain(|v| v.get("id").and_then(|x| x.as_str()) != Some(id));
+        if arr.len() == before_len {
+            return Ok(false);
+        }
+        self.state
+            .raw
+            .insert("benchmarkAccounts".into(), Value::Array(arr));
+
+        for key in ["benchmarkSnapshots", "benchmarkWorks"] {
+            if let Some(mut map) = self
+                .state
+                .raw
+                .get(key)
+                .and_then(|v| v.as_object())
+                .cloned()
+            {
+                map.remove(id);
+                self.state.raw.insert(key.into(), Value::Object(map));
+            }
+        }
+
+        if let Err(err) = self.persist("benchmarks") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(true)
+    }
+
+    pub fn record_benchmark_refresh(
+        &mut self,
+        id: &str,
+        followers: Option<i64>,
+        name: Option<&str>,
+        works: Option<Vec<FollowerWork>>,
+        now: DateTime<Utc>,
+    ) -> Result<(), StateError> {
+        if !self.state.benchmark_accounts().iter().any(|a| a.id == id) {
+            return Err(StateError::Io("找不到对标账号。".into()));
+        }
+        let before = self.state.clone();
+
+        if let Some(clean_name) = name.map(str::trim).filter(|s| !s.is_empty()) {
+            let mut arr = self
+                .state
+                .raw
+                .get("benchmarkAccounts")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            for item in &mut arr {
+                if let Some(mut acct) = BenchmarkAccount::from_value(item) {
+                    if acct.id == id {
+                        acct.name = clean_name.to_string();
+                        *item = acct.to_value_preserving(item.as_object());
+                    }
+                }
+            }
+            self.state
+                .raw
+                .insert("benchmarkAccounts".into(), Value::Array(arr));
+        }
+
+        if let Some(f) = followers {
+            let day = local_civil_day(now);
+            let mut map = self
+                .state
+                .raw
+                .get("benchmarkSnapshots")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let mut rows: Vec<Value> = map
+                .get(id)
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|v| v.get("day").and_then(|d| d.as_str()) != Some(day.as_str()))
+                .collect();
+            rows.push(json!({
+                "day": day,
+                "followers": MetricCeiling::clamp(f),
+                "at": format_iso_utc_seconds(now),
+            }));
+            if rows.len() > BENCHMARK_SNAPSHOTS_KEPT {
+                let start = rows.len() - BENCHMARK_SNAPSHOTS_KEPT;
+                rows.drain(0..start);
+            }
+            map.insert(id.to_string(), Value::Array(rows));
+            self.state
+                .raw
+                .insert("benchmarkSnapshots".into(), Value::Object(map));
+        }
+
+        if let Some(works_list) = works {
+            let mut map = self
+                .state
+                .raw
+                .get("benchmarkWorks")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let encoded_works: Vec<Value> = works_list
+                .into_iter()
+                .take(BENCHMARK_WORKS_KEPT)
+                .enumerate()
+                .map(|(idx, w)| {
+                    CachedFollowerWork {
+                        work: w,
+                        fetched_at: Some(now),
+                        previous_values: None,
+                        page_index: Some(idx as i64),
+                    }
+                    .to_value_preserving(None)
+                })
+                .collect();
+            map.insert(
+                id.to_string(),
+                json!({
+                    "fetchedAt": format_iso_utc_seconds(now),
+                    "works": encoded_works,
+                }),
+            );
+            self.state
+                .raw
+                .insert("benchmarkWorks".into(), Value::Object(map));
+        }
+
+        if let Err(err) = self.persist("benchmarks") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_benchmark_video(
+        &mut self,
+        platform: &str,
+        source_url: &str,
+        canonical_id: Option<&str>,
+        author: &str,
+        title: &str,
+        summary_text: &str,
+        published_at: Option<DateTime<Utc>>,
+        views: Option<i64>,
+        likes: Option<i64>,
+        comments: Option<i64>,
+        shares: Option<i64>,
+        collects: Option<i64>,
+        source_benchmark_account_id: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<BenchmarkVideo, StateError> {
+        let clean_platform = normalize_platform_name(platform);
+        if !BENCHMARK_PLATFORMS.contains(&clean_platform.as_str()) {
+            return Err(StateError::Io("不支持的对标视频平台。".into()));
+        }
+        let clean_url = source_url.trim();
+        if clean_url.is_empty() {
+            return Err(StateError::Io("对标视频链接不能为空。".into()));
+        }
+        let clean_canonical = canonical_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        let existing_list = self.state.benchmark_videos();
+        if let Some(mut existing) = existing_list.into_iter().find(|v| {
+            v.source_url == clean_url
+                || (v.platform == clean_platform
+                    && clean_canonical.is_some()
+                    && v.canonical_id == clean_canonical)
+        }) {
+            let mut changed = false;
+            if existing.author.is_empty() && !author.trim().is_empty() {
+                existing.author = author.trim().to_string();
+                changed = true;
+            }
+            if existing.title.is_empty() && !title.trim().is_empty() {
+                existing.title = title.trim().to_string();
+                changed = true;
+            }
+            if existing.summary_text.is_empty() && !summary_text.trim().is_empty() {
+                existing.summary_text = summary_text.trim().to_string();
+                changed = true;
+            }
+            if existing.canonical_id.is_none() && clean_canonical.is_some() {
+                existing.canonical_id = clean_canonical;
+                changed = true;
+            }
+            if existing.published_at.is_none() && published_at.is_some() {
+                existing.published_at = published_at;
+                changed = true;
+            }
+            if existing.views.is_none() && views.is_some() {
+                existing.views = views;
+                changed = true;
+            }
+            if existing.likes.is_none() && likes.is_some() {
+                existing.likes = likes;
+                changed = true;
+            }
+            if existing.comments.is_none() && comments.is_some() {
+                existing.comments = comments;
+                changed = true;
+            }
+            if existing.shares.is_none() && shares.is_some() {
+                existing.shares = shares;
+                changed = true;
+            }
+            if existing.collects.is_none() && collects.is_some() {
+                existing.collects = collects;
+                changed = true;
+            }
+            if existing.source_benchmark_account_id.is_none() {
+                if let Some(sbid) = source_benchmark_account_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    existing.source_benchmark_account_id = Some(sbid.to_string());
+                    changed = true;
+                }
+            }
+            if changed {
+                existing.updated_at = now;
+                let before = self.state.clone();
+                self.state.upsert_benchmark_video(&existing);
+                if let Err(err) = self.persist("benchmark_videos") {
+                    *self.state_mut() = before;
+                    return Err(err);
+                }
+            }
+            return Ok(existing);
+        }
+
+        if self.state.benchmark_videos().len() >= BENCHMARK_VIDEO_LIMIT {
+            return Err(StateError::Io(format!(
+                "对标视频最多 {BENCHMARK_VIDEO_LIMIT} 条。"
+            )));
+        }
+
+        let stamp = DateTime::from_timestamp(now.timestamp(), 0).unwrap_or(now);
+        let id = format!("bvid_{}", &Uuid::new_v4().simple().to_string()[..12]);
+        let video = BenchmarkVideo {
+            id,
+            platform: clean_platform,
+            source_url: clean_url.to_string(),
+            canonical_id: clean_canonical,
+            author: author.trim().to_string(),
+            title: title.trim().to_string(),
+            summary_text: summary_text.trim().to_string(),
+            published_at,
+            views,
+            likes,
+            comments,
+            shares,
+            collects,
+            duration_seconds: None,
+            local_video_filename: None,
+            cover_filename: None,
+            file_size_bytes: None,
+            download_state: BenchmarkVideoDownloadState::Pending,
+            download_error: None,
+            notes: String::new(),
+            transcript: String::new(),
+            ai_breakdown: String::new(),
+            source_benchmark_account_id: source_benchmark_account_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            added_at: stamp,
+            updated_at: stamp,
+        };
+
+        let before = self.state.clone();
+        self.state.upsert_benchmark_video(&video);
+        if let Err(err) = self.persist("benchmark_videos") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(video)
+    }
+
+    pub fn update_benchmark_video<F>(
+        &mut self,
+        id: &str,
+        now: DateTime<Utc>,
+        mutate: F,
+    ) -> Result<BenchmarkVideo, StateError>
+    where
+        F: FnOnce(&mut BenchmarkVideo),
+    {
+        let Some(mut video) = self
+            .state
+            .benchmark_videos()
+            .into_iter()
+            .find(|v| v.id == id)
+        else {
+            return Err(StateError::Io("找不到对标视频。".into()));
+        };
+        mutate(&mut video);
+        if let Some(ref name) = video.local_video_filename {
+            if !BenchmarkVideo::is_safe_filename(name) {
+                return Err(StateError::Io("本地视频文件名不安全，未保存。".into()));
+            }
+        }
+        if let Some(ref name) = video.cover_filename {
+            if !BenchmarkVideo::is_safe_filename(name) {
+                return Err(StateError::Io("封面文件名不安全，未保存。".into()));
+            }
+        }
+        video.updated_at = now;
+
+        let before = self.state.clone();
+        self.state.upsert_benchmark_video(&video);
+        if let Err(err) = self.persist("benchmark_videos") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+        Ok(video)
+    }
+
+    pub fn attach_local_benchmark_video(
+        &mut self,
+        id: &str,
+        source_path: &Path,
+        now: DateTime<Utc>,
+    ) -> Result<BenchmarkVideo, StateError> {
+        if !self.state.benchmark_videos().iter().any(|v| v.id == id) {
+            return Err(StateError::Io("找不到对标视频。".into()));
+        }
+        let meta = std::fs::symlink_metadata(source_path)
+            .map_err(|_| StateError::Io("请选择有效的本地视频文件。".into()))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(StateError::Io("不支持符号链接或非常规文件。".into()));
+        }
+        let size = meta.len();
+        let ext = source_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if size == 0
+            || size > MAX_LOCAL_BENCHMARK_VIDEO_BYTES
+            || !matches!(ext.as_str(), "mp4" | "mov" | "m4v" | "mkv" | "webm")
+        {
+            return Err(StateError::Io(
+                "请选择非空的视频文件，格式支持 MP4、MOV、M4V、MKV、WebM，最大 500 MiB。".into(),
+            ));
+        }
+
+        let dir = ensure_benchmark_videos_dir_safe(&self.paths.root_dir)?;
+
+        let target_filename = format!("{id}.{ext}");
+        let destination = dir.join(&target_filename);
+        if let Ok(dest_meta) = std::fs::symlink_metadata(&destination) {
+            if dest_meta.file_type().is_symlink() || !dest_meta.is_file() {
+                return Err(StateError::Io("目标对标视频路径为符号链接或非常规文件，已拒绝。".into()));
+            }
+        }
+        let tmp_path = dir.join(format!(".{id}-{}.part", Uuid::new_v4().simple()));
+
+        {
+            let mut src_file = std::fs::File::open(source_path)
+                .map_err(|e| StateError::Io(format!("读取本地视频失败：{e}")))?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut dst_file = opts
+                .open(&tmp_path)
+                .map_err(|e| StateError::Io(format!("创建临时视频文件失败：{e}")))?;
+            if let Err(e) = std::io::copy(&mut src_file, &mut dst_file)
+                .and_then(|_| dst_file.sync_all())
+            {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(StateError::Io(format!("复制本地视频失败：{e}")));
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
+        }
+
+        if let Err(e) = std::fs::rename(&tmp_path, &destination) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(StateError::Io(format!("写入目标视频失败：{e}")));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600));
+        }
+
+        let res = self.update_benchmark_video(id, now, |v| {
+            v.local_video_filename = Some(target_filename.clone());
+            v.file_size_bytes = Some(size as i64);
+            v.download_state = BenchmarkVideoDownloadState::Ready;
+            v.download_error = None;
+        });
+
+        match res {
+            Ok(updated) => {
+                // Cleanup old video extensions for this id
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        let fname = entry.file_name();
+                        let Some(name_str) = fname.to_str() else {
+                            continue;
+                        };
+                        if name_str == target_filename || !name_str.starts_with(&format!("{id}.")) {
+                            continue;
+                        }
+                        if matches!(
+                            p.extension()
+                                .and_then(|e| e.to_str())
+                                .map(|s| s.to_ascii_lowercase())
+                                .as_deref(),
+                            Some("mp4" | "mov" | "m4v" | "mkv" | "webm" | "avi")
+                        ) {
+                            let _ = remove_regular_file_within_dir(&dir, name_str);
+                        }
+                    }
+                }
+                Ok(updated)
+            }
+            Err(err) => {
+                let _ = remove_regular_file_within_dir(&dir, &target_filename);
+                Err(err)
+            }
+        }
+    }
+
+    pub fn remove_benchmark_video_local_file(
+        &mut self,
+        id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<BenchmarkVideo, StateError> {
+        let Some(video) = self
+            .state
+            .benchmark_videos()
+            .into_iter()
+            .find(|v| v.id == id)
+        else {
+            return Err(StateError::Io("找不到对标视频。".into()));
+        };
+        let old_filename = video
+            .local_video_filename
+            .as_deref()
+            .filter(|n| BenchmarkVideo::is_safe_filename(n))
+            .map(ToString::to_string);
+
+        let verified_dir = if let Some(ref fname) = old_filename {
+            let dir_opt = validate_existing_benchmark_videos_dir_safe(&self.paths.root_dir)?;
+            if let Some(ref canon_dir) = dir_opt {
+                validate_regular_file_within_dir(canon_dir, fname)?;
+            }
+            dir_opt
+        } else {
+            None
+        };
+
+        let updated = self.update_benchmark_video(id, now, |v| {
+            v.local_video_filename = None;
+            v.file_size_bytes = None;
+            v.download_state = BenchmarkVideoDownloadState::Pending;
+            v.download_error = None;
+        })?;
+
+        if let (Some(canon_dir), Some(fname)) = (verified_dir, old_filename) {
+            let _ = remove_regular_file_within_dir(&canon_dir, &fname);
+        }
+        Ok(updated)
+    }
+
+    pub fn delete_benchmark_video(
+        &mut self,
+        id: &str,
+        delete_local_files: bool,
+    ) -> Result<bool, StateError> {
+        let Some(video) = self
+            .state
+            .benchmark_videos()
+            .into_iter()
+            .find(|v| v.id == id)
+        else {
+            return Err(StateError::Io("找不到对标视频。".into()));
+        };
+
+        let safe_files: Vec<String> = if delete_local_files {
+            [video.local_video_filename, video.cover_filename]
+                .into_iter()
+                .flatten()
+                .filter(|fname| BenchmarkVideo::is_safe_filename(fname))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let verified_dir = if !safe_files.is_empty() {
+            let dir_opt = validate_existing_benchmark_videos_dir_safe(&self.paths.root_dir)?;
+            if let Some(ref canon_dir) = dir_opt {
+                for fname in &safe_files {
+                    validate_regular_file_within_dir(canon_dir, fname)?;
+                }
+            }
+            dir_opt
+        } else {
+            None
+        };
+
+        let before = self.state.clone();
+        let mut arr = self
+            .state
+            .raw
+            .get("benchmarkVideos")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        arr.retain(|v| v.get("id").and_then(|x| x.as_str()) != Some(id));
+        self.state
+            .raw
+            .insert("benchmarkVideos".into(), Value::Array(arr));
+
+        if let Err(err) = self.persist("benchmark_videos") {
+            *self.state_mut() = before;
+            return Err(err);
+        }
+
+        if let Some(canon_dir) = verified_dir {
+            for fname in &safe_files {
+                let _ = remove_regular_file_within_dir(&canon_dir, fname);
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn ensure_dir_0700_non_symlink(dir: &Path, label: &str) -> Result<(), StateError> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(StateError::Io(format!(
+                    "拒绝访问符号链接或非常规{label}目录。"
+                )));
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(dir)
+                .map_err(|e| StateError::Io(format!("创建{label}目录失败：{e}")))?;
+        }
+        Err(err) => {
+            return Err(StateError::Io(format!("检查{label}目录失败：{err}")));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn ensure_benchmark_videos_dir_safe(root_dir: &Path) -> Result<PathBuf, StateError> {
+    let canon_root = std::fs::canonicalize(root_dir)
+        .map_err(|e| StateError::Io(format!("无法解析工作区根目录：{e}")))?;
+    let benchmarks_dir = root_dir.join("benchmarks");
+    ensure_dir_0700_non_symlink(&benchmarks_dir, "对标")?;
+    let canon_bench = std::fs::canonicalize(&benchmarks_dir)
+        .map_err(|e| StateError::Io(format!("无法解析对标目录：{e}")))?;
+    if !canon_bench.starts_with(&canon_root) {
+        return Err(StateError::Io("对标目录越界，已拒绝。".into()));
+    }
+
+    let videos_dir = benchmarks_dir.join("videos");
+    ensure_dir_0700_non_symlink(&videos_dir, "对标视频")?;
+    let canon_videos = std::fs::canonicalize(&videos_dir)
+        .map_err(|e| StateError::Io(format!("无法解析对标视频目录：{e}")))?;
+    if !canon_videos.starts_with(&canon_root) {
+        return Err(StateError::Io("对标视频目录越界，已拒绝。".into()));
+    }
+    Ok(canon_videos)
+}
+
+fn validate_existing_benchmark_videos_dir_safe(
+    root_dir: &Path,
+) -> Result<Option<PathBuf>, StateError> {
+    let canon_root = std::fs::canonicalize(root_dir)
+        .map_err(|e| StateError::Io(format!("无法解析工作区根目录：{e}")))?;
+    let benchmarks_dir = root_dir.join("benchmarks");
+    match std::fs::symlink_metadata(&benchmarks_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(StateError::Io("拒绝访问符号链接或非常规对标目录。".into()));
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(StateError::Io(format!("检查对标目录失败：{err}"))),
+    }
+
+    let videos_dir = benchmarks_dir.join("videos");
+    match std::fs::symlink_metadata(&videos_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(StateError::Io(
+                    "拒绝访问符号链接或非常规对标视频目录。".into(),
+                ));
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(StateError::Io(format!("检查对标视频目录失败：{err}"))),
+    }
+
+    let canon_videos = std::fs::canonicalize(&videos_dir)
+        .map_err(|e| StateError::Io(format!("无法解析对标视频目录：{e}")))?;
+    if !canon_videos.starts_with(&canon_root) {
+        return Err(StateError::Io("对标视频目录越界，已拒绝。".into()));
+    }
+    Ok(Some(canon_videos))
+}
+
+fn validate_regular_file_within_dir(
+    canon_dir: &Path,
+    filename: &str,
+) -> Result<Option<PathBuf>, StateError> {
+    let target = canon_dir.join(filename);
+    let meta = match std::fs::symlink_metadata(&target) {
+        Ok(m) => m,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(StateError::Io(format!("无法检查本地视频文件：{err}"))),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(StateError::Io("拒绝访问符号链接或非常规本地视频文件。".into()));
+    }
+    let canon_target = std::fs::canonicalize(&target)
+        .map_err(|e| StateError::Io(format!("无法解析本地视频路径：{e}")))?;
+    if !canon_target.starts_with(canon_dir) {
+        return Err(StateError::Io("本地视频路径越界，已拒绝。".into()));
+    }
+    Ok(Some(canon_target))
+}
+
+fn remove_regular_file_within_dir(canon_dir: &Path, filename: &str) -> Result<(), StateError> {
+    if let Some(canon_target) = validate_regular_file_within_dir(canon_dir, filename)? {
+        std::fs::remove_file(&canon_target)
+            .map_err(|e| StateError::Io(format!("删除本地视频文件失败：{e}")))?;
+    }
+    Ok(())
+}
+
+pub fn serialize_work_growth_sample(sample: &WorkGrowthSample) -> Value {
+    let mut map = Map::new();
+    map.insert(
+        "at".into(),
+        Value::String(format_iso_utc_seconds(sample.at)),
+    );
+    for (k, v) in &sample.values {
+        map.insert(k.clone(), json!(v));
+    }
+    Value::Object(map)
+}
+
+#[allow(dead_code)]
+fn _unused_parse_flexible_check(v: Option<&Value>) -> Option<DateTime<Utc>> {
+    parse_flexible_date(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn delimited_table_parse_skips_leading_blank_lines_with_bom_and_crlf_for_tsv() {
+        let raw = "\u{FEFF}\r\n  \r\n日期\t粉丝\t播放\r\n2026-11-25\t1.2万\t8万\r\n2026-11-26\t\"15,000\"\t\"90\n000\"\r\n";
+        let table = DelimitedTable::parse(raw, None).expect("TSV with leading blank lines should parse");
+        assert_eq!(table.headers, vec!["日期", "粉丝", "播放"]);
+        assert_eq!(table.rows.len(), 2);
+        assert_eq!(table.rows[0].fields, vec!["2026-11-25", "1.2万", "8万"]);
+        assert_eq!(table.rows[1].fields, vec!["2026-11-26", "15,000", "90\n000"]);
+    }
+
+    #[test]
+    fn delimited_table_parse_rejects_unclosed_quote() {
+        let raw = "\n日期\t粉丝\n2026-11-26\t\"1000\n";
+        let err = DelimitedTable::parse(raw, None).unwrap_err();
+        assert!(err.contains("未闭合的双引号"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn account_mutations_reject_non_http_urls_and_preserve_empty_or_http() {
+        let dir = TempDir::new().unwrap();
+        let mut store = WorkspaceStore::open(dir.path(), true).unwrap();
+
+        for bad_url in [
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "vbscript:msgbox(1)",
+            "https://",
+        ] {
+            let err = store
+                .create_account("测试品牌", "B站", "恶意账号", Some(bad_url), None, None)
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("http://") || err.to_string().contains("https://"),
+                "expected protocol rejection for {bad_url}, got: {err}"
+            );
+        }
+
+        // Empty URL and valid HTTP(S) URLs remain allowed
+        let acc_empty = store
+            .create_account("测试品牌", "B站", "空链账号", Some("   "), None, None)
+            .unwrap();
+        assert_eq!(acc_empty.url, "");
+
+        let acc_valid = store
+            .create_account(
+                "测试品牌",
+                "YouTube",
+                "HTTPS账号",
+                Some("HTTPS://www.youtube.com/@demo"),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(acc_valid.url, "HTTPS://www.youtube.com/@demo");
+
+        // update_account & bind_account also reject bad URLs
+        let upd_err = store
+            .update_account(
+                &acc_empty.id,
+                None,
+                None,
+                None,
+                Some("javascript:void(0)"),
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(upd_err.to_string().contains("http://"));
+
+        let bind_err = store
+            .bind_account(
+                &acc_empty.id,
+                "B站",
+                "123456",
+                None,
+                Some("file:///etc/passwd"),
+            )
+            .unwrap_err();
+        assert!(bind_err.to_string().contains("http://"));
+    }
+}

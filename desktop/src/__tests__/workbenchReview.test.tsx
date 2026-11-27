@@ -1,0 +1,655 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as tauriCore from '@tauri-apps/api/core';
+import * as tauriEvent from '@tauri-apps/api/event';
+import { InMemoryDesktopBridge, resetDefaultMockBridge } from '../api';
+import App from '../App';
+import { getLocalTodayDay, addDaysToCivilDay } from '../domain/followerTrends';
+import {
+  buildReviewWorkItems,
+  computeVersus,
+  computeWorkComparison,
+  computeWorkGrowthComparison,
+  splitWorkTitle,
+} from '../domain/workReview';
+import { PREFERENCE_KEYS } from '../state/preferences';
+
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: vi.fn(),
+  invoke: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(),
+}));
+
+async function setupReviewWorkspace(options?: { withAiKey?: boolean }) {
+  const bridge = new InMemoryDesktopBridge();
+  const today = getLocalTodayDay();
+  const d1 = `${addDaysToCivilDay(today, -1)}T10:00:00Z`;
+  const d2 = `${addDaysToCivilDay(today, -2)}T11:00:00Z`;
+  const d3 = `${addDaysToCivilDay(today, -3)}T12:00:00Z`;
+  const d4 = `${addDaysToCivilDay(today, -4)}T13:00:00Z`;
+  const d5 = `${addDaysToCivilDay(today, -5)}T14:00:00Z`;
+
+  const accB = (await bridge.invoke('create_account', {
+    input: { brand: '主账号', platform: 'B站', displayName: '主号B站' },
+  })) as { id: string };
+  const accDy = (await bridge.invoke('create_account', {
+    input: { brand: '矩阵号', platform: '抖音', displayName: '矩阵抖音' },
+  })) as { id: string };
+
+  bridge.seedFollowerWorks(accB.id, [
+    {
+      id: 'bw-1',
+      title: '爆款复盘测试标题',
+      url: 'https://www.bilibili.com/video/BV1001',
+      publishedAt: d1,
+      fetchedAt: `${today}T09:00:00Z`,
+      views: 50000,
+      likes: 2500,
+      comments: 300,
+      shares: 120,
+      collects: 800,
+      previousValues: { views: 45000 },
+      pageIndex: 0,
+      coverUrl: null,
+    },
+    {
+      id: 'bw-2',
+      title: '普通视频二',
+      url: 'https://www.bilibili.com/video/BV1002',
+      publishedAt: d2,
+      fetchedAt: `${today}T09:00:00Z`,
+      views: 10000,
+      likes: 400,
+      comments: 40,
+      shares: 10,
+      collects: 80,
+      previousValues: null,
+      pageIndex: 0,
+      coverUrl: null,
+    },
+    {
+      id: 'bw-3',
+      title: '普通视频三',
+      url: null,
+      publishedAt: d3,
+      fetchedAt: `${today}T09:00:00Z`,
+      views: 11000,
+      likes: 450,
+      comments: 45,
+      shares: 12,
+      collects: 90,
+      previousValues: null,
+      pageIndex: 0,
+      coverUrl: null,
+    },
+    {
+      id: 'bw-4',
+      title: '低迷视频四',
+      url: null,
+      publishedAt: d4,
+      fetchedAt: `${today}T09:00:00Z`,
+      views: 3000,
+      likes: 90,
+      comments: 8,
+      shares: 2,
+      collects: 15,
+      previousValues: null,
+      pageIndex: 0,
+      coverUrl: null,
+    },
+  ]);
+
+  bridge.seedFollowerWorks(accDy.id, [
+    {
+      id: 'dy-1',
+      title: '前3秒怎么抓人！ 干货拆解来啦 #创作技巧 #短视频',
+      url: 'https://www.douyin.com/video/999',
+      publishedAt: d5,
+      fetchedAt: `${today}T09:00:00Z`,
+      views: null,
+      likes: 1800,
+      comments: 65,
+      shares: 30,
+      collects: 210,
+      previousValues: null,
+      pageIndex: 0,
+      coverUrl: null,
+    },
+  ]);
+
+  bridge.seedWorkGrowthHistory(accB.id, {
+    'bw-1': [
+      { at: `${addDaysToCivilDay(today, -1)}T16:00:00Z`, values: { views: 15000 } },
+      { at: `${today}T10:00:00Z`, values: { views: 50000 } },
+    ],
+    'bw-2': [
+      { at: `${addDaysToCivilDay(today, -2)}T17:00:00Z`, values: { views: 4000 } },
+      { at: `${addDaysToCivilDay(today, -1)}T11:00:00Z`, values: { views: 10000 } },
+    ],
+    'bw-3': [
+      { at: `${addDaysToCivilDay(today, -3)}T18:00:00Z`, values: { views: 4500 } },
+      { at: `${addDaysToCivilDay(today, -2)}T12:00:00Z`, values: { views: 11000 } },
+    ],
+    'bw-4': [
+      { at: `${addDaysToCivilDay(today, -4)}T19:00:00Z`, values: { views: 1500 } },
+      { at: `${addDaysToCivilDay(today, -3)}T13:00:00Z`, values: { views: 3000 } },
+    ],
+    // Orphaned work ID not present in followerWorks (must be ignored per M1-4 Caveat 2)
+    'rebound-orphan': [
+      { at: `${addDaysToCivilDay(today, -1)}T16:00:00Z`, values: { views: 9999999 } },
+    ],
+  });
+
+  await bridge.invoke('save_work_review', {
+    input: {
+      workId: 'B站:bw-2',
+      shortcomings: '开头略慢',
+      improvements: '下次直接先给结论',
+    },
+  });
+
+  await bridge.invoke('save_work_comments', {
+    file: {
+      platform: 'B站',
+      accountId: accB.id,
+      workId: 'bw-1',
+      fetchedAt: `${today}T09:00:00Z`,
+      comments: [
+        { id: 'c1', author: 'A', text: '这个开头太好看了，设备是什么？', likes: 30 },
+        { id: 'c2', author: 'B', text: '请问剪辑软件怎么导出高清？', likes: 20 },
+        { id: 'c3', author: 'C', text: '干货很实用，设备型号求分享', likes: 15 },
+        { id: 'c4', author: 'D', text: '喜欢这个节奏，超棒', likes: 10 },
+        { id: 'c5', author: 'E', text: '内容扎实，期待下一期', likes: 8 },
+      ],
+    },
+  });
+
+  if (options?.withAiKey) {
+    await bridge.invoke('save_credentials', {
+      input: { aiApiKey: { action: 'set', value: 'sk-mock-review-1234' } },
+    });
+  }
+
+  window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+  localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+  localStorage.setItem(PREFERENCE_KEYS.activeTab, JSON.stringify('review'));
+
+  return { bridge, accB, accDy };
+}
+
+describe('FI-14a ReviewPage & domain logic', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    delete window.__INCHWISE_MOCK_BRIDGE__;
+    resetDefaultMockBridge();
+    vi.mocked(tauriCore.isTauri).mockReturnValue(false);
+    vi.mocked(tauriEvent.listen).mockResolvedValue(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('splits 抖音 title and caption cleanly and filters orphaned growth works', async () => {
+    const split = splitWorkTitle('前3秒怎么抓人！ 干货拆解来啦 #创作技巧', '抖音');
+    expect(split.title).toBe('前3秒怎么抓人！');
+    expect(split.caption).toBe('干货拆解来啦');
+
+    const { bridge, accB } = await setupReviewWorkspace();
+    const snapshot = bridge.buildWorkspaceSnapshot();
+    const works = buildReviewWorkItems(snapshot);
+    const bw1 = works.find((w) => w.rawWorkId === 'bw-1')!;
+    const growth = computeWorkGrowthComparison(
+      bw1,
+      snapshot.workGrowthHistory[accB.id],
+      works,
+    );
+    expect(growth.points.length).toBeGreaterThanOrEqual(2);
+    expect(growth.peersNow).toBe(3); // ignores 'rebound-orphan'
+    expect(growth.summaryLine).toContain('3 条作品同龄时平常');
+  });
+
+  it('renders progress, filters, keyboard switching, verdict/growth, autosave, and comments AI fill', async () => {
+    await setupReviewWorkspace({ withAiKey: false });
+    render(<App />);
+
+    expect(await screen.findByTestId('review-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('review-progress-title')).toHaveTextContent('已复盘 1 / 5');
+
+    // First work bw-1 is selected; shows verdict, PeerStrip, growth curve, previous callout
+    expect(await screen.findByTestId('review-verdict-badge')).toHaveTextContent('跑赢平常');
+    expect(screen.getByTestId('review-peer-strip')).toBeInTheDocument();
+    expect(await screen.findByTestId('review-growth-svg')).toBeInTheDocument();
+    expect(screen.getByTestId('review-previous-callout')).toHaveTextContent('下次直接先给结论');
+
+    // Comments loaded & local insights visible; AI prompt visible when AI key missing
+    expect(await screen.findByTestId('review-comments-local-insights')).toBeInTheDocument();
+    expect(screen.getByTestId('review-ai-key-prompt')).toBeInTheDocument();
+
+    // Configure AI key & run AI summary -> one-click fill into improvements
+    await window.__INCHWISE_MOCK_BRIDGE__!.invoke('save_credentials', {
+      input: { aiApiKey: { action: 'set', value: 'sk-review-ai-9999' } },
+    });
+    fireEvent.click(screen.getByTestId('review-comments-ai-btn'));
+    expect(await screen.findByTestId('review-comments-ai-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('review-ai-fill-btn'));
+
+    const impInput = screen.getByTestId('review-improvements-textarea') as HTMLTextAreaElement;
+    expect(impInput.value).toContain('【AI 评论洞察】');
+
+    // Toggle to 待复盘: active item stays visible while editing & even after blur save
+    fireEvent.click(screen.getByTestId('review-tab-pending'));
+    expect(screen.getByTestId('review-row-bw-1')).toBeInTheDocument();
+
+    fireEvent.blur(impInput);
+    await waitFor(() => {
+      expect(screen.getByTestId('review-save-status')).toHaveTextContent('已保存 ✓');
+    });
+    // Still visible under 待复盘 because it's the active sticky item
+    expect(screen.getByTestId('review-row-bw-1')).toBeInTheDocument();
+    expect(screen.getByTestId('review-progress-title')).toHaveTextContent('已复盘 2 / 5');
+
+    // Switch back to 全部 and test ↑/↓ keyboard navigation (ignored inside textarea)
+    fireEvent.click(screen.getByTestId('review-tab-all'));
+    fireEvent.keyDown(impInput, { key: 'ArrowDown' });
+    expect(screen.getByTestId('review-detail-title')).toHaveTextContent('爆款复盘测试标题');
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await waitFor(() => {
+      expect(screen.getByTestId('review-detail-title')).toHaveTextContent('普通视频二');
+    });
+
+    // Attach local video via file input
+    const fileInput = screen.getByTestId('review-video-file-input') as HTMLInputElement;
+    const mockFile = new File(['video-bytes'], 'cut-bw2.mp4', { type: 'video/mp4' });
+    fireEvent.change(fileInput, { target: { files: [mockFile] } });
+    await waitFor(() => {
+      expect(screen.getByTestId('review-save-status')).toHaveTextContent('已保存 ✓');
+    });
+
+    // Search filter + 抖音 caption check
+    fireEvent.change(screen.getByTestId('review-search-input'), {
+      target: { value: '干货拆解' },
+    });
+    expect(screen.getByTestId('review-row-dy-1')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('review-row-dy-1'));
+    expect(await screen.findByTestId('review-detail-caption')).toHaveTextContent('干货拆解来啦');
+
+    // Open 看规律 & 周报 modal
+    fireEvent.click(screen.getByTestId('review-open-patterns'));
+    expect(await screen.findByTestId('review-patterns-body')).toBeInTheDocument();
+    expect(await screen.findByTestId('review-brand-comment-insights')).toHaveTextContent('覆盖 1 条作品');
+
+    fireEvent.click(screen.getByTestId('insights-tab-weekly'));
+    expect(await screen.findByTestId('review-weekly-body')).toBeInTheDocument();
+    expect(screen.getByTestId('weekly-markdown-preview')).toHaveTextContent('# 创作周报');
+
+    // Test 800ms debounce timer
+    vi.useFakeTimers();
+    fireEvent.click(within(screen.getByTestId('review-insights-dialog')).getByText('关闭'));
+    fireEvent.change(screen.getByTestId('review-search-input'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByTestId('review-row-bw-2'));
+    const scArea = screen.getByTestId('review-shortcomings-textarea');
+    fireEvent.change(scArea, { target: { value: '节奏再紧凑一点' } });
+    expect(screen.getByTestId('review-save-status')).toHaveTextContent('正在输入…');
+    await act(async () => {
+      vi.advanceTimersByTime(850);
+    });
+    expect(screen.getByTestId('review-save-status')).toHaveTextContent('已保存 ✓');
+  });
+
+  it('enforces computeVersus 20% threshold, views===0 hidden-plays fallback, hashtag-only line 1 split, and legacy raw-ID clear', async () => {
+    expect(computeVersus(110, 100).tone).toBe(0);
+    expect(computeVersus(119.9, 100).tone).toBe(0);
+    expect(computeVersus(120, 100).tone).toBe(1);
+    expect(computeVersus(90, 100).tone).toBe(0);
+    expect(computeVersus(80, 100).tone).toBe(-1);
+
+    const hashSplit = splitWorkTitle('#标签一 #标签二\n这是核心标题！ 后面是正文补充', '抖音');
+    expect(hashSplit.title).toBe('这是核心标题！');
+    expect(hashSplit.caption).toBe('后面是正文补充');
+
+    const { bridge, accDy } = await setupReviewWorkspace();
+    const today = getLocalTodayDay();
+    bridge.seedFollowerWorks(accDy.id, [
+      {
+        id: 'dy-zero',
+        title: '零播放抖音作品',
+        url: null,
+        publishedAt: `${today}T08:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 0,
+        likes: 1500,
+        comments: 20,
+        shares: 5,
+        collects: 30,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+    bridge.seedWorkReviews({
+      'bw-legacy': {
+        localVideoPath: null,
+        shortcomings: '旧版原始键复盘',
+        improvements: '旧版改进',
+        updatedAt: `${today}T09:00:00Z`,
+        checklist: { step1Compare: 'done', step2Watch: 'todo', step3Notes: 'done' },
+      },
+    });
+    const accB = bridge.buildWorkspaceSnapshot().accounts.find((a) => a.platform === 'B站')!;
+    bridge.seedFollowerWorks(accB.id, [
+      ...bridge.buildWorkspaceSnapshot().followerWorks[accB.id],
+      {
+        id: 'bw-legacy',
+        title: '历史遗留键作品',
+        url: null,
+        publishedAt: `${today}T07:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 8000,
+        likes: 200,
+        comments: 10,
+        shares: 2,
+        collects: 12,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+
+    const items1 = buildReviewWorkItems(bridge.buildWorkspaceSnapshot());
+    const dyZero = items1.find((w) => w.rawWorkId === 'dy-zero')!;
+    expect(dyZero.basis).toBe('赞');
+    expect(dyZero.basisValue).toBe(1500);
+
+    const legacyItem = items1.find((w) => w.rawWorkId === 'bw-legacy')!;
+    expect(legacyItem.hasReview).toBe(true);
+
+    await bridge.invoke('save_work_review', {
+      input: {
+        workId: 'B站:bw-legacy',
+        localVideoPath: null,
+        shortcomings: '',
+        improvements: '',
+      },
+    });
+    const items2 = buildReviewWorkItems(bridge.buildWorkspaceSnapshot());
+    expect(items2.find((w) => w.rawWorkId === 'bw-legacy')!.hasReview).toBe(false);
+  });
+
+  it('retains prior blob URLs across multi-video attachment and flushes debounced review notes on filter & unmount', async () => {
+    const { bridge } = await setupReviewWorkspace();
+
+    const createObjSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementationOnce(() => 'blob:mock-review-1')
+      .mockImplementationOnce(() => 'blob:mock-review-2');
+    const revokeObjSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    try {
+      const { unmount } = render(<App />);
+      expect(await screen.findByTestId('review-page')).toBeInTheDocument();
+
+      // Attach local video on bw-1, switch to bw-2 and attach second local video -> blob 1 must NOT be revoked
+      const fileInput = await screen.findByTestId('review-video-file-input');
+      fireEvent.change(fileInput, {
+        target: { files: [new File(['a'], 'vid-bw1.mp4', { type: 'video/mp4' })] },
+      });
+      expect(createObjSpy).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(screen.getByTestId('review-video-player')).toHaveAttribute('src', 'blob:mock-review-1');
+      });
+
+      fireEvent.click(screen.getByTestId('review-row-bw-2'));
+      await waitFor(() => {
+        expect(screen.getByTestId('review-detail-title')).toHaveTextContent('普通视频二');
+      });
+
+      fireEvent.change(screen.getByTestId('review-video-file-input'), {
+        target: { files: [new File(['b'], 'vid-bw2.mp4', { type: 'video/mp4' })] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('review-video-player')).toHaveAttribute('src', 'blob:mock-review-2');
+      });
+      expect(revokeObjSpy).not.toHaveBeenCalledWith('blob:mock-review-1');
+
+      // Switch back to bw-1 -> blob-1 still plays
+      fireEvent.click(screen.getByTestId('review-row-bw-1'));
+      await waitFor(() => {
+        expect(screen.getByTestId('review-video-player')).toHaveAttribute('src', 'blob:mock-review-1');
+      });
+
+      // Type debounced note on bw-1 and immediately filter it out before 800ms -> must flush
+      fireEvent.change(screen.getByTestId('review-shortcomings-textarea'), {
+        target: { value: '筛选前未到800ms也要保存' },
+      });
+      fireEvent.change(screen.getByTestId('review-search-input'), {
+        target: { value: '普通视频二' },
+      });
+      await waitFor(() => {
+        expect(bridge.buildWorkspaceSnapshot().workReviews['B站:bw-1']?.shortcomings).toBe(
+          '筛选前未到800ms也要保存',
+        );
+      });
+
+      // Type debounced note on bw-2 and unmount before 800ms -> must flush
+      await waitFor(() => {
+        expect(screen.getByTestId('review-detail-title')).toHaveTextContent('普通视频二');
+      });
+      fireEvent.change(screen.getByTestId('review-shortcomings-textarea'), {
+        target: { value: '卸载前未到800ms也要保存' },
+      });
+      unmount();
+      await waitFor(() => {
+        expect(bridge.buildWorkspaceSnapshot().workReviews['B站:bw-2']?.shortcomings).toBe(
+          '卸载前未到800ms也要保存',
+        );
+      });
+      expect(revokeObjSpy).toHaveBeenCalledWith('blob:mock-review-1');
+      expect(revokeObjSpy).toHaveBeenCalledWith('blob:mock-review-2');
+    } finally {
+      createObjSpy.mockRestore();
+      revokeObjSpy.mockRestore();
+    }
+  });
+
+  it('aligns computeWorkComparison exact ±20% / ±5% boundaries and resets lastAutoFlushSigRef when filter clears back to visible', async () => {
+    const { bridge } = await setupReviewWorkspace();
+    const today = getLocalTodayDay();
+    const accBoundary = (await bridge.invoke('create_account', {
+      input: { brand: '边界测试', platform: 'B站', displayName: '边界账号' },
+    })) as { id: string };
+
+    bridge.seedFollowerWorks(accBoundary.id, [
+      {
+        id: 'peer-1',
+        title: '基线作品1',
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -1)}T10:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 100,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        collects: 1,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'peer-2',
+        title: '基线作品2',
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -2)}T10:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 100,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        collects: 1,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'peer-3',
+        title: '基线作品3',
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -3)}T10:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 100,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        collects: 1,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'up-20',
+        title: 'Alpha视频',
+        url: null,
+        publishedAt: `${today}T08:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 120,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        collects: 1,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'down-20',
+        title: 'Beta视频',
+        url: null,
+        publishedAt: `${today}T07:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 80,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        collects: 1,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'up-5',
+        title: 'Gamma视频',
+        url: null,
+        publishedAt: `${today}T06:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 105,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        collects: 1,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'down-5',
+        title: 'Delta视频',
+        url: null,
+        publishedAt: `${today}T05:00:00Z`,
+        fetchedAt: `${today}T09:00:00Z`,
+        views: 95,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        collects: 1,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+
+    const allBoundaryWorks = buildReviewWorkItems(bridge.buildWorkspaceSnapshot()).filter(
+      (w) => w.accountId === accBoundary.id,
+    );
+    const baselineAnd = (id: string) =>
+      allBoundaryWorks.filter((w) => w.rawWorkId.startsWith('peer-') || w.rawWorkId === id);
+
+    const up20Comp = computeWorkComparison(
+      allBoundaryWorks.find((w) => w.rawWorkId === 'up-20')!,
+      baselineAnd('up-20'),
+    );
+    expect(up20Comp.versus?.tone).toBe(1);
+    expect(up20Comp.verdictBadge).toBe('跑赢平常');
+
+    const down20Comp = computeWorkComparison(
+      allBoundaryWorks.find((w) => w.rawWorkId === 'down-20')!,
+      baselineAnd('down-20'),
+    );
+    expect(down20Comp.versus?.tone).toBe(-1);
+    expect(down20Comp.verdictBadge).toBe('低于平常');
+
+    const up5Comp = computeWorkComparison(
+      allBoundaryWorks.find((w) => w.rawWorkId === 'up-5')!,
+      baselineAnd('up-5'),
+    );
+    expect(up5Comp.verdictBadge).toBe('略高于平常');
+
+    const down5Comp = computeWorkComparison(
+      allBoundaryWorks.find((w) => w.rawWorkId === 'down-5')!,
+      baselineAnd('down-5'),
+    );
+    expect(down5Comp.verdictBadge).toBe('略低于平常');
+
+    // Edge-2: Clearing filter resets lastAutoFlushSigRef so re-filtering retries flush without re-editing
+    let failSave = true;
+    const origInvoke = bridge.invoke.bind(bridge);
+    const invokeSpy = vi.spyOn(bridge, 'invoke').mockImplementation(async (cmd, args) => {
+      if (cmd === 'save_work_review' && failSave) {
+        throw new Error('模拟保存失败');
+      }
+      return origInvoke(cmd, args);
+    });
+
+    try {
+      render(<App />);
+      expect(await screen.findByTestId('review-page')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('review-row-up-20'));
+      await waitFor(() => {
+        expect(screen.getByTestId('review-detail-title')).toHaveTextContent('Alpha视频');
+      });
+
+      fireEvent.change(screen.getByTestId('review-shortcomings-textarea'), {
+        target: { value: '清筛选后重试也要能保存' },
+      });
+
+      // Filter to Beta视频 while save fails -> stays on Alpha视频
+      const searchInput = screen.getByTestId('review-search-input');
+      fireEvent.change(searchInput, { target: { value: 'Beta视频' } });
+      await waitFor(() => {
+        expect(screen.getByTestId('review-save-status')).toHaveTextContent('没有保存成功');
+      });
+      expect(screen.getByTestId('review-detail-title')).toHaveTextContent('Alpha视频');
+
+      // Clear filter so Alpha视频 becomes visible again, backend recovers, then re-apply filter without re-editing
+      fireEvent.change(searchInput, { target: { value: '' } });
+      failSave = false;
+      fireEvent.change(searchInput, { target: { value: 'Beta视频' } });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('review-detail-title')).toHaveTextContent('Beta视频');
+      });
+      expect(bridge.buildWorkspaceSnapshot().workReviews['B站:up-20']?.shortcomings).toBe(
+        '清筛选后重试也要能保存',
+      );
+    } finally {
+      invokeSpy.mockRestore();
+    }
+  });
+});

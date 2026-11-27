@@ -1,0 +1,256 @@
+{
+  "tokens": {
+    "light": {
+      "paper": "#FFFFFF",
+      "warmPaper": "#FAF8F5",
+      "sidebarPaper": "#F9F9F8",
+      "cardPaper": "#FFFFFF",
+      "subtlePaper": "#F7F7F6",
+      "ink": "#1A1A1D",
+      "inkMuted": "#595961",
+      "brandBlue": "#298FFA",
+      "brandCoral": "#F25780",
+      "inkBorder": "rgba(26, 26, 29, 0.24)",
+      "inkStrongBorder": "rgba(26, 26, 29, 0.72)"
+    },
+    "dark": {
+      "paper": "#151518",
+      "sidebarPaper": "#19191C",
+      "cardPaper": "#1D1D21",
+      "subtlePaper": "#232328",
+      "ink": "#F1F0EB",
+      "inkMuted": "#A3A3AB",
+      "brandBlue": "#4DB8FF",
+      "brandCoral": "#FF7399",
+      "inkBorder": "rgba(241, 240, 235, 0.24)",
+      "inkStrongBorder": "rgba(241, 240, 235, 0.72)"
+    }
+  },
+  "backdrop": {
+    "gridStep": 24,
+    "dotStep": 16,
+    "dotRadius": 0.8,
+    "fadeDepth": 420
+  },
+  "emptyArts": [
+    {
+      "id": "review",
+      "title": "复盘区暂无待看作品",
+      "subtitle": "刷新作品列表后即可查看中位数对比与同龄曲线"
+    },
+    {
+      "id": "works",
+      "title": "暂无近期作品",
+      "subtitle": "点击「取一次作品」拉取最新投稿表现"
+    },
+    {
+      "id": "day",
+      "title": "这一天暂无排期或记录",
+      "subtitle": "点击新建排期或补录当日数据"
+    },
+    {
+      "id": "fetching",
+      "title": "正在同步各平台最新指标…",
+      "subtitle": "按平台限速安全抓取中，请稍候"
+    },
+    {
+      "id": "allDone",
+      "title": "今日待办与复盘已全部完成",
+      "subtitle": "保持节奏，明天见"
+    }
+  ],
+  "wizard": {
+    "providers": [
+      {
+        "id": "monid",
+        "title": "Monid（推荐 · 单一钱包）",
+        "url": "https://monid.ai",
+        "costEstimate": "按次计费，约 $0.002/次，免去多平台单独充值",
+        "placeholderKey": "monid_mock_placeholder_0001"
+      },
+      {
+        "id": "tikhub",
+        "title": "TikHub（直连 6 平台网关）",
+        "url": "https://api.tikhub.io",
+        "costEstimate": "按包月/点数计费，支持 B站/小红书/抖音/视频号/YouTube/TikTok",
+        "placeholderKey": "tikhub_mock_placeholder_0001"
+      },
+      {
+        "id": "skip",
+        "title": "暂不配密钥",
+        "url": "",
+        "costEstimate": "免费本地模式：可使用浏览器助手采集与手工/CSV录入",
+        "placeholderKey": ""
+      }
+    ],
+    "aiPresets": [
+      {
+        "id": "deepseek",
+        "label": "DeepSeek 官方",
+        "model": "deepseek-chat",
+        "placeholderKey": "sk-mock-placeholder-0001"
+      },
+      {
+        "id": "openai-compatible",
+        "label": "OpenAI-Compatible",
+        "model": "deepseek-flash",
+        "placeholderKey": "sk-mock-placeholder-0002"
+      }
+    ]
+  },
+  "platforms": [
+    { "id": "bilibili", "label": "B站", "mode": "api", "supportsQr": false },
+    { "id": "xiaohongshu", "label": "小红书", "mode": "api", "supportsQr": false },
+    { "id": "douyin", "label": "抖音", "mode": "api", "supportsQr": false },
+    { "id": "wechat_channels", "label": "视频号", "mode": "api+qr", "supportsQr": true },
+    { "id": "youtube", "label": "YouTube", "mode": "api", "supportsQr": false },
+    { "id": "x", "label": "X", "mode": "browser-only", "supportsQr": false },
+    { "id": "instagram", "label": "Instagram", "mode": "browser-only", "supportsQr": false },
+    { "id": "tiktok", "label": "TikTok", "mode": "api", "supportsQr": false }
+  ],
+  "metricCeiling": 1000000000000,
+  "manualNumberCases": {
+    "valid": [
+      { "input": "1.2万", "expected": 12000 },
+      { "input": "1.5w", "expected": 15000 },
+      { "input": "2千", "expected": 2000 },
+      { "input": "3.5k", "expected": 3500 },
+      { "input": "12,345", "expected": 12345 },
+      { "input": "12，345", "expected": 12345 },
+      { "input": "1000000000000", "expected": 1000000000000 }
+    ],
+    "invalid": [
+      { "input": "", "reason": "empty" },
+      { "input": "-1", "reason": "negative" },
+      { "input": "1.2", "reason": "decimal-without-unit" },
+      { "input": "abc", "reason": "non-numeric" },
+      { "input": "1000000000001", "reason": "exceeds-ceiling" },
+      { "input": "9999999999999", "reason": "exceeds-ceiling" }
+    ]
+  },
+  "workspace": {
+    "brands": ["示例品牌A", "示例品牌B"],
+    "accounts": [
+      {
+        "id": "acc_bili_mock_01",
+        "brand": "示例品牌A",
+        "platform": "B站",
+        "displayName": "测试创作者B站",
+        "handle": "10000001",
+        "followers": 12450,
+        "todayDelta": 180,
+        "views": 180500,
+        "likes": 9400,
+        "works": 38,
+        "series30d": [11200, 11340, 11500, 11680, 11890, 12040, 12270, 12450]
+      },
+      {
+        "id": "acc_yt_mock_01",
+        "brand": "示例品牌A",
+        "platform": "YouTube",
+        "displayName": "MockCreatorYT",
+        "handle": "@mockcreatoryt",
+        "followers": 98400,
+        "todayDelta": 420,
+        "views": 890000,
+        "likes": 42000,
+        "works": 64,
+        "series30d": [95100, 95600, 96200, 96800, 97300, 97700, 97980, 98400]
+      },
+      {
+        "id": "acc_xhs_mock_01",
+        "brand": "示例品牌B",
+        "platform": "小红书",
+        "displayName": "测试小红书作者",
+        "handle": "xhs_mock_01",
+        "followers": 6800,
+        "todayDelta": -12,
+        "views": 45200,
+        "likes": 3100,
+        "works": 21,
+        "series30d": [6700, 6750, 6780, 6810, 6830, 6825, 6812, 6800]
+      }
+    ],
+    "pendingSnapshots": [
+      {
+        "id": "pend_01",
+        "accountId": "acc_bili_mock_01",
+        "date": "2026-11-26",
+        "followers": 12610,
+        "views": 184000,
+        "kind": "willInsert",
+        "submittedBy": "sidecar"
+      },
+      {
+        "id": "pend_02",
+        "accountId": "acc_yt_mock_01",
+        "date": "2026-11-25",
+        "followers": 98650,
+        "views": 895000,
+        "kind": "willOverwrite",
+        "previousFollowers": 98400,
+        "submittedBy": "sidecar"
+      }
+    ],
+    "recentWorks": [
+      {
+        "id": "BV1mock000001",
+        "platform": "B站",
+        "title": "示例复盘视频：脚本拆解",
+        "views": 15200,
+        "likes": 890,
+        "comments": 64
+      },
+      {
+        "id": "ShtMock0001",
+        "platform": "YouTube",
+        "title": "Mock Short Clip #1",
+        "views": 48000,
+        "likes": 2100,
+        "comments": 118
+      }
+    ],
+    "insights": [
+      "近 7 天 B站互动率高于中位数 18%",
+      "YouTube Shorts 带来 62% 新增订阅"
+    ],
+    "milestone": {
+      "target": 150000,
+      "current": 117650,
+      "streakDays": 14,
+      "etaDays": 54
+    },
+    "csvValid": "日期,粉丝数,播放量,点赞数,作品数\n2026-11-24,12100,175000,9000,37\n2026-11-25,1.25万,182000,9500,38\n2026-11-26,12680,185000,9650,39",
+    "csvWithBadRows": "日期,粉丝数,播放量\n2026-11-25,12450,180500\nbad-date,12500,181000\n2026-11-26,-50,182000\n2026-11-27,1.2,183000",
+    "csvMissingHeader": "日期,播放量\n2026-11-26,180000"
+  },
+  "settings": {
+    "tabs": ["通用", "外观", "账号与连接", "高级"],
+    "dependencies": [
+      {
+        "id": "yt-dlp",
+        "label": "yt-dlp",
+        "macCmd": "brew install yt-dlp",
+        "winCmd": "winget install yt-dlp.yt-dlp"
+      },
+      {
+        "id": "ffmpeg",
+        "label": "ffmpeg",
+        "macCmd": "brew install ffmpeg",
+        "winCmd": "winget install Gyan.FFmpeg"
+      },
+      {
+        "id": "node",
+        "label": "Node.js >= 22.5",
+        "macCmd": "brew install node",
+        "winCmd": "winget install OpenJS.NodeJS.LTS"
+      },
+      {
+        "id": "browser",
+        "label": "Chrome / Edge CDP",
+        "macCmd": "brew install --cask google-chrome",
+        "winCmd": "winget install Microsoft.Edge"
+      }
+    ]
+  }
+}

@@ -1,0 +1,237 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { subscribeTrayNavigateAccount } from '../api';
+import {
+  readUiPreferences,
+  updateUiPreferences,
+  type NavTab,
+} from './preferences';
+
+export type SettingsSection = 'general' | 'appearance' | 'connections' | 'advanced';
+export type AccountsFocusSection = 'detail' | 'pending' | 'sidecar';
+
+export interface NavigationTarget {
+  tab: NavTab;
+  selectedBrand?: string | null;
+  selectedAccountId?: string | null;
+  selectedWorkId?: string | null;
+  settingsSection?: SettingsSection;
+  accountsFocus?: AccountsFocusSection | null;
+}
+
+export interface AppNavigationContextValue {
+  activeTab: NavTab;
+  selectedBrand: string | null;
+  selectedAccountId: string | null;
+  selectedWorkId: string | null;
+  settingsSection: SettingsSection;
+  accountsFocus: AccountsFocusSection | null;
+  navigateTo: (target: NavigationTarget) => void;
+  openSetupWizard: (initialStep?: 1 | 2) => void;
+  closeSetupWizard: () => void;
+  isSetupWizardOpen: boolean;
+  wizardInitialStep: 1 | 2;
+}
+
+const NavigationContext = createContext<AppNavigationContextValue | null>(null);
+
+const SHORTCUT_TAB_MAP: Record<string, NavTab> = {
+  '1': 'today',
+  '2': 'schedule',
+  '3': 'review',
+  '4': 'accounts',
+  '5': 'benchmarks',
+  ',': 'settings',
+};
+
+export function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+const HASH_TAB_MAP: Record<string, NavTab> = {
+  today: 'today',
+  schedule: 'schedule',
+  review: 'review',
+  accounts: 'accounts',
+  benchmarks: 'benchmarks',
+  benchmark: 'benchmarks',
+  settings: 'settings',
+};
+
+export function parseTabFromLocationHash(): NavTab | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0]?.trim().toLowerCase();
+  if (!raw) return null;
+  return HASH_TAB_MAP[raw] ?? null;
+}
+
+export function NavigationProvider({
+  children,
+  initialTab,
+}: {
+  children: ReactNode;
+  initialTab?: NavTab;
+}) {
+  const [activeTab, setActiveTab] = useState<NavTab>(
+    () => initialTab ?? parseTabFromLocationHash() ?? readUiPreferences().activeTab,
+  );
+  const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
+  const [accountsFocus, setAccountsFocus] = useState<AccountsFocusSection | null>(null);
+  const [isSetupWizardOpen, setIsSetupWizardOpen] = useState(false);
+  const [wizardInitialStep, setWizardInitialStep] = useState<1 | 2>(1);
+
+  const navigateTo = useCallback((target: NavigationTarget) => {
+    setActiveTab(target.tab);
+    updateUiPreferences({ activeTab: target.tab });
+    if (target.selectedBrand !== undefined) {
+      setSelectedBrand(target.selectedBrand);
+    }
+    if (target.selectedAccountId !== undefined) {
+      setSelectedAccountId(target.selectedAccountId);
+    }
+    if (target.selectedWorkId !== undefined) {
+      setSelectedWorkId(target.selectedWorkId);
+    }
+    if (target.settingsSection !== undefined) {
+      setSettingsSection(target.settingsSection);
+    }
+    if (target.accountsFocus !== undefined) {
+      setAccountsFocus(target.accountsFocus);
+    } else if (target.tab !== 'accounts') {
+      setAccountsFocus(null);
+    }
+  }, []);
+
+  const openSetupWizard = useCallback((initialStep: 1 | 2 = 1) => {
+    setWizardInitialStep(initialStep);
+    setIsSetupWizardOpen(true);
+  }, []);
+
+  const closeSetupWizard = useCallback(() => {
+    setIsSetupWizardOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (initialTab) return;
+    const onHashChange = () => {
+      const next = parseTabFromLocationHash();
+      if (next) {
+        navigateTo({ tab: next });
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [initialTab, navigateTo]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (isSetupWizardOpen || isEditableElement(event.target)) {
+        return;
+      }
+      const nextTab = SHORTCUT_TAB_MAP[event.key];
+      if (!nextTab) {
+        return;
+      }
+      event.preventDefault();
+      navigateTo({ tab: nextTab });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isSetupWizardOpen, navigateTo]);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void subscribeTrayNavigateAccount((payload) => {
+      if (!active) return;
+      setIsSetupWizardOpen(false);
+      navigateTo({
+        tab: 'accounts',
+        selectedBrand: payload.brand ?? null,
+        selectedAccountId: payload.accountId ?? null,
+      });
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {
+        // Non-blocking outside runtime
+      });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [navigateTo]);
+
+  const value = useMemo<AppNavigationContextValue>(
+    () => ({
+      activeTab,
+      selectedBrand,
+      selectedAccountId,
+      selectedWorkId,
+      settingsSection,
+      accountsFocus,
+      navigateTo,
+      openSetupWizard,
+      closeSetupWizard,
+      isSetupWizardOpen,
+      wizardInitialStep,
+    }),
+    [
+      activeTab,
+      selectedBrand,
+      selectedAccountId,
+      selectedWorkId,
+      settingsSection,
+      accountsFocus,
+      navigateTo,
+      openSetupWizard,
+      closeSetupWizard,
+      isSetupWizardOpen,
+      wizardInitialStep,
+    ],
+  );
+
+  return (
+    <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>
+  );
+}
+
+export function useNavigation(): AppNavigationContextValue {
+  const ctx = useContext(NavigationContext);
+  if (!ctx) {
+    throw new Error('useNavigation must be used inside NavigationProvider');
+  }
+  return ctx;
+}

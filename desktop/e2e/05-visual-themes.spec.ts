@@ -1,0 +1,98 @@
+import { mkdirSync } from 'node:fs';
+import { test } from '@playwright/test';
+import { buildDemoMultiBrandSeed, installMockBridge } from './helpers/mockHarness';
+
+const SCREENSHOT_DIR = '/tmp/inchwise_m2_3_screenshots';
+
+test.describe('E2E 05: Light/Dark visual theme screenshots (system colorScheme)', () => {
+  test.beforeAll(() => {
+    mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  });
+
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`captures all 6 views in ${scheme} theme`, async ({ browser }) => {
+      // 1. BYOK Wizard (1280x820)
+      {
+        const ctx = await browser.newContext({
+          viewport: { width: 1280, height: 820 },
+          colorScheme: scheme,
+        });
+        const page = await ctx.newPage();
+        await installMockBridge(page, {
+          onboardingCompleted: false,
+          themeOverride: 'system',
+        });
+        await page.goto('/');
+        await page.getByTestId('byok-wizard-dialog').waitFor({ state: 'visible' });
+        await page.getByTestId('gateway-option-monid').click();
+        await page.screenshot({
+          path: `${SCREENSHOT_DIR}/01_byok_wizard_${scheme}.png`,
+        });
+        await ctx.close();
+      }
+
+      // 2. Today Overview, Accounts Page, Connect Modal, Settings Page (1280x820)
+      {
+        const ctx = await browser.newContext({
+          viewport: { width: 1280, height: 820 },
+          colorScheme: scheme,
+        });
+        const page = await ctx.newPage();
+        await installMockBridge(page, {
+          ...buildDemoMultiBrandSeed(),
+          themeOverride: 'system',
+        });
+        await page.goto('/');
+        await page.getByTestId('today-follower-dashboard').waitFor({ state: 'visible' });
+        await page.waitForTimeout(150);
+        await page.screenshot({
+          path: `${SCREENSHOT_DIR}/02_today_overview_${scheme}.png`,
+        });
+
+        await page.getByTestId('nav-item-accounts').click();
+        await page.getByTestId('account-detail-header').waitFor({ state: 'visible' });
+        await page.waitForTimeout(150);
+        await page.screenshot({
+          path: `${SCREENSHOT_DIR}/03a_accounts_page_${scheme}.png`,
+        });
+
+        await page.getByTestId('accounts-header-create-btn').click();
+        await page.getByTestId('account-connect-modal').waitFor({ state: 'visible' });
+        await page.waitForTimeout(150);
+        await page.screenshot({
+          path: `${SCREENSHOT_DIR}/03b_connect_modal_${scheme}.png`,
+        });
+        await page.keyboard.press('Escape');
+
+        await page.getByTestId('nav-item-settings').click();
+        await page.getByTestId('settings-tab-connections').click();
+        await page.getByTestId('settings-datasource-card').waitFor({ state: 'visible' });
+        await page.waitForTimeout(150);
+        await page.screenshot({
+          path: `${SCREENSHOT_DIR}/04_settings_page_${scheme}.png`,
+        });
+        await ctx.close();
+      }
+
+      // 3. Tray Card (344x460)
+      {
+        const ctx = await browser.newContext({
+          viewport: { width: 344, height: 460 },
+          colorScheme: scheme,
+        });
+        const page = await ctx.newPage();
+        await installMockBridge(page, {
+          ...buildDemoMultiBrandSeed(),
+          themeOverride: 'system',
+        });
+        await page.goto('/tray.html');
+        await page.getByTestId('tray-card-root').waitFor({ state: 'visible' });
+        await page.waitForTimeout(150);
+        await page.screenshot({
+          path: `${SCREENSHOT_DIR}/05_tray_card_${scheme}.png`,
+        });
+        await ctx.close();
+      }
+    });
+  }
+});

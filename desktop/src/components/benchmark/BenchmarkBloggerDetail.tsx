@@ -1,0 +1,320 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  addBenchmarkVideo,
+  downloadBenchmarkVideo,
+  openExternalUrl,
+  refreshBenchmarks,
+  removeBenchmarkAccount,
+  type AccountDto,
+  type BenchmarkAccountDto,
+  type BenchmarkSnapshotDto,
+  type BenchmarkVideoDto,
+  type BenchmarkWorksCacheDto,
+  type FollowerWorkDto,
+} from '../../api';
+import {
+  formatCompactNumber,
+  PlatformLogo,
+  SketchButton,
+  SketchCard,
+} from '../sketchbook';
+import {
+  computeBenchmarkAccountSummary,
+  findMatchingBenchmarkVideo,
+  resolveBenchmarkWorkUrl,
+} from '../../domain/benchmark';
+import { formatUpdateTimeLabel, getLocalTodayDay } from '../../domain/followerTrends';
+
+export interface BenchmarkBloggerDetailProps {
+  account: BenchmarkAccountDto;
+  snapshots: BenchmarkSnapshotDto[];
+  worksCache: BenchmarkWorksCacheDto | undefined;
+  ownAccounts: AccountDto[];
+  ownWorksMap: Record<string, FollowerWorkDto[]>;
+  benchmarkVideos: BenchmarkVideoDto[];
+  gatewayConfigured: boolean;
+  onOpenVideo: (videoId: string) => void;
+}
+
+export function BenchmarkBloggerDetail({
+  account,
+  snapshots,
+  worksCache,
+  ownAccounts,
+  ownWorksMap,
+  benchmarkVideos,
+  gatewayConfigured,
+  onOpenVideo,
+}: BenchmarkBloggerDetailProps) {
+  const todayDay = getLocalTodayDay();
+  const [refreshing, setRefreshing] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [busyWorkId, setBusyWorkId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConfirmRemove(false);
+    setErrorMsg(null);
+    setBusyWorkId(null);
+  }, [account.id]);
+
+  const summary = useMemo(
+    () =>
+      computeBenchmarkAccountSummary(
+        account,
+        snapshots,
+        worksCache,
+        ownAccounts,
+        ownWorksMap,
+        todayDay,
+      ),
+    [account, snapshots, worksCache, ownAccounts, ownWorksMap, todayDay],
+  );
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    setErrorMsg(null);
+    try {
+      await refreshBenchmarks([account.id]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    setRefreshing(true);
+    try {
+      await removeBenchmarkAccount(account.id);
+      setConfirmRemove(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleDownloadForStudy = async (work: FollowerWorkDto) => {
+    const existing = findMatchingBenchmarkVideo(benchmarkVideos, work, account.platform);
+    if (existing) {
+      onOpenVideo(existing.id);
+      return;
+    }
+    const resolvedUrl =
+      resolveBenchmarkWorkUrl(work, account.platform) ??
+      `https://example.com/${encodeURIComponent(account.platform)}/${encodeURIComponent(work.id)}`;
+    setBusyWorkId(work.id);
+    setErrorMsg(null);
+    try {
+      const created = await addBenchmarkVideo({
+        platform: account.platform,
+        sourceUrl: resolvedUrl,
+        canonicalId: work.id,
+        author: account.name,
+        title: work.title,
+        views: work.views,
+        likes: work.likes,
+        comments: work.comments,
+        shares: work.shares,
+        collects: work.collects,
+        sourceBenchmarkAccountId: account.id,
+      });
+      onOpenVideo(created.id);
+      void downloadBenchmarkVideo(created.id).catch(() => {});
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyWorkId(null);
+    }
+  };
+
+  return (
+    <section className="wb-detail-panel" aria-label="对标博主详情" data-testid="benchmark-blogger-detail">
+      <SketchCard variant="raised">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="wb-toolbar-row">
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <PlatformLogo platform={account.platform} size={22} />
+              <div>
+                <h2 style={{ margin: 0, fontSize: 'var(--text-page-title)', fontWeight: 700 }}>
+                  {account.name}
+                </h2>
+                <span style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>
+                  {account.platform} · ID: {account.binding}
+                </span>
+              </div>
+            </div>
+
+            <div className="wb-inline-actions">
+              <SketchButton
+                variant="quiet"
+                size="sm"
+                disabled={refreshing || !gatewayConfigured}
+                onClick={() => void handleRefresh()}
+                data-testid="blogger-refresh-btn"
+              >
+                {refreshing ? '刷新中…' : '刷新数据'}
+              </SketchButton>
+              {account.url && /^https?:\/\//i.test(account.url) ? (
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={() => void openExternalUrl(account.url!).catch(() => {})}
+                >
+                  主页 ↗
+                </SketchButton>
+              ) : null}
+              <SketchButton
+                variant="inline"
+                size="sm"
+                onClick={() => setConfirmRemove(true)}
+                data-testid="blogger-remove-btn"
+              >
+                移除…
+              </SketchButton>
+            </div>
+          </div>
+
+          {confirmRemove ? (
+            <div className="sketch-feedback sketch-feedback--error" data-testid="blogger-remove-confirm">
+              <div className="wb-toolbar-row">
+                <span>移除对标博主「{account.name}」？拉片库已收进的视频和笔记会保留。</span>
+                <div className="wb-inline-actions">
+                  <SketchButton
+                    variant="primaryInk"
+                    size="sm"
+                    disabled={refreshing}
+                    onClick={() => void handleRemove()}
+                    data-testid="blogger-confirm-remove-btn"
+                  >
+                    确认移除
+                  </SketchButton>
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    disabled={refreshing}
+                    onClick={() => setConfirmRemove(false)}
+                  >
+                    取消
+                  </SketchButton>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="wb-meta-line tabular-nums" data-testid="blogger-stats-line">
+            <span>
+              粉丝{' '}
+              {summary.latestFollowers !== null
+                ? formatCompactNumber(summary.latestFollowers)
+                : '—'}
+            </span>
+            {summary.sevenDayDelta !== null ? (
+              <span>
+                · 7 天 {summary.sevenDayDelta >= 0 ? '+' : ''}
+                {formatCompactNumber(summary.sevenDayDelta)}
+              </span>
+            ) : null}
+            <span>· {formatUpdateTimeLabel(summary.fetchedAt, todayDay)}</span>
+          </div>
+
+          {summary.benchmarkMedian !== null ? (
+            <div
+              className="sketch-feedback"
+              style={{ fontSize: 'var(--text-secondary)' }}
+              data-testid="blogger-median-comparison"
+            >
+              该博主近期作品中位数：{summary.metricLabel}{' '}
+              <strong className="tabular-nums">
+                {formatCompactNumber(summary.benchmarkMedian)}
+              </strong>
+              {summary.comparisonCopy ?? ''}
+            </div>
+          ) : null}
+
+          {errorMsg ? (
+            <div className="sketch-feedback sketch-feedback--error" role="alert">
+              {errorMsg}
+            </div>
+          ) : null}
+        </div>
+      </SketchCard>
+
+      <SketchCard variant="raised">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <strong style={{ fontSize: 'var(--text-section-title)' }}>
+            近期代表作（{summary.sortedWorks.length} 条）
+          </strong>
+          {summary.sortedWorks.length === 0 ? (
+            <p style={{ margin: 0, fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}>
+              暂无缓存作品，点击右上角「刷新数据」拉取该博主近期内容。
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {summary.sortedWorks.map((w) => {
+                const matched = findMatchingBenchmarkVideo(
+                  benchmarkVideos,
+                  w,
+                  account.platform,
+                );
+                const workUrl = resolveBenchmarkWorkUrl(w, account.platform);
+                return (
+                  <div
+                    key={w.id}
+                    className="wb-schedule-entry-card"
+                    data-testid={`blogger-work-${w.id}`}
+                  >
+                    <div className="wb-toolbar-row">
+                      <strong style={{ fontSize: 'var(--text-body)', flex: '1 1 200px' }}>
+                        {w.title}
+                      </strong>
+                      <div className="wb-inline-actions">
+                        {workUrl ? (
+                          <SketchButton
+                            variant="inline"
+                            size="sm"
+                            onClick={() => void openExternalUrl(workUrl).catch(() => {})}
+                          >
+                            原链 ↗
+                          </SketchButton>
+                        ) : null}
+                        {matched ? (
+                          <SketchButton
+                            variant="quiet"
+                            size="sm"
+                            style={{ color: 'var(--sketch-positive-green)', borderColor: 'var(--sketch-positive-green)' }}
+                            onClick={() => onOpenVideo(matched.id)}
+                            data-testid={`blogger-goto-study-${w.id}`}
+                          >
+                            去拉片
+                          </SketchButton>
+                        ) : (
+                          <SketchButton
+                            variant="primaryInk"
+                            size="sm"
+                            disabled={busyWorkId === w.id}
+                            onClick={() => void handleDownloadForStudy(w)}
+                            data-testid={`blogger-download-study-${w.id}`}
+                          >
+                            {busyWorkId === w.id ? '添加中…' : '下载拉片'}
+                          </SketchButton>
+                        )}
+                      </div>
+                    </div>
+                    <div className="wb-meta-line tabular-nums">
+                      {w.views !== null ? <span>播放 {formatCompactNumber(w.views)}</span> : null}
+                      {w.likes !== null ? <span>· 赞 {formatCompactNumber(w.likes)}</span> : null}
+                      {w.comments !== null ? <span>· 评论 {formatCompactNumber(w.comments)}</span> : null}
+                      {w.publishedAt ? <span>· {w.publishedAt.slice(0, 10)}</span> : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </SketchCard>
+    </section>
+  );
+}

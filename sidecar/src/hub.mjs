@@ -87,7 +87,20 @@ export function createHub({ config = loadConfig(), db = openSidecarDB(), createD
 async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0];
-  const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
+  const opt = (k) => {
+    const i = args.indexOf(k);
+    if (i >= 0) return args[i + 1] ?? null;
+    const eq = args.find((a) => a.startsWith(`${k}=`));
+    return eq ? eq.slice(k.length + 1) : null;
+  };
+  const supportDirArg = opt('--support-dir');
+  if (supportDirArg) {
+    process.env.INCHWISE_SUPPORT = supportDirArg;
+  }
+  const rootArg = opt('--root');
+  if (rootArg) {
+    process.env.INCHWISE_ROOT = rootArg;
+  }
 
   let cfg = loadConfig();
   const brandArg = opt('--brand');

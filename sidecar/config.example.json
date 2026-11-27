@@ -1,24 +1,18 @@
 {
   "driver": "direct",
-  "pluginDir": "~/Project/mdldm-maitian-publisher",
+  "pluginDir": "",
   "inchwiseBin": "",
   "inchwiseRoot": "",
-  "chromeBin": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "chromeBin": "",
   "profiles": {
-    "墨点实验室": {
-      "key": "modian",
-      "chromePort": 9333,
-      "userDataDir": "~/Library/Application Support/Inchwise/sidecar/profiles/modian",
-      "xHandle": ""
-    },
-    "莫扬Moyang": {
-      "key": "moyang",
-      "chromePort": 9334,
-      "userDataDir": "~/Library/Application Support/Inchwise/sidecar/profiles/moyang",
+    "example": {
+      "key": "example",
+      "chromePort": 9335,
+      "userDataDir": "",
       "xHandle": ""
     }
   },
-  "defaultBrand": "墨点实验室",
+  "defaultBrand": "example",
   "batches": [
     ["bilibili", "douyin"],
     ["xhs", "channels"],
@@ -29,11 +23,11 @@
   "sampleHours": 6,
   "feishuWebhook": "",
   "web": {
-    "host": "0.0.0.0",
+    "host": "127.0.0.1",
     "port": 8787,
     "widgetToken": "REPLACE_WITH_LONG_RANDOM_READONLY_TOKEN",
     "name": "积微",
-    "owner": "墨点实验室 · 莫扬Moyang",
+    "owner": "Inchwise",
     "avatar": "",
     "tunnelEnabled": false
   }

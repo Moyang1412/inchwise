@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/
+.vite/
+*.tsbuildinfo
+*.local
+.DS_Store
+test-results/
+playwright-report/
+blob-report/

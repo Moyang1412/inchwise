@@ -1,0 +1,67 @@
+{
+  "truncatedJson": "{\"protocol\":\"media-workbench/core\",\"schemaVersion\":2,\"stateId\":\"trunc",
+  "invalidSchemaVersion": {
+    "protocol": "media-workbench/core",
+    "schemaVersion": 99,
+    "hashAlgorithm": "canonical-json-v1",
+    "stateId": "22222222-2222-4222-8222-222222222222",
+    "revision": 1,
+    "updatedAt": "2026-11-26T00:00:00Z",
+    "coreMeta": {
+      "stateHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "episodes": [],
+    "releases": [],
+    "accounts": [],
+    "metricSnapshots": [],
+    "assets": [],
+    "draftVersions": [],
+    "generationRuns": [],
+    "proposals": [],
+    "decisions": []
+  },
+  "hashMismatch": {
+    "protocol": "media-workbench/core",
+    "schemaVersion": 2,
+    "hashAlgorithm": "canonical-json-v1",
+    "stateId": "33333333-3333-4333-8333-333333333333",
+    "revision": 3,
+    "updatedAt": "2026-11-26T00:00:00Z",
+    "coreMeta": {
+      "stateHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    "episodes": [],
+    "releases": [],
+    "accounts": [],
+    "metricSnapshots": [],
+    "assets": [],
+    "draftVersions": [],
+    "generationRuns": [],
+    "proposals": [],
+    "decisions": []
+  },
+  "missingRequiredArray": {
+    "protocol": "media-workbench/core",
+    "schemaVersion": 2,
+    "hashAlgorithm": "canonical-json-v1",
+    "stateId": "44444444-4444-4444-8444-444444444444",
+    "revision": 1,
+    "updatedAt": "2026-11-26T00:00:00Z",
+    "coreMeta": {
+      "stateHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "accounts": []
+  },
+  "revisionConflict": {
+    "expectedRevision": 5,
+    "actualRevision": 6,
+    "errorCode": "REVISION_CONFLICT"
+  },
+  "pendingCommit": {
+    "txId": "tx_mock_0001",
+    "targetRevision": 8,
+    "tempPath": "state.json.tmp.tx_mock_0001",
+    "createdAt": "2026-11-26T00:01:00Z",
+    "phase": "prepared"
+  }
+}

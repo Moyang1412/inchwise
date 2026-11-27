@@ -1,0 +1,16 @@
+{
+  "results": [
+    {
+      "provider": "tikhub",
+      "endpoint": "/api/v1/bilibili/web/fetch_user_relation_stat",
+      "method": "GET",
+      "priceUsd": 0.001
+    },
+    {
+      "provider": "tikhub",
+      "endpoint": "/api/v1/bilibili/web/fetch_user_profile",
+      "method": "GET",
+      "priceUsd": 0.001
+    }
+  ]
+}

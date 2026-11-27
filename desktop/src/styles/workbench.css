@@ -1,0 +1,639 @@
+/* ── Inchwise 4.0 M3 Workbench Styles (Sketchbook Dual-Theme Safe) ── */
+
+.wb-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  min-width: 0;
+}
+
+.wb-split-layout {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-items: start;
+}
+
+@media (max-width: 880px) {
+  .wb-split-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wb-sidebar-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.wb-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.wb-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.wb-inline-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.wb-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-secondary);
+  color: var(--sketch-ink-muted);
+}
+
+.wb-filter-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wb-filter-row .sketch-select {
+  flex: 1 1 90px;
+  min-width: 0;
+}
+
+.wb-list-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.wb-day-group-label {
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--sketch-ink-muted);
+  padding: 6px 2px 2px;
+}
+
+.wb-list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  text-align: left;
+}
+
+.wb-list-row:hover {
+  background-color: var(--sketch-subtle-paper);
+  border-color: var(--sketch-ink-strong-border);
+}
+
+.wb-list-row[data-selected='true'] {
+  background-color: var(--sketch-ink-wash);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    var(--sketch-hatch-stroke) 5px 6px
+  );
+  border-color: var(--sketch-ink-strong-border);
+  box-shadow: var(--shadow-card);
+}
+
+.wb-list-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.wb-list-row-title {
+  font-size: var(--text-list-title);
+  font-weight: 600;
+  color: var(--sketch-ink);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wb-list-row-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+}
+
+.wb-line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wb-line-clamp-3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ── Review Status Mark & Celebration ────────────────────────────── */
+
+.wb-review-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--sketch-ink-strong-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--sketch-ink-muted);
+  background-color: var(--sketch-paper);
+}
+
+.wb-review-mark[data-done='true'] {
+  background-color: var(--sketch-primary-fill);
+  border-color: var(--sketch-primary-fill);
+  color: var(--sketch-primary-text);
+}
+
+.wb-celebrate-banner {
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-positive-green);
+  background-color: color-mix(in srgb, var(--sketch-positive-green) 12%, var(--sketch-card-paper));
+  color: var(--sketch-positive-green);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wb-review-mark[data-celebrate='true'],
+  .wb-celebrate-banner {
+    animation: wb-pop var(--duration-standard) var(--ease-sketch) both;
+  }
+
+  @keyframes wb-pop {
+    0% {
+      transform: scale(0.9);
+      opacity: 0.4;
+    }
+    60% {
+      transform: scale(1.06);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+}
+
+.wb-pace-pill {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wb-pace-pill[data-tone='up'] {
+  color: var(--sketch-positive-green);
+}
+
+.wb-pace-pill[data-tone='down'] {
+  color: var(--sketch-negative-red);
+}
+
+/* ── Review Detail: Checklist, Verdict, Metrics, Growth, Notes ───── */
+
+.wb-checklist-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.wb-check-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+  font-size: var(--text-caption);
+  color: var(--sketch-ink);
+}
+
+.wb-check-step[data-status='done'] {
+  border-color: var(--sketch-positive-green);
+  background-color: color-mix(in srgb, var(--sketch-positive-green) 10%, var(--sketch-card-paper));
+}
+
+.wb-check-step[data-status='partial'] {
+  border-color: var(--sketch-warning-amber);
+  background-color: color-mix(in srgb, var(--sketch-warning-amber) 12%, var(--sketch-card-paper));
+}
+
+.wb-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-sm);
+}
+
+.wb-metric-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-metric-label {
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+}
+
+.wb-metric-value {
+  font-size: var(--text-platform-total);
+  font-weight: 700;
+  color: var(--sketch-ink);
+}
+
+.wb-metric-sub {
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+}
+
+.wb-peer-strip {
+  width: 100%;
+  display: block;
+}
+
+.wb-growth-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.wb-textarea {
+  width: 100%;
+  min-height: 88px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-paper);
+  color: var(--sketch-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.wb-textarea:focus {
+  border-color: var(--sketch-ink-strong-border);
+  outline: none;
+}
+
+.wb-callout-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--sketch-ink-strong-border);
+  background-color: var(--sketch-subtle-paper);
+  font-size: var(--text-secondary);
+}
+
+.wb-comment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-comment-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 2px solid var(--sketch-ink-faint);
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+}
+
+/* ── Video Stage (Review & Benchmark) ────────────────────────────── */
+
+.wb-stage-surface {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 430px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wb-stage-surface[data-dragging='true'] {
+  border-color: var(--sketch-ink-strong-border);
+  border-style: dashed;
+  background-color: var(--sketch-ink-wash);
+}
+
+.wb-stage-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background-color: var(--sketch-subtle-paper);
+  display: block;
+}
+
+.wb-stage-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-height: 72px;
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-stage-strip[data-dragging='true'] {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-ink-wash);
+}
+
+.wb-player-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-timestamp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  font-size: var(--text-caption);
+  color: var(--sketch-ink);
+}
+
+.wb-timestamp-pill:hover {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-ink-wash);
+}
+
+/* ── Schedule Month Grid & Day Detail ────────────────────────────── */
+
+.wb-schedule-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--space-lg);
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .wb-schedule-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wb-calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.wb-calendar-weekday {
+  text-align: center;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--sketch-ink-muted);
+  padding: 4px 0;
+}
+
+.wb-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  outline: none;
+}
+
+.wb-calendar-cell {
+  position: relative;
+  min-height: 92px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.wb-calendar-cell[data-in-month='false'] {
+  opacity: 0.45;
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-calendar-cell[data-future='true'] {
+  border-style: dashed;
+}
+
+.wb-calendar-cell:hover {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-calendar-cell[data-selected='true'] {
+  border-color: var(--sketch-ink-strong-border);
+  border-style: solid;
+  background-color: var(--sketch-ink-wash);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    var(--sketch-hatch-stroke) 5px 6px
+  );
+  box-shadow: var(--shadow-card);
+}
+
+.wb-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.wb-cell-day-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--sketch-ink);
+}
+
+.wb-cell-day-num[data-today='true'] {
+  background-color: var(--sketch-primary-fill);
+  color: var(--sketch-primary-text);
+}
+
+.wb-cell-quick-add {
+  opacity: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-paper);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wb-calendar-cell:hover .wb-cell-quick-add,
+.wb-calendar-cell:focus-within .wb-cell-quick-add {
+  opacity: 1;
+}
+
+.wb-cell-plays {
+  font-size: 10px;
+  color: var(--sketch-ink-muted);
+  white-space: nowrap;
+}
+
+.wb-cell-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-paper);
+  font-size: 11px;
+  color: var(--sketch-ink);
+  min-width: 0;
+}
+
+.wb-cell-chip[data-kind='scheduled'] {
+  border-style: dashed;
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-cell-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-legend-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid var(--sketch-ink-strong-border);
+  background-color: var(--sketch-paper);
+}
+
+.wb-legend-swatch--dashed {
+  border-style: dashed;
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-schedule-entry-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+}
+
+.wb-schedule-entry-card[data-kind='scheduled'] {
+  border-style: dashed;
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  display: inline-block;
+  flex-shrink: 0;
+  background-color: var(--sketch-ink-muted);
+}
+
+.wb-status-dot[data-state='ready'] {
+  background-color: var(--sketch-positive-green);
+}
+
+.wb-status-dot[data-state='downloading'] {
+  background-color: var(--sketch-brand-blue);
+}
+
+.wb-status-dot[data-state='failed'] {
+  background-color: var(--sketch-negative-red);
+}

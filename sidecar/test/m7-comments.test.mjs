@@ -29,7 +29,7 @@ test('times and text come out the way the app shows them', () => {
   assert.equal(approximateTime('3 days ago', now), '2026-11-18T00:00:00.000Z');
   assert.equal(approximateTime('没有时间', now), null);
   assert.equal(decodeEntities('O&#39;Eat &amp; &lt;b&gt; &#x1F600;'), "O'Eat & <b> 😀");
-  assert.equal(commentFilePath('/r', 'acct/../x', 'BV:1'), path.join('/r', 'comments', 'acct_.._x', 'BV_1.json'));
+  assert.equal(commentFilePath('/r', 'acct/../x', 'BV:1'), path.resolve('/r', 'comments', 'acct_.._x', 'BV_1.json'));
 });
 
 test('B站 pages through the list, keeps the pinned comment once, and reads each 楼中楼', async () => {
@@ -138,9 +138,11 @@ test('pulling writes one owner-only file per work, skips works the platform says
     assert.equal(saved.comments[0].text, 'A&B');
     assert.equal(saved.comments[0].timeApproximate, true);
     assert.equal(saved.comments[0].time, '2026-11-19T00:00:00.000Z');
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
-    assert.equal(fs.statSync(path.join(root, 'comments')).mode & 0o777, 0o700);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(path.join(root, 'comments')).mode & 0o777, 0o700);
+    }
 
     // One work: only that one is read.
     const one = await collectComments({
@@ -177,8 +179,8 @@ test('file names never leave the comments folder, and errors don\'t carry what t
   assert.equal(safeName('..'), '__');
   assert.equal(safeName('.'), '_');
   assert.equal(safeName('a..b'), 'a..b');
-  assert.equal(commentFilePath('/r', '..', 'state'), path.join('/r', 'comments', '__', 'state.json'));
-  assert.equal(commentFilePath('/r', '..', '..'), path.join('/r', 'comments', '__', '__.json'));
+  assert.equal(commentFilePath('/r', '..', 'state'), path.resolve('/r', 'comments', '__', 'state.json'));
+  assert.equal(commentFilePath('/r', '..', '..'), path.resolve('/r', 'comments', '__', '__.json'));
   const leaked = briefError(new Error('Unexpected token \'<\', "<html>某位评论者的名字</html>" is not valid JSON'));
   assert.ok(!leaked.includes('评论者'), leaked);
   assert.match(leaked, /not valid JSON/);

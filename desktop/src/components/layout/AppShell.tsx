@@ -1,0 +1,171 @@
+import { useEffect, useRef } from 'react';
+import { isTauriRuntime, setTrayVisible, subscribeSystemThemeChanged } from '../../api';
+import { AccountsPage } from '../../pages/AccountsPage';
+import { BenchmarkPage } from '../../pages/BenchmarkPage';
+import { ReviewPage } from '../../pages/ReviewPage';
+import { SchedulePage } from '../../pages/SchedulePage';
+import { SettingsPage } from '../../pages/SettingsPage';
+import { TodayPage } from '../../pages/TodayPage';
+import { useAccountUndo } from '../../state/accountUndo';
+import { useNavigation } from '../../state/navigation';
+import { readUiPreferences, useUiPreferences } from '../../state/preferences';
+import { useWorkspace } from '../../state/workspace';
+import { applyBackendSystemTheme, setThemeOverride } from '../../styles/theme';
+import { ByokWizardModal } from '../onboarding';
+import { PageBackdrop, SketchButton } from '../sketchbook';
+import { Sidebar } from './Sidebar';
+import { StartupDiagnosticBanner } from './StartupDiagnosticBanner';
+
+export function AppShell() {
+  const { activeTab, openSetupWizard, isSetupWizardOpen } = useNavigation();
+  const { preferences } = useUiPreferences();
+  const { snapshot, loading } = useWorkspace();
+  const { pendingUndo, undoFeedback, undoing, performUndo, dismissUndo } = useAccountUndo();
+  const hasAutoPromptedRef = useRef(false);
+  const hasSyncedTrayVisibilityRef = useRef(false);
+
+  // Sync initial tray icon visibility on Tauri startup only when explicitly disabled
+  useEffect(() => {
+    if (hasSyncedTrayVisibilityRef.current) {
+      return;
+    }
+    hasSyncedTrayVisibilityRef.current = true;
+    if (isTauriRuntime() && !preferences.trayIconEnabled) {
+      void setTrayVisible(false).catch(() => {});
+    }
+  }, [preferences.trayIconEnabled]);
+
+  // Sync system theme changes pushed by Windows registry watcher when following system theme
+  useEffect(() => {
+    let cancelled = false;
+    let stopBackendTheme: (() => void) | undefined;
+    void subscribeSystemThemeChanged((payload) => {
+      applyBackendSystemTheme(payload.theme);
+      const latest = readUiPreferences();
+      if (latest.themeOverride === 'system') {
+        setThemeOverride('system');
+      }
+    }).then((unlisten) => {
+      if (cancelled) {
+        unlisten();
+      } else {
+        stopBackendTheme = unlisten;
+      }
+    });
+    return () => {
+      cancelled = true;
+      stopBackendTheme?.();
+    };
+  }, []);
+
+  // Auto-open 2-step BYOK onboarding wizard on first launch when neither gateway is configured
+  useEffect(() => {
+    if (hasAutoPromptedRef.current || loading || !snapshot) {
+      return;
+    }
+    if (!snapshot.startupStatus.ready) {
+      return;
+    }
+    hasAutoPromptedRef.current = true;
+    const { monid, tikhub } = snapshot.credentialsStatus;
+    if (!preferences.onboardingCompleted && !monid.configured && !tikhub.configured) {
+      openSetupWizard(1);
+    }
+  }, [loading, snapshot, preferences.onboardingCompleted, openSetupWizard]);
+
+  const renderPage = () => {
+    switch (activeTab) {
+      case 'today':
+        return <TodayPage />;
+      case 'schedule':
+        return <SchedulePage />;
+      case 'review':
+        return <ReviewPage />;
+      case 'accounts':
+        return <AccountsPage />;
+      case 'benchmarks':
+        return <BenchmarkPage />;
+      case 'settings':
+        return <SettingsPage />;
+    }
+  };
+
+  return (
+    <div className="sketch-app-shell">
+      <Sidebar />
+      <main className="sketch-main-viewport sketch-scrollable">
+        <PageBackdrop>
+          <StartupDiagnosticBanner />
+          <div key={activeTab} className="sketch-page-enter">
+            {renderPage()}
+          </div>
+        </PageBackdrop>
+      </main>
+      <ByokWizardModal />
+
+      {!isSetupWizardOpen && (pendingUndo || undoFeedback) ? (
+        <div
+          className="sketch-toast-region"
+          role="region"
+          aria-label="操作通知"
+          data-testid="global-undo-toast-region"
+        >
+          {pendingUndo ? (
+            <div
+              className="sketch-toast"
+              role="status"
+              aria-live="polite"
+              data-testid="account-undo-toast"
+            >
+              <span className="sketch-toast-text">
+                已删除账号「{pendingUndo.displayName}」及其关联快照
+              </span>
+              <div className="sketch-toast-actions">
+                <SketchButton
+                  variant="primaryInk"
+                  size="sm"
+                  onClick={() => void performUndo()}
+                  disabled={undoing}
+                  data-testid="account-undo-btn"
+                >
+                  {undoing ? '撤销中…' : '撤销 (⌘Z)'}
+                </SketchButton>
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={dismissUndo}
+                  disabled={undoing}
+                  aria-label="关闭通知"
+                  data-testid="account-undo-dismiss"
+                >
+                  关闭
+                </SketchButton>
+              </div>
+            </div>
+          ) : null}
+
+          {undoFeedback ? (
+            <div
+              className={`sketch-toast ${
+                undoFeedback.type === 'error' ? 'sketch-toast--error' : 'sketch-toast--ok'
+              }`}
+              role={undoFeedback.type === 'error' ? 'alert' : 'status'}
+              aria-live={undoFeedback.type === 'error' ? 'assertive' : 'polite'}
+              data-testid="account-undo-feedback"
+            >
+              <span className="sketch-toast-text">{undoFeedback.message}</span>
+              <SketchButton
+                variant="quiet"
+                size="sm"
+                onClick={dismissUndo}
+                aria-label="关闭通知"
+              >
+                关闭
+              </SketchButton>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

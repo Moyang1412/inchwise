@@ -1,0 +1,244 @@
+{
+  "protocol": "media-workbench/core",
+  "schemaVersion": 2,
+  "hashAlgorithm": "canonical-json-v1",
+  "stateId": "11111111-2222-4333-8444-555555555555",
+  "revision": 7,
+  "updatedAt": "2026-11-26T00:00:00Z",
+  "coreMeta": {
+    "protocol": "media-workbench/core",
+    "schemaVersion": 2,
+    "hashAlgorithm": "canonical-json-v1",
+    "stateId": "11111111-2222-4333-8444-555555555555",
+    "revision": 7,
+    "updatedAt": "2026-11-26T00:00:00Z",
+    "updatedBy": {
+      "kind": "test-fixture",
+      "id": "e2e-m1"
+    },
+    "stateHash": "sha256:519dda9c66ec14d27bb040b08b443ebc167248d2651aacff11aca15022d46b38",
+    "source": {
+      "kind": "fixture",
+      "ref": "state-v2-valid.json"
+    }
+  },
+  "version": 1,
+  "sampleCleared": true,
+  "accountPresetsSeeded": true,
+  "accounts": [
+    {
+      "id": "acc_bili_mock_01",
+      "brand": "示例品牌A",
+      "platform": "B站",
+      "displayName": "测试创作者B站",
+      "handle": "10000001",
+      "url": "https://space.bilibili.com/10000001",
+      "enabled": true,
+      "status": "active",
+      "notes": "",
+      "ownerScope": "owned",
+      "sourceKind": "manual",
+      "sourceRef": "fixture"
+    },
+    {
+      "id": "acc_yt_mock_01",
+      "brand": "示例品牌A",
+      "platform": "YouTube",
+      "displayName": "MockCreatorYT",
+      "handle": "@mockcreatoryt",
+      "url": "https://www.youtube.com/@mockcreatoryt",
+      "enabled": true,
+      "status": "active",
+      "notes": "",
+      "ownerScope": "owned",
+      "sourceKind": "manual",
+      "sourceRef": "fixture"
+    }
+  ],
+  "platformBindings": {
+    "acc_bili_mock_01": {
+      "id": "10000001",
+      "platform": "B站"
+    },
+    "acc_yt_mock_01": {
+      "id": "UCmockChannel0000000001",
+      "platform": "YouTube"
+    }
+  },
+  "accountSnapshots": [
+    {
+      "id": "snap_001",
+      "accountId": "acc_bili_mock_01",
+      "date": "2026-11-25",
+      "followers": 12450,
+      "views": 180500,
+      "likes": 9400,
+      "works": 38,
+      "source": "api",
+      "capturedAt": "2026-11-25T09:00:00Z",
+      "status": "active",
+      "submittedBy": "system",
+      "submittedAt": "2026-11-25T09:00:00Z",
+      "decidedAt": "2026-11-25T09:00:00Z",
+      "previousValuesNote": ""
+    }
+  ],
+  "accountCsvMappings": [],
+  "followerAttemptDays": {
+    "acc_bili_mock_01": "2026-11-25"
+  },
+  "followerWorks": {
+    "acc_bili_mock_01": [
+      {
+        "id": "BV1mock000001",
+        "title": "示例复盘视频：脚本拆解",
+        "url": "https://www.bilibili.com/video/BV1mock000001",
+        "publishedAt": 1763942400,
+        "fetchedAt": 1764028800,
+        "views": 15200,
+        "likes": 890,
+        "comments": 64,
+        "shares": 32,
+        "collects": 210,
+        "pageIndex": 1,
+        "previousValues": {}
+      }
+    ]
+  },
+  "followerWorksOwners": {
+    "acc_bili_mock_01": "B站:10000001"
+  },
+  "followerWorksLists": {
+    "acc_bili_mock_01": {
+      "binding": "10000001",
+      "seen": 1,
+      "complete": true
+    }
+  },
+  "followerWorkHistory": {
+    "acc_bili_mock_01": {
+      "BV1mock000001": [
+        {
+          "at": "2026-11-25T09:00:00Z",
+          "views": 15200,
+          "likes": 890,
+          "comments": 64,
+          "shares": 32,
+          "saves": 210
+        }
+      ]
+    }
+  },
+  "followerReviewNotes": [
+    {
+      "id": "note_001",
+      "workId": "BV1mock000001",
+      "text": "前3秒钩子清晰"
+    }
+  ],
+  "workReviews": {
+    "BV1mock000001": {
+      "shortcomings": "中段节奏略慢",
+      "improvements": "增加案例切片",
+      "updatedAt": "2026-11-25T10:00:00Z"
+    }
+  },
+  "publishSchedules": [
+    {
+      "id": "sched_001",
+      "title": "第12期工具实测",
+      "brand": "示例品牌A",
+      "platforms": [
+        "B站",
+        "YouTube"
+      ],
+      "scheduledDay": "2026-11-28",
+      "status": "已排期",
+      "notes": "关联对标拆解",
+      "benchmarkVideoID": "bvid_mock00000001",
+      "linkedWorkID": null,
+      "createdAt": "2026-11-25T08:00:00Z",
+      "updatedAt": "2026-11-25T08:00:00Z"
+    }
+  ],
+  "benchmarkAccounts": [
+    {
+      "id": "bench_acc_01",
+      "platform": "YouTube",
+      "binding": "UCbenchMock0000000001",
+      "name": "MockBenchmarkChannel",
+      "url": "https://www.youtube.com/channel/UCbenchMock0000000001",
+      "addedAt": "2026-11-24T12:00:00Z"
+    }
+  ],
+  "benchmarkSnapshots": {
+    "bench_acc_01": [
+      {
+        "day": "2026-11-25",
+        "followers": 85000
+      }
+    ]
+  },
+  "benchmarkWorks": {
+    "bench_acc_01": {
+      "fetchedAt": "2026-11-25T12:00:00Z",
+      "works": [
+        {
+          "id": "mockVid001",
+          "title": "Benchmark Short",
+          "views": 42000
+        }
+      ]
+    }
+  },
+  "benchmarkVideos": [
+    {
+      "id": "bvid_mock00000001",
+      "platform": "B站",
+      "sourceURL": "https://www.bilibili.com/video/BV1benchMock01",
+      "canonicalID": "BV1benchMock01",
+      "author": "示例对标博主",
+      "title": "对标拆解样片",
+      "summaryText": "高留存开场结构",
+      "publishedAt": "2026-11-20T00:00:00Z",
+      "views": 95000,
+      "likes": 4100,
+      "comments": 230,
+      "shares": 180,
+      "collects": 1200,
+      "durationSeconds": 185,
+      "localVideoFilename": null,
+      "coverFilename": null,
+      "fileSizeBytes": null,
+      "downloadState": "idle",
+      "downloadError": null,
+      "notes": "[00:03] 抛出反常识结论",
+      "transcript": "大家好，今天我们拆解三个关键指标。",
+      "aiBreakdown": "1. 前 3 秒钩子与留人机制：直接抛出数据反差。",
+      "sourceBenchmarkAccountID": null,
+      "addedAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-25T09:30:00Z"
+    }
+  ],
+  "episodes": [],
+  "releases": [],
+  "metricSnapshots": [],
+  "assets": [],
+  "draftVersions": [],
+  "generationRuns": [],
+  "proposals": [],
+  "decisions": [],
+  "items": [],
+  "metrics": [],
+  "contentRecords": [],
+  "reviews": [],
+  "platformVariants": [],
+  "extraCompatField": {
+    "nestedBool": true,
+    "preservedNumber": 42.5,
+    "preservedTags": [
+      "compat",
+      "v2"
+    ]
+  }
+}

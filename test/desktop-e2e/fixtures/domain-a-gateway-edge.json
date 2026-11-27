@@ -1,0 +1,119 @@
+{
+  "monidWrappedVsUnwrapped": {
+    "endpoint": "/api/v1/douyin/web/handler_user_profile",
+    "unwrapped": {
+      "user": {
+        "sec_uid": "MS4wLjABAAAAmockDouyinSecUid0001",
+        "unique_id": "douyin_mock_01",
+        "nickname": "测试抖音创作者",
+        "follower_count": 45200
+      }
+    },
+    "wrapped": {
+      "code": 200,
+      "data": {
+        "user": {
+          "sec_uid": "MS4wLjABAAAAmockDouyinSecUid0001",
+          "unique_id": "douyin_mock_01",
+          "nickname": "测试抖音创作者",
+          "follower_count": 45200
+        }
+      }
+    }
+  },
+  "tiktokCdn": {
+    "allowedDomains": [
+      "tiktokcdn.com",
+      "tiktokcdn-us.com",
+      "tiktokcdn-eu.com",
+      "tiktokcdn-in.com",
+      "tiktokcdn-sg.com",
+      "tiktokcdn-ap.com",
+      "tiktokv.com",
+      "tiktokv.eu",
+      "tiktokv.us",
+      "tiktok.com",
+      "musical.ly",
+      "muscdn.com",
+      "ibytedtos.com",
+      "ibyteimg.com",
+      "byteoversea.com",
+      "ttwstatic.com"
+    ],
+    "upgradeInputs": [
+      "http://p16-sign-sg.tiktokcdn.com/mock_tt_avatar.jpeg",
+      "//p16-pu-sign-no.tiktokcdn-eu.com/mock_tt_cover_1.jpeg",
+      "https://p16-sign.ibyteimg.com/mock_tt_img_cover.jpeg"
+    ],
+    "rejectedInputs": [
+      "https://evil-tiktokcdn.com/a.jpg",
+      "https://p16-sign-sg.tiktokcdn.com:8443/a.jpg",
+      "http://p16.tiktokcdn.com:8080/a.jpg",
+      "javascript:alert(1)",
+      "https://user:pass@tiktokcdn.com/a.jpg",
+      "ftp://tiktokcdn.com/a.jpg"
+    ]
+  },
+  "wechatEdge": {
+    "tokenVariants": [
+      {
+        "base": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1",
+        "token": "mockTokenABC123",
+        "expected": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123"
+      },
+      {
+        "base": "https://finder.video.qq.com/251/20304/stodownload",
+        "token": "mockTokenABC123",
+        "expected": "https://finder.video.qq.com/251/20304/stodownload?token=mockTokenABC123"
+      },
+      {
+        "base": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123",
+        "token": "mockTokenABC123",
+        "expected": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123"
+      },
+      {
+        "base": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123",
+        "token": "&token=mockTokenABC123",
+        "expected": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123"
+      }
+    ],
+    "rejectedStreamCovers": [
+      "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=mockvideostream",
+      "https://finder.video.qq.com/251/20302/mock.mp4",
+      "https://finder.video.qq.com/251/20302/playlist.m3u8?token=abc"
+    ],
+    "validImageCovers": [
+      "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123",
+      "https://wxapp.tc.qq.com/251/20304/cover_preview.jpg"
+    ]
+  },
+  "ssrfVectors": {
+    "blocked": [
+      "http://127.0.0.1/ssrf",
+      "https://127.0.0.1/ssrf",
+      "https://localhost/ssrf",
+      "https://api.internal/ssrf",
+      "https://printer.local/ssrf",
+      "https://169.254.169.254/latest/meta-data/",
+      "https://10.0.0.1/a.mp4",
+      "https://172.16.0.1/a.mp4",
+      "https://192.168.1.1/a.mp4",
+      "https://100.64.0.1/a.mp4",
+      "https://[::1]/a.mp4",
+      "https://[::ffff:169.254.169.254]/a.mp4",
+      "https://[fc00::1]/a.mp4",
+      "https://[fe80::1]/a.mp4",
+      "https://v26.douyincdn.com:8443/a.mp4",
+      "https://user:pass@v26.douyincdn.com/a.mp4"
+    ],
+    "allowed": [
+      "https://v26.douyincdn.com/mock/video_1.mp4",
+      "https://v16m.tiktokcdn-eu.com/mock/tt_video_1.mp4",
+      "https://upos-sz-mirrorcos.bilivideo.com/mock/bili.mp4"
+    ]
+  },
+  "aiEdge": {
+    "fencedResponse": "好的，以下是分析结果：\n```json\n{\"praisePoints\":[\"开场节奏紧凑\"],\"painPoints\":[\"字幕偏小\"],\"topicIdeas\":[\"Windows 实操\"],\"nextImprovement\":\"增大字幕字号\"}\n```\n希望有帮助。",
+    "noisyBracedResponse": "分析如下 {\"praisePoints\":[\"结构清晰\"],\"painPoints\":[\"无\"],\"topicIdeas\":[\"对比评测\"],\"nextImprovement\":\"补充数据来源\"} 完。"
+  }
+}

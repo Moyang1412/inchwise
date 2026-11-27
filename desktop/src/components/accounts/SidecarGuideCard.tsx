@@ -1,0 +1,531 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  checkLocalEnvironment,
+  scanAgentInbox,
+  type AccountDto,
+  type LocalEnvironmentReportDto,
+} from '../../api';
+import {
+  sidecarCollect,
+  sidecarDoctor,
+  sidecarFetchComments,
+  sidecarLogin,
+  sidecarWidgetControl,
+  sidecarWidgetStatus,
+  type SidecarWidgetStatus,
+} from '../../api/sidecar';
+import { useNavigation } from '../../state/navigation';
+import { PlatformLogo, SketchButton, SketchCard, normalizePlatformName } from '../sketchbook';
+
+export interface SidecarFeedback {
+  kind: 'info' | 'error';
+  text: string;
+}
+
+export interface SidecarGuideCardProps {
+  brand?: string | null;
+  platform?: string | null;
+  accounts?: AccountDto[];
+  initialFeedback?: SidecarFeedback | string | null;
+  onStateChanged?: () => Promise<void> | void;
+  onDismiss?: () => void;
+}
+
+function normalizeFeedbackProp(
+  input: SidecarFeedback | string | null | undefined,
+): SidecarFeedback | null {
+  if (!input) return null;
+  if (typeof input === 'string') {
+    return { kind: 'info', text: input };
+  }
+  return input;
+}
+
+export function SidecarGuideCard({
+  brand,
+  platform,
+  accounts = [],
+  initialFeedback,
+  onStateChanged,
+  onDismiss,
+}: SidecarGuideCardProps) {
+  const { navigateTo } = useNavigation();
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedDepCmd, setCopiedDepCmd] = useState<string | null>(null);
+  const [widgetStatus, setWidgetStatus] = useState<SidecarWidgetStatus | null>(null);
+  const [envReport, setEnvReport] = useState<LocalEnvironmentReportDto | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const initialPropFeedback = normalizeFeedbackProp(initialFeedback);
+  const [feedback, setFeedback] = useState<SidecarFeedback | null>(initialPropFeedback);
+  const hasNewerFeedbackRef = useRef(Boolean(initialPropFeedback));
+  const cliTimerRef = useRef<number | null>(null);
+  const depTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const next = normalizeFeedbackProp(initialFeedback);
+    if (next) {
+      hasNewerFeedbackRef.current = true;
+      setFeedback(next);
+    }
+  }, [initialFeedback]);
+
+  useEffect(() => {
+    return () => {
+      if (cliTimerRef.current !== null) {
+        window.clearTimeout(cliTimerRef.current);
+      }
+      if (depTimerRef.current !== null) {
+        window.clearTimeout(depTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.allSettled([sidecarWidgetStatus(), checkLocalEnvironment()]).then(
+      ([widgetRes, envRes]) => {
+        if (!active) return;
+        if (widgetRes.status === 'fulfilled') {
+          setWidgetStatus(widgetRes.value);
+          if (!hasNewerFeedbackRef.current && widgetRes.value.lastMessage) {
+            setFeedback({ kind: 'info', text: widgetRes.value.lastMessage });
+          }
+        }
+        if (envRes.status === 'fulfilled') {
+          setEnvReport(envRes.value);
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const brandRows = useMemo(() => {
+    const enabled = accounts.filter((a) => a.enabled);
+    const byBrand = new Map<string, string[]>();
+    const order: string[] = [];
+    for (const acc of enabled) {
+      const b = acc.brand.trim();
+      if (!b) continue;
+      if (!byBrand.has(b)) {
+        byBrand.set(b, []);
+        order.push(b);
+      }
+      const plat = normalizePlatformName(acc.platform);
+      const list = byBrand.get(b)!;
+      if (!list.includes(plat)) {
+        list.push(plat);
+      }
+    }
+    if (order.length === 0 && brand && brand.trim()) {
+      return [
+        {
+          brand: brand.trim(),
+          platforms: [normalizePlatformName(platform || '视频号')],
+        },
+      ];
+    }
+    return order.slice(0, 12).map((b) => ({
+      brand: b,
+      platforms: byBrand.get(b) ?? [],
+    }));
+  }, [accounts, brand, platform]);
+
+  const missingTools = useMemo(() => {
+    if (envReport) {
+      return envReport.tools.filter(
+        (t) => (t.id === 'node' || t.id === 'chrome') && t.status !== 'ready',
+      );
+    }
+    if (!widgetStatus) return [];
+    const fallback: Array<{
+      id: string;
+      name: string;
+      hint: string;
+      installCommand: string | null;
+    }> = [];
+    if (!widgetStatus.nodeReady) {
+      fallback.push({
+        id: 'node',
+        name: 'Node.js',
+        hint: '需要 Node.js >= 22.5 才能启动浏览器助手。',
+        installCommand: null,
+      });
+    }
+    if (!widgetStatus.browserReady) {
+      fallback.push({
+        id: 'chrome',
+        name: 'Chrome / Edge',
+        hint: '未检测到 Google Chrome 或 Microsoft Edge，请先安装浏览器。',
+        installCommand: null,
+      });
+    }
+    return fallback;
+  }, [envReport, widgetStatus]);
+
+  const cleanBrand = (brand ?? '').trim() || brandRows[0]?.brand || '我的账号';
+  const cliCommand = `node sidecar/src/hub.mjs login --brand "${cleanBrand}"`;
+  const isBusy = busyKey !== null;
+  const widgetRunning = Boolean(widgetStatus?.running);
+
+  const handleCopyCli = async () => {
+    try {
+      await navigator.clipboard.writeText(cliCommand);
+      setCopiedCmd(true);
+      if (cliTimerRef.current !== null) {
+        window.clearTimeout(cliTimerRef.current);
+      }
+      cliTimerRef.current = window.setTimeout(() => {
+        cliTimerRef.current = null;
+        setCopiedCmd(false);
+      }, 2500);
+    } catch {
+      setCopiedCmd(false);
+    }
+  };
+
+  const handleCopyInstallCmd = async (id: string, cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedDepCmd(id);
+      if (depTimerRef.current !== null) {
+        window.clearTimeout(depTimerRef.current);
+      }
+      depTimerRef.current = window.setTimeout(() => {
+        depTimerRef.current = null;
+        setCopiedDepCmd(null);
+      }, 2500);
+    } catch {
+      setCopiedDepCmd(null);
+    }
+  };
+
+  const runAction = async (key: string, fn: () => Promise<void>) => {
+    if (isBusy) return;
+    hasNewerFeedbackRef.current = true;
+    setBusyKey(key);
+    try {
+      await fn();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBrandLogin = (targetBrand: string) =>
+    void runAction(`login:${targetBrand}`, async () => {
+      setFeedback({
+        kind: 'info',
+        text: `正在打开「${targetBrand}」专用浏览器与已添加平台的登录页…`,
+      });
+      const res = await sidecarLogin({ brand: targetBrand, targetBrand });
+      setFeedback({ kind: res.ok ? 'info' : 'error', text: res.message });
+    });
+
+  const handleBrandDoctor = (targetBrand: string) =>
+    void runAction(`doctor:${targetBrand}`, async () => {
+      setFeedback({
+        kind: 'info',
+        text: `正在检查「${targetBrand}」专用浏览器登录状态（约 15–60 秒）…`,
+      });
+      const res = await sidecarDoctor({ brand: targetBrand, targetBrand });
+      setFeedback({ kind: res.ok ? 'info' : 'error', text: res.summary });
+    });
+
+  const handleBrandCollect = (targetBrand: string) =>
+    void runAction(`collect:${targetBrand}`, async () => {
+      setFeedback({
+        kind: 'info',
+        text: `正在从「${targetBrand}」专用浏览器采集粉丝与播放…`,
+      });
+      const res = await sidecarCollect({ brand: targetBrand, targetBrand });
+      await onStateChanged?.();
+      setFeedback({ kind: res.ok ? 'info' : 'error', text: res.summary });
+    });
+
+  const handleBrandComments = (targetBrand: string) =>
+    void runAction(`comments:${targetBrand}`, async () => {
+      setFeedback({
+        kind: 'info',
+        text: `正在用「${targetBrand}」专用浏览器拉取作品评论…`,
+      });
+      const res = await sidecarFetchComments({ brand: targetBrand, targetBrand });
+      if (res.files > 0) {
+        await onStateChanged?.();
+      }
+      setFeedback({ kind: res.ok ? 'info' : 'error', text: res.summary });
+    });
+
+  const handleCollectAll = () =>
+    void runAction('collect-all', async () => {
+      setFeedback({
+        kind: 'info',
+        text: '正在从所有品牌的专用浏览器采集粉丝与播放…',
+      });
+      const res = await sidecarCollect({});
+      await onStateChanged?.();
+      setFeedback({ kind: res.ok ? 'info' : 'error', text: res.summary });
+    });
+
+  const handleToggleWidget = () =>
+    void runAction('widget-toggle', async () => {
+      const action = widgetRunning ? 'stop' : 'start';
+      const res = await sidecarWidgetControl({ action });
+      setWidgetStatus(res.status);
+      setFeedback({ kind: 'info', text: res.message });
+    });
+
+  const handleCopyWidgetUrl = () =>
+    void runAction('widget-copy', async () => {
+      const res = await sidecarWidgetControl({ action: 'copyInstallUrl' });
+      setWidgetStatus(res.status);
+      if (res.installUrl && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(res.installUrl);
+      }
+      // Keep raw token out of DOM text; message only carries masked token.
+      setFeedback({
+        kind: 'info',
+        text: `${res.message}（已复制到剪贴板）`,
+      });
+    });
+
+  const handleScanInbox = () =>
+    void runAction('scan-inbox', async () => {
+      const report = await scanAgentInbox();
+      await onStateChanged?.();
+      const parts = [`扫描投递完成：导入 ${report.importedCount} 条待审快照`];
+      if (report.rejectedFiles.length > 0) {
+        parts.push(`拒绝 ${report.rejectedFiles.length} 个文件`);
+      }
+      setFeedback({ kind: 'info', text: parts.join('，') });
+    });
+
+  return (
+    <SketchCard
+      variant="raised"
+      style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
+      data-testid="sidecar-guide-card"
+    >
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <PlatformLogo platform={platform || '视频号'} size={18} />
+          <strong style={{ fontSize: '14px' }}>浏览器助手（Sidecar）</strong>
+          <span
+            className={`sketch-badge ${widgetRunning ? 'sketch-badge--ok' : 'sketch-badge--muted'}`}
+            data-testid="sidecar-widget-pill"
+          >
+            {widgetRunning ? '小组件网关运行中' : '不花 TikHub 额度'}
+          </span>
+          {widgetStatus?.tokenConfigured && widgetStatus.maskedToken ? (
+            <span
+              style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}
+              data-testid="sidecar-widget-token-mask"
+            >
+              口令 {widgetStatus.maskedToken}
+            </span>
+          ) : null}
+        </div>
+        {onDismiss ? (
+          <SketchButton variant="inline" size="sm" onClick={onDismiss}>
+            收起
+          </SketchButton>
+        ) : null}
+      </div>
+
+      <p style={{ margin: 0, fontSize: '12px', color: 'var(--sketch-ink-muted)' }}>
+        通过 Chrome / Edge CDP 协议为每个品牌启动独立浏览器，登录创作者后台直接采集精确粉丝数、30 天曲线与作品评论，不消耗 Monid / TikHub API 额度。
+      </p>
+
+      {missingTools.length > 0 ? (
+        <div
+          className="sketch-banner sketch-banner--warning"
+          style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}
+          data-testid="sidecar-env-warning"
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '12px' }}>
+              检测到运行依赖未就绪（{missingTools.map((t) => t.name).join('、')}）
+            </strong>
+            <SketchButton
+              variant="quiet"
+              size="sm"
+              onClick={() => navigateTo({ tab: 'settings', settingsSection: 'connections' })}
+              data-testid="sidecar-goto-settings-btn"
+            >
+              前往设置检查依赖 →
+            </SketchButton>
+          </div>
+          {missingTools.map((tool) => (
+            <div key={tool.id} style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' }}>
+              <span>
+                {tool.name}：{tool.hint}
+              </span>
+              {tool.installCommand ? (
+                <div className="sketch-command-box">
+                  <span>{tool.installCommand}</span>
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => void handleCopyInstallCmd(tool.id, tool.installCommand!)}
+                  >
+                    {copiedDepCmd === tool.id ? '已复制' : '复制命令'}
+                  </SketchButton>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {brandRows.length > 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {brandRows.map((row) => (
+            <div
+              key={row.brand}
+              data-testid={`sidecar-brand-row-${row.brand}`}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+                padding: '8px 10px',
+                border: '1px solid var(--sketch-ink-faint)',
+                borderRadius: '8px',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: '13px' }}>{row.brand}</div>
+                <div style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
+                  {row.platforms.join('、')}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => handleBrandLogin(row.brand)}
+                  data-testid={`sidecar-login-btn-${row.brand}`}
+                >
+                  登录
+                </SketchButton>
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => handleBrandDoctor(row.brand)}
+                  data-testid={`sidecar-doctor-btn-${row.brand}`}
+                >
+                  体检
+                </SketchButton>
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => handleBrandCollect(row.brand)}
+                  data-testid={`sidecar-collect-btn-${row.brand}`}
+                >
+                  采集
+                </SketchButton>
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => handleBrandComments(row.brand)}
+                  data-testid={`sidecar-comments-btn-${row.brand}`}
+                >
+                  拉评论
+                </SketchButton>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <SketchButton
+          variant="primaryInk"
+          size="sm"
+          disabled={isBusy}
+          onClick={handleCollectAll}
+          data-testid="sidecar-collect-all-btn"
+        >
+          用登录账号刷新全部
+        </SketchButton>
+        <SketchButton
+          variant="quiet"
+          size="sm"
+          disabled={isBusy}
+          onClick={handleToggleWidget}
+          data-testid="sidecar-widget-toggle-btn"
+        >
+          {widgetRunning ? '停止小组件' : '启动 iPhone 小组件'}
+        </SketchButton>
+        <SketchButton
+          variant="quiet"
+          size="sm"
+          disabled={isBusy}
+          onClick={handleCopyWidgetUrl}
+          data-testid="sidecar-widget-copy-btn"
+        >
+          复制小组件地址
+        </SketchButton>
+        <SketchButton
+          variant="quiet"
+          size="sm"
+          disabled={isBusy}
+          onClick={handleScanInbox}
+          data-testid="sidecar-scan-inbox-btn"
+        >
+          扫描投递
+        </SketchButton>
+        <SketchButton
+          variant="inline"
+          size="sm"
+          onClick={() => navigateTo({ tab: 'settings', settingsSection: 'connections' })}
+        >
+          检查 Node / 浏览器依赖 →
+        </SketchButton>
+      </div>
+
+      {feedback ? (
+        <div
+          className={`sketch-feedback ${feedback.kind === 'error' ? 'sketch-feedback--error' : 'sketch-feedback--ok'}`}
+          role={feedback.kind === 'error' ? 'alert' : 'status'}
+          style={{ whiteSpace: 'pre-wrap' }}
+          data-testid="sidecar-feedback"
+        >
+          {feedback.text}
+        </div>
+      ) : null}
+
+      <details>
+        <summary style={{ fontSize: '12px', color: 'var(--sketch-ink-muted)', cursor: 'pointer' }}>
+          终端 CLI 备选命令
+        </summary>
+        <div className="sketch-command-box" style={{ marginTop: '6px' }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {cliCommand}
+          </span>
+          <SketchButton variant="quiet" size="sm" onClick={() => void handleCopyCli()}>
+            {copiedCmd ? '已复制' : '复制命令'}
+          </SketchButton>
+        </div>
+      </details>
+    </SketchCard>
+  );
+}

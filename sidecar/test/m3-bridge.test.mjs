@@ -46,6 +46,20 @@ test('matchAccountId only answers when one enabled account fits the brand and pl
 test('the native bridge prefers Inchwise and falls back to the executable legacy bundle', (t) => {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-bin-test-'));
   t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+  if (process.platform === 'win32') {
+    const current = path.join(projectDir, 'dist-next', 'Inchwise.exe');
+    const cmdBin = path.join(projectDir, 'inchwise-cmd.cmd');
+    fs.mkdirSync(path.dirname(current), { recursive: true });
+    assert.equal(resolveInchwiseBin('', projectDir), current);
+    fs.writeFileSync(current, 'stub-exe', 'utf8');
+    assert.equal(resolveInchwiseBin('', projectDir), current);
+    fs.writeFileSync(cmdBin, '@echo off\r\necho current-cmd\r\n', 'utf8');
+    assert.equal(runInchwiseCLI({ inchwiseBin: cmdBin }, []).trim(), 'current-cmd');
+    const customBin = path.join(projectDir, 'custom-entry.exe');
+    assert.equal(resolveInchwiseBin(customBin, projectDir), customBin);
+    assert.throws(() => runInchwiseCLI({ inchwiseBin: customBin }, []), /找不到积微可执行文件/);
+    return;
+  }
   const current = path.join(projectDir, 'dist-next', 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise');
   const legacy = path.join(projectDir, 'dist-next', 'CutLoom.app', 'Contents', 'MacOS', 'CutLoom');
   const writeBin = (file, label, mode) => {
@@ -74,6 +88,16 @@ test('the native bridge prefers Inchwise and falls back to the executable legacy
 test('a build path left in config by the old project folder finds this project\'s build', (t) => {
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-moved-test-'));
   t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+  if (process.platform === 'win32') {
+    const current = path.join(projectDir, 'dist-next', 'Inchwise.exe');
+    fs.mkdirSync(path.dirname(current), { recursive: true });
+    fs.writeFileSync(current, 'exe', 'utf8');
+    const oldFolder = path.join(os.tmpdir(), 'no-such-media-workbench');
+    assert.equal(resolveInchwiseBin(path.join(oldFolder, 'dist-next', 'Inchwise.exe'), projectDir), current);
+    const custom = path.join(oldFolder, 'bin', 'Inchwise.exe');
+    assert.equal(resolveInchwiseBin(custom, projectDir), custom);
+    return;
+  }
   const current = path.join(projectDir, 'dist-next', 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise');
   fs.mkdirSync(path.dirname(current), { recursive: true });
   fs.writeFileSync(current, '#!/bin/sh\necho current\n', { mode: 0o755 });

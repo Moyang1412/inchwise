@@ -12,6 +12,7 @@ import {
   ensureBrandProfile,
   loadConfig,
   resolveBrandProfile,
+  supportDefault,
 } from '../src/config.mjs';
 
 test('brandProfileKey generates deterministic [a-z0-9-]{1,40} keys and resolves collisions', () => {
@@ -90,13 +91,18 @@ test('ensureBrandProfile atomically writes 0o600 config.json and loadConfig isol
     first.profile.userDataDir,
     path.join(supportRoot, 'Inchwise', 'sidecar', 'profiles', first.profile.key),
   );
-  const mode = fs.statSync(configPath).mode & 0o777;
-  assert.equal(mode, 0o600);
+  if (process.platform !== 'win32') {
+    const mode = fs.statSync(configPath).mode & 0o777;
+    assert.equal(mode, 0o600);
+  }
 
   const savedRaw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const expectedRawDir = process.platform === 'win32'
+    ? path.win32.join(supportDefault(), 'Inchwise', 'sidecar', 'profiles', first.profile.key)
+    : `~/Library/Application Support/Inchwise/sidecar/profiles/${first.profile.key}`;
   assert.equal(
     savedRaw.profiles['新品牌 Alpha'].userDataDir,
-    `~/Library/Application Support/Inchwise/sidecar/profiles/${first.profile.key}`,
+    expectedRawDir,
   );
 
   const second = await ensureBrandProfile('新品牌 Alpha', { configPath, supportRoot });
@@ -108,8 +114,12 @@ test('hub CLI auto-provisions unknown --brand into SIDECAR_CONFIG', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-hub-autoprofile-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const configPath = path.join(dir, 'config.json');
-  const stubBin = path.join(dir, 'inchwise-stub');
-  fs.writeFileSync(stubBin, '#!/bin/sh\necho \'{"accounts":[]}\'\n', { mode: 0o755 });
+  const stubBin = path.join(dir, process.platform === 'win32' ? 'inchwise-stub.cmd' : 'inchwise-stub');
+  if (process.platform === 'win32') {
+    fs.writeFileSync(stubBin, '@echo off\r\necho {"accounts":[]}\r\n', 'utf8');
+  } else {
+    fs.writeFileSync(stubBin, '#!/bin/sh\necho \'{"accounts":[]}\'\n', { mode: 0o755 });
+  }
   fs.writeFileSync(configPath, JSON.stringify({
     inchwiseBin: stubBin,
     profiles: {
@@ -122,6 +132,7 @@ test('hub CLI auto-provisions unknown --brand into SIDECAR_CONFIG', (t) => {
     env: {
       ...process.env,
       SIDECAR_CONFIG: configPath,
+      SIDECAR_DB: path.join(dir, 'hub.db'),
       INCHWISE_BIN: stubBin,
       INCHWISE_ROOT: path.join(dir, 'root'),
     },

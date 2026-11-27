@@ -1,0 +1,46 @@
+[package]
+name = "inchwise-desktop"
+version = "4.0.0"
+description = "Inchwise cross-platform desktop workspace"
+authors = ["Inchwise Contributors"]
+edition = "2021"
+rust-version = "1.90"
+default-run = "inchwise-desktop"
+
+[lib]
+name = "inchwise_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.7", features = ["tray-icon"] }
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-positioner = { version = "2.4.0", features = ["tray-icon"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "json", "stream"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "net", "sync", "fs", "io-util", "process"] }
+percent-encoding = "2"
+quick-xml = "0.42"
+url = "2"
+regex = "1"
+sha2 = "0.11"
+base64 = "0.23"
+thiserror = "2.0"
+chrono = { version = "0.4", features = ["clock", "serde"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation-sys = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Registry"] }
+
+[dev-dependencies]
+tempfile = "3"

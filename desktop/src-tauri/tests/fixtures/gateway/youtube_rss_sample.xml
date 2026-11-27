@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <title>MockCreatorYT</title>
+  <entry>
+    <yt:videoId>ShtMock0001</yt:videoId>
+    <title>Mock Short Clip #1</title>
+    <link rel="alternate" href="https://www.youtube.com/shorts/ShtMock0001"/>
+    <published>2026-11-20T12:00:00+00:00</published>
+    <media:group>
+      <media:thumbnail url="https://i1.ytimg.com/vi/ShtMock0001/hqdefault.jpg"/>
+      <media:community>
+        <media:starRating count="1234"/>
+        <media:statistics views="42000"/>
+      </media:community>
+    </media:group>
+  </entry>
+  <entry>
+    <yt:videoId>TKOg6RiC96g</yt:videoId>
+    <title>Mock Long Video 1</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=TKOg6RiC96g"/>
+    <published>2026-11-19T12:00:00+00:00</published>
+    <media:group>
+      <media:thumbnail url="https://i1.ytimg.com/vi/TKOg6RiC96g/hqdefault.jpg"/>
+      <media:community>
+        <media:starRating count="310"/>
+        <media:statistics views="12340"/>
+      </media:community>
+    </media:group>
+  </entry>
+  <entry><yt:videoId>ShtMock0002</yt:videoId><title>Short 2</title><link rel="alternate" href="https://www.youtube.com/shorts/ShtMock0002"/><published>2026-11-18T12:00:00+00:00</published><media:group><media:community><media:statistics views="1200"/></media:community></media:group></entry>
+  <entry><yt:videoId>VidMock0003</yt:videoId><title>Video 3</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0003"/><published>2026-11-17T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>ShtMock0004</yt:videoId><title>Short 4</title><link rel="alternate" href="https://www.youtube.com/shorts/ShtMock0004"/><published>2026-11-16T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0005</yt:videoId><title>Video 5</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0005"/><published>2026-11-15T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>ShtMock0006</yt:videoId><title>Short 6</title><link rel="alternate" href="https://www.youtube.com/shorts/ShtMock0006"/><published>2026-11-14T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0007</yt:videoId><title>Video 7</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0007"/><published>2026-11-13T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>ShtMock0008</yt:videoId><title>Short 8</title><link rel="alternate" href="https://www.youtube.com/shorts/ShtMock0008"/><published>2026-11-12T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0009</yt:videoId><title>Video 9</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0009"/><published>2026-11-11T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0010</yt:videoId><title>Video 10</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0010"/><published>2026-11-10T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0011</yt:videoId><title>Video 11</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0011"/><published>2026-11-09T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0012</yt:videoId><title>Video 12</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0012"/><published>2026-11-08T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0013</yt:videoId><title>Video 13</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0013"/><published>2026-11-07T12:00:00+00:00</published></entry>
+  <entry><yt:videoId>VidMock0014</yt:videoId><title>Video 14</title><link rel="alternate" href="https://www.youtube.com/watch?v=VidMock0014"/><published>2026-11-06T12:00:00+00:00</published></entry>
+</feed>

@@ -33,17 +33,83 @@ export const LOGIN_PAGES = {
   tiktok: 'https://www.tiktok.com/tiktokstudio',
 };
 
-export function expandHome(p) {
+export function expandHome(p, opts = {}) {
   if (!p) return '';
-  return p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
+  const home = opts.homedir ?? os.homedir();
+  const pathMod = (opts.platform ?? process.platform) === 'win32' ? path.win32 : path;
+  if (p === '~') return home;
+  if (p.startsWith('~/') || p.startsWith('~\\')) {
+    return pathMod.join(home, p.slice(2));
+  }
+  return p;
 }
 
-function normalized(p) {
-  return path.normalize(expandHome(p || '')).replace(/[\\/]$/, '');
+function normalized(p, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const pathMod = platform === 'win32' ? path.win32 : path;
+  const out = pathMod.normalize(expandHome(p || '', opts)).replace(/[\\/]+$/, '');
+  return platform === 'win32' ? out.toLowerCase() : out;
 }
 
-function supportDefault(supportRoot) {
-  return expandHome(supportRoot || process.env.INCHWISE_SUPPORT || '~/Library/Application Support');
+export function supportDefault(supportRoot, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const homedir = opts.homedir ?? os.homedir();
+  const pathMod = platform === 'win32' ? path.win32 : path;
+  const raw = supportRoot
+    || env.INCHWISE_SUPPORT
+    || (platform === 'win32'
+      ? (env.APPDATA || pathMod.join(env.USERPROFILE || homedir, 'AppData', 'Roaming'))
+      : '~/Library/Application Support');
+  return expandHome(raw, { platform, homedir });
+}
+
+const MACOS_DEFAULT_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const MACOS_EDGE_BIN = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+
+export function probeChromeCandidates(opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  if (platform === 'win32') {
+    const p = path.win32;
+    const chromeBases = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
+    const edgeBases = [env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter(Boolean);
+    return [
+      ...chromeBases.map((base) => p.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe')),
+      ...edgeBases.map((base) => p.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe')),
+    ];
+  }
+  if (platform === 'darwin') {
+    return [MACOS_DEFAULT_CHROME, MACOS_EDGE_BIN];
+  }
+  return ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge'];
+}
+
+export function resolveChromeBin(configuredBin, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const existsSync = opts.existsSync ?? fs.existsSync;
+  const homedir = opts.homedir ?? os.homedir();
+  const envBin = firstSet(env.INCHWISE_CHROME_BIN, env.CHROME_BIN);
+  if (envBin) return expandHome(envBin, { platform, homedir });
+
+  const configured = expandHome(configuredBin || '', { platform, homedir });
+  const isStaleMacosDefaultOnWin = platform === 'win32'
+    && (configured.startsWith('/Applications/') || /\.app[\\/]Contents[\\/]MacOS[\\/]/i.test(configured))
+    && !existsSync(configured);
+  if (configured && !isStaleMacosDefaultOnWin) {
+    return configured;
+  }
+
+  const hit = probeChromeCandidates({ platform, env }).find((cand) => {
+    try {
+      return Boolean(existsSync(cand));
+    } catch {
+      return false;
+    }
+  });
+  if (hit) return hit;
+  return platform === 'win32' ? '' : MACOS_DEFAULT_CHROME;
 }
 
 function locationInfo(oldPath, newPath, kind) {
@@ -54,7 +120,7 @@ function locationInfo(oldPath, newPath, kind) {
   const newDir = next?.isDirectory();
   const oldDir = old?.isDirectory();
   if (oldLink) {
-    const target = fs.readlinkSync(oldPath);
+    const target = String(fs.readlinkSync(oldPath)).replaceAll('\\', '/');
     const expected = kind === 'main' ? 'Inchwise' : kind === 'budget' ? 'Inchwise/budget' : 'Inchwise/sidecar';
     // The exact relative target the app writes, as DataLocations.swift checks it: both sides must agree.
     if (target === expected) {
@@ -109,37 +175,64 @@ export function resolveProfileLocation(key, supportRoot = supportDefault()) {
   if (outside) return outside;
   try {
     const legacyRoot = path.join(support, 'CutLoomSidecar');
-    if (fs.lstatSync(legacyRoot).isSymbolicLink() && fs.readlinkSync(legacyRoot) === 'Inchwise/sidecar') {
+    if (
+      fs.lstatSync(legacyRoot).isSymbolicLink() &&
+      String(fs.readlinkSync(legacyRoot)).replaceAll('\\', '/') === 'Inchwise/sidecar'
+    ) {
       return { path: path.join(support, 'Inchwise', 'sidecar', 'profiles', key), conflict: false };
     }
   } catch {}
   return locationInfo(path.join(support, 'CutLoomSidecar', 'profiles', key), path.join(support, 'Inchwise', 'sidecar', 'profiles', key), 'sidecar');
 }
 
-export function isExecutableFile(file) {
+export function isExecutableFile(file, opts = {}) {
+  if (!file) return false;
+  const platform = opts.platform ?? process.platform;
+  const fsImpl = opts.fs ?? fs;
   try {
-    fs.accessSync(file, fs.constants.X_OK);
-    return fs.statSync(file).isFile();
+    const st = fsImpl.statSync(file);
+    if (!st.isFile()) return false;
+    if (platform === 'win32') return true;
+    fsImpl.accessSync(file, fs.constants.X_OK);
+    return true;
   } catch {
     return false;
   }
 }
 
-export function resolveInchwiseBin(configuredBin, projectDir = path.resolve(SIDECAR_ROOT, '..')) {
-  const distDirs = ['dist-next', 'dist'].map((dir) => path.join(projectDir, dir));
-  const currentBins = distDirs.map((dir) => path.join(dir, 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise'));
+export function resolveInchwiseBin(configuredBin, projectDir = path.resolve(SIDECAR_ROOT, '..'), opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const pathMod = platform === 'win32' ? path.win32 : path;
+  const distDirs = ['dist-next', 'dist'].map((dir) => pathMod.join(projectDir, dir));
+  const configured = expandHome(configuredBin, { platform, homedir: opts.homedir });
+
+  if (platform === 'win32') {
+    const winBins = [
+      ...distDirs.flatMap((dir) => ['Inchwise.exe', 'inchwise-desktop.exe'].map((exe) => pathMod.join(dir, exe))),
+      pathMod.join(projectDir, 'desktop', 'src-tauri', 'target', 'release', 'inchwise-desktop.exe'),
+      pathMod.join(projectDir, 'desktop', 'src-tauri', 'target', 'debug', 'inchwise-desktop.exe'),
+    ];
+    const staleWinBuild = configured
+      && !isExecutableFile(configured, opts)
+      && (WIN_BUILD_PATH.test(pathMod.resolve(configured)) || BUILD_PATH.test(configured.replaceAll('\\', '/')));
+    if (configured && !staleWinBuild) return configured;
+    return winBins.find((f) => isExecutableFile(f, opts)) || winBins[0];
+  }
+
+  const currentBins = distDirs.map((dir) => pathMod.join(dir, 'Inchwise.app', 'Contents', 'MacOS', 'Inchwise'));
   // CutLoom.app holding either executable name: builds from before the bundle was renamed Inchwise.app.
-  const legacyBins = distDirs.flatMap((dir) => ['CutLoom', 'Inchwise'].map((exe) => path.join(dir, 'CutLoom.app', 'Contents', 'MacOS', exe)));
-  const configured = expandHome(configuredBin);
+  const legacyBins = distDirs.flatMap((dir) => ['CutLoom', 'Inchwise'].map((exe) => pathMod.join(dir, 'CutLoom.app', 'Contents', 'MacOS', exe)));
+  const tauriBins = ['release', 'debug'].map((mode) => pathMod.join(projectDir, 'desktop', 'src-tauri', 'target', mode, 'inchwise-desktop'));
   // Existing config files may still contain the former bundled default, or a build path left behind when the
   // project folder was renamed (media-workbench → inchwise). Both mean "the build in this project", so look again.
-  const staleBuild = configured && !isExecutableFile(configured) && BUILD_PATH.test(path.resolve(configured));
-  if (configured && !staleBuild && !legacyBins.includes(path.resolve(configured))) return configured;
-  return [...currentBins, ...legacyBins].find(isExecutableFile) || currentBins[0];
+  const staleBuild = configured && !isExecutableFile(configured, opts) && BUILD_PATH.test(pathMod.resolve(configured));
+  if (configured && !staleBuild && !legacyBins.includes(pathMod.resolve(configured))) return configured;
+  return [...currentBins, ...legacyBins, ...tauriBins].find((f) => isExecutableFile(f, opts)) || currentBins[0];
 }
 
 // An app build this project writes: …/dist[-next]/{Inchwise,CutLoom}.app/Contents/MacOS/{Inchwise,CutLoom}.
 const BUILD_PATH = /\/dist(-next)?\/(Inchwise|CutLoom)\.app\/Contents\/MacOS\/(Inchwise|CutLoom)$/;
+const WIN_BUILD_PATH = /([\\/]dist(-next)?[\\/](Inchwise|inchwise-desktop)\.exe|[\\/]target[\\/](release|debug)[\\/]inchwise-desktop\.exe)$/i;
 
 // Settings and variables were named after CutLoom before 3.0; the new name wins and the old one still works.
 const firstSet = (...values) => values.find((v) => typeof v === 'string' && v.trim() !== '') || '';
@@ -200,7 +293,18 @@ function nextSyncPort(usedPorts, startPort = 9335) {
   return port;
 }
 
+function readJsonFile(filePath) {
+  const rawText = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+  return JSON.parse(rawText);
+}
+
 export function loadConfig(configPath = process.env.SIDECAR_CONFIG, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const homedir = options.homedir ?? os.homedir();
+  const existsSync = options.existsSync ?? fs.existsSync;
+  const pathMod = platform === 'win32' ? path.win32 : path;
+
   const candidates = [
     configPath,
     path.join(SIDECAR_ROOT, 'config.json'),
@@ -210,19 +314,21 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG, options = {}
   let raw = {};
   for (const p of candidates) {
     if (fs.existsSync(p)) {
-      raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+      raw = readJsonFile(p);
       break;
     }
   }
 
-  const pluginDir = expandHome(process.env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '~/Project/mdldm-maitian-publisher');
-  const inchwiseBin = expandHome(firstSet(process.env.INCHWISE_BIN, process.env.CUTLOOM_BIN))
-    || resolveInchwiseBin(firstSet(raw.inchwiseBin, raw.cutloomBin));
-  const supportRoot = supportDefault(options.supportRoot);
-  const configuredRoot = expandHome(firstSet(process.env.INCHWISE_ROOT, process.env.CUTLOOM_ROOT, raw.inchwiseRoot, raw.cutloomRoot));
-  const oldRoot = path.join(supportRoot, 'MediaWorkbench');
-  const newRoot = path.join(supportRoot, 'Inchwise');
-  const inchwiseRoot = !configuredRoot || [oldRoot, newRoot].includes(normalized(configuredRoot))
+  const pluginDir = expandHome(env.SIDECAR_PLUGIN_DIR || raw.pluginDir || '', { platform, homedir });
+  const inchwiseBin = expandHome(firstSet(env.INCHWISE_BIN, env.CUTLOOM_BIN), { platform, homedir })
+    || resolveInchwiseBin(firstSet(raw.inchwiseBin, raw.cutloomBin), undefined, { platform, homedir });
+  const supportRoot = supportDefault(options.supportRoot, { platform, env, homedir });
+  const configuredRoot = expandHome(firstSet(env.INCHWISE_ROOT, env.CUTLOOM_ROOT, raw.inchwiseRoot, raw.cutloomRoot), { platform, homedir });
+  const oldRoot = pathMod.join(supportRoot, 'MediaWorkbench');
+  const newRoot = pathMod.join(supportRoot, 'Inchwise');
+  const normOpts = { platform, homedir };
+  const inchwiseRoot = !configuredRoot
+    || [oldRoot, newRoot].map((p) => normalized(p, normOpts)).includes(normalized(configuredRoot, normOpts))
     ? '' : configuredRoot;
 
   const rawProfiles = raw.profiles || {};
@@ -252,13 +358,29 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG, options = {}
     }
     assignedPorts.add(chromePort);
 
-    const configuredProfile = expandHome(entry?.userDataDir || '');
-    const oldProfile = path.join(supportRoot, 'CutLoomSidecar', 'profiles', key);
-    const newProfile = path.join(supportRoot, 'Inchwise', 'sidecar', 'profiles', key);
-    const defaultOldProfile = path.join(os.homedir(), 'Library', 'Application Support', 'CutLoomSidecar', 'profiles', key);
-    const defaultNewProfile = path.join(os.homedir(), 'Library', 'Application Support', 'Inchwise', 'sidecar', 'profiles', key);
-    const userDataDir = !configuredProfile || [oldProfile, newProfile, defaultOldProfile, defaultNewProfile].includes(normalized(configuredProfile))
-      ? resolveProfileDir(key, supportRoot) : configuredProfile;
+    const configuredProfile = expandHome(entry?.userDataDir || '', { platform, homedir });
+    const oldProfile = pathMod.join(supportRoot, 'CutLoomSidecar', 'profiles', key);
+    const newProfile = pathMod.join(supportRoot, 'Inchwise', 'sidecar', 'profiles', key);
+    const defaultOldProfile = pathMod.join(homedir, 'Library', 'Application Support', 'CutLoomSidecar', 'profiles', key);
+    const defaultNewProfile = pathMod.join(homedir, 'Library', 'Application Support', 'Inchwise', 'sidecar', 'profiles', key);
+    const winDefaultSupport = expandHome(env.APPDATA || path.win32.join(env.USERPROFILE || homedir, 'AppData', 'Roaming'), {
+      platform: 'win32',
+      homedir,
+    });
+    const defaultWinOldProfile = path.win32.join(winDefaultSupport, 'CutLoomSidecar', 'profiles', key);
+    const defaultWinNewProfile = path.win32.join(winDefaultSupport, 'Inchwise', 'sidecar', 'profiles', key);
+    const resolvedDefaultProfile = platform === 'win32'
+      ? pathMod.join(supportRoot, 'Inchwise', 'sidecar', 'profiles', key)
+      : resolveProfileDir(key, supportRoot);
+    const defaultProfileCandidates = [oldProfile, newProfile, defaultOldProfile, defaultNewProfile];
+    if (platform === 'win32') {
+      defaultProfileCandidates.push(defaultWinOldProfile, defaultWinNewProfile);
+    }
+    const userDataDir = !configuredProfile
+      || defaultProfileCandidates
+        .map((p) => normalized(p, normOpts))
+        .includes(normalized(configuredProfile, normOpts))
+      ? resolvedDefaultProfile : configuredProfile;
     profiles[brand] = {
       brand,
       key,
@@ -272,34 +394,37 @@ export function loadConfig(configPath = process.env.SIDECAR_CONFIG, options = {}
   const builtIns = [['墨点实验室', 'modian', 9333], ['莫扬Moyang', 'moyang', 9334]];
   for (const [brand, key, chromePort] of builtIns) {
     if (profiles[brand] || Object.values(profiles).some((p) => p.key === key)) continue;
+    const resolvedBuiltIn = platform === 'win32'
+      ? pathMod.join(supportRoot, 'Inchwise', 'sidecar', 'profiles', key)
+      : resolveProfileDir(key, supportRoot);
     profiles[brand] = {
       brand,
       key,
       chromePort,
-      userDataDir: resolveProfileDir(key, supportRoot),
+      userDataDir: resolvedBuiltIn,
       xHandle: '',
     };
   }
 
   return {
     ...raw,
-    driver: process.env.SIDECAR_DRIVER || raw.driver || 'direct',
+    driver: env.SIDECAR_DRIVER || raw.driver || 'direct',
     pluginDir,
     inchwiseBin,
     inchwiseRoot,
-    chromeBin: expandHome(raw.chromeBin || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
-    defaultBrand: raw.defaultBrand || '墨点实验室',
+    chromeBin: resolveChromeBin(raw.chromeBin, { platform, env, existsSync, homedir }),
+    defaultBrand: raw.defaultBrand || Object.keys(profiles)[0] || 'default',
     profiles,
     batches: raw.batches || [['bilibili', 'douyin'], ['xhs', 'channels'], ['youtube', 'x', 'instagram', 'tiktok']],
     keepAlive: raw.keepAlive || ['channels', 'bilibili'],
     keepAliveMinutes: Number(raw.keepAliveMinutes || 60),
     sampleHours: Number(raw.sampleHours || 6),
-    feishuWebhook: process.env.FEISHU_WEBHOOK || raw.feishuWebhook || '',
+    feishuWebhook: env.FEISHU_WEBHOOK || raw.feishuWebhook || '',
     web: {
       host: '0.0.0.0',
       port: 8787,
       widgetToken: '',
-      owner: '墨点实验室 · 莫扬',
+      owner: 'Inchwise',
       avatar: '',
       tunnelEnabled: false,
       ...(raw.web || {}),
@@ -328,7 +453,7 @@ function findExactBrandProfile(brand, config) {
 }
 
 export function resolveBrandProfile(brandOrKey, config) {
-  const clean = (brandOrKey || '').trim() || config.defaultBrand || '墨点实验室';
+  const clean = (brandOrKey || '').trim() || config.defaultBrand || Object.keys(config.profiles || {})[0] || '';
   if (config.profiles[clean]) return config.profiles[clean];
   const all = Object.values(config.profiles);
   const target = clean.toLowerCase();
@@ -417,11 +542,16 @@ async function withConfigFileLock(configPath, fn) {
 export async function ensureBrandProfile(brand, options = {}) {
   const cleanBrand = String(brand || '').trim();
   if (!cleanBrand) throw new Error('品牌名不能为空');
-  const configPath = options.configPath || process.env.SIDECAR_CONFIG || path.join(SIDECAR_ROOT, 'config.json');
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const homedir = options.homedir ?? os.homedir();
+  const existsSync = options.existsSync ?? fs.existsSync;
+  const configPath = options.configPath || env.SIDECAR_CONFIG || path.join(SIDECAR_ROOT, 'config.json');
   const supportRoot = options.supportRoot;
+  const loadOpts = { supportRoot, platform, env, homedir, existsSync };
 
   return withConfigFileLock(configPath, async () => {
-    const cfg = loadConfig(configPath, { supportRoot });
+    const cfg = loadConfig(configPath, loadOpts);
     const existing = findExactBrandProfile(cleanBrand, cfg);
     if (existing) {
       return { config: cfg, profile: existing, created: false, configPath };
@@ -430,17 +560,20 @@ export async function ensureBrandProfile(brand, options = {}) {
     let raw = {};
     const fallbackSource = fs.existsSync(configPath) ? configPath : path.join(SIDECAR_ROOT, 'config.example.json');
     if (fs.existsSync(fallbackSource)) {
-      raw = JSON.parse(fs.readFileSync(fallbackSource, 'utf8'));
+      raw = readJsonFile(fallbackSource);
     }
     const rawProfiles = (raw.profiles && typeof raw.profiles === 'object') ? { ...raw.profiles } : {};
     const usedKeys = new Set(Object.values(cfg.profiles).map((p) => p.key));
     const usedPorts = new Set(Object.values(cfg.profiles).map((p) => Number(p.chromePort)));
     const key = brandProfileKey(cleanBrand, usedKeys);
     const chromePort = await allocateFreePort(usedPorts, options.startPort ?? 9335);
+    const defaultUserDataDir = platform === 'win32'
+      ? path.win32.join(supportDefault(undefined, { platform: 'win32', env, homedir }), 'Inchwise', 'sidecar', 'profiles', key)
+      : `~/Library/Application Support/Inchwise/sidecar/profiles/${key}`;
     rawProfiles[cleanBrand] = {
       key,
       chromePort,
-      userDataDir: `~/Library/Application Support/Inchwise/sidecar/profiles/${key}`,
+      userDataDir: defaultUserDataDir,
       xHandle: '',
     };
     raw.profiles = rawProfiles;
@@ -450,7 +583,7 @@ export async function ensureBrandProfile(brand, options = {}) {
     fs.chmodSync(tmpFile, 0o600);
     fs.renameSync(tmpFile, configPath);
 
-    const reloaded = loadConfig(configPath, { supportRoot });
+    const reloaded = loadConfig(configPath, loadOpts);
     return { config: reloaded, profile: resolveBrandProfile(cleanBrand, reloaded), created: true, configPath };
   });
 }

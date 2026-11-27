@@ -1,0 +1,135 @@
+{
+  "multiBrand": {
+    "brands": ["全部", "示例品牌A", "示例品牌B"],
+    "freshnessText": "刚刚更新 · 09:00",
+    "rows": [
+      {
+        "id": "acc_yt_mock_01",
+        "brand": "示例品牌A",
+        "platform": "YouTube",
+        "accountName": "MockCreatorYT",
+        "followers": 98400,
+        "todayDelta": 420,
+        "lagging": false,
+        "sparkline30d": [92100, 92800, 93400, 94000, 94700, 95500, 96200, 97100, 97980, 98400]
+      },
+      {
+        "id": "acc_tt_mock_01",
+        "brand": "示例品牌A",
+        "platform": "TikTok",
+        "accountName": "MockTikTokCreator",
+        "followers": 76500,
+        "todayDelta": 115,
+        "lagging": false,
+        "sparkline30d": [72000, 72500, 73100, null, 74200, 75000, 75800, 76385, 76500]
+      },
+      {
+        "id": "acc_bili_mock_01",
+        "brand": "示例品牌A",
+        "platform": "B站",
+        "accountName": "测试创作者B站",
+        "followers": 12450,
+        "todayDelta": -18,
+        "lagging": false,
+        "sparkline30d": [12600, 12580, 12540, 12510, 12490, 12468, 12450]
+      },
+      {
+        "id": "acc_wx_mock_01",
+        "brand": "示例品牌B",
+        "platform": "视频号",
+        "accountName": "测试视频号创作者",
+        "followers": 15250,
+        "todayDelta": null,
+        "lagging": true,
+        "sparkline30d": [15100, 15150, 15200, 15250]
+      }
+    ]
+  },
+  "singleBrand": {
+    "brands": ["唯一品牌"],
+    "freshnessText": "10 分钟前",
+    "rows": [
+      {
+        "id": "acc_bili_single",
+        "brand": "唯一品牌",
+        "platform": "B站",
+        "accountName": "单品牌作者",
+        "followers": 5200,
+        "todayDelta": 25,
+        "lagging": false,
+        "sparkline30d": [5000, 5050, 5120, 5175, 5200]
+      }
+    ]
+  },
+  "empty": {
+    "brands": [],
+    "freshnessText": "尚未添加账号",
+    "rows": []
+  },
+  "edgeSparklines": {
+    "brands": ["全部", "边缘测试品牌", "超长品牌名称测试🚀✨🎨工作流实验组"],
+    "freshnessText": "部分账号未更新",
+    "rows": [
+      {
+        "id": "acc_edge_null",
+        "brand": "边缘测试品牌",
+        "platform": "X",
+        "accountName": "ZeroFollowerAccount",
+        "followers": 0,
+        "todayDelta": -42,
+        "lagging": true,
+        "sparkline30d": [null, null, null, null]
+      },
+      {
+        "id": "acc_edge_one",
+        "brand": "边缘测试品牌",
+        "platform": "Instagram",
+        "accountName": "SinglePointAccount",
+        "followers": 320,
+        "todayDelta": null,
+        "lagging": true,
+        "sparkline30d": [null, null, 320, null]
+      },
+      {
+        "id": "acc_edge_long_1",
+        "brand": "超长品牌名称测试🚀✨🎨工作流实验组",
+        "platform": "小红书",
+        "accountName": "超长中文与Emoji昵称测试账号📱💡🔥2026",
+        "followers": 14200,
+        "todayDelta": 88,
+        "lagging": false,
+        "sparkline30d": [13800, 13950, null, 14112, 14200]
+      },
+      {
+        "id": "acc_edge_long_2",
+        "brand": "超长品牌名称测试🚀✨🎨工作流实验组",
+        "platform": "抖音",
+        "accountName": "抖音长标题账号A",
+        "followers": 45200,
+        "todayDelta": 210,
+        "lagging": false,
+        "sparkline30d": [44000, 44500, 44990, 45200]
+      },
+      {
+        "id": "acc_edge_long_3",
+        "brand": "超长品牌名称测试🚀✨🎨工作流实验组",
+        "platform": "B站",
+        "accountName": "B站长标题账号B",
+        "followers": 18900,
+        "todayDelta": 15,
+        "lagging": false,
+        "sparkline30d": [18500, 18700, 18885, 18900]
+      },
+      {
+        "id": "acc_edge_long_4",
+        "brand": "超长品牌名称测试🚀✨🎨工作流实验组",
+        "platform": "YouTube",
+        "accountName": "YTLongChannelName2026",
+        "followers": 88000,
+        "todayDelta": -120,
+        "lagging": false,
+        "sparkline30d": [88500, 88300, 88120, 88000]
+      }
+    ]
+  }
+}

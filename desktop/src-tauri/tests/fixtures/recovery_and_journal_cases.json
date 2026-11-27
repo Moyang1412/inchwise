@@ -1,0 +1,210 @@
+{
+  "backupRev7" : {
+    "accounts" : [
+
+    ],
+    "assets" : [
+
+    ],
+    "coreMeta" : {
+      "hashAlgorithm" : "canonical-json-v1",
+      "protocol" : "media-workbench\/core",
+      "revision" : 7,
+      "schemaVersion" : 2,
+      "stateHash" : "sha256:25f62242aedd5683a980626758a9d5a22ea6691b7702d8991014e46924a13a4f",
+      "stateId" : "aaaa1111-2222-4333-8444-555555555555"
+    },
+    "decisions" : [
+
+    ],
+    "draftVersions" : [
+
+    ],
+    "episodes" : [
+      {
+        "body" : "",
+        "createdAt" : "2026-11-26T03:00:00Z",
+        "id" : "ep_r7",
+        "kind" : "note",
+        "sourceRefs" : [
+
+        ],
+        "status" : "ready",
+        "tags" : [
+
+        ],
+        "title" : "rev7",
+        "updatedAt" : "2026-11-26T03:00:00Z"
+      }
+    ],
+    "generationRuns" : [
+
+    ],
+    "hashAlgorithm" : "canonical-json-v1",
+    "metricSnapshots" : [
+
+    ],
+    "proposals" : [
+
+    ],
+    "protocol" : "media-workbench\/core",
+    "releases" : [
+
+    ],
+    "revision" : 7,
+    "schemaVersion" : 2,
+    "stateId" : "aaaa1111-2222-4333-8444-555555555555",
+    "updatedAt" : "2026-11-26T03:00:00Z"
+  },
+  "backupRevMismatch" : {
+    "accounts" : [
+
+    ],
+    "assets" : [
+
+    ],
+    "coreMeta" : {
+      "hashAlgorithm" : "canonical-json-v1",
+      "protocol" : "media-workbench\/core",
+      "revision" : 88,
+      "schemaVersion" : 2,
+      "stateHash" : "sha256:9676680d1731bf43480683bed56bfd2980c1c98732200d694077ba643a71682d",
+      "stateId" : "aaaa1111-2222-4333-8444-555555555555"
+    },
+    "decisions" : [
+
+    ],
+    "draftVersions" : [
+
+    ],
+    "episodes" : [
+
+    ],
+    "generationRuns" : [
+
+    ],
+    "hashAlgorithm" : "canonical-json-v1",
+    "metricSnapshots" : [
+
+    ],
+    "proposals" : [
+
+    ],
+    "protocol" : "media-workbench\/core",
+    "releases" : [
+
+    ],
+    "revision" : 99,
+    "schemaVersion" : 2,
+    "stateId" : "aaaa1111-2222-4333-8444-555555555555",
+    "updatedAt" : "2026-11-26T04:00:00Z"
+  },
+  "baseRev5" : {
+    "accounts" : [
+
+    ],
+    "assets" : [
+
+    ],
+    "coreMeta" : {
+      "hashAlgorithm" : "canonical-json-v1",
+      "protocol" : "media-workbench\/core",
+      "revision" : 5,
+      "schemaVersion" : 2,
+      "stateHash" : "sha256:46668c5114c7c9efec0d40ec825a89db82e400f44d03d8beb75ccfb518a48219",
+      "stateId" : "aaaa1111-2222-4333-8444-555555555555"
+    },
+    "decisions" : [
+
+    ],
+    "draftVersions" : [
+
+    ],
+    "episodes" : [
+
+    ],
+    "generationRuns" : [
+
+    ],
+    "hashAlgorithm" : "canonical-json-v1",
+    "metricSnapshots" : [
+
+    ],
+    "proposals" : [
+
+    ],
+    "protocol" : "media-workbench\/core",
+    "releases" : [
+
+    ],
+    "revision" : 5,
+    "schemaVersion" : 2,
+    "stateId" : "aaaa1111-2222-4333-8444-555555555555",
+    "updatedAt" : "2026-11-26T01:00:00Z"
+  },
+  "checkpointRev6" : {
+    "accounts" : [
+
+    ],
+    "assets" : [
+
+    ],
+    "coreMeta" : {
+      "hashAlgorithm" : "canonical-json-v1",
+      "protocol" : "media-workbench\/core",
+      "revision" : 6,
+      "schemaVersion" : 2,
+      "stateHash" : "sha256:1f7c264b8ade180553b85a4c77e3babfea75f8f652c17715e1f90083afeb94d7",
+      "stateId" : "aaaa1111-2222-4333-8444-555555555555"
+    },
+    "decisions" : [
+
+    ],
+    "draftVersions" : [
+
+    ],
+    "episodes" : [
+      {
+        "body" : "",
+        "createdAt" : "2026-11-26T02:00:00Z",
+        "id" : "ep_r6",
+        "kind" : "note",
+        "sourceRefs" : [
+
+        ],
+        "status" : "ready",
+        "tags" : [
+
+        ],
+        "title" : "rev6",
+        "updatedAt" : "2026-11-26T02:00:00Z"
+      }
+    ],
+    "generationRuns" : [
+
+    ],
+    "hashAlgorithm" : "canonical-json-v1",
+    "metricSnapshots" : [
+
+    ],
+    "proposals" : [
+
+    ],
+    "protocol" : "media-workbench\/core",
+    "releases" : [
+
+    ],
+    "revision" : 6,
+    "schemaVersion" : 2,
+    "stateId" : "aaaa1111-2222-4333-8444-555555555555",
+    "updatedAt" : "2026-11-26T02:00:00Z"
+  },
+  "hashes" : {
+    "h5" : "sha256:46668c5114c7c9efec0d40ec825a89db82e400f44d03d8beb75ccfb518a48219",
+    "h6" : "sha256:1f7c264b8ade180553b85a4c77e3babfea75f8f652c17715e1f90083afeb94d7",
+    "h7" : "sha256:25f62242aedd5683a980626758a9d5a22ea6691b7702d8991014e46924a13a4f",
+    "h8" : "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+    "h9" : "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+  },
+  "truncatedJson" : "{\"protocol\":\"media-workbench\/core\",\"schemaVersion\":2,\"stateId\":\"trunc"
+}

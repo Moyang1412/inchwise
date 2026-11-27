@@ -1,0 +1,732 @@
+{
+  "userInfo": {
+    "code": 200,
+    "api_key_data": {
+      "api_key_name": "InchwiseMockKey",
+      "api_key_status": 1
+    },
+    "user_data": {
+      "balance": 25.4,
+      "free_credit": 1.0,
+      "account_disabled": false
+    }
+  },
+  "monidWallet": {
+    "balanceUsd": 18.75,
+    "currency": "USD",
+    "accountId": "acct_mock_0001"
+  },
+  "routes": {
+    "/api/v1/bilibili/app/fetch_search_by_type": {
+      "code": 200,
+      "data": {
+        "items": [
+          {
+            "mid": 10000001,
+            "uname": "测试创作者B站",
+            "upic": "https://i0.hdslb.com/bfs/face/mock_bili_avatar.jpg",
+            "fans": 12450,
+            "goto": "author"
+          }
+        ]
+      }
+    },
+    "/api/v1/bilibili/web/fetch_user_relation_stat": {
+      "code": 200,
+      "data": {
+        "mid": 10000001,
+        "following": 42,
+        "follower": 12450
+      }
+    },
+    "/api/v1/bilibili/web/fetch_user_profile": {
+      "code": 200,
+      "data": {
+        "mid": 10000001,
+        "name": "测试创作者B站",
+        "face": "https://i0.hdslb.com/bfs/face/mock_bili_avatar.jpg",
+        "sign": "专注跨平台创作工作流"
+      }
+    },
+    "/api/v1/bilibili/web/fetch_user_post_videos": {
+      "page1": {
+        "code": 200,
+        "data": {
+          "list": {
+            "vlist": [
+              {
+                "bvid": "BV1mock000001",
+                "title": "示例复盘视频：脚本拆解",
+                "created": 1763942400,
+                "play": 15200,
+                "pic": "https://i0.hdslb.com/bfs/archive/mock_bili_cover_1.jpg"
+              }
+            ]
+          },
+          "page": { "pn": 1, "ps": 1, "count": 2 }
+        }
+      },
+      "page2": {
+        "code": 200,
+        "data": {
+          "list": {
+            "vlist": [
+              {
+                "bvid": "BV1mock000002",
+                "title": "示例复盘视频：第二页作品",
+                "created": 1763856000,
+                "play": 8400,
+                "pic": "https://i0.hdslb.com/bfs/archive/mock_bili_cover_2.jpg"
+              }
+            ]
+          },
+          "page": { "pn": 2, "ps": 1, "count": 2 }
+        }
+      }
+    },
+    "/api/v1/bilibili/web/fetch_one_video_v3": {
+      "code": 200,
+      "data": {
+        "data": {
+          "View": {
+            "bvid": "BV1mock000001",
+            "aid": 99000001,
+            "title": "示例复盘视频：脚本拆解",
+            "pubdate": 1763942400,
+            "pic": "https://i0.hdslb.com/bfs/archive/mock_bili_cover_1.jpg",
+            "owner": {
+              "mid": 10000001,
+              "name": "测试创作者B站",
+              "face": "https://i0.hdslb.com/bfs/face/mock_bili_avatar.jpg"
+            },
+            "stat": {
+              "view": 15200,
+              "like": 890,
+              "reply": 64,
+              "favorite": 210,
+              "share": 32,
+              "coin": 140,
+              "danmaku": 45
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/xiaohongshu/app_v2/search_users": {
+      "code": 200,
+      "data": {
+        "users": [
+          {
+            "user_id": "640000000000000001000001",
+            "nickname": "测试小红书作者",
+            "red_id": "xhs_mock_01",
+            "imageb": "https://sns-avatar-qc.xhscdn.com/avatar/mock_xhs.jpg",
+            "fans": 6800
+          }
+        ]
+      }
+    },
+    "/api/v1/xiaohongshu/app_v2/get_user_info": {
+      "code": 200,
+      "data": {
+        "user_id": "640000000000000001000001",
+        "nickname": "测试小红书作者",
+        "red_id": "xhs_mock_01",
+        "imageb": "https://sns-avatar-qc.xhscdn.com/avatar/mock_xhs.jpg",
+        "fans": 6800
+      }
+    },
+    "/api/v1/xiaohongshu/app_v2/get_user_posted_notes": {
+      "page1": {
+        "code": 200,
+        "data": {
+          "has_more": true,
+          "notes": [
+            {
+              "note_id": "670000000000000001000001",
+              "display_title": "小红书封面与标题测试",
+              "time": 1763942400,
+              "cursor": "xhs_cursor_2",
+              "cover": { "url": "https://sns-img-qc.xhscdn.com/note/mock_xhs_1.jpg" },
+              "interact_info": {
+                "liked_count": "320",
+                "comments_count": "28",
+                "collected_count": "150",
+                "shared_count": "19"
+              }
+            }
+          ]
+        }
+      },
+      "page2": {
+        "code": 200,
+        "data": {
+          "has_more": false,
+          "notes": [
+            {
+              "note_id": "670000000000000001000002",
+              "display_title": "小红书第二页笔记",
+              "time": 1763856000,
+              "cursor": "xhs_cursor_end",
+              "cover": { "url": "https://sns-img-qc.xhscdn.com/note/mock_xhs_2.jpg" },
+              "interact_info": {
+                "liked_count": "180",
+                "comments_count": "14",
+                "collected_count": "75",
+                "shared_count": "9"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "/api/v1/xiaohongshu/app_v2/get_image_note_detail": {
+      "code": 200,
+      "data": {
+        "note_list": [
+          {
+            "id": "670000000000000001000001",
+            "title": "小红书封面与标题测试",
+            "desc": "图文笔记正文示例",
+            "user": {
+              "user_id": "640000000000000001000001",
+              "nickname": "测试小红书作者",
+              "red_id": "xhs_mock_01",
+              "imageb": "https://sns-avatar-qc.xhscdn.com/avatar/mock_xhs.jpg"
+            },
+            "images_list": [
+              { "url": "https://sns-img-qc.xhscdn.com/note/mock_xhs_1.jpg" }
+            ],
+            "time": 1763942400,
+            "view_count": 5400,
+            "interact_info": {
+              "liked_count": "320",
+              "comments_count": "28",
+              "collected_count": "150",
+              "shared_count": "19"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/douyin/search/fetch_user_search_v2": {
+      "code": 200,
+      "data": {
+        "user_list": [
+          {
+            "user_info": {
+              "sec_uid": "MS4wLjABAAAAmockDouyinSecUid0001",
+              "unique_id": "douyin_mock_01",
+              "nickname": "测试抖音创作者",
+              "follower_count": 45200,
+              "avatar_thumb": { "url_list": ["https://p3.douyinpic.com/aweme/mock_dy_avatar.jpeg"] }
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/douyin/search/fetch_user_search": {
+      "code": 200,
+      "data": {
+        "data": [
+          {
+            "dynamic_patch": {
+              "raw_data": "{\"user_list\":[{\"user_info\":{\"sec_uid\":\"MS4wLjABAAAAmockDouyinSecUid0001\",\"unique_id\":\"douyin_mock_01\",\"nickname\":\"测试抖音创作者\",\"follower_count\":45200}}]}"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/douyin/web/handler_user_profile": {
+      "code": 200,
+      "data": {
+        "user": {
+          "sec_uid": "MS4wLjABAAAAmockDouyinSecUid0001",
+          "unique_id": "douyin_mock_01",
+          "nickname": "测试抖音创作者",
+          "follower_count": 45200,
+          "avatar_larger": { "url_list": ["https://p3.douyinpic.com/aweme/mock_dy_avatar.jpeg"] }
+        }
+      }
+    },
+    "/api/v1/douyin/web/handler_user_profile_v2": {
+      "found": {
+        "code": 200,
+        "data": {
+          "user": {
+            "sec_uid": "MS4wLjABAAAAmockDouyinSecUid0001",
+            "unique_id": "douyin_mock_01",
+            "nickname": "测试抖音创作者",
+            "follower_count": 45200,
+            "avatar_thumb": { "url_list": ["https://p3.douyinpic.com/aweme/mock_dy_avatar.jpeg"] }
+          }
+        }
+      },
+      "notFound": {
+        "code": 200,
+        "data": {
+          "status_code": 10202,
+          "status_msg": "user not found"
+        }
+      }
+    },
+    "/api/v1/douyin/web/get_sec_user_id": {
+      "code": 200,
+      "data": "MS4wLjABAAAAmockDouyinSecUid0001"
+    },
+    "/api/v1/douyin/web/fetch_user_post_videos": {
+      "page1": {
+        "code": 200,
+        "data": {
+          "has_more": true,
+          "max_cursor": "1763900000000",
+          "aweme_list": [
+            {
+              "aweme_id": "7440000000000000001",
+              "desc": "抖音示例短视频1",
+              "create_time": 1763942400,
+              "video": {
+                "cover": { "url_list": ["https://p3.douyinpic.com/img/mock_dy_cover_1.jpeg"] }
+              },
+              "statistics": {
+                "play_count": 32000,
+                "digg_count": 1400,
+                "comment_count": 92,
+                "share_count": 44,
+                "collect_count": 310
+              }
+            }
+          ]
+        }
+      },
+      "page2": {
+        "code": 200,
+        "data": {
+          "has_more": false,
+          "max_cursor": "0",
+          "aweme_list": [
+            {
+              "aweme_id": "7440000000000000002",
+              "desc": "抖音示例短视频2",
+              "create_time": 1763856000,
+              "video": {
+                "origin_cover": { "url_list": ["https://p3.douyinpic.com/img/mock_dy_cover_2.jpeg"] }
+              },
+              "statistics": {
+                "play_count": 18000,
+                "digg_count": 780,
+                "comment_count": 41,
+                "share_count": 20,
+                "collect_count": 135
+              }
+            }
+          ]
+        }
+      }
+    },
+    "/api/v1/douyin/web/fetch_one_video_by_share_url": {
+      "code": 200,
+      "data": {
+        "aweme_detail": {
+          "aweme_id": "7440000000000000001",
+          "desc": "抖音示例短视频1",
+          "create_time": 1763942400,
+          "author": {
+            "nickname": "测试抖音创作者",
+            "sec_uid": "MS4wLjABAAAAmockDouyinSecUid0001",
+            "unique_id": "douyin_mock_01",
+            "avatar_thumb": { "url_list": ["https://p3.douyinpic.com/aweme/mock_dy_avatar.jpeg"] }
+          },
+          "video": {
+            "play_addr_h264": { "url_list": ["https://v26.douyincdn.com/mock/video_1.mp4"] },
+            "cover": { "url_list": ["https://p3.douyinpic.com/img/mock_dy_cover_1.jpeg"] }
+          },
+          "statistics": {
+            "play_count": 32000,
+            "digg_count": 1400,
+            "comment_count": 92,
+            "share_count": 44,
+            "collect_count": 310
+          }
+        }
+      }
+    },
+    "/api/v1/wechat_search/v2/fetch_search": {
+      "code": 200,
+      "data": {
+        "baseResponse": { "ret": 0 },
+        "accounts": [
+          {
+            "username": "gh_mock_official_001",
+            "nickname": "同名公众号占位应过滤",
+            "head_url": "https://wx.qlogo.cn/mmhead/mock_gh.jpg",
+            "fans_count": 5000,
+            "docID": "18446744073709551001"
+          },
+          {
+            "username": "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+            "nickname": "测试视频号创作者",
+            "head_url": "https://wx.qlogo.cn/mmhead/mock_finder.jpg",
+            "fans_count": 21300,
+            "docID": "18446744073709551002",
+            "feedNonceId": "9223372036854775809"
+          }
+        ]
+      }
+    },
+    "/api/v1/wechat_channels/v2/fetch_user_profile": {
+      "valid": {
+        "code": 200,
+        "data": {
+          "baseResponse": { "ret": 0 },
+          "contact": {
+            "username": "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+            "nickname": "测试视频号创作者",
+            "head_url": "https://wx.qlogo.cn/mmhead/mock_finder.jpg",
+            "fans_count": 21300
+          }
+        }
+      },
+      "zeroPlaceholder": {
+        "code": 200,
+        "data": {
+          "baseResponse": { "ret": 0 },
+          "contact": {
+            "username": "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+            "nickname": "测试视频号创作者",
+            "head_url": "https://wx.qlogo.cn/mmhead/mock_finder.jpg",
+            "fans_count": 0
+          }
+        }
+      }
+    },
+    "/api/v1/wechat_channels/v2/fetch_user_videos": {
+      "page1": {
+        "code": 200,
+        "data": {
+          "baseResponse": { "ret": 0 },
+          "up_continue": 1,
+          "last_buffer": "mock_wx_buffer_2",
+          "object": [
+            {
+              "id": "1489000000000000001",
+              "feedNonceId": "9223372036854775810",
+              "create_time": 1763942400,
+              "like_count": 560,
+              "comment_count": 45,
+              "fav_count": 120,
+              "forward_count": 33,
+              "read_count": 18000,
+              "objectDesc": {
+                "description": "视频号封面Token拼接测试",
+                "media": [
+                  {
+                    "cover_url": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1",
+                    "cover_url_token": "mockTokenABC123",
+                    "url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=mockstream1"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "page2": {
+        "code": 200,
+        "data": {
+          "baseResponse": { "ret": 0 },
+          "up_continue": 0,
+          "last_buffer": "",
+          "object": [
+            {
+              "id": "1489000000000000002",
+              "feedNonceId": "9223372036854775811",
+              "create_time": 1763856000,
+              "like_count": 210,
+              "comment_count": 19,
+              "fav_count": 64,
+              "forward_count": 12,
+              "read_count": 7200,
+              "objectDesc": {
+                "description": "视频号拒绝视频流作封面测试",
+                "media": [
+                  {
+                    "cover_url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=mockvideostream",
+                    "thumb_url": "https://finder.video.qq.com/251/20304/stodownload?m=mockthumb2",
+                    "thumb_url_token": "mockTokenXYZ789"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "/api/v1/wechat_channels/v2/fetch_channel_id_to_username": {
+      "code": 200,
+      "data": {
+        "baseResponse": { "ret": 0 },
+        "username": "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+        "nickname": "测试视频号创作者",
+        "head_url": "https://wx.qlogo.cn/mmhead/mock_finder.jpg"
+      }
+    },
+    "/api/v1/wechat_channels/v2/fetch_video_detail": {
+      "code": 200,
+      "data": {
+        "baseResponse": { "ret": 0 },
+        "id": "1489000000000000001",
+        "username": "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+        "nickname": "测试视频号创作者",
+        "head_url": "https://wx.qlogo.cn/mmhead/mock_finder.jpg",
+        "read_count": 18000,
+        "like_count": 560,
+        "comment_count": 45,
+        "fav_count": 120,
+        "forward_count": 33,
+        "objectDesc": {
+          "description": "视频号封面Token拼接测试",
+          "media": [
+            {
+              "cover_url": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1",
+              "cover_url_token": "mockTokenABC123",
+              "url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=mockstream1"
+            }
+          ]
+        }
+      }
+    },
+    "/api/v1/youtube/web_v2/search_channels": {
+      "code": 200,
+      "data": {
+        "channels": [
+          {
+            "channel_id": "UCmockChannel0000000001",
+            "title": "MockCreatorYT",
+            "handle": "@mockcreatoryt",
+            "subscriber_count": "9.84万位订阅者",
+            "thumbnails": [{ "url": "https://yt3.ggpht.com/mock_yt_avatar.jpg" }]
+          }
+        ]
+      }
+    },
+    "/api/v1/youtube/web_v2/get_channel_description": {
+      "code": 200,
+      "data": {
+        "channel_id": "UCmockChannel0000000001",
+        "title": "MockCreatorYT",
+        "subscriber_count": "9.84万位订阅者",
+        "thumbnails": [{ "url": "https://yt3.ggpht.com/mock_yt_avatar.jpg" }]
+      }
+    },
+    "/api/v1/youtube/web_v2/get_channel_videos": {
+      "page1": {
+        "code": 200,
+        "data": {
+          "continuation_token": "yt_cont_page2",
+          "videos": [
+            {
+              "video_id": "TKOg6RiC96g",
+              "title": "Mock Long Video 1",
+              "published_time": "2 days ago",
+              "view_count": "12,340 views",
+              "thumbnails": [{ "url": "https://i1.ytimg.com/vi/TKOg6RiC96g/hqdefault.jpg" }]
+            }
+          ]
+        }
+      },
+      "page2": {
+        "code": 200,
+        "data": {
+          "continuation_token": null,
+          "videos": [
+            {
+              "video_id": "M0ckLong002",
+              "title": "Mock Long Video 2",
+              "published_time": "1 week ago",
+              "view_count": "5,400 views",
+              "thumbnails": [{ "url": "https://i1.ytimg.com/vi/M0ckLong002/hqdefault.jpg" }]
+            }
+          ]
+        }
+      }
+    },
+    "/api/v1/youtube/web/get_channel_short_videos": {
+      "page1": {
+        "code": 200,
+        "data": {
+          "continuation_token": "yt_shorts_page2",
+          "videos": [
+            {
+              "video_id": "ShtMock0001",
+              "title": "Mock Short Clip #1",
+              "type": "SHORTS",
+              "number_of_views": "48K views",
+              "published_time": "",
+              "thumbnails": [{ "url": "https://i1.ytimg.com/vi/ShtMock0001/hqdefault.jpg" }]
+            }
+          ]
+        }
+      },
+      "page2": {
+        "code": 200,
+        "data": {
+          "continuation_token": null,
+          "videos": [
+            {
+              "video_id": "ShtMock0002",
+              "title": "Mock Short Clip #2",
+              "type": "SHORTS",
+              "number_of_views": "1.2K views",
+              "published_time": "",
+              "thumbnails": [{ "url": "https://i1.ytimg.com/vi/ShtMock0002/hqdefault.jpg" }]
+            }
+          ]
+        }
+      }
+    },
+    "/api/v1/youtube/web_v2/get_channel_id": {
+      "code": 200,
+      "data": {
+        "channel_id": "UCmockChannel0000000001",
+        "title": "MockCreatorYT"
+      }
+    },
+    "/api/v1/youtube/web_v2/get_video_info_v2": {
+      "code": 200,
+      "data": {
+        "channel_id": "UCmockChannel0000000001",
+        "channel_name": "MockCreatorYT",
+        "channel_handle": "@mockcreatoryt",
+        "channel_follower_count": "98.4K",
+        "channel_url": "https://www.youtube.com/channel/UCmockChannel0000000001",
+        "thumbnails": [{ "url": "https://i1.ytimg.com/vi/TKOg6RiC96g/hqdefault.jpg" }]
+      }
+    },
+    "/api/v1/tiktok/app/v3/fetch_user_search_result": {
+      "code": 200,
+      "data": {
+        "user_list": [
+          {
+            "user_info": {
+              "sec_uid": "MS4wLjABAAAAmockTikTokSecUid0001",
+              "unique_id": "tiktok_mock_01",
+              "nickname": "MockTikTokCreator",
+              "follower_count": 76500,
+              "avatar_thumb": { "url_list": ["https://p16-sign-sg.tiktokcdn.com/mock_tt_avatar.jpeg"] }
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/tiktok/web/fetch_user_profile": {
+      "found": {
+        "code": 200,
+        "data": {
+          "statusCode": 0,
+          "userInfo": {
+            "user": {
+              "secUid": "MS4wLjABAAAAmockTikTokSecUid0001",
+              "uniqueId": "tiktok_mock_01",
+              "nickname": "MockTikTokCreator",
+              "avatarLarger": "https://p16-sign-va.tiktokcdn-us.com/mock_tt_avatar_lg.jpeg"
+            },
+            "stats": {
+              "followerCount": 76500
+            }
+          }
+        }
+      },
+      "notFound10202": {
+        "code": 200,
+        "data": {
+          "statusCode": 10202,
+          "statusMsg": "user doesn't exist"
+        }
+      }
+    },
+    "/api/v1/tiktok/app/v3/fetch_user_post_videos": {
+      "page1": {
+        "code": 200,
+        "data": {
+          "status_code": 0,
+          "has_more": true,
+          "max_cursor": "1763900000000",
+          "aweme_list": [
+            {
+              "aweme_id": "7550000000000000001",
+              "desc": "Mock TikTok Video EU CDN",
+              "create_time": 1763942400,
+              "author": { "unique_id": "tiktok_mock_01" },
+              "video": {
+                "cover_original_scale": { "url_list": ["https://p16-pu-sign-no.tiktokcdn-eu.com/mock_tt_cover_1.jpeg"] }
+              },
+              "statistics": {
+                "play_count": 51000,
+                "digg_count": 2300,
+                "comment_count": 88,
+                "share_count": 61,
+                "collect_count": 410
+              }
+            }
+          ]
+        }
+      },
+      "page2": {
+        "code": 200,
+        "data": {
+          "status_code": 0,
+          "has_more": false,
+          "max_cursor": "0",
+          "aweme_list": [
+            {
+              "aweme_id": "7550000000000000002",
+              "desc": "Mock TikTok Image Post",
+              "create_time": 1763856000,
+              "author": { "unique_id": "tiktok_mock_01" },
+              "image_post_info": {
+                "image_post_cover": {
+                  "display_image": { "url_list": ["https://p16-sign.ibyteimg.com/mock_tt_img_cover.jpeg"] }
+                }
+              },
+              "statistics": {
+                "play_count": 19000,
+                "digg_count": 900,
+                "comment_count": 30,
+                "share_count": 15,
+                "collect_count": 120
+              }
+            }
+          ]
+        }
+      }
+    },
+    "/api/v1/tiktok/app/v3/fetch_one_video_by_share_url": {
+      "code": 200,
+      "data": {
+        "aweme_detail": {
+          "aweme_id": "7550000000000000001",
+          "desc": "Mock TikTok Video EU CDN",
+          "create_time": 1763942400,
+          "author": {
+            "sec_uid": "MS4wLjABAAAAmockTikTokSecUid0001",
+            "unique_id": "tiktok_mock_01",
+            "nickname": "MockTikTokCreator",
+            "avatar_thumb": { "url_list": ["https://p16-sign-sg.tiktokcdn.com/mock_tt_avatar.jpeg"] }
+          },
+          "video": {
+            "play_addr_h264": { "url_list": ["https://v16m.tiktokcdn-eu.com/mock/tt_video_1.mp4"] },
+            "cover": { "url_list": ["https://p16-pu-sign-no.tiktokcdn-eu.com/mock_tt_cover_1.jpeg"] }
+          },
+          "statistics": {
+            "play_count": 51000,
+            "digg_count": 2300,
+            "comment_count": 88,
+            "share_count": 61,
+            "collect_count": 410
+          }
+        }
+      }
+    }
+  }
+}

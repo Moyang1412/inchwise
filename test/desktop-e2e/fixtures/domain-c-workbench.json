@@ -1,0 +1,305 @@
+{
+  "reviewFixture": {
+    "accounts": [
+      {
+        "id": "acc_bili_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "B站",
+        "displayName": "测试创作者B站",
+        "handle": "20000001",
+        "enabled": true
+      },
+      {
+        "id": "acc_dy_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "抖音",
+        "displayName": "测试创作者抖音",
+        "handle": "MS4wLjABAAAAmockRev01",
+        "enabled": true
+      },
+      {
+        "id": "acc_bili_rev_02",
+        "brand": "测试品牌乙",
+        "platform": "B站",
+        "displayName": "品牌乙B站",
+        "handle": "20000002",
+        "enabled": true
+      }
+    ],
+    "works": [
+      {
+        "id": "acc_bili_rev_01::BV1rev0001",
+        "workID": "BV1rev0001",
+        "accountID": "acc_bili_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "B站",
+        "authorDisplayName": "测试创作者B站",
+        "title": "第1期：效率工具对比评测",
+        "caption": "效率工具三选一实测",
+        "url": "https://www.bilibili.com/video/BV1rev0001",
+        "publishedAt": "2026-11-20T09:00:00Z",
+        "views": 26000,
+        "likes": 1560,
+        "comments": 110,
+        "shares": 52,
+        "collects": 420
+      },
+      {
+        "id": "acc_bili_rev_01::BV1rev0002",
+        "workID": "BV1rev0002",
+        "accountID": "acc_bili_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "B站",
+        "authorDisplayName": "测试创作者B站",
+        "title": "第2期：工作流避坑指南",
+        "caption": "新手常见的三个误区",
+        "url": "https://www.bilibili.com/video/BV1rev0002",
+        "publishedAt": "2026-11-16T09:00:00Z",
+        "views": 10000,
+        "likes": 500,
+        "comments": 40,
+        "shares": 15,
+        "collects": 120
+      },
+      {
+        "id": "acc_bili_rev_01::BV1rev0003",
+        "workID": "BV1rev0003",
+        "accountID": "acc_bili_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "B站",
+        "authorDisplayName": "测试创作者B站",
+        "title": "第3期：本地自动化模板",
+        "caption": "开源脚本拆解",
+        "url": "https://www.bilibili.com/video/BV1rev0003",
+        "publishedAt": "2026-11-12T09:00:00Z",
+        "views": 12000,
+        "likes": 620,
+        "comments": 48,
+        "shares": 18,
+        "collects": 160
+      },
+      {
+        "id": "acc_bili_rev_01::BV1rev0004",
+        "workID": "BV1rev0004",
+        "accountID": "acc_bili_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "B站",
+        "authorDisplayName": "测试创作者B站",
+        "title": "第4期：旧版迁移复盘",
+        "caption": "低迷待诊样本",
+        "url": "https://www.bilibili.com/video/BV1rev0004",
+        "publishedAt": "2026-11-08T09:00:00Z",
+        "views": 6200,
+        "likes": 210,
+        "comments": 19,
+        "shares": 4,
+        "collects": 40
+      },
+      {
+        "id": "acc_dy_rev_01::dy_work_01",
+        "workID": "dy_work_01",
+        "accountID": "acc_dy_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "抖音",
+        "authorDisplayName": "测试创作者抖音",
+        "title": "抖音竖屏开箱 30 秒",
+        "caption": "抖音私有播放仅公开点赞",
+        "url": "https://www.douyin.com/video/7440000000000000001",
+        "publishedAt": "2026-11-21T10:00:00Z",
+        "views": null,
+        "likes": 1800,
+        "comments": 95,
+        "shares": 40,
+        "collects": 130
+      },
+      {
+        "id": "acc_dy_rev_01::dy_work_02",
+        "workID": "dy_work_02",
+        "accountID": "acc_dy_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "抖音",
+        "authorDisplayName": "测试创作者抖音",
+        "title": "抖音对比测试 02",
+        "caption": "",
+        "url": "https://www.douyin.com/video/7440000000000000002",
+        "publishedAt": "2026-11-18T10:00:00Z",
+        "views": null,
+        "likes": 800,
+        "comments": 30,
+        "shares": 10,
+        "collects": 50
+      },
+      {
+        "id": "acc_dy_rev_01::dy_work_03",
+        "workID": "dy_work_03",
+        "accountID": "acc_dy_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "抖音",
+        "authorDisplayName": "测试创作者抖音",
+        "title": "抖音对比测试 03",
+        "caption": "",
+        "url": "https://www.douyin.com/video/7440000000000000003",
+        "publishedAt": "2026-11-14T10:00:00Z",
+        "views": null,
+        "likes": 900,
+        "comments": 35,
+        "shares": 12,
+        "collects": 60
+      },
+      {
+        "id": "acc_dy_rev_01::dy_work_04",
+        "workID": "dy_work_04",
+        "accountID": "acc_dy_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "抖音",
+        "authorDisplayName": "测试创作者抖音",
+        "title": "抖音对比测试 04",
+        "caption": "",
+        "url": "https://www.douyin.com/video/7440000000000000004",
+        "publishedAt": "2026-11-10T10:00:00Z",
+        "views": null,
+        "likes": 700,
+        "comments": 20,
+        "shares": 8,
+        "collects": 30
+      }
+    ],
+    "growthHistory": {
+      "BV1rev0001": [
+        { "at": "2026-11-21T09:00:00Z", "views": 8000, "likes": 450 },
+        { "at": "2026-11-22T09:00:00Z", "views": 16000, "likes": 920 },
+        { "at": "2026-11-24T09:00:00Z", "views": 26000, "likes": 1560 }
+      ],
+      "BV1rev0002": [
+        { "at": "2026-11-17T09:00:00Z", "views": 3200, "likes": 150 },
+        { "at": "2026-11-18T09:00:00Z", "views": 6400, "likes": 310 },
+        { "at": "2026-11-20T09:00:00Z", "views": 10000, "likes": 500 }
+      ],
+      "BV1rev0003": [
+        { "at": "2026-11-13T09:00:00Z", "views": 4000, "likes": 200 },
+        { "at": "2026-11-14T09:00:00Z", "views": 7800, "likes": 400 },
+        { "at": "2026-11-16T09:00:00Z", "views": 12000, "likes": 620 }
+      ],
+      "BV1rev0004": [
+        { "at": "2026-11-09T09:00:00Z", "views": 2100, "likes": 70 },
+        { "at": "2026-11-10T09:00:00Z", "views": 4100, "likes": 140 },
+        { "at": "2026-11-12T09:00:00Z", "views": 6200, "likes": 210 }
+      ]
+    },
+    "initialReviews": {
+      "BV1rev0002": {
+        "shortcomings": "节奏偏慢",
+        "improvements": "前5秒直接给对比结论",
+        "updatedAt": "2026-11-22T12:00:00Z"
+      },
+      "BV1rev0003": {
+        "shortcomings": "封面文字偏小",
+        "improvements": "放大主标题字号",
+        "updatedAt": "2026-11-22T12:05:00Z"
+      }
+    }
+  },
+  "scheduleFixture": {
+    "schedules": [
+      {
+        "id": "sched_dc_01",
+        "title": "跨平台效率工具评测",
+        "brand": "测试品牌甲",
+        "platforms": ["B站", "YouTube", "B站"],
+        "scheduledDay": "2026-12-31",
+        "status": "已排期",
+        "notes": "跨年排期条目",
+        "benchmarkVideoID": "bvid_dc_01",
+        "linkedWorkID": null,
+        "createdAt": "2026-12-20T08:00:00Z",
+        "updatedAt": "2026-12-20T08:00:00Z"
+      },
+      {
+        "id": "sched_dc_02",
+        "title": "新年第一期拆解",
+        "brand": "测试品牌甲",
+        "platforms": ["抖音"],
+        "scheduledDay": "2027-01-04",
+        "status": "制作中",
+        "notes": "跨月边界测试",
+        "benchmarkVideoID": null,
+        "linkedWorkID": null,
+        "createdAt": "2026-12-28T08:00:00Z",
+        "updatedAt": "2026-12-28T08:00:00Z"
+      }
+    ],
+    "candidateWorks": [
+      {
+        "id": "acc_bili_rev_01::BV1cross01",
+        "workID": "BV1cross01",
+        "accountID": "acc_bili_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "B站",
+        "title": "跨平台效率工具评测",
+        "publishedAt": "2027-01-01T10:00:00Z"
+      },
+      {
+        "id": "acc_yt_rev_01::yt_two_days_off",
+        "workID": "yt_two_days_off",
+        "accountID": "acc_yt_rev_01",
+        "brand": "测试品牌甲",
+        "platform": "YouTube",
+        "title": "跨平台效率工具评测",
+        "publishedAt": "2027-01-02T10:00:00Z"
+      }
+    ]
+  },
+  "benchmarkFixture": {
+    "validLinks": [
+      {
+        "platform": "抖音",
+        "input": "6.41 复制打开抖音，看看【测试】 https://www.douyin.com/video/7440000000000000123?from=share ！",
+        "expectedCanonicalID": "7440000000000000123"
+      },
+      {
+        "platform": "B站",
+        "input": "http://www.bilibili.com/video/BV1benchMock01/?spm_id_from=333.999",
+        "expectedCanonicalID": "BV1benchMock01"
+      },
+      {
+        "platform": "小红书",
+        "input": "https://www.xiaohongshu.com/explore/6740aabbccdd001122334455?xsec_token=abc",
+        "expectedCanonicalID": "6740aabbccdd001122334455"
+      },
+      {
+        "platform": "YouTube",
+        "input": "https://www.youtube.com/shorts/abcDEF12345",
+        "expectedCanonicalID": "abcDEF12345"
+      },
+      {
+        "platform": "TikTok",
+        "input": "https://www.tiktok.com/@mockcreator/video/7441234567890123456",
+        "expectedCanonicalID": "7441234567890123456"
+      },
+      {
+        "platform": "视频号",
+        "input": "https://weixin.qq.com/sph/MockSphId9988",
+        "expectedCanonicalID": "MockSphId9988"
+      }
+    ],
+    "invalidLinks": [
+      "ftp://example.com/video/123.mp4",
+      "https://user:pass@www.bilibili.com/video/BV1benchMock01",
+      "https://www.bilibili.com:8443/video/BV1benchMock01",
+      "https://www.bilibili.com/video/BV1one 和 https://www.youtube.com/watch?v=two12345"
+    ],
+    "blogger": {
+      "id": "bench_acc_dc_01",
+      "platform": "YouTube",
+      "binding": "UCbenchDcMock0000000001",
+      "name": "测试对标频道",
+      "url": "https://www.youtube.com/channel/UCbenchDcMock0000000001",
+      "works": [
+        { "id": "bw_01", "title": "拆解样本 1", "publishedAt": "2026-11-20T00:00:00Z", "views": 18000, "likes": 900 },
+        { "id": "bw_02", "title": "拆解样本 2", "publishedAt": "2026-11-18T00:00:00Z", "views": 24000, "likes": 1200 },
+        { "id": "bw_03", "title": "拆解样本 3", "publishedAt": "2026-11-15T00:00:00Z", "views": 42000, "likes": 2100 },
+        { "id": "bw_fresh", "title": "刚发不到24h", "publishedAt": "2026-11-26T05:00:00Z", "views": 999999, "likes": 50000 }
+      ]
+    }
+  }
+}

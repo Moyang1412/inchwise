@@ -1,0 +1,19 @@
+{
+  "runId": "run_mock_wrapped_001",
+  "status": "COMPLETED",
+  "cost": { "value": 0.001 },
+  "providerResponse": {
+    "httpStatus": 200
+  },
+  "output": {
+    "code": 200,
+    "data": {
+      "user": {
+        "sec_uid": "MS4wLjABAAAAmockDouyinSecUid0001",
+        "unique_id": "douyin_mock_01",
+        "nickname": "测试抖音创作者",
+        "follower_count": 45200
+      }
+    }
+  }
+}

@@ -1,0 +1,249 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as tauriCore from '@tauri-apps/api/core';
+import * as tauriEvent from '@tauri-apps/api/event';
+import { InMemoryDesktopBridge, resetDefaultMockBridge } from '../../api';
+import { getLocalTodayDay, addDaysToCivilDay } from '../../domain/followerTrends';
+import { PREFERENCE_KEYS, readUiPreferences } from '../../state/preferences';
+import { resetTodayEnvCacheForTest } from '../../pages/TodayPage';
+import App from '../../App';
+
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: vi.fn(),
+  invoke: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(),
+}));
+
+async function seedRichWorkspace(bridge: InMemoryDesktopBridge) {
+  const today = getLocalTodayDay();
+  const yesterday = addDaysToCivilDay(today, -1);
+
+  const accB = (await bridge.invoke('create_account', {
+    input: {
+      brand: '积微主号',
+      platform: 'B站',
+      displayName: '积微B站',
+      followerBindingId: 'b-100',
+    },
+  })) as { id: string };
+  const accXhs = (await bridge.invoke('create_account', {
+    input: {
+      brand: '测试矩阵',
+      platform: '小红书',
+      displayName: '积微小红书',
+      followerBindingId: 'xhs-200',
+    },
+  })) as { id: string };
+
+  await bridge.invoke('record_account_snapshot', {
+    input: { accountId: accB.id, date: yesterday, followers: 12000, source: 'manual' },
+  });
+  await bridge.invoke('record_account_snapshot', {
+    input: { accountId: accB.id, date: today, followers: 12650, source: 'manual' },
+  });
+  await bridge.invoke('record_account_snapshot', {
+    input: { accountId: accXhs.id, date: yesterday, followers: 8000, source: 'manual' },
+  });
+  await bridge.invoke('record_account_snapshot', {
+    input: { accountId: accXhs.id, date: today, followers: 8200, source: 'manual' },
+  });
+  await bridge.invoke('record_account_snapshot', {
+    input: {
+      accountId: accB.id,
+      date: today,
+      followers: 12700,
+      statusOverride: 'pending',
+    },
+  });
+
+  bridge.seedFollowerWorks(accB.id, [
+    {
+      id: 'w-today-1',
+      title: '今天刚发的 B站 测试视频',
+      url: 'https://bilibili.com/video/BV1',
+      publishedAt: `${today}T09:00:00Z`,
+      fetchedAt: `${today}T10:00:00Z`,
+      views: 32000,
+      likes: 1200,
+      comments: 80,
+      shares: 40,
+      collects: 200,
+      previousValues: null,
+      pageIndex: 0,
+      coverUrl: 'https://example.com/broken-cover.jpg',
+    },
+    {
+      id: 'w-no-cover',
+      title: '无封面作品占位测试',
+      url: null,
+      publishedAt: `${yesterday}T09:00:00Z`,
+      fetchedAt: `${yesterday}T10:00:00Z`,
+      views: 15000,
+      likes: 600,
+      comments: 30,
+      shares: 10,
+      collects: 50,
+      previousValues: null,
+      pageIndex: 1,
+      coverUrl: null,
+    },
+  ]);
+
+  return { accB, accXhs, today };
+}
+
+describe('TodayPage (FI-12a) comprehensive behavior', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.removeAttribute('data-delta-scheme');
+    delete window.__INCHWISE_MOCK_BRIDGE__;
+    resetDefaultMockBridge();
+    resetTodayEnvCacheForTest();
+    vi.mocked(tauriCore.isTauri).mockReturnValue(false);
+    vi.mocked(tauriEvent.listen).mockResolvedValue(() => {});
+  });
+
+  it('renders empty state CTA to accounts page and KeySetupPrompt when no accounts/keys exist', async () => {
+    render(<App />);
+
+    expect(await screen.findByTestId('today-empty-slot')).toBeInTheDocument();
+    expect(screen.getByTestId('runtime-status')).toBeInTheDocument();
+    expect(screen.getByTestId('goto-configure-key')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '前往账号页' }));
+    expect(screen.getByRole('heading', { level: 1, name: '账号与绑定管理' })).toBeInTheDocument();
+  });
+
+  it('persists brand/platform filters, chart mode, period window, and hidden platforms in localStorage only', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    await seedRichWorkspace(bridge);
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+
+    expect(await screen.findByTestId('today-hero-total')).toHaveTextContent('2.08 万');
+
+    // Toggle chart mode and period window -> persisted in localStorage
+    fireEvent.click(screen.getByTestId('chart-mode-total'));
+    fireEvent.click(screen.getByTestId('chart-period-7'));
+    expect(readUiPreferences().todayChartMode).toBe('total');
+    expect(readUiPreferences().todayPeriodDays).toBe(7);
+
+    // Filter by brand
+    fireEvent.change(screen.getByTestId('today-brand-filter'), {
+      target: { value: '积微主号' },
+    });
+    expect(readUiPreferences().todayChartBrand).toBe('积微主号');
+    expect(screen.getByTestId('today-hero-total')).toHaveTextContent('1.26 万');
+
+    // Clear brand filter
+    fireEvent.change(screen.getByTestId('today-brand-filter'), {
+      target: { value: '' },
+    });
+    expect(screen.getByTestId('today-hero-total')).toHaveTextContent('2.08 万');
+
+    // Hide 小红书 platform -> persisted in localStorage, accounts untouched
+    fireEvent.click(screen.getByTestId('hide-platform-小红书'));
+    expect(readUiPreferences().hiddenPlatforms).toEqual(['小红书']);
+    expect(screen.getByTestId('hidden-platforms-bar')).toHaveTextContent('已在今天隐藏：小红书');
+
+    // Restore all hidden platforms
+    fireEvent.click(screen.getByTestId('show-all-platforms-btn'));
+    expect(readUiPreferences().hiddenPlatforms).toEqual([]);
+    expect(screen.queryByTestId('hidden-platforms-bar')).not.toBeInTheDocument();
+  });
+
+  it('supports SVG chart keyboard navigation, work dot jump to review, Peek popover jump to accounts, and cover fallbacks', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    const { accB, today } = await seedRichWorkspace(bridge);
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+
+    const svg = await screen.findByTestId('today-growth-chart-svg');
+    expect(screen.getByTestId(`chart-bar-${today}`)).toBeInTheDocument();
+
+    // Keyboard navigation updates aria-live region & tooltip, Escape clears
+    fireEvent.keyDown(svg, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('today-chart-tooltip')).toBeInTheDocument();
+    expect(screen.getByTestId('chart-aria-live').textContent).toContain('净变化');
+    fireEvent.keyDown(svg, { key: 'Escape' });
+    expect(screen.queryByTestId('today-chart-tooltip')).not.toBeInTheDocument();
+
+    // Cover placeholder when coverUrl is null, and fallback on <img> error
+    expect(screen.getByTestId('work-cover-placeholder-w-no-cover')).toBeInTheDocument();
+    const brokenImg = screen.getByAltText('今天刚发的 B站 测试视频');
+    fireEvent.error(brokenImg);
+    expect(screen.getByTestId('work-cover-placeholder-w-today-1')).toBeInTheDocument();
+
+    // Platform card click opens Peek popover -> jump to accounts with selectedAccountId
+    fireEvent.click(screen.getByTestId('platform-card-B站'));
+    expect(screen.getByTestId('platform-peek-B站')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(`peek-goto-account-${accB.id}`));
+    expect(screen.getByRole('heading', { level: 1, name: '账号与绑定管理' })).toBeInTheDocument();
+
+    // Navigate back to Today and click work dot -> jump to review
+    fireEvent.click(screen.getByTestId('nav-item-today'));
+    const workDot = await screen.findByTestId('work-dot-w-today-1');
+    fireEvent.click(workDot);
+    expect(screen.getByTestId('review-page')).toBeInTheDocument();
+    await screen.findByTestId('review-comments-empty');
+  });
+
+  it('triggers refreshAllAccounts with progress and displays partial error feedback without crashing', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    const { accB, accXhs } = await seedRichWorkspace(bridge);
+    await bridge.invoke('save_credentials', {
+      input: { monidApiKey: { action: 'set', value: 'monid_sample_key_1234' } },
+    });
+
+    const baseInvoke = bridge.invoke.bind(bridge);
+    window.__INCHWISE_MOCK_BRIDGE__ = {
+      listen: bridge.listen.bind(bridge),
+      invoke: async (cmd, args) => {
+        if (cmd === 'refresh_all_accounts') {
+          bridge.emit('gateway://refresh-progress', {
+            accountId: accB.id,
+            stage: 'profile',
+            message: '正在同步 B站',
+            done: 1,
+            total: 2,
+          });
+          return {
+            updatedCount: 1,
+            results: [
+              {
+                accountId: accB.id,
+                followers: 12800,
+                worksKept: 2,
+                warning: null,
+                source: 'monid',
+              },
+            ],
+            errors: { [accXhs.id]: '小红书限流重试超时' },
+          };
+        }
+        return baseInvoke(cmd, args);
+      },
+    };
+
+    render(<App />);
+
+    const refreshBtn = await screen.findByTestId('today-refresh-all-btn');
+    expect(refreshBtn).not.toBeDisabled();
+    fireEvent.click(refreshBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent(
+        '已更新 1 个账号，1 个账号刷新异常',
+      );
+    });
+    expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent('小红书限流重试超时');
+  });
+});

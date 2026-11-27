@@ -1,0 +1,618 @@
+[
+  {
+    "name": "top_level_coremeta_stripped_nested_coremeta_kept",
+    "expectedCanonical": "{\"extra\":{\"coreMeta\":{\"marker\":\"must_participate\"},\"ok\":true},\"hashAlgorithm\":\"canonical-json-v1\",\"protocol\":\"media-workbench/core\",\"revision\":1,\"schemaVersion\":2,\"stateId\":\"00000000-0000-4000-8000-000000000001\"}",
+    "expectedHash": "sha256:53eb78accfce50195fc523bcd3a9619eee6d171a0f030b0daf0ad71d09091254",
+    "input": {
+      "protocol": "media-workbench/core",
+      "schemaVersion": 2,
+      "hashAlgorithm": "canonical-json-v1",
+      "stateId": "00000000-0000-4000-8000-000000000001",
+      "revision": 1,
+      "coreMeta": {
+        "stateHash": "sha256:should_be_stripped",
+        "revision": 999
+      },
+      "extra": {
+        "coreMeta": {
+          "marker": "must_participate"
+        },
+        "ok": true
+      }
+    }
+  },
+  {
+    "name": "utf16_surrogate_vs_bmp_pua",
+    "expectedCanonical": "{\"a\":1,\"é_comb\":3,\"é_pre\":2,\"中\":4,\"😀\":5,\"🚀\":6,\"\":7,\"￿\":8}",
+    "expectedHash": "sha256:103e8ffc311b88a560aaeb1ed3099bad09c51c8569070d151432ff252181241c",
+    "input": {
+      "￿": 8,
+      "": 7,
+      "🚀": 6,
+      "😀": 5,
+      "中": 4,
+      "é_comb": 3,
+      "é_pre": 2,
+      "a": 1
+    }
+  },
+  {
+    "name": "js_safe_integer_boundaries",
+    "expectedCanonical": "{\"maxSafe\":9007199254740991,\"maxSafePlus1\":9007199254740992,\"maxSafePlus2Raw\":9007199254740992,\"minSafe\":-9007199254740991,\"minSafeMinus1\":-9007199254740992,\"u64Max\":18446744073709552000,\"zero\":0}",
+    "expectedHash": "sha256:e9277b46087883d9e840ed2309106509385a3350ac5404cc1cc97cd05727a35d",
+    "input": {
+      "minSafeMinus1": -9007199254740992,
+      "minSafe": -9007199254740991,
+      "zero": 0,
+      "maxSafe": 9007199254740991,
+      "maxSafePlus1": 9007199254740992,
+      "maxSafePlus2Raw": 9007199254740993,
+      "u64Max": 18446744073709551615
+    }
+  },
+  {
+    "name": "ecmascript_float_thresholds",
+    "expectedCanonical": "{\"fixedNeg6\":0.000001,\"maxFixed21\":999999999999999900000,\"negDecimal\":-0.0000015,\"negSubnormalMin\":-5e-324,\"negZero\":0,\"onePointZero\":1,\"pi\":3.141592653589793,\"pointOnePlusTwo\":0.30000000000000004,\"sci21\":1e+21,\"sciNeg7\":1e-7,\"subnormalMid\":1e-308,\"subnormalMin\":5e-324,\"tenth\":0.1,\"threshold20\":100000000000000000000,\"zero\":0}",
+    "expectedHash": "sha256:ebebae81c5e16da3db1af906309a4630071ee060dd2485facaa29d7323c6b800",
+    "input": {
+      "zero": 0,
+      "negZero": -0.0,
+      "onePointZero": 1.0,
+      "tenth": 0.1,
+      "pointOnePlusTwo": 0.30000000000000004,
+      "fixedNeg6": 0.000001,
+      "sciNeg7": 1e-7,
+      "negDecimal": -0.0000015,
+      "subnormalMin": 5e-324,
+      "negSubnormalMin": -5e-324,
+      "subnormalMid": 1e-308,
+      "threshold20": 100000000000000000000,
+      "maxFixed21": 9.999999999999999e20,
+      "sci21": 1e+21,
+      "pi": 3.141592653589793
+    }
+  },
+  {
+    "name": "string_escaping_and_unescaped_slash",
+    "expectedCanonical": "{\"controls\":\"a/b\\\"\\\\\\b\\t\\n\\f\\r\\u0001\\u001f中文🚀\",\"url\":\"https://example.com/a/b/c?x=1&y=2\"}",
+    "expectedHash": "sha256:27aaed6263fb01e28ba2367853f82dc44ba82eb645b870d103ed6d123281eb57",
+    "input": {
+      "url": "https://example.com/a/b/c?x=1&y=2",
+      "controls": "a/b\"\\\b\t\n\f\r\u0001\u001f中文🚀"
+    }
+  },
+  {
+    "name": "empty_and_falsy_type_fidelity",
+    "expectedCanonical": "{\"boolFalse\":false,\"boolTrue\":true,\"emptyArr\":[],\"emptyObj\":{},\"emptyStr\":\"\",\"nullVal\":null,\"numZero\":0}",
+    "expectedHash": "sha256:390afe13013b39832c6bc5215c2049d60fcd158c0b381182186d8e3d59af210c",
+    "input": {
+      "nullVal": null,
+      "emptyStr": "",
+      "emptyArr": [],
+      "emptyObj": {},
+      "boolFalse": false,
+      "boolTrue": true,
+      "numZero": 0
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_0",
+    "expectedCanonical": "{\"idx\":0,\"nested\":[1.25e-20,-1.25e-20],\"val\":1.25e-20}",
+    "expectedHash": "sha256:ee256e53fefc7095ead9f47d7e3c809ea4bee4ff1e5c2664cefc3306ab55e424",
+    "input": {
+      "idx": 0,
+      "val": 1.25e-20,
+      "nested": [
+        1.25e-20,
+        -1.25e-20
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_1",
+    "expectedCanonical": "{\"idx\":1,\"nested\":[-1.25e-19,1.25e-19],\"val\":-1.25e-19}",
+    "expectedHash": "sha256:1459f16e5741d6095259b2283938f4b10c4f3de344a6051a3a7b93139190d1f1",
+    "input": {
+      "idx": 1,
+      "val": -1.25e-19,
+      "nested": [
+        -1.25e-19,
+        1.25e-19
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_2",
+    "expectedCanonical": "{\"idx\":2,\"nested\":[1.25e-18,-1.25e-18],\"val\":1.25e-18}",
+    "expectedHash": "sha256:b3573fefa509a2b17cdb7dea9104f91314a13f49c7d01ac7135bfbe6c3ae2e16",
+    "input": {
+      "idx": 2,
+      "val": 1.25e-18,
+      "nested": [
+        1.25e-18,
+        -1.25e-18
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_3",
+    "expectedCanonical": "{\"idx\":3,\"nested\":[-1.25e-17,1.25e-17],\"val\":-1.25e-17}",
+    "expectedHash": "sha256:01958c81590c6d6adb85230f2eae7726f4267fbcaf2546a9f8414cc29bf7a12c",
+    "input": {
+      "idx": 3,
+      "val": -1.25e-17,
+      "nested": [
+        -1.25e-17,
+        1.25e-17
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_4",
+    "expectedCanonical": "{\"idx\":4,\"nested\":[1.25e-16,-1.25e-16],\"val\":1.25e-16}",
+    "expectedHash": "sha256:c73c452aabf62bfb74a276db645e8a7fe2d2e221765172680b2df8b8e32d5e16",
+    "input": {
+      "idx": 4,
+      "val": 1.25e-16,
+      "nested": [
+        1.25e-16,
+        -1.25e-16
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_5",
+    "expectedCanonical": "{\"idx\":5,\"nested\":[-1.25e-15,1.25e-15],\"val\":-1.25e-15}",
+    "expectedHash": "sha256:775e926bad479c9cd4d3f26dbe557657071412472b40ceaff11bf88642895f8c",
+    "input": {
+      "idx": 5,
+      "val": -1.25e-15,
+      "nested": [
+        -1.25e-15,
+        1.25e-15
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_6",
+    "expectedCanonical": "{\"idx\":6,\"nested\":[1.25e-14,-1.25e-14],\"val\":1.25e-14}",
+    "expectedHash": "sha256:efd7e41335b8f8c2bacf17635f0e43e171aa2febf609af46abcc959f9def32e8",
+    "input": {
+      "idx": 6,
+      "val": 1.25e-14,
+      "nested": [
+        1.25e-14,
+        -1.25e-14
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_7",
+    "expectedCanonical": "{\"idx\":7,\"nested\":[-1.25e-13,1.25e-13],\"val\":-1.25e-13}",
+    "expectedHash": "sha256:f8cf956405e0869b763bbcdb6079929ff7c5b2a44f2458dd15916ac7e36f5730",
+    "input": {
+      "idx": 7,
+      "val": -1.25e-13,
+      "nested": [
+        -1.25e-13,
+        1.25e-13
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_8",
+    "expectedCanonical": "{\"idx\":8,\"nested\":[1.25e-12,-1.25e-12],\"val\":1.25e-12}",
+    "expectedHash": "sha256:ac70d74f3de6885a151d7f10a8c559928a452371e7b049d9c339632cfb8a289a",
+    "input": {
+      "idx": 8,
+      "val": 1.25e-12,
+      "nested": [
+        1.25e-12,
+        -1.25e-12
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_9",
+    "expectedCanonical": "{\"idx\":9,\"nested\":[-1.25e-11,1.25e-11],\"val\":-1.25e-11}",
+    "expectedHash": "sha256:18f8cc181f1a0592d031756a904b20c3a18cedd4a8c309180055776f480a8881",
+    "input": {
+      "idx": 9,
+      "val": -1.25e-11,
+      "nested": [
+        -1.25e-11,
+        1.25e-11
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_10",
+    "expectedCanonical": "{\"idx\":10,\"nested\":[1.25e-10,-1.25e-10],\"val\":1.25e-10}",
+    "expectedHash": "sha256:8e504973d98335424dae8c7041db5c5af72d2b6790f5b24ebc70c6937d62925f",
+    "input": {
+      "idx": 10,
+      "val": 1.25e-10,
+      "nested": [
+        1.25e-10,
+        -1.25e-10
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_11",
+    "expectedCanonical": "{\"idx\":11,\"nested\":[-1.25e-9,1.25e-9],\"val\":-1.25e-9}",
+    "expectedHash": "sha256:a0d6d048fcd64d711b29aad31994551051c4b7668c6680ff020074d592901fe7",
+    "input": {
+      "idx": 11,
+      "val": -1.25e-9,
+      "nested": [
+        -1.25e-9,
+        1.25e-9
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_12",
+    "expectedCanonical": "{\"idx\":12,\"nested\":[1.25e-8,-1.25e-8],\"val\":1.25e-8}",
+    "expectedHash": "sha256:5be0d1cd808ca4d234b6e1a73e4f91366b455cdab2b8aa1928a483296fb2fe30",
+    "input": {
+      "idx": 12,
+      "val": 1.25e-8,
+      "nested": [
+        1.25e-8,
+        -1.25e-8
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_13",
+    "expectedCanonical": "{\"idx\":13,\"nested\":[-1.25e-7,1.25e-7],\"val\":-1.25e-7}",
+    "expectedHash": "sha256:e1aabc9959a0e3408ad97b18d53f1e35dafe489b4bdd7de6e9ea96d42d304f33",
+    "input": {
+      "idx": 13,
+      "val": -1.25e-7,
+      "nested": [
+        -1.25e-7,
+        1.25e-7
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_14",
+    "expectedCanonical": "{\"idx\":14,\"nested\":[0.00000125,-0.00000125],\"val\":0.00000125}",
+    "expectedHash": "sha256:555b1deb7e01fae36de004ba4852c8209cdb17787aae16fba52c5f9a1f1f8068",
+    "input": {
+      "idx": 14,
+      "val": 0.00000125,
+      "nested": [
+        0.00000125,
+        -0.00000125
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_15",
+    "expectedCanonical": "{\"idx\":15,\"nested\":[-0.0000125,0.0000125],\"val\":-0.0000125}",
+    "expectedHash": "sha256:05eb1ea6cfc20a211f0b40dd2bb89d5a72c0b697ba971e6fb39a4dc9a157ffe4",
+    "input": {
+      "idx": 15,
+      "val": -0.0000125,
+      "nested": [
+        -0.0000125,
+        0.0000125
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_16",
+    "expectedCanonical": "{\"idx\":16,\"nested\":[0.000125,-0.000125],\"val\":0.000125}",
+    "expectedHash": "sha256:18352dfb27b7dea936509115b2c264fe1d09e354ca292b1ed7932b3b88fd2590",
+    "input": {
+      "idx": 16,
+      "val": 0.000125,
+      "nested": [
+        0.000125,
+        -0.000125
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_17",
+    "expectedCanonical": "{\"idx\":17,\"nested\":[-0.00125,0.00125],\"val\":-0.00125}",
+    "expectedHash": "sha256:f3d058ead28535181b8351f6a8d649ea09cb9354c302d572e0cf635f8fc78d98",
+    "input": {
+      "idx": 17,
+      "val": -0.00125,
+      "nested": [
+        -0.00125,
+        0.00125
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_18",
+    "expectedCanonical": "{\"idx\":18,\"nested\":[0.0125,-0.0125],\"val\":0.0125}",
+    "expectedHash": "sha256:c91eae103311d8a011e60e961932f03f9c277e152f8f64da647319f5eaeeb629",
+    "input": {
+      "idx": 18,
+      "val": 0.0125,
+      "nested": [
+        0.0125,
+        -0.0125
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_19",
+    "expectedCanonical": "{\"idx\":19,\"nested\":[-0.125,0.125],\"val\":-0.125}",
+    "expectedHash": "sha256:ecada9bf64a1ec8ebfb2bc337950c752195590b5528202f612ea8941a9442805",
+    "input": {
+      "idx": 19,
+      "val": -0.125,
+      "nested": [
+        -0.125,
+        0.125
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_20",
+    "expectedCanonical": "{\"idx\":20,\"nested\":[1.25,-1.25],\"val\":1.25}",
+    "expectedHash": "sha256:5df00a18b4ff40d1f13c61d029e611db2d0e455888c78d067d38cc084cc1db79",
+    "input": {
+      "idx": 20,
+      "val": 1.25,
+      "nested": [
+        1.25,
+        -1.25
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_21",
+    "expectedCanonical": "{\"idx\":21,\"nested\":[-12.5,12.5],\"val\":-12.5}",
+    "expectedHash": "sha256:321bf71df67101c2291011b192b44f5473f0c635318eee6f8a703f74d63fb4fb",
+    "input": {
+      "idx": 21,
+      "val": -12.5,
+      "nested": [
+        -12.5,
+        12.5
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_22",
+    "expectedCanonical": "{\"idx\":22,\"nested\":[125,-125],\"val\":125}",
+    "expectedHash": "sha256:cfbae35574785a0b81029997f6cf5f7fc5a474b82f74318b271482b53391fcae",
+    "input": {
+      "idx": 22,
+      "val": 125,
+      "nested": [
+        125,
+        -125
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_23",
+    "expectedCanonical": "{\"idx\":23,\"nested\":[-1250,1250],\"val\":-1250}",
+    "expectedHash": "sha256:8c0ee2b44034f562f1afa5c3254e659f681ef647fe8a94d649af4a8c4849c959",
+    "input": {
+      "idx": 23,
+      "val": -1250,
+      "nested": [
+        -1250,
+        1250
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_24",
+    "expectedCanonical": "{\"idx\":24,\"nested\":[12500,-12500],\"val\":12500}",
+    "expectedHash": "sha256:1e072479f09fdbf4c719f0fb2c804a50fcb241e7e44ea156efdb2967ce349577",
+    "input": {
+      "idx": 24,
+      "val": 12500,
+      "nested": [
+        12500,
+        -12500
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_25",
+    "expectedCanonical": "{\"idx\":25,\"nested\":[-125000,125000],\"val\":-125000}",
+    "expectedHash": "sha256:690900e2cd02c3d52c24012e6adfbdee094ab2a6652c32865a1fa68c61ff3b33",
+    "input": {
+      "idx": 25,
+      "val": -125000,
+      "nested": [
+        -125000,
+        125000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_26",
+    "expectedCanonical": "{\"idx\":26,\"nested\":[1250000,-1250000],\"val\":1250000}",
+    "expectedHash": "sha256:308b0b0d8d8a68895c6499e84f1717b9c24905b5b612c91063d9b64df5101705",
+    "input": {
+      "idx": 26,
+      "val": 1250000,
+      "nested": [
+        1250000,
+        -1250000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_27",
+    "expectedCanonical": "{\"idx\":27,\"nested\":[-12500000,12500000],\"val\":-12500000}",
+    "expectedHash": "sha256:7833c64e86b25ce9ff98df9976124e5147ac84d5a4659c6062b7352cb5b859a5",
+    "input": {
+      "idx": 27,
+      "val": -12500000,
+      "nested": [
+        -12500000,
+        12500000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_28",
+    "expectedCanonical": "{\"idx\":28,\"nested\":[125000000,-125000000],\"val\":125000000}",
+    "expectedHash": "sha256:ed22ab6eac8bd91072a270b950cf30d76ecaf785d29f3124ba5fb0b1e7ff91bc",
+    "input": {
+      "idx": 28,
+      "val": 125000000,
+      "nested": [
+        125000000,
+        -125000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_29",
+    "expectedCanonical": "{\"idx\":29,\"nested\":[-1250000000,1250000000],\"val\":-1250000000}",
+    "expectedHash": "sha256:10c9ace233ccf19202308fdedb37e5123bcdd17c7d4eae3b9f4a52536dd69ee0",
+    "input": {
+      "idx": 29,
+      "val": -1250000000,
+      "nested": [
+        -1250000000,
+        1250000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_30",
+    "expectedCanonical": "{\"idx\":30,\"nested\":[12500000000,-12500000000],\"val\":12500000000}",
+    "expectedHash": "sha256:dcb8ced6391f0b729646a687bbc838caae775d72e6438283354c7e9538c63446",
+    "input": {
+      "idx": 30,
+      "val": 12500000000,
+      "nested": [
+        12500000000,
+        -12500000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_31",
+    "expectedCanonical": "{\"idx\":31,\"nested\":[-125000000000,125000000000],\"val\":-125000000000}",
+    "expectedHash": "sha256:eb17fe753795b053539ecc3c5ee85ca9af72bc983dd99801e4b6a3334458cdab",
+    "input": {
+      "idx": 31,
+      "val": -125000000000,
+      "nested": [
+        -125000000000,
+        125000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_32",
+    "expectedCanonical": "{\"idx\":32,\"nested\":[1250000000000,-1250000000000],\"val\":1250000000000}",
+    "expectedHash": "sha256:c97c81faf8765ecf62b3751e5dd26b58273f0443294c0af9a3a0d48848c6b082",
+    "input": {
+      "idx": 32,
+      "val": 1250000000000,
+      "nested": [
+        1250000000000,
+        -1250000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_33",
+    "expectedCanonical": "{\"idx\":33,\"nested\":[-12500000000000,12500000000000],\"val\":-12500000000000}",
+    "expectedHash": "sha256:e6219c6c18fb9969df856430e92ca643e11fc36b592dc951cefae24922681d8a",
+    "input": {
+      "idx": 33,
+      "val": -12500000000000,
+      "nested": [
+        -12500000000000,
+        12500000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_34",
+    "expectedCanonical": "{\"idx\":34,\"nested\":[125000000000000,-125000000000000],\"val\":125000000000000}",
+    "expectedHash": "sha256:6602b0214ab1098647c27cddc1136152d361f1a6c73f416ed55e17714d387774",
+    "input": {
+      "idx": 34,
+      "val": 125000000000000,
+      "nested": [
+        125000000000000,
+        -125000000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_35",
+    "expectedCanonical": "{\"idx\":35,\"nested\":[-1250000000000000,1250000000000000],\"val\":-1250000000000000}",
+    "expectedHash": "sha256:a9864ac83c15fbf87c264bec7f6e857908c6efdde28607e3b9fd948af239989d",
+    "input": {
+      "idx": 35,
+      "val": -1250000000000000,
+      "nested": [
+        -1250000000000000,
+        1250000000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_36",
+    "expectedCanonical": "{\"idx\":36,\"nested\":[12500000000000000,-12500000000000000],\"val\":12500000000000000}",
+    "expectedHash": "sha256:0d8ad40385c5c0a962dc288316ea89cf952c81a81516e22c551295b0604613b7",
+    "input": {
+      "idx": 36,
+      "val": 12500000000000000,
+      "nested": [
+        12500000000000000,
+        -12500000000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_37",
+    "expectedCanonical": "{\"idx\":37,\"nested\":[-125000000000000000,125000000000000000],\"val\":-125000000000000000}",
+    "expectedHash": "sha256:818aa47b5c299859b8e0d80da944e875ad7edf737d23859181b8e93272e654bf",
+    "input": {
+      "idx": 37,
+      "val": -125000000000000000,
+      "nested": [
+        -125000000000000000,
+        125000000000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_38",
+    "expectedCanonical": "{\"idx\":38,\"nested\":[1250000000000000000,-1250000000000000000],\"val\":1250000000000000000}",
+    "expectedHash": "sha256:d856a3df351e75bf83e1f0c38e8b4aa7149a0d7233250fdd0cca4b21c469eea1",
+    "input": {
+      "idx": 38,
+      "val": 1250000000000000000,
+      "nested": [
+        1250000000000000000,
+        -1250000000000000000
+      ]
+    }
+  },
+  {
+    "name": "ieee754_exp_grid_39",
+    "expectedCanonical": "{\"idx\":39,\"nested\":[-12500000000000000000,12500000000000000000],\"val\":-12500000000000000000}",
+    "expectedHash": "sha256:8a0933739b24a506870e5508855f584284aa46e819defbd45c556675e9e3c6f9",
+    "input": {
+      "idx": 39,
+      "val": -12500000000000000000,
+      "nested": [
+        -12500000000000000000,
+        12500000000000000000
+      ]
+    }
+  }
+]

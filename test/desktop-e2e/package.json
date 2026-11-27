@@ -1,0 +1,18 @@
+{
+  "name": "inchwise-desktop-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Opaque-box E2E test suite and deterministic mock cluster for Inchwise 4.0 desktop",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "selfcheck": "node run-desktop-e2e.mjs --mode selfcheck --tier all --verbose",
+    "selfcheck:fi04": "node run-desktop-e2e.mjs --mode selfcheck --tier all --feature FI-04 --verbose",
+    "test:app": "node run-desktop-e2e.mjs --mode app --tier all --verbose"
+  },
+  "dependencies": {
+    "playwright": "1.64.1"
+  }
+}

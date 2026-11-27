@@ -1,8 +1,132 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { probeChromeCandidates, resolveChromeBin, supportDefault } from './config.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const SAFE_ENV_KEYS = new Set([
+  'HOME', 'USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING',
+  'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'OS',
+  'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',
+  'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)',
+  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'HOMEDRIVE', 'HOMEPATH',
+]);
+
+export function parseWindowsNetstatPid(stdout, port) {
+  const portStr = String(Number(port));
+  if (!portStr || portStr === 'NaN') return '';
+  let fallbackPid = '';
+  for (const rawLine of String(stdout || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 5) continue;
+    const proto = parts[0].toUpperCase();
+    const localAddr = parts[1];
+    const state = parts[3].toUpperCase();
+    const pid = parts[4];
+    if (proto !== 'TCP' || state !== 'LISTENING') continue;
+    if (!/^\d+$/.test(pid) || Number(pid) <= 0) continue;
+    const colon = localAddr.lastIndexOf(':');
+    if (colon < 0) continue;
+    const host = localAddr.slice(0, colon);
+    const p = localAddr.slice(colon + 1);
+    if (p !== portStr) continue;
+    if (host === '127.0.0.1' || host === '[::1]') return pid;
+    if (!fallbackPid) fallbackPid = pid;
+  }
+  return fallbackPid;
+}
+
+function listeningPidWin32(port, execFileSyncImpl = execFileSync) {
+  const numericPort = Number(port);
+  if (!Number.isInteger(numericPort) || numericPort <= 0) return '';
+  try {
+    const netstatOut = execFileSyncImpl('netstat', ['-ano', '-p', 'TCP'], {
+      windowsHide: true,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
+    });
+    const pid = parseWindowsNetstatPid(netstatOut, numericPort);
+    if (pid) return pid;
+  } catch {}
+  try {
+    const psOut = execFileSyncImpl('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `(Get-NetTCPConnection -LocalPort ${numericPort} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess)`,
+    ], {
+      windowsHide: true,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
+    });
+    const pid = String(psOut || '').trim().split(/\r?\n/)[0]?.trim() || '';
+    if (/^\d+$/.test(pid) && Number(pid) > 0) return pid;
+  } catch {}
+  return '';
+}
+
+export function commandMatchesProfileDir(command, candidate, isWin = process.platform === 'win32') {
+  const cleanCand = String(candidate || '').replace(/[\\/]+$/, '');
+  if (!cleanCand) return false;
+  const hay = isWin ? String(command || '').toLowerCase() : String(command || '');
+  const candNorm = isWin ? cleanCand.toLowerCase().replaceAll('\\', '/') : cleanCand;
+  const flag = '--user-data-dir';
+
+  let idx = 0;
+  while ((idx = hay.indexOf(flag, idx)) >= 0) {
+    let outerQuote = '';
+    let startIdx = idx;
+    if (idx > 0 && (hay[idx - 1] === '"' || hay[idx - 1] === "'")) {
+      outerQuote = hay[idx - 1];
+      startIdx = idx - 1;
+    }
+    const beforeOk = startIdx === 0 || /\s/.test(hay[startIdx - 1]);
+    if (beforeOk) {
+      let pos = idx + flag.length;
+      let sep = '';
+      if (hay[pos] === '=') {
+        sep = '=';
+        pos += 1;
+      } else if (!outerQuote && /\s/.test(hay[pos] || '')) {
+        sep = ' ';
+        while (pos < hay.length && /\s/.test(hay[pos])) pos += 1;
+      }
+
+      if (sep) {
+        let closeQuote = outerQuote;
+        if (!outerQuote && (hay[pos] === '"' || hay[pos] === "'")) {
+          closeQuote = hay[pos];
+          pos += 1;
+        }
+        const valueSlice = hay.slice(pos, pos + candNorm.length);
+        const matches = isWin
+          ? valueSlice.replaceAll('\\', '/') === candNorm
+          : valueSlice === candNorm;
+        if (matches) {
+          let afterPos = pos + candNorm.length;
+          while (isWin && (hay[afterPos] === '/' || hay[afterPos] === '\\')) {
+            afterPos += 1;
+          }
+          if (closeQuote) {
+            if (hay[afterPos] === closeQuote) {
+              afterPos += 1;
+              if (afterPos === hay.length || /\s/.test(hay[afterPos])) return true;
+            }
+          } else if (afterPos === hay.length || /\s/.test(hay[afterPos])) {
+            return true;
+          }
+        }
+      }
+    }
+    idx += flag.length;
+  }
+  return false;
+}
 
 /// Chrome processes this Node process started: quit on SIGTERM (the app's timeout) so no signed-in Chrome is left
 /// with its debugging port open after the run that opened it is gone.
@@ -10,19 +134,36 @@ const launchedPids = new Set();
 export function killLaunchedChrome() {
   for (const pid of launchedPids) {
     try { process.kill(pid, 'SIGTERM'); } catch {}
+    if (process.platform === 'win32') {
+      try {
+        execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      } catch {}
+    }
   }
   launchedPids.clear();
 }
 
 export function createChromeShim(profileCfg, deps = {}) {
+  const platform = deps.platform ?? process.platform;
+  const envSource = deps.env ?? process.env;
   const port = Number(profileCfg.chromePort);
   const profileDir = profileCfg.userDataDir;
-  const chromeBin = profileCfg.chromeBin || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const fetchImpl = deps.fetch || globalThis.fetch;
   const WebSocketImpl = deps.WebSocket || globalThis.WebSocket;
   const spawnImpl = deps.spawn || spawn;
   const fsImpl = deps.fs || fs;
-  const processCommand = deps.processCommand || listeningCommand;
+  const execFileSyncImpl = deps.execFileSync || execFileSync;
+  const existsSyncFn = deps.existsSync || ((p) => {
+    try { return fsImpl.existsSync ? fsImpl.existsSync(p) : fs.existsSync(p); }
+    catch { return false; }
+  });
+  const chromeBin = resolveChromeBin(profileCfg.chromeBin, {
+    platform,
+    env: envSource,
+    existsSync: existsSyncFn,
+  });
+  const processCommand = deps.processCommand
+    || ((p) => listeningCommand(p, { platform, execFileSync: execFileSyncImpl }));
 
   if (!port || !profileDir) {
     throw new Error(`品牌 Chrome Profile 配置不完整：port=${port}, userDataDir=${profileDir}`);
@@ -56,11 +197,13 @@ export function createChromeShim(profileCfg, deps = {}) {
       // Nobody can say whose Chrome this is: stop rather than read (or later close) another session.
       throw new Error(`说不清端口 ${port} 上运行的是谁的 Chrome，已停止，没有读取任何页面`);
     }
+    const isWin = platform === 'win32';
+    const pathMod = isWin ? path.win32 : path;
     const candidates = [profileDir];
-    const support = process.env.INCHWISE_SUPPORT || path.join(process.env.HOME || '/tmp', 'Library', 'Application Support');
-    const key = profileCfg.key || path.basename(profileDir);
-    const legacy = path.join(support, 'CutLoomSidecar', 'profiles', key);
-    const current = path.join(support, 'Inchwise', 'sidecar', 'profiles', key);
+    const support = supportDefault(deps.supportRoot, { platform, env: envSource });
+    const key = profileCfg.key || pathMod.basename(profileDir);
+    const legacy = pathMod.join(support, 'CutLoomSidecar', 'profiles', key);
+    const current = pathMod.join(support, 'Inchwise', 'sidecar', 'profiles', key);
     for (const candidate of [legacy, current]) {
       if (!candidates.includes(candidate)) candidates.push(candidate);
     }
@@ -70,12 +213,10 @@ export function createChromeShim(profileCfg, deps = {}) {
     };
     // Match the complete argument. Searching each known path also handles spaces in a profile folder while keeping
     // the strict prefix boundary (profiles/modian must not match profiles/modian-old).
-    const own = candidates.some((candidate) => {
-      const flag = `--user-data-dir=${candidate}`;
-      const at = command.indexOf(flag);
-      if (at < 0 || !/^(\s|$)/.test(command.slice(at + flag.length, at + flag.length + 1))) return false;
-      return candidate === profileDir || sameDirectory(candidate, profileDir);
-    });
+    const own = candidates.some((candidate) => (
+      commandMatchesProfileDir(command, candidate, isWin)
+      && (candidate === profileDir || sameDirectory(candidate, profileDir))
+    ));
     if (!own) {
       throw new Error(`端口 ${port} 上运行的不是「${profileCfg.brand}」的专用 Chrome，已停止，没有读取任何页面`);
     }
@@ -92,6 +233,10 @@ export function createChromeShim(profileCfg, deps = {}) {
     if (running) {
       assertOwnProfile();
     } else {
+      if (!chromeBin) {
+        const probed = probeChromeCandidates({ platform, env: envSource }).join('、');
+        throw new Error(`未找到可用的 Chrome 或 Microsoft Edge（msedge.exe）。已探测：${probed || '无'}。请在 sidecar/config.json 配置 chromeBin 或设置 INCHWISE_CHROME_BIN。`);
+      }
       // Signed-in sessions live here: only this user may read the folder.
       fsImpl.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
       const args = [
@@ -106,16 +251,32 @@ export function createChromeShim(profileCfg, deps = {}) {
         '--window-size=1500,1000',
       ];
       // Only what Chrome needs from the environment: no webhooks or keys for the pages it opens.
-      const env = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING']
-        .filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
-      const child = spawnImpl(chromeBin, args, { detached: true, stdio: 'ignore', env });
+      const env = {};
+      for (const [k, v] of Object.entries(envSource)) {
+        if (v !== undefined && SAFE_ENV_KEYS.has(k.toUpperCase())) {
+          env[k] = v;
+        }
+      }
+      let spawnError = null;
+      const spawnOpts = { detached: true, stdio: 'ignore', env };
+      if (platform === 'win32') spawnOpts.windowsHide = false;
+      const child = spawnImpl(chromeBin, args, spawnOpts);
+      if (child && typeof child.on === 'function') {
+        child.on('error', (err) => { spawnError = err; });
+      }
       if (child && typeof child.unref === 'function') child.unref();
       if (child?.pid) {
         childPid = child.pid;
         launchedPids.add(child.pid);
       }
       for (let i = 0; i < 30; i++) {
+        if (spawnError) {
+          throw new Error(`启动「${profileCfg.brand}」专用浏览器失败（${chromeBin}）：${spawnError.message}`);
+        }
         await sleep(500);
+        if (spawnError) {
+          throw new Error(`启动「${profileCfg.brand}」专用浏览器失败（${chromeBin}）：${spawnError.message}`);
+        }
         try {
           await version();
           break;
@@ -131,9 +292,21 @@ export function createChromeShim(profileCfg, deps = {}) {
     try { fsImpl.chmodSync(profileDir, 0o700); } catch {}
     if (foreground) {
       try {
-        const pid = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN']).toString().trim().split('\n')[0];
-        if (pid) {
-          execFileSync('osascript', ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`]);
+        if (platform === 'win32') {
+          const pid = listeningPidWin32(port, execFileSyncImpl);
+          if (pid) {
+            execFileSyncImpl('powershell.exe', [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `(New-Object -ComObject WScript.Shell).AppActivate(${pid}) | Out-Null`,
+            ], { windowsHide: true, stdio: 'ignore', timeout: 3000 });
+          }
+        } else {
+          const pid = execFileSyncImpl('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN']).toString().trim().split('\n')[0];
+          if (pid && /^\d+$/.test(pid)) {
+            execFileSyncImpl('osascript', ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`]);
+          }
         }
       } catch {
         // Optional foreground bring-up
@@ -325,13 +498,26 @@ export function createChromeShim(profileCfg, deps = {}) {
   return { profileCfg, launchChrome, adoptTargets, closeConnection, shutdownIfLaunched, chrome };
 }
 
-/// The command line of the process listening on `port`, or '' when that can't be told (no lsof, nothing listening).
-function listeningCommand(port) {
+/// The command line of the process listening on `port`, or '' when that can't be told (no lsof/netstat, nothing listening).
+export function listeningCommand(port, deps = {}) {
+  const platform = deps.platform ?? process.platform;
+  const execFileSyncImpl = deps.execFileSync || execFileSync;
   try {
-    const pid = execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { stdio: ['ignore', 'pipe', 'ignore'] })
+    if (platform === 'win32') {
+      const pid = listeningPidWin32(port, execFileSyncImpl);
+      if (!pid) return '';
+      const psCmd = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`;
+      return String(execFileSyncImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
+        windowsHide: true,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 5000,
+      }) || '').trim();
+    }
+    const pid = execFileSyncImpl('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { stdio: ['ignore', 'pipe', 'ignore'] })
       .toString().trim().split('\n')[0];
     if (!pid) return '';
-    return execFileSync('ps', ['-ww', '-o', 'command=', '-p', pid], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    return execFileSyncImpl('ps', ['-ww', '-o', 'command=', '-p', pid], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   } catch {
     return '';
   }

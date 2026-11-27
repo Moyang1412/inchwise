@@ -1,0 +1,1477 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  color: var(--sketch-ink);
+  background-color: var(--sketch-paper);
+  accent-color: var(--sketch-brand-blue);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+input[type='checkbox'] {
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  margin: 0;
+  cursor: pointer;
+}
+
+:where(a:any-link, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--sketch-ink-strong-border);
+  outline-offset: 2px;
+}
+
+/* Scrollbar customization (never animate scrollbar-color) */
+.sketch-scrollable {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sketch-scrollbar-thumb) var(--sketch-scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .sketch-scrollable {
+    scrollbar-width: auto;
+  }
+
+  .sketch-scrollable::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .sketch-scrollable::-webkit-scrollbar-thumb {
+    background: var(--sketch-scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  .sketch-scrollable::-webkit-scrollbar-track {
+    background: var(--sketch-scrollbar-track);
+  }
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* ── App Split Shell ─────────────────────────────────────────────── */
+.sketch-app-shell {
+  display: flex;
+  height: 100vh;
+  min-height: 540px;
+  background-color: var(--sketch-paper);
+  color: var(--sketch-ink);
+  overflow: hidden;
+}
+
+.sketch-sidebar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: var(--sketch-sidebar-paper);
+  border-right: 1px solid var(--sketch-ink-faint);
+  padding: var(--space-md) var(--space-sm);
+  user-select: none;
+  transition: width var(--duration-standard) var(--ease-sketch);
+}
+
+.sketch-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-xs) var(--space-md);
+}
+
+.sketch-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.sketch-brand-title {
+  font-size: var(--text-section-title);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sketch-sidebar-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-sidebar-collapse-btn:hover {
+  background-color: var(--sketch-ink-wash);
+  color: var(--sketch-ink);
+}
+
+.sketch-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sketch-nav-item-btn {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  border: 1.1px solid transparent;
+  background: transparent;
+  color: var(--sketch-ink);
+  text-align: left;
+}
+
+.sketch-nav-item-btn:hover {
+  background-color: var(--sketch-ink-wash);
+}
+
+.sketch-nav-item-btn[aria-current='page'] {
+  background-color: var(--sketch-card-paper);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    var(--sketch-hatch-stroke) 5px 6px
+  );
+  border-color: var(--sketch-ink-strong-border);
+  box-shadow: var(--shadow-card);
+  font-weight: 600;
+}
+
+.sketch-nav-item-leading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sketch-nav-item-label {
+  font-size: var(--text-list-title);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sketch-nav-shortcut {
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+  font-family: var(--font-mono);
+}
+
+.sketch-sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: var(--space-md);
+  border-top: 1px dashed var(--sketch-ink-faint);
+}
+
+.sketch-sidebar-status-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background-color: var(--sketch-subtle-paper);
+  border: 1px solid var(--sketch-ink-faint);
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+}
+
+/* ── Main Content & PageBackdrop ─────────────────────────────────── */
+.sketch-main-viewport {
+  flex: 1 1 auto;
+  min-width: 440px;
+  height: 100%;
+  overflow-y: auto;
+  position: relative;
+}
+
+.sketch-backdrop {
+  position: relative;
+  min-height: 100%;
+  background-color: var(--sketch-paper);
+  isolation: isolate;
+}
+
+.sketch-backdrop-grid {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 440px;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--sketch-grid-line) 0.5px, transparent 0.5px),
+    linear-gradient(to bottom, var(--sketch-grid-line) 0.5px, transparent 0.5px);
+  background-size: 24px 24px;
+  background-position: 24px 24px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+}
+
+.sketch-backdrop-dots {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 420px;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(
+    circle at 8px 8px,
+    var(--sketch-backdrop-dot) 0.8px,
+    transparent 0.9px
+  );
+  background-size: 16px 16px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.35) 45%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 0.35) 45%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.sketch-backdrop-content {
+  position: relative;
+  z-index: 1;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-xl) var(--space-xl) var(--space-xxl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.sketch-page-enter {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-page-enter {
+    animation: sketch-page-reveal var(--duration-standard) var(--ease-sketch) both;
+  }
+}
+
+@keyframes sketch-page-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── SketchCard ──────────────────────────────────────────────────── */
+.sketch-card {
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+  text-align: left;
+  transition: transform var(--duration-quick) ease;
+}
+
+button.sketch-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+
+.sketch-card--radius-sm {
+  border-radius: var(--radius-sm);
+}
+
+.sketch-card--radius-md {
+  border-radius: var(--radius-md);
+}
+
+.sketch-card--radius-lg {
+  border-radius: var(--radius-lg);
+}
+
+.sketch-card--radius-sheet {
+  border-radius: var(--radius-sheet);
+}
+
+.sketch-card--raised {
+  background-color: var(--sketch-card-paper);
+  border: 1px solid var(--sketch-ink-border);
+  box-shadow: var(--shadow-card);
+}
+
+.sketch-card--subtle {
+  background-color: var(--sketch-subtle-paper);
+  border: 1px solid transparent;
+}
+
+.sketch-card--plain {
+  background-color: transparent;
+  border: 1px solid transparent;
+}
+
+.sketch-card--hatched {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    var(--sketch-hatch-stroke) 5px 6px
+  );
+}
+
+.sketch-card--selected {
+  background-color: var(--sketch-ink-wash);
+  border: 1px solid var(--sketch-ink-strong-border);
+}
+
+.sketch-card--interactive {
+  cursor: pointer;
+}
+
+.sketch-card--interactive:hover {
+  background-color: var(--sketch-subtle-paper);
+  border-color: var(--sketch-ink-strong-border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-card--interactive:active {
+    transform: scale(0.985);
+  }
+}
+
+/* ── SketchButton ────────────────────────────────────────────────── */
+.sketch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 14px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-body);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition:
+    opacity var(--duration-quick) ease,
+    transform var(--duration-quick) ease;
+}
+
+.sketch-btn--sm {
+  min-width: 24px;
+  min-height: 26px;
+  padding: 4px 10px;
+  font-size: var(--text-secondary);
+}
+
+.sketch-btn--full {
+  width: 100%;
+}
+
+.sketch-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sketch-btn--primaryInk {
+  background-color: var(--sketch-primary-fill);
+  color: var(--sketch-primary-text);
+  border-color: var(--sketch-primary-fill);
+}
+
+.sketch-btn--primaryInk:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.sketch-btn--quiet {
+  background-color: var(--sketch-card-paper);
+  color: var(--sketch-ink);
+  border-color: var(--sketch-ink-border);
+}
+
+.sketch-btn--quiet:hover:not(:disabled) {
+  background-color: var(--sketch-subtle-paper);
+  border-color: var(--sketch-ink-strong-border);
+}
+
+.sketch-btn--inline {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 3px 6px;
+  background: transparent;
+  color: var(--sketch-link-blue);
+  border-color: transparent;
+}
+
+.sketch-btn--inline:hover:not(:disabled) {
+  background-color: var(--sketch-ink-wash);
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-btn:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+}
+
+/* ── DeltaBadge ──────────────────────────────────────────────────── */
+.sketch-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.sketch-delta--up {
+  color: var(--sketch-delta-up);
+}
+
+.sketch-delta--down {
+  color: var(--sketch-delta-down);
+}
+
+.sketch-delta--flat {
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-delta--hatched {
+  padding: 3px 9px;
+  border-radius: 9999px;
+  background-color: var(--sketch-card-paper);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 4.75px,
+    var(--sketch-hatch-stroke) 4.75px 5.5px
+  );
+  border: 0.9px solid var(--sketch-ink-border);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  max-width: 168px;
+}
+
+.sketch-delta--pill {
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.sketch-delta--inline {
+  font-size: var(--text-secondary);
+  font-weight: 600;
+}
+
+.sketch-delta--md {
+  font-size: var(--text-secondary);
+}
+
+/* ── Diagnostic / KeySetupPrompt Banners ─────────────────────────── */
+.sketch-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border-radius: 8px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+}
+
+.sketch-banner--warning {
+  border-color: var(--sketch-warning-amber);
+  background-color: color-mix(in srgb, var(--sketch-warning-amber) 12%, var(--sketch-card-paper));
+}
+
+.sketch-banner--info {
+  border-color: var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.sketch-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.sketch-banner-title {
+  margin: 0;
+  font-size: var(--text-section-title);
+  font-weight: 600;
+}
+
+.sketch-banner-desc {
+  margin: 0;
+  font-size: var(--text-secondary);
+  color: var(--sketch-ink-muted);
+  word-break: break-word;
+}
+
+.sketch-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.sketch-key-prompt-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  font-size: var(--text-secondary);
+  color: var(--sketch-ink-muted);
+}
+
+/* ── LineArtEmptyState & SVG Animations ──────────────────────────── */
+.sketch-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--space-sm);
+  padding: var(--space-xl) var(--space-lg);
+}
+
+.sketch-empty-title {
+  margin: 0;
+  font-size: var(--text-page-title);
+  font-weight: 600;
+  color: var(--sketch-ink);
+}
+
+.sketch-empty-subtitle {
+  margin: 0;
+  max-width: 420px;
+  font-size: var(--text-body);
+  color: var(--sketch-ink-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-art-bob {
+    animation: sketch-art-bob 1.8s ease-in-out infinite alternate;
+  }
+  .sketch-art-pencil {
+    animation: sketch-art-pencil 1.4s ease-in-out infinite alternate;
+  }
+  .sketch-art-sprout {
+    transform-origin: 70px 74px;
+    animation: sketch-art-sprout 2.2s ease-in-out infinite alternate;
+  }
+  .sketch-art-filmstrip {
+    animation: sketch-art-filmstrip 0.9s linear infinite;
+  }
+  .sketch-art-pulse-dot {
+    transform-origin: 104px 24px;
+    animation: sketch-art-pulse-dot 1.8s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes sketch-art-bob {
+  from {
+    transform: translateY(-2px);
+  }
+  to {
+    transform: translateY(2px);
+  }
+}
+
+@keyframes sketch-art-pencil {
+  from {
+    transform: translateY(-2.5px);
+  }
+  to {
+    transform: translateY(2.5px);
+  }
+}
+
+@keyframes sketch-art-sprout {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes sketch-art-filmstrip {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-28px);
+  }
+}
+
+@keyframes sketch-art-pulse-dot {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.25);
+  }
+}
+
+/* ── Native Modal <dialog> ───────────────────────────────────────── */
+dialog.sketch-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--sketch-ink-strong-border);
+  border-radius: var(--radius-sheet);
+  background-color: var(--sketch-card-paper);
+  color: var(--sketch-ink);
+  box-shadow: 4px 4px 0 var(--sketch-ink-shadow);
+  overflow: hidden;
+}
+
+dialog.sketch-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.sketch-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.sketch-dialog::backdrop {
+  background: rgba(15, 15, 18, 0.45);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sketch-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-xl);
+  border-bottom: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-sidebar-paper);
+}
+
+.sketch-dialog-header > div:first-child {
+  min-width: 0;
+}
+
+.sketch-dialog-title {
+  margin: 0;
+  font-size: var(--text-page-title);
+  font-weight: 700;
+}
+
+.sketch-dialog-subtitle {
+  margin: 4px 0 0;
+  font-size: var(--text-secondary);
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-dialog-body {
+  padding: var(--space-xl);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.sketch-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-xl);
+  border-top: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-sidebar-paper);
+}
+
+/* ── Forms & Option Cards ────────────────────────────────────────── */
+.sketch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sketch-field-label {
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  color: var(--sketch-ink);
+}
+
+.sketch-field-hint {
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-paper);
+  color: var(--sketch-ink);
+  font-size: var(--text-body);
+}
+
+.sketch-input:focus {
+  border-color: var(--sketch-ink-strong-border);
+}
+
+.sketch-option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: var(--space-md);
+}
+
+.sketch-option-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  text-align: left;
+}
+
+.sketch-option-card:hover {
+  background-color: var(--sketch-subtle-paper);
+  border-color: var(--sketch-ink-strong-border);
+}
+
+.sketch-option-card[data-selected='true'] {
+  background-color: var(--sketch-ink-wash);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    var(--sketch-hatch-stroke) 5px 6px
+  );
+  border-color: var(--sketch-ink-strong-border);
+  box-shadow: var(--shadow-card);
+}
+
+.sketch-option-select-btn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  flex: 1 1 auto;
+}
+
+.sketch-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.sketch-chip {
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+.sketch-chip[aria-pressed='true'],
+.sketch-chip[aria-selected='true'] {
+  background-color: var(--sketch-primary-fill);
+  color: var(--sketch-primary-text);
+  border-color: var(--sketch-primary-fill);
+}
+
+.sketch-feedback {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  font-size: var(--text-secondary);
+}
+
+.sketch-feedback--ok {
+  border-color: var(--sketch-positive-green);
+  background-color: color-mix(in srgb, var(--sketch-positive-green) 10%, var(--sketch-card-paper));
+  color: var(--sketch-positive-green);
+}
+
+.sketch-feedback--error {
+  border-color: var(--sketch-negative-red);
+  background-color: color-mix(in srgb, var(--sketch-negative-red) 10%, var(--sketch-card-paper));
+  color: var(--sketch-negative-red);
+}
+
+/* ── Page Header & Grid Helpers ──────────────────────────────────── */
+.sketch-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.sketch-page-title {
+  margin: 0;
+  font-size: var(--text-overview-title);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.sketch-page-subtitle {
+  margin: 4px 0 0;
+  font-size: var(--text-secondary);
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-md);
+}
+
+.sketch-kpi-label {
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+  margin: 0 0 4px;
+}
+
+.sketch-kpi-value {
+  font-size: var(--text-statistic);
+  font-weight: 600;
+  margin: 0;
+}
+
+.sketch-mono {
+  font-family: var(--font-mono);
+}
+
+.sketch-step-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-caption);
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-step-pill {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--sketch-ink-border);
+  background: var(--sketch-card-paper);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sketch-step-pill[data-active='true'] {
+  background: var(--sketch-primary-fill);
+  color: var(--sketch-primary-text);
+  border-color: var(--sketch-primary-fill);
+  font-weight: 600;
+}
+
+/* ── Global Undo Toast Region ────────────────────────────────────── */
+.sketch-toast-region {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  max-width: min(460px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.sketch-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--sketch-ink-strong-border);
+  background-color: var(--sketch-card-paper);
+  color: var(--sketch-ink);
+  box-shadow: var(--shadow-toast);
+}
+
+.sketch-toast--ok {
+  border-color: var(--sketch-positive-green);
+}
+
+.sketch-toast--error {
+  border-color: var(--sketch-negative-red);
+}
+
+.sketch-toast-text {
+  font-size: var(--text-secondary);
+  font-weight: 500;
+}
+
+.sketch-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-toast {
+    animation: sketch-page-reveal var(--duration-reveal) var(--ease-sketch) both;
+  }
+}
+
+/* ── SystemHealthBar & Progress Bars ─────────────────────────────── */
+.sketch-health-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sketch-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  font-size: var(--text-caption);
+  color: var(--sketch-ink);
+}
+
+.sketch-health-pill:hover {
+  background-color: var(--sketch-subtle-paper);
+  border-color: var(--sketch-ink-strong-border);
+}
+
+.sketch-health-pill[data-level='attention'] {
+  border-color: var(--sketch-warning-amber);
+  background-color: color-mix(in srgb, var(--sketch-warning-amber) 12%, var(--sketch-card-paper));
+}
+
+.sketch-health-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  background-color: var(--sketch-ink-muted);
+}
+
+.sketch-health-pill[data-level='ok'] .sketch-health-dot {
+  background-color: var(--sketch-positive-green);
+}
+
+.sketch-health-pill[data-level='attention'] .sketch-health-dot {
+  background-color: var(--sketch-warning-amber);
+}
+
+.sketch-progress-track {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--sketch-ink-wash);
+  border: 1px solid var(--sketch-ink-faint);
+}
+
+.sketch-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--sketch-primary-fill);
+  transition: width var(--duration-standard) var(--ease-sketch);
+}
+
+.sketch-progress-fill--warning {
+  background-color: var(--sketch-warning-amber);
+}
+
+.sketch-progress-fill--danger {
+  background-color: var(--sketch-negative-red);
+}
+
+/* ── Today Page: Hero, Filter Bar, Chart, Platform Cards, Peek, Works ── */
+.sketch-today-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.sketch-follower-total {
+  font-size: var(--text-follower-total);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.sketch-segmented-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+  gap: 2px;
+}
+
+.sketch-segmented-btn {
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-segmented-btn[aria-pressed='true'] {
+  background-color: var(--sketch-card-paper);
+  color: var(--sketch-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 1px var(--sketch-ink-shadow);
+}
+
+.sketch-select {
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  color: var(--sketch-ink);
+  font-size: var(--text-secondary);
+}
+
+.sketch-chart-container {
+  position: relative;
+  width: 100%;
+}
+
+.sketch-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  outline: none;
+}
+
+.sketch-chart-tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 20;
+  width: 240px;
+  pointer-events: none;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-strong-border);
+  background-color: var(--sketch-card-paper);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-caption);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sketch-platform-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+
+@media (min-width: 1120px) {
+  .sketch-platform-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.sketch-platform-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.sketch-platform-card-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: var(--space-sm);
+  border-top: 1px dashed var(--sketch-ink-faint);
+}
+
+.sketch-peek-popover {
+  margin-top: var(--space-sm);
+  padding: var(--space-lg);
+  border-radius: var(--radius-popover);
+  border: 1px solid var(--sketch-ink-strong-border);
+  background-color: var(--sketch-card-paper);
+  box-shadow: 3px 3px 0 var(--sketch-ink-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.sketch-peek-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-md);
+}
+
+.sketch-peek-account-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.sketch-works-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: var(--space-md);
+}
+
+@media (min-width: 1120px) {
+  .sketch-works-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.sketch-work-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+}
+
+.sketch-work-tile:hover {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.sketch-work-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.sketch-work-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sketch-work-cover-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--sketch-subtle-paper);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    var(--sketch-hatch-stroke) 5px 6px
+  );
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-work-today-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background-color: var(--sketch-primary-fill);
+  color: var(--sketch-primary-text);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* ── Accounts Page & AccountConnectModal ─────────────────────────── */
+.sketch-accounts-layout {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .sketch-accounts-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sketch-brand-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.sketch-account-detail-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.sketch-avatar-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-secondary);
+  font-weight: 700;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.sketch-avatar-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sketch-table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--sketch-ink-faint);
+  border-radius: var(--radius-md);
+}
+
+.sketch-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-secondary);
+}
+
+.sketch-table th,
+.sketch-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--sketch-ink-faint);
+  vertical-align: middle;
+}
+
+.sketch-table th {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--sketch-ink-muted);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.sketch-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.sketch-table tbody tr[data-selected='true'] {
+  background-color: var(--sketch-ink-wash);
+}
+
+.sketch-conflict-alert {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-warning-amber);
+  background-color: color-mix(in srgb, var(--sketch-warning-amber) 14%, var(--sketch-card-paper));
+  font-size: var(--text-secondary);
+  color: var(--sketch-ink);
+}
+
+.sketch-platform-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+@media (max-width: 560px) {
+  .sketch-platform-tile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sketch-platform-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  text-align: center;
+}
+
+.sketch-platform-tile[aria-pressed='true'] {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-ink-wash);
+  box-shadow: var(--shadow-card);
+}
+
+.sketch-platform-tile:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.sketch-candidate-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--sketch-ink-strong-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+/* ── Settings Page Tools & Preview ───────────────────────────────── */
+.sketch-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-md);
+}
+
+.sketch-tool-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.sketch-command-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-paper);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.sketch-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  border: 1px solid var(--sketch-ink-border);
+}
+
+.sketch-badge--ok {
+  border-color: var(--sketch-positive-green);
+  color: var(--sketch-positive-green);
+}
+
+.sketch-badge--warn {
+  border-color: var(--sketch-warning-amber);
+  color: var(--sketch-warning-amber);
+}
+
+.sketch-badge--muted {
+  color: var(--sketch-ink-muted);
+}

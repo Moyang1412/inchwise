@@ -21,10 +21,30 @@ export class ChromeDriver {
       globalThis.chrome = this.shim.chrome;
       return this.pluginLibs;
     }
-    const pubPath = path.join(this.config.pluginDir, 'lib/publish.js');
-    const cdpPath = path.join(this.config.pluginDir, 'lib/cdp.js');
-    if (!fs.existsSync(pubPath) || !fs.existsSync(cdpPath)) {
-      throw new Error(`找不到 mdldm-maitian-publisher 插件目录或核心模块：${this.config.pluginDir}`);
+    const pubPath = this.config.pluginDir ? path.join(this.config.pluginDir, 'lib/publish.js') : '';
+    const cdpPath = this.config.pluginDir ? path.join(this.config.pluginDir, 'lib/cdp.js') : '';
+    if (!pubPath || !fs.existsSync(pubPath) || !fs.existsSync(cdpPath)) {
+      globalThis.chrome = this.shim.chrome;
+      this.pluginLibs = {
+        pub: null,
+        cdp: {
+          evaluate: async (tabId, expression) => {
+            const res = await this.shim.chrome.debugger.sendCommand(
+              { tabId },
+              'Runtime.evaluate',
+              { expression, awaitPromise: true, returnByValue: true },
+            );
+            if (res?.exceptionDetails) {
+              const msg = res.exceptionDetails.exception?.description
+                || res.exceptionDetails.text
+                || 'Runtime.evaluate failed';
+              throw new Error(msg);
+            }
+            return res?.result?.value;
+          },
+        },
+      };
+      return this.pluginLibs;
     }
     globalThis.chrome = this.shim.chrome;
     const pub = await import(pathToFileURL(pubPath).href);

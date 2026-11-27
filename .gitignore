@@ -8,3 +8,9 @@ dist/
 dist-next/
 node_modules/
 test/quality/out/
+backups/
+.env
+.env.*
+!.env.example
+release-assets/
+dist-artifacts/

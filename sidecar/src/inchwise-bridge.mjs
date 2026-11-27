@@ -15,7 +15,17 @@ export function runInchwiseCLI(config, cliArgs, { rootOverride } = {}) {
   if (effectiveRoot && !fullArgs.includes('--root')) {
     fullArgs.push('--root', effectiveRoot);
   }
-  const stdout = execFileSync(bin, fullArgs, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
+  const isWin = process.platform === 'win32';
+  const execOpts = {
+    encoding: 'utf8',
+    maxBuffer: 10 * 1024 * 1024,
+    ...(isWin ? { windowsHide: true } : {}),
+  };
+  if (isWin && /\.(cmd|bat)$/i.test(bin)) {
+    const comspec = process.env.ComSpec || 'cmd.exe';
+    return execFileSync(comspec, ['/d', '/s', '/c', bin, ...fullArgs], execOpts);
+  }
+  const stdout = execFileSync(bin, fullArgs, execOpts);
   return stdout;
 }
 

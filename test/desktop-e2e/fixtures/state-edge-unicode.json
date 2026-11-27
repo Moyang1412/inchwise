@@ -1,0 +1,39 @@
+{
+  "protocol": "media-workbench/core",
+  "schemaVersion": 2,
+  "hashAlgorithm": "canonical-json-v1",
+  "stateId": "00000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "updatedAt": "2026-11-26T00:00:00Z",
+  "coreMeta": {
+    "stateHash": "sha256:c905956fac981c6996e00ceee3d0d214eec1559190ad1f93e50c7e81e1a6f393",
+    "revision": 1
+  },
+  "episodes": [],
+  "releases": [],
+  "accounts": [],
+  "metricSnapshots": [],
+  "assets": [],
+  "draftVersions": [],
+  "generationRuns": [],
+  "proposals": [],
+  "decisions": [],
+  "utf16Edge": {
+    "": 1,
+    "🚀": 2,
+    "a": 3
+  },
+  "numbers": [
+    0,
+    -0,
+    0.1,
+    1e-7,
+    0.000001,
+    100000000000000000000,
+    1e+21,
+    9007199254740991,
+    -9007199254740991,
+    9007199254740992
+  ],
+  "strings": "a/b\"\\\b\t\n\f\r\u0001中文"
+}

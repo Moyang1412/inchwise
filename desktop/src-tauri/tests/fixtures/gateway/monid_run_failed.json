@@ -1,0 +1,6 @@
+{
+  "runId": "run_mock_failed_001",
+  "status": "FAILED",
+  "cost": { "value": 0.0 },
+  "error": { "code": "UPSTREAM_ERROR", "message": "upstream failed" }
+}

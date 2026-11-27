@@ -1,0 +1,13 @@
+{
+  "balance": {
+    "value": 18.75,
+    "currency": "USD"
+  },
+  "held": {
+    "value": 0.25,
+    "currency": "USD"
+  },
+  "topup": {
+    "dashboard": "https://monid.ai/dashboard"
+  }
+}

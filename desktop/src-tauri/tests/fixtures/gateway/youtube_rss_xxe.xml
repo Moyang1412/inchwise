@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE foo [
+  <!ENTITY xxe SYSTEM "file:///etc/passwd">
+]>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <yt:videoId>BadXXE001</yt:videoId>
+    <title>&xxe;</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=BadXXE001"/>
+    <published>2026-11-20T12:00:00+00:00</published>
+  </entry>
+</feed>

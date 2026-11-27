@@ -1,0 +1,1034 @@
+import type {
+  AccountDto,
+  WorkGrowthSampleDto,
+  WorkReviewChecklist,
+  WorkReviewNoteDto,
+  WorkspaceSnapshotDto,
+} from '../api';
+import { formatCompactNumber, normalizePlatformName } from '../components/sketchbook';
+import { addDaysToCivilDay, getLocalTodayDay } from './followerTrends';
+
+export type ReviewBasis = '播放' | '赞';
+export type ReviewPerformanceFilter = 'all' | 'outperform' | 'underperform';
+
+export const SHORTCOMINGS_STARTERS = [
+  '开头慢',
+  '节奏拖',
+  '信息太满',
+  '画面单调',
+  '标题不准',
+  '结尾仓促',
+] as const;
+
+export const IMPROVEMENTS_STARTERS = [
+  '先给结论',
+  '砍掉铺垫',
+  '加对比画面',
+  '只讲一件事',
+  '标题带数字',
+] as const;
+
+export const COMMENT_SUPPORTED_PLATFORMS = new Set(['B站', '抖音', '小红书', 'YouTube']);
+
+export interface SplitTitleResult {
+  title: string;
+  caption: string | null;
+}
+
+const CLOSING_PUNCTUATION = new Set(['！', '？', '!', '?', '。', '」', '』', '”', '）', ')']);
+const OPENING_QUOTES = new Set(['「', '『', '“', '（', '(']);
+
+function isHanChar(ch: string): boolean {
+  return /[\u4e00-\u9fff]/.test(ch);
+}
+
+function isDigitChar(ch: string): boolean {
+  return /[0-9]/.test(ch);
+}
+
+export function splitWorkTitle(rawTitle: string, platform: string): SplitTitleResult {
+  const normPlatform = normalizePlatformName(platform);
+  const clean = (rawTitle ?? '').trim();
+  if (!clean) {
+    return { title: '未命名作品', caption: null };
+  }
+  if (normPlatform !== '抖音') {
+    return { title: clean, caption: null };
+  }
+
+  const lines = clean.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let headlineSource = '';
+  let headlineLineIndex = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const withoutTags = lines[i].replace(/[#＃][^\s#＃]+/g, '').trim();
+    if (withoutTags) {
+      headlineSource = withoutTags;
+      headlineLineIndex = i;
+      break;
+    }
+  }
+  if (!headlineSource || headlineLineIndex < 0) {
+    return { title: clean, caption: null };
+  }
+
+  const chars = Array.from(headlineSource);
+  let cutIndex: number | null = null;
+  for (let i = 6; i < Math.min(chars.length - 1, 41); i++) {
+    const ch = chars[i];
+    if (ch === ' ' || ch === '\u3000' || ch === '\u00A0') {
+      const prev = chars[i - 1] ?? '';
+      let nextIdx = i + 1;
+      while (
+        nextIdx < chars.length &&
+        (chars[nextIdx] === ' ' || chars[nextIdx] === '\u3000' || chars[nextIdx] === '\u00A0')
+      ) {
+        nextIdx += 1;
+      }
+      const next = chars[nextIdx] ?? '';
+      if (
+        CLOSING_PUNCTUATION.has(prev) ||
+        (isHanChar(prev) && (isHanChar(next) || isDigitChar(next) || OPENING_QUOTES.has(next)))
+      ) {
+        cutIndex = i;
+        break;
+      }
+    }
+  }
+
+  let title: string;
+  let remainder: string | null = null;
+  if (cutIndex !== null) {
+    title = chars.slice(0, cutIndex).join('').trim();
+    const restInline = chars.slice(cutIndex + 1).join('').trim();
+    const otherLines = lines.slice(headlineLineIndex + 1).join(' ').trim();
+    const combined = [restInline, otherLines].filter(Boolean).join(' ').trim();
+    remainder = combined || null;
+  } else if (chars.length > 40) {
+    title = `${chars.slice(0, 30).join('')}…`;
+    remainder = clean;
+  } else {
+    title = headlineSource;
+    const otherLines = lines.slice(headlineLineIndex + 1).join(' ').trim();
+    remainder = otherLines && otherLines !== title ? otherLines : null;
+  }
+
+  if (remainder && remainder.startsWith(title) && !title.endsWith('…')) {
+    const stripped = remainder.slice(title.length).trim();
+    remainder = stripped || null;
+  }
+
+  return { title: title || clean, caption: remainder };
+}
+
+export interface ReviewWorkItem {
+  id: string;
+  rawWorkId: string;
+  reviewKey: string;
+  accountId: string;
+  brand: string;
+  platform: string;
+  accountName: string;
+  accountNotes: string;
+  accountUrl: string;
+  rawTitle: string;
+  title: string;
+  caption: string | null;
+  url: string | null;
+  publishedAt: string | null;
+  publishedDay: string | null;
+  fetchedAt: string | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  collects: number | null;
+  previousValues: Record<string, number> | null;
+  coverUrl: string | null;
+  pageIndex: number | null;
+  basis: ReviewBasis;
+  basisValue: number | null;
+  note: WorkReviewNoteDto | null;
+  hasReview: boolean;
+}
+
+export function buildReviewKey(platform: string, workId: string): string {
+  return `${normalizePlatformName(platform)}:${workId}`;
+}
+
+export function getWorkReviewNote(
+  workReviews: Record<string, WorkReviewNoteDto> | undefined,
+  platform: string,
+  workId: string,
+): WorkReviewNoteDto | null {
+  if (!workReviews) return null;
+  const key = buildReviewKey(platform, workId);
+  return workReviews[key] ?? workReviews[workId] ?? null;
+}
+
+export function isReviewNotePopulated(note: WorkReviewNoteDto | null | undefined): boolean {
+  if (!note) return false;
+  return Boolean(
+    (note.localVideoPath && note.localVideoPath.trim()) ||
+      note.shortcomings.trim() ||
+      note.improvements.trim(),
+  );
+}
+
+export function buildReviewWorkItems(
+  snapshot: WorkspaceSnapshotDto | null,
+): ReviewWorkItem[] {
+  if (!snapshot) return [];
+  const accountById = new Map<string, AccountDto>();
+  for (const acc of snapshot.accounts) {
+    accountById.set(acc.id, acc);
+  }
+
+  const seen = new Set<string>();
+  const items: ReviewWorkItem[] = [];
+
+  for (const [accountId, works] of Object.entries(snapshot.followerWorks ?? {})) {
+    const acc = accountById.get(accountId);
+    if (!acc) continue;
+    const platform = normalizePlatformName(acc.platform);
+
+    for (const work of works ?? []) {
+      const dedupKey = `${accountId}::${work.id}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+
+      const { title, caption } = splitWorkTitle(work.title, platform);
+      const dayMatch = work.publishedAt ? /^(\d{4}-\d{2}-\d{2})/.exec(work.publishedAt) : null;
+      const isHiddenPlaysPlatform =
+        platform === '抖音' || platform === '小红书' || platform === '视频号';
+      const basis: ReviewBasis =
+        (isHiddenPlaysPlatform || work.views === null || work.views === 0) &&
+        work.likes !== null
+          ? '赞'
+          : '播放';
+      const basisValue = basis === '播放' ? work.views : work.likes;
+      const reviewKey = buildReviewKey(platform, work.id);
+      const note = getWorkReviewNote(snapshot.workReviews, platform, work.id);
+      const hasReview = isReviewNotePopulated(note);
+
+      items.push({
+        id: `${accountId}::${work.id}`,
+        rawWorkId: work.id,
+        reviewKey,
+        accountId,
+        brand: acc.brand,
+        platform,
+        accountName: acc.displayName,
+        accountNotes: acc.notes,
+        accountUrl: acc.url,
+        rawTitle: work.title,
+        title,
+        caption,
+        url: work.url,
+        publishedAt: work.publishedAt,
+        publishedDay: dayMatch ? dayMatch[1] : null,
+        fetchedAt: work.fetchedAt,
+        views: work.views,
+        likes: work.likes,
+        comments: work.comments,
+        shares: work.shares,
+        collects: work.collects,
+        previousValues: work.previousValues,
+        coverUrl: work.coverUrl,
+        pageIndex: work.pageIndex,
+        basis,
+        basisValue,
+        note,
+        hasReview,
+      });
+    }
+  }
+
+  items.sort((a, b) => {
+    const pubA = a.publishedAt ?? '';
+    const pubB = b.publishedAt ?? '';
+    if (pubA && !pubB) return -1;
+    if (!pubA && pubB) return 1;
+    if (pubA !== pubB) return pubB.localeCompare(pubA);
+
+    const fetchA = a.fetchedAt ?? '';
+    const fetchB = b.fetchedAt ?? '';
+    if (fetchA !== fetchB) return fetchB.localeCompare(fetchA);
+
+    if (a.accountId !== b.accountId) return a.accountId.localeCompare(b.accountId);
+    const pageA = a.pageIndex ?? Number.MAX_SAFE_INTEGER;
+    const pageB = b.pageIndex ?? Number.MAX_SAFE_INTEGER;
+    if (pageA !== pageB) return pageA - pageB;
+    return a.rawWorkId.localeCompare(b.rawWorkId);
+  });
+
+  return items;
+}
+
+export const MINIMUM_PEERS = 3;
+
+export interface VersusResult {
+  text: string;
+  shortText: string;
+  tone: -1 | 0 | 1;
+  ratio: number;
+}
+
+export function computeMedian(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) {
+    return sorted[mid];
+  }
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function computeVersus(own: number, median: number): VersusResult {
+  if (median <= 0) {
+    return { text: '持平', shortText: '持平', tone: 0, ratio: 1 };
+  }
+  const ratio = own / median;
+  const diffPct = (ratio - 1) * 100;
+  if (Math.abs(diffPct) < 5) {
+    return { text: '持平', shortText: '持平', tone: 0, ratio };
+  }
+  if (diffPct >= 99.5) {
+    const mult = ratio >= 999 ? '999+' : ratio.toFixed(1);
+    return {
+      text: `是平常的 ${mult} 倍`,
+      shortText: `↑${mult}倍`,
+      tone: 1,
+      ratio,
+    };
+  }
+  const absPct = Math.round(Math.abs(diffPct));
+  const tone: -1 | 0 | 1 = ratio >= 1.2 ? 1 : ratio <= 0.8 ? -1 : 0;
+  if (diffPct > 0) {
+    return {
+      text: `比平常高 ${absPct}%`,
+      shortText: `↑${absPct}%`,
+      tone,
+      ratio,
+    };
+  }
+  return {
+    text: `比平常低 ${absPct}%`,
+    shortText: `↓${absPct}%`,
+    tone,
+    ratio,
+  };
+}
+
+export interface PeerDotPoint {
+  workId: string;
+  rawWorkId: string;
+  title: string;
+  value: number;
+  isCurrent: boolean;
+}
+
+export interface WorkMetricComparison {
+  minimumPeers: number;
+  peerCount: number;
+  basisMedian: number | null;
+  versus: VersusResult | null;
+  rank: number | null;
+  totalWithOwn: number;
+  verdictBadge: string;
+  verdictHeadline: string;
+  verdictAdvice: string;
+  peerDots: PeerDotPoint[];
+  medianRates: {
+    likeRate: number | null;
+    commentRate: number | null;
+    shareRate: number | null;
+    collectRate: number | null;
+  };
+}
+
+export function computeReviewPace(
+  work: ReviewWorkItem,
+  allWorks: ReviewWorkItem[],
+): { label: string; tone: -1 | 0 | 1 } | null {
+  if (work.basisValue === null || work.basisValue <= 0) return null;
+  const peerValues = allWorks
+    .filter(
+      (w) =>
+        w.accountId === work.accountId &&
+        w.rawWorkId !== work.rawWorkId &&
+        w.basis === work.basis &&
+        w.basisValue !== null &&
+        w.basisValue > 0,
+    )
+    .map((w) => w.basisValue as number);
+  if (peerValues.length < MINIMUM_PEERS) return null;
+  const median = computeMedian(peerValues);
+  if (median === null || median <= 0) return null;
+  const v = computeVersus(work.basisValue, median);
+  if (v.tone === 0) return null;
+  return { label: v.shortText, tone: v.tone };
+}
+
+export function computeWorkComparison(
+  work: ReviewWorkItem,
+  allWorks: ReviewWorkItem[],
+): WorkMetricComparison {
+  const peers = allWorks.filter(
+    (w) =>
+      w.accountId === work.accountId &&
+      w.rawWorkId !== work.rawWorkId &&
+      w.basis === work.basis &&
+      w.basisValue !== null &&
+      w.basisValue > 0,
+  );
+  const peerValues = peers.map((w) => w.basisValue as number);
+  const peerCount = peerValues.length;
+  const ownVal = work.basisValue;
+
+  const rateMedians = (key: 'likes' | 'comments' | 'shares' | 'collects'): number | null => {
+    const rates: number[] = [];
+    for (const p of peers) {
+      const denom = p.basis === '播放' ? p.views : p.likes;
+      const num = p[key];
+      if (denom && denom > 0 && num !== null && num >= 0) {
+        rates.push(num / denom);
+      }
+    }
+    return rates.length >= MINIMUM_PEERS ? computeMedian(rates) : null;
+  };
+
+  const medianRates = {
+    likeRate: work.basis === '播放' ? rateMedians('likes') : null,
+    commentRate: rateMedians('comments'),
+    shareRate: rateMedians('shares'),
+    collectRate: rateMedians('collects'),
+  };
+
+  if (ownVal === null || ownVal <= 0) {
+    return {
+      minimumPeers: MINIMUM_PEERS,
+      peerCount,
+      basisMedian: null,
+      versus: null,
+      rank: null,
+      totalWithOwn: peerCount,
+      verdictBadge: '还没有数据',
+      verdictHeadline: `这条作品暂无${work.basis}数据`,
+      verdictAdvice: '刷新一次账号作品数据后，这里会自动对比同类作品平常表现。',
+      peerDots: [],
+      medianRates,
+    };
+  }
+
+  const allSameBasis = [...peers, work].filter(
+    (w) => w.basisValue !== null && w.basisValue > 0,
+  );
+  const sortedDesc = [...allSameBasis].sort(
+    (a, b) => (b.basisValue ?? 0) - (a.basisValue ?? 0),
+  );
+  const rankIdx = sortedDesc.findIndex((w) => w.rawWorkId === work.rawWorkId);
+  const rank = rankIdx >= 0 ? rankIdx + 1 : null;
+
+  const peerDots: PeerDotPoint[] = [...allSameBasis]
+    .sort((a, b) => (a.basisValue ?? 0) - (b.basisValue ?? 0))
+    .map((w) => ({
+      workId: w.id,
+      rawWorkId: w.rawWorkId,
+      title: w.title,
+      value: w.basisValue as number,
+      isCurrent: w.rawWorkId === work.rawWorkId,
+    }));
+
+  if (peerCount < MINIMUM_PEERS) {
+    return {
+      minimumPeers: MINIMUM_PEERS,
+      peerCount,
+      basisMedian: null,
+      versus: null,
+      rank,
+      totalWithOwn: allSameBasis.length,
+      verdictBadge: '样本还少',
+      verdictHeadline: `${work.basis} ${formatCompactNumber(ownVal)}，同账号已有 ${allSameBasis.length} 条可比作品`,
+      verdictAdvice: `至少需要 ${MINIMUM_PEERS} 条同平台历史作品才能算出可靠的中位数基准，继续发满后再看规律。`,
+      peerDots,
+      medianRates,
+    };
+  }
+
+  const basisMedian = computeMedian(peerValues)!;
+  const versus = computeVersus(ownVal, basisMedian);
+  const ratio = ownVal / basisMedian;
+
+  let verdictBadge = '正常发挥';
+  let verdictAdvice = '与账号平常水平接近，可重点检查评论区提问和互动转化细节。';
+  if (ratio >= 1.2) {
+    verdictBadge = '跑赢平常';
+    verdictAdvice = '明显高于平时中位数！回看前 3 秒钩子和选题切入点，沉淀成下次可复用的套路。';
+  } else if (ratio >= 1.05) {
+    verdictBadge = '略高于平常';
+    verdictAdvice = '比平常略好一点，看看是标题还是开头留存拉动了这波表现。';
+  } else if (ratio <= 0.8) {
+    verdictBadge = '低于平常';
+    verdictAdvice = '明显低于平时中位数。重点回看前 5 秒是否拖沓、封面标题是否让观众摸不着头脑。';
+  } else if (ratio <= 0.95) {
+    verdictBadge = '略低于平常';
+    verdictAdvice = '略低于平常中位数，记下一条具体可改的小动作，下条马上验证。';
+  }
+
+  const verdictHeadline =
+    versus.tone === 0
+      ? `${work.basis}与平常持平，${allSameBasis.length} 条里第 ${rank ?? '-'}`
+      : `${work.basis}${versus.text}，${allSameBasis.length} 条里第 ${rank ?? '-'}`;
+
+  return {
+    minimumPeers: MINIMUM_PEERS,
+    peerCount,
+    basisMedian,
+    versus,
+    rank,
+    totalWithOwn: allSameBasis.length,
+    verdictBadge,
+    verdictHeadline,
+    verdictAdvice,
+    peerDots,
+    medianRates,
+  };
+}
+
+export interface GrowthPoint {
+  ageHours: number;
+  value: number;
+}
+
+export interface WorkGrowthComparisonResult {
+  basis: ReviewBasis;
+  points: GrowthPoint[];
+  medianCurve: GrowthPoint[];
+  ownNow: number | null;
+  medianNow: number | null;
+  peersNow: number;
+  ageText: string;
+  summaryLine: string;
+  hiddenOlderNoSamples: boolean;
+  waitingHint: string | null;
+}
+
+function parseTimestampMs(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : null;
+}
+
+function buildWorkCurve(
+  work: ReviewWorkItem,
+  samples: WorkGrowthSampleDto[],
+): GrowthPoint[] {
+  const pubMs = parseTimestampMs(work.publishedAt);
+  if (pubMs === null) return [];
+  const metricKey = work.basis === '播放' ? 'views' : 'likes';
+
+  const rawPoints: GrowthPoint[] = [];
+  for (const sample of samples) {
+    const atMs = parseTimestampMs(sample.at);
+    const val = sample.values[metricKey];
+    if (atMs === null || typeof val !== 'number' || !Number.isFinite(val)) continue;
+    const ageHours = Math.max(0, (atMs - pubMs) / 3_600_000);
+    rawPoints.push({ ageHours, value: val });
+  }
+  rawPoints.sort((a, b) => a.ageHours - b.ageHours);
+  if (rawPoints.length === 0) return [];
+
+  // Deduplicate identical ageHours keeping latest value
+  const deduped: GrowthPoint[] = [];
+  for (const pt of rawPoints) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && Math.abs(prev.ageHours - pt.ageHours) < 1e-4) {
+      prev.value = pt.value;
+    } else {
+      deduped.push({ ...pt });
+    }
+  }
+
+  // Origin anchor (0, 0) if first point is within 48 hours (2 days)
+  if (deduped[0].ageHours > 0 && deduped[0].ageHours <= 48) {
+    deduped.unshift({ ageHours: 0, value: 0 });
+  }
+  return deduped;
+}
+
+function interpolateCurveAt(curve: GrowthPoint[], ageHours: number): number | null {
+  if (curve.length === 0) return null;
+  if (ageHours < curve[0].ageHours || ageHours > curve[curve.length - 1].ageHours) {
+    return null;
+  }
+  for (let i = 0; i < curve.length; i++) {
+    if (Math.abs(curve[i].ageHours - ageHours) < 1e-6) {
+      return curve[i].value;
+    }
+    if (i + 1 < curve.length && curve[i + 1].ageHours >= ageHours) {
+      const a = curve[i];
+      const b = curve[i + 1];
+      const span = b.ageHours - a.ageHours;
+      if (span <= 0) return b.value;
+      const ratio = (ageHours - a.ageHours) / span;
+      return a.value + (b.value - a.value) * ratio;
+    }
+  }
+  return null;
+}
+
+function formatAgeLabel(ageHours: number): string {
+  if (ageHours < 1) return `发布 ${Math.max(1, Math.round(ageHours * 60))} 分钟`;
+  if (ageHours < 48) return `发布 ${Math.round(ageHours)} 小时`;
+  return `发布 ${Math.round(ageHours / 24)} 天`;
+}
+
+export function computeWorkGrowthComparison(
+  work: ReviewWorkItem,
+  samplesByWorkId: Record<string, WorkGrowthSampleDto[]>,
+  allAccountWorks: ReviewWorkItem[],
+  nowMs: number = Date.now(),
+): WorkGrowthComparisonResult {
+  // Strictly scope growth samples to works currently owned in followerWorks (M1-4 Caveat 2)
+  const validWorks = allAccountWorks.filter(
+    (w) => w.accountId === work.accountId && w.basis === work.basis,
+  );
+  const ownSamples = samplesByWorkId[work.rawWorkId] ?? [];
+  const ownCurve = buildWorkCurve(work, ownSamples);
+  const pubMs = parseTimestampMs(work.publishedAt);
+  const ageDaysFromPub = pubMs !== null ? (nowMs - pubMs) / 86_400_000 : 999;
+
+  if (ownCurve.length === 0) {
+    const within30Days = ageDaysFromPub <= 30;
+    return {
+      basis: work.basis,
+      points: [],
+      medianCurve: [],
+      ownNow: work.basisValue,
+      medianNow: null,
+      peersNow: 0,
+      ageText: '',
+      summaryLine: '',
+      hiddenOlderNoSamples: !within30Days,
+      waitingHint: within30Days
+        ? `每次刷新作品都会记下这条的${work.basis}数，每天自动刷新一次，过两天这里就能看到它怎么涨。`
+        : null,
+    };
+  }
+
+  const maxAge = ownCurve[ownCurve.length - 1].ageHours;
+  const ownNow = ownCurve[ownCurve.length - 1].value;
+  const ageText = formatAgeLabel(maxAge);
+
+  const peerCurves = validWorks
+    .filter((w) => w.rawWorkId !== work.rawWorkId)
+    .map((w) => buildWorkCurve(w, samplesByWorkId[w.rawWorkId] ?? []))
+    .filter((c) => c.length >= 2);
+
+  const steps = 25;
+  const medianCurve: GrowthPoint[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = (maxAge * i) / steps;
+    const vals: number[] = [];
+    for (const pc of peerCurves) {
+      const v = interpolateCurveAt(pc, t);
+      if (v !== null) vals.push(v);
+    }
+    if (vals.length >= MINIMUM_PEERS) {
+      const med = computeMedian(vals);
+      if (med !== null) {
+        medianCurve.push({ ageHours: t, value: med });
+      }
+    }
+  }
+
+  const nowPeerVals: number[] = [];
+  for (const pc of peerCurves) {
+    const v = interpolateCurveAt(pc, maxAge);
+    if (v !== null) nowPeerVals.push(v);
+  }
+  const peersNow = nowPeerVals.length;
+  const medianNow = peersNow >= MINIMUM_PEERS ? computeMedian(nowPeerVals) : null;
+
+  let summaryLine: string;
+  if (medianNow !== null) {
+    const vs = computeVersus(ownNow, medianNow);
+    summaryLine = `${ageText}：${work.basis} ${formatCompactNumber(ownNow)}，${peersNow} 条作品同龄时平常 ${formatCompactNumber(medianNow)}，${vs.text}`;
+  } else {
+    summaryLine = `${ageText}：${work.basis} ${formatCompactNumber(ownNow)}（同龄历史样本不足 ${MINIMUM_PEERS} 条，暂未生成对比中位线）`;
+  }
+
+  return {
+    basis: work.basis,
+    points: ownCurve,
+    medianCurve,
+    ownNow,
+    medianNow,
+    peersNow,
+    ageText,
+    summaryLine,
+    hiddenOlderNoSamples: false,
+    waitingHint: null,
+  };
+}
+
+export function buildReviewChecklist(
+  localVideoPath: string | null | undefined,
+  shortcomings: string,
+  improvements: string,
+): WorkReviewChecklist {
+  const hasVideo = Boolean(localVideoPath && localVideoPath.trim());
+  const hasShort = Boolean(shortcomings.trim());
+  const hasImp = Boolean(improvements.trim());
+  return {
+    step1Compare: 'done',
+    step2Watch: hasVideo ? 'done' : 'todo',
+    step3Notes: hasShort && hasImp ? 'done' : hasShort || hasImp ? 'partial' : 'todo',
+  };
+}
+
+export interface PreviousReviewCallout {
+  workId: string;
+  rawWorkId: string;
+  shortTitle: string;
+  improvements: string;
+}
+
+export function findPreviousCallout(
+  current: ReviewWorkItem,
+  allWorks: ReviewWorkItem[],
+): PreviousReviewCallout | null {
+  const curPub = current.publishedAt ?? '';
+  const candidates = allWorks.filter((w) => {
+    if (w.accountId !== current.accountId || w.rawWorkId === current.rawWorkId) {
+      return false;
+    }
+    const imp = w.note?.improvements?.trim();
+    if (!imp) return false;
+    if (curPub && w.publishedAt) {
+      return w.publishedAt < curPub;
+    }
+    return true;
+  });
+  const target = candidates[0];
+  if (!target || !target.note) return null;
+  const shortTitle =
+    target.title.length > 18 ? `${target.title.slice(0, 18)}…` : target.title;
+  return {
+    workId: target.id,
+    rawWorkId: target.rawWorkId,
+    shortTitle,
+    improvements: target.note.improvements.trim(),
+  };
+}
+
+export interface ReviewPatternGroup {
+  label: string;
+  count: number;
+  medianValue: number;
+}
+
+export interface ReviewPatternDimension {
+  title: string;
+  summary: string;
+  groups: ReviewPatternGroup[];
+}
+
+export interface ReviewPatternsResult {
+  sampleCount: number;
+  enoughSamples: boolean;
+  dimensions: ReviewPatternDimension[];
+  commonShortcomings: Array<{ label: string; count: number }>;
+}
+
+export function computeReviewPatterns(
+  works: ReviewWorkItem[],
+  brand?: string | null,
+  nowMs: number = Date.now(),
+): ReviewPatternsResult {
+  const scoped = brand ? works.filter((w) => w.brand === brand) : works;
+  const mature = scoped.filter((w) => {
+    if (w.basisValue === null || w.basisValue <= 0) return false;
+    const pubMs = parseTimestampMs(w.publishedAt);
+    if (pubMs === null) return false;
+    return nowMs - pubMs >= 7 * 86_400_000;
+  });
+
+  const commonShortcomingsMap = new Map<string, number>();
+  for (const w of scoped) {
+    const txt = w.note?.shortcomings ?? '';
+    for (const starter of SHORTCOMINGS_STARTERS) {
+      if (txt.includes(starter)) {
+        commonShortcomingsMap.set(starter, (commonShortcomingsMap.get(starter) ?? 0) + 1);
+      }
+    }
+  }
+  const commonShortcomings = Array.from(commonShortcomingsMap.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count);
+
+  if (mature.length < 8) {
+    return {
+      sampleCount: mature.length,
+      enoughSamples: false,
+      dimensions: [],
+      commonShortcomings,
+    };
+  }
+
+  const buildDim = (
+    title: string,
+    classifier: (w: ReviewWorkItem) => string | null,
+  ): ReviewPatternDimension | null => {
+    const buckets = new Map<string, number[]>();
+    for (const w of mature) {
+      const label = classifier(w);
+      if (!label) continue;
+      const list = buckets.get(label) ?? [];
+      list.push(w.basisValue as number);
+      buckets.set(label, list);
+    }
+    const groups: ReviewPatternGroup[] = [];
+    for (const [label, vals] of buckets.entries()) {
+      if (vals.length >= 3) {
+        const med = computeMedian(vals);
+        if (med !== null) {
+          groups.push({ label, count: vals.length, medianValue: med });
+        }
+      }
+    }
+    if (groups.length < 2) return null;
+    groups.sort((a, b) => b.medianValue - a.medianValue);
+    const best = groups[0];
+    const rest = groups[groups.length - 1];
+    const ratio = rest.medianValue > 0 ? best.medianValue / rest.medianValue : 1;
+    return {
+      title,
+      summary:
+        ratio >= 1.15
+          ? `「${best.label}」中位数 ${formatCompactNumber(best.medianValue)}，高于「${rest.label}」（${formatCompactNumber(rest.medianValue)}）`
+          : `各分组表现接近，${best.label}中位数 ${formatCompactNumber(best.medianValue)}`,
+      groups,
+    };
+  };
+
+  const dims: ReviewPatternDimension[] = [];
+  const timeSlotDim = buildDim('发布时段', (w) => {
+    const dt = w.publishedAt ? new Date(w.publishedAt) : null;
+    if (!dt || Number.isNaN(dt.getTime())) return null;
+    const h = dt.getHours();
+    if (h < 12) return '上午 (0-12点)';
+    if (h < 18) return '下午 (12-18点)';
+    return '晚间 (18-24点)';
+  });
+  if (timeSlotDim) dims.push(timeSlotDim);
+
+  const weekdayDim = buildDim('工作日 vs 周末', (w) => {
+    const dt = w.publishedAt ? new Date(w.publishedAt) : null;
+    if (!dt || Number.isNaN(dt.getTime())) return null;
+    const day = dt.getDay();
+    return day === 0 || day === 6 ? '周末' : '工作日';
+  });
+  if (weekdayDim) dims.push(weekdayDim);
+
+  const titleLenDim = buildDim('标题长度', (w) => {
+    const len = Array.from(w.title).length;
+    if (len <= 15) return '短标题 (<=15字)';
+    if (len <= 25) return '中标题 (16-25字)';
+    return '长标题 (>25字)';
+  });
+  if (titleLenDim) dims.push(titleLenDim);
+
+  const questionDim = buildDim('是否带问号', (w) =>
+    /[？?]/.test(w.title) ? '疑问句标题' : '陈述句标题',
+  );
+  if (questionDim) dims.push(questionDim);
+
+  return {
+    sampleCount: mature.length,
+    enoughSamples: true,
+    dimensions: dims,
+    commonShortcomings,
+  };
+}
+
+export interface WeeklyReportSummary {
+  weekStart: string;
+  weekEnd: string;
+  followerDelta: number | null;
+  prevWeekFollowerDelta: number | null;
+  publishedCount: number;
+  reviewedCount: number;
+  topWorks: Array<{
+    title: string;
+    platform: string;
+    basis: ReviewBasis;
+    value: number | null;
+    paceLabel: string | null;
+  }>;
+  commonShortcomings: string[];
+  nextSteps: string[];
+}
+
+export function getMondayOfWeek(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const dow = dt.getUTCDay(); // 0=Sun..6=Sat
+  const offset = dow === 0 ? -6 : 1 - dow;
+  return addDaysToCivilDay(day, offset);
+}
+
+export function getDefaultReportWeekStart(todayDay: string = getLocalTodayDay()): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayDay);
+  const thisMonday = getMondayOfWeek(todayDay);
+  if (m) {
+    const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (dt.getUTCDay() === 1) {
+      return addDaysToCivilDay(thisMonday, -7);
+    }
+  }
+  return thisMonday;
+}
+
+export function computeWeeklyReport(
+  snapshot: WorkspaceSnapshotDto | null,
+  works: ReviewWorkItem[],
+  weekStart: string,
+  brand?: string | null,
+): WeeklyReportSummary {
+  const weekEnd = addDaysToCivilDay(weekStart, 6);
+  const prevStart = addDaysToCivilDay(weekStart, -7);
+  const prevEnd = addDaysToCivilDay(weekStart, -1);
+
+  const scopedAccounts = (snapshot?.accounts ?? []).filter(
+    (a) => a.enabled && (!brand || a.brand === brand),
+  );
+  const scopedAccountIds = new Set(scopedAccounts.map((a) => a.id));
+
+  const sumFollowerDeltaForRange = (startDay: string, endDay: string): number | null => {
+    const baselineDay = addDaysToCivilDay(startDay, -1);
+    let totalDelta = 0;
+    let counted = 0;
+    for (const accId of scopedAccountIds) {
+      const snaps = (snapshot?.accountSnapshots ?? [])
+        .filter((s) => s.status === 'active' && s.accountId === accId)
+        .sort((a, b) => a.date.localeCompare(b.date));
+      const endSnap = [...snaps].reverse().find((s) => s.date >= startDay && s.date <= endDay);
+      const baseSnap = [...snaps].reverse().find((s) => s.date <= baselineDay);
+      if (endSnap && baseSnap) {
+        totalDelta += endSnap.followers - baseSnap.followers;
+        counted += 1;
+      }
+    }
+    return counted > 0 ? totalDelta : null;
+  };
+
+  const weekWorks = works.filter(
+    (w) =>
+      (!brand || w.brand === brand) &&
+      w.publishedDay !== null &&
+      w.publishedDay >= weekStart &&
+      w.publishedDay <= weekEnd,
+  );
+
+  const ranked = [...weekWorks].sort((a, b) => (b.basisValue ?? -1) - (a.basisValue ?? -1));
+  const topWorks = ranked.slice(0, 6).map((w) => {
+    const pace = computeReviewPace(w, works);
+    return {
+      title: w.title,
+      platform: w.platform,
+      basis: w.basis,
+      value: w.basisValue,
+      paceLabel: pace?.label ?? null,
+    };
+  });
+
+  const shortcomingsCount = new Map<string, number>();
+  const nextSteps: string[] = [];
+  let reviewedCount = 0;
+  for (const w of weekWorks) {
+    if (w.hasReview) reviewedCount += 1;
+    const sc = w.note?.shortcomings ?? '';
+    for (const s of SHORTCOMINGS_STARTERS) {
+      if (sc.includes(s)) {
+        shortcomingsCount.set(s, (shortcomingsCount.get(s) ?? 0) + 1);
+      }
+    }
+    const imp = w.note?.improvements?.trim();
+    if (imp) {
+      nextSteps.push(`${w.title}：${imp.split(/\r?\n/)[0]}`);
+    }
+  }
+
+  return {
+    weekStart,
+    weekEnd,
+    followerDelta: sumFollowerDeltaForRange(weekStart, weekEnd),
+    prevWeekFollowerDelta: sumFollowerDeltaForRange(prevStart, prevEnd),
+    publishedCount: weekWorks.length,
+    reviewedCount,
+    topWorks,
+    commonShortcomings: Array.from(shortcomingsCount.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k} (${v})`),
+    nextSteps: nextSteps.slice(0, 6),
+  };
+}
+
+export function formatWeeklyReportMarkdown(
+  report: WeeklyReportSummary,
+  brand?: string | null,
+): string {
+  const scope = brand ? `（${brand}）` : '（全账号）';
+  const lines: string[] = [
+    `# 创作周报 ${report.weekStart} ~ ${report.weekEnd} ${scope}`,
+    '',
+    `- 净增粉丝：${report.followerDelta !== null ? (report.followerDelta >= 0 ? `+${report.followerDelta}` : String(report.followerDelta)) : '暂无数据'}`,
+    `- 发布作品：${report.publishedCount} 条（已复盘 ${report.reviewedCount} 条）`,
+  ];
+  if (report.topWorks.length > 0) {
+    lines.push('', '## 本周作品表现');
+    for (const w of report.topWorks) {
+      const val = w.value !== null ? `${w.basis} ${formatCompactNumber(w.value)}` : '暂无数据';
+      const pace = w.paceLabel ? `（${w.paceLabel}）` : '';
+      lines.push(`- [${w.platform}] ${w.title} — ${val}${pace}`);
+    }
+  }
+  if (report.commonShortcomings.length > 0) {
+    lines.push('', `## 高频问题：${report.commonShortcomings.join('、')}`);
+  }
+  if (report.nextSteps.length > 0) {
+    lines.push('', '## 下周改进动作');
+    for (const step of report.nextSteps) {
+      lines.push(`- ${step}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function formatDayGroupTitle(day: string | null, todayDay: string): string {
+  if (!day) return '日期未知';
+  if (day === todayDay) return '今天';
+  if (day === addDaysToCivilDay(todayDay, -1)) return '昨天';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const dateNum = Number(m[3]);
+  const dt = new Date(Date.UTC(year, month - 1, dateNum));
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const wd = weekdays[dt.getUTCDay()] ?? '';
+  const todayYear = Number(todayDay.slice(0, 4));
+  if (year === todayYear) {
+    return `${month}月${dateNum}日 ${wd}`;
+  }
+  return `${year}年${month}月${dateNum}日 ${wd}`;
+}
+
+export function formatWorkTimeHHmm(iso: string | null): string | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return null;
+  return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+}

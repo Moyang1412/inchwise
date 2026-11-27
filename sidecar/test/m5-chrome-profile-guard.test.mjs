@@ -87,12 +87,12 @@ test('a renamed brand keeps its browser, and the built-in fallback never adds a 
     const renamed = write({ 莫扬Moyang: { key: 'moyang', chromePort: 9334 }, 墨点实验室: { key: 'modian', chromePort: 9333 } });
     assert.deepEqual(Object.keys(renamed.profiles).sort(), ['墨点实验室', '莫扬Moyang'].sort());
     assert.equal(resolveBrandProfile('莫扬', renamed).brand, '莫扬Moyang');
-    assert.match(resolveBrandProfile('莫扬', renamed).userDataDir, /profiles\/moyang$/);
+    assert.match(resolveBrandProfile('莫扬', renamed).userDataDir, /profiles[\\/]moyang$/);
 
     // An older config still says 「莫扬」: it keeps working, with no extra 「莫扬Moyang」 beside it.
     const old = write({ 莫扬: { chromePort: 9334 } });
     assert.deepEqual(Object.keys(old.profiles).sort(), ['墨点实验室', '莫扬'].sort());
-    assert.match(old.profiles['莫扬'].userDataDir, /profiles\/moyang$/);
+    assert.match(old.profiles['莫扬'].userDataDir, /profiles[\\/]moyang$/);
     const ports = Object.values(old.profiles).map((p) => p.chromePort);
     assert.equal(new Set(ports).size, ports.length);
   } finally {

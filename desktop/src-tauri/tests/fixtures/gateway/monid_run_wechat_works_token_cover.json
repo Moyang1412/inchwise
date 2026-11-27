@@ -1,0 +1,68 @@
+{
+  "runId": "run_mock_wx_works",
+  "status": "COMPLETED",
+  "cost": { "value": 0.01 },
+  "providerResponse": {
+    "httpStatus": 200
+  },
+  "output": {
+    "baseResponse": { "ret": 0 },
+    "up_continue": 0,
+    "last_buffer": "",
+    "object": [
+      {
+        "id": "1489000000000000001",
+        "feedNonceId": 9223372036854775810,
+        "create_time": 1763942400,
+        "like_count": 560,
+        "comment_count": 45,
+        "fav_count": 120,
+        "forward_count": 33,
+        "read_count": 18000,
+        "objectDesc": {
+          "description": "视频号封面Token拼接测试",
+          "media": [
+            {
+              "cover_url": "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1",
+              "cover_url_token": "mockTokenABC123",
+              "url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=mockstream1"
+            }
+          ]
+        }
+      },
+      {
+        "id": "1489000000000000002",
+        "feedNonceId": 9223372036854775811,
+        "create_time": 1763856000,
+        "like_count": 210,
+        "comment_count": 19,
+        "fav_count": 64,
+        "forward_count": 12,
+        "read_count": 7200,
+        "objectDesc": {
+          "description": "视频号拒绝视频流作封面测试",
+          "media": [
+            {
+              "cover_url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=mockvideostream",
+              "thumb_url": "https://finder.video.qq.com/251/20304/stodownload?m=mockthumb2",
+              "thumb_url_token": "mockTokenXYZ789"
+            }
+          ]
+        }
+      },
+      {
+        "id": "1489000000000000003",
+        "create_time": 1763769600,
+        "like_count": 15,
+        "objectDesc": {
+          "description": "纯视频流无封面应为空",
+          "media": [
+            {
+              "url": "https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=vidonly999"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

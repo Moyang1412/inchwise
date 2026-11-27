@@ -1,0 +1,113 @@
+{
+  "schemaNote": "Deterministic synthetic fixtures for Tier 3 pairwise and Tier 4 E2E scenarios. Zero real secrets or PII.",
+  "brandWorkspace": {
+    "brands": ["示例品牌A", "示例品牌B", "跨端品牌C"],
+    "accounts": [
+      {
+        "id": "acc_bili_mock_01",
+        "brand": "示例品牌A",
+        "platform": "B站",
+        "displayName": "测试创作者B站",
+        "handle": "10000001",
+        "followers": 12450,
+        "todayDelta": 180
+      },
+      {
+        "id": "acc_xhs_mock_01",
+        "brand": "示例品牌A",
+        "platform": "小红书",
+        "displayName": "测试小红书作者",
+        "handle": "640000000000000001000001",
+        "followers": 6800,
+        "todayDelta": 45
+      },
+      {
+        "id": "acc_dy_mock_01",
+        "brand": "示例品牌A",
+        "platform": "抖音",
+        "displayName": "测试抖音创作者",
+        "handle": "MS4wLjABAAAAmockDouyinSecUid0001",
+        "followers": 45200,
+        "todayDelta": 320
+      },
+      {
+        "id": "acc_wx_mock_01",
+        "brand": "示例品牌B",
+        "platform": "视频号",
+        "displayName": "测试视频号创作者",
+        "handle": "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+        "followers": 21300,
+        "todayDelta": 95
+      },
+      {
+        "id": "acc_yt_mock_01",
+        "brand": "示例品牌A",
+        "platform": "YouTube",
+        "displayName": "MockCreatorYT",
+        "handle": "UCmockChannel0000000001",
+        "followers": 98400,
+        "todayDelta": 420
+      },
+      {
+        "id": "acc_tt_mock_01",
+        "brand": "跨端品牌C",
+        "platform": "TikTok",
+        "displayName": "MockTikTokCreator",
+        "handle": "MS4wLjABAAAAmockTikTokSecUid0001",
+        "followers": 76500,
+        "todayDelta": 115
+      }
+    ]
+  },
+  "scheduleScenarios": {
+    "initial": {
+      "id": "sched_t4_01",
+      "title": "年终效率工具横评",
+      "brand": "示例品牌A",
+      "platforms": ["B站", "YouTube", "B站"],
+      "scheduledDay": "2026-12-31",
+      "status": "已排期",
+      "notes": "跨年发布对账场景",
+      "benchmarkVideoID": "bvid_mock00000001",
+      "linkedWorkID": null,
+      "createdAt": "2026-12-20T09:00:00Z",
+      "updatedAt": "2026-12-20T09:00:00Z"
+    },
+    "worksForReconcile": [
+      {
+        "id": "acc_bili_mock_01::BV1reconcile01",
+        "workID": "BV1reconcile01",
+        "accountID": "acc_bili_mock_01",
+        "brand": "示例品牌A",
+        "platform": "B站",
+        "title": "年终效率工具横评",
+        "publishedAt": "2027-01-01T08:30:00Z"
+      },
+      {
+        "id": "acc_yt_mock_01::yt_out_of_window",
+        "workID": "yt_out_of_window",
+        "accountID": "acc_yt_mock_01",
+        "brand": "示例品牌A",
+        "platform": "YouTube",
+        "title": "年终效率工具横评",
+        "publishedAt": "2027-01-02T10:00:00Z"
+      }
+    ]
+  },
+  "crossPlatformMigration": {
+    "extraCompat": {
+      "winLayout": {
+        "dpiScale": 1.25,
+        "themeFlag": 0,
+        "unicodeTags": ["跨端", "🚀", "\uE000"]
+      },
+      "nested": {
+        "level2": {
+          "level3": [
+            { "level4": { "level5": { "flag": true, "zero": 0, "negZero": -0, "empty": null } } }
+          ]
+        }
+      }
+    }
+  }
+}

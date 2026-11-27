@@ -1,0 +1,79 @@
+{
+  "work": {
+    "id": "BV1mock000001",
+    "platform": "B站",
+    "title": "示例复盘视频：脚本拆解",
+    "views": 15200,
+    "likes": 890
+  },
+  "comments": [
+    {
+      "id": "cmt_001",
+      "author": "测试匿名昵称_01",
+      "authorId": "uid_sensitive_9001",
+      "text": "前三秒对比数据很直观，一下就看懂了！",
+      "time": 1764000100,
+      "timeApproximate": false,
+      "timeText": "2026-11-25",
+      "likes": 128,
+      "ip": "198.51.100.42",
+      "replyTotal": 1,
+      "replies": [
+        {
+          "id": "cmt_001_r1",
+          "author": "敏感回复者A",
+          "authorId": "uid_sensitive_9002",
+          "text": "同感，节奏比上一期紧凑很多。",
+          "ip": "203.0.113.19",
+          "likes": 12
+        }
+      ]
+    },
+    {
+      "id": "cmt_002",
+      "author": "测试匿名昵称_02",
+      "authorId": "uid_sensitive_9003",
+      "text": "中间演示字号有点小，手机竖屏看不清参数。",
+      "time": 1764000200,
+      "timeApproximate": false,
+      "timeText": "2026-11-25",
+      "likes": 64,
+      "ip": "192.0.2.88",
+      "replyTotal": 0,
+      "replies": []
+    },
+    {
+      "id": "cmt_003",
+      "author": "测试匿名昵称_03",
+      "authorId": "uid_sensitive_9004",
+      "text": "希望能出个 Windows 端配置实操教程。",
+      "time": 1764000300,
+      "timeApproximate": false,
+      "timeText": "2026-11-25",
+      "likes": 35,
+      "ip": "上海",
+      "replyTotal": 0,
+      "replies": []
+    }
+  ],
+  "expectedInsightJson": {
+    "praisePoints": [
+      "前三秒数据对比直观，开场钩子留存表现好"
+    ],
+    "painPoints": [
+      "手机端演示字号偏小，关键参数不易辨认"
+    ],
+    "topicIdeas": [
+      "Windows 端完整配置与多端同步实操"
+    ],
+    "nextImprovement": "放大演示界面关键数字至 18pt 以上并增加特写切镜"
+  },
+  "benchmarkVideo": {
+    "id": "bvid_mock00000001",
+    "title": "对标拆解样片",
+    "author": "示例对标博主",
+    "summaryText": "高留存开场结构",
+    "transcript": "大家好，今天我们拆解三个关键指标。第一是前3秒停留率，第二是中段信息密度，第三是结尾评论引导。"
+  },
+  "expectedBenchmarkBreakdown": "1. 前 3 秒钩子与留人机制\n直接给出反常识数据对比，在前 3 秒确立观看理由。\n\n2. 内容结构与节奏脉络\n采用“结论先行—三段拆解—行动清单”的紧凑结构。\n\n3. 情绪转折与表达亮点\n通过前后收益反差制造好奇心并保持口播节奏。\n\n4. 互动引导与转化设计\n在结尾提出具体二选一问题引导评论区讨论。\n\n5. 可迁移借鉴清单（3 条具体可执行动作）\n- 开场 3 秒展示量化对比结果\n- 每 20 秒插入一次视觉节奏变化\n- 结尾保留单一明确互动问题"
+}

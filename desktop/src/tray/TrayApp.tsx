@@ -1,0 +1,475 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  hideTrayCard,
+  openAccountFromTray,
+  refreshAllAccounts,
+  showMainWindow,
+  subscribeRefreshProgress,
+  subscribeSystemThemeChanged,
+  type GatewayRefreshProgressEvent,
+} from '../api';
+import {
+  DeltaBadge,
+  PlatformLogo,
+  SketchButton,
+  TabularNumber,
+  getPlatformChartColor,
+  normalizePlatformName,
+} from '../components/sketchbook';
+import {
+  computeFollowerTrend,
+  formatHeroFollowers,
+  formatUpdateTimeLabel,
+  getLocalTodayDay,
+} from '../domain/followerTrends';
+import {
+  readUiPreferences,
+  useUiPreferences,
+} from '../state/preferences';
+import { useWorkspace } from '../state/workspace';
+import {
+  applyBackendSystemTheme,
+  setThemeOverride,
+  subscribeSystemTheme,
+} from '../styles/theme';
+import { TraySparkline } from './TraySparkline';
+
+const API_SUPPORTED_PLATFORMS = new Set([
+  'B站',
+  '小红书',
+  '抖音',
+  '视频号',
+  'YouTube',
+  'TikTok',
+]);
+
+export function TrayApp() {
+  const { snapshot, loading, refreshSnapshot } = useWorkspace();
+  const { preferences, reloadPreferences } = useUiPreferences();
+
+  const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
+  const [todayDay, setTodayDay] = useState<string>(() => getLocalTodayDay());
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshProgress, setRefreshProgress] =
+    useState<GatewayRefreshProgressEvent | null>(null);
+  const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  const syncPreferencesAndSnapshot = useCallback(() => {
+    reloadPreferences();
+    const nextDay = getLocalTodayDay();
+    setTodayDay((prev) => (prev === nextDay ? prev : nextDay));
+    void refreshSnapshot();
+  }, [reloadPreferences, refreshSnapshot]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const onFocus = () => {
+      syncPreferencesAndSnapshot();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncPreferencesAndSnapshot();
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        void hideTrayCard().catch(() => {});
+      }
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('keydown', onKeyDown);
+    const stopSystemTheme = subscribeSystemTheme(() => {
+      const latest = readUiPreferences();
+      setThemeOverride(latest.themeOverride);
+    });
+    let cancelled = false;
+    let stopBackendTheme: (() => void) | undefined;
+    void subscribeSystemThemeChanged((payload) => {
+      applyBackendSystemTheme(payload.theme);
+      const latest = readUiPreferences();
+      if (latest.themeOverride === 'system') {
+        setThemeOverride('system');
+      }
+    }).then((unlisten) => {
+      if (cancelled) {
+        unlisten();
+      } else {
+        stopBackendTheme = unlisten;
+      }
+    });
+
+    return () => {
+      mountedRef.current = false;
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('keydown', onKeyDown);
+      stopSystemTheme();
+      stopBackendTheme?.();
+    };
+  }, [syncPreferencesAndSnapshot]);
+
+  const trend = useMemo(
+    () =>
+      computeFollowerTrend(snapshot, {
+        days: 30,
+        brand: selectedBrand,
+        hiddenPlatforms: preferences.hiddenPlatforms,
+        today: todayDay,
+      }),
+    [snapshot, selectedBrand, preferences.hiddenPlatforms, todayDay],
+  );
+
+  // Clear selected brand if it no longer exists in multi-brand list
+  useEffect(() => {
+    if (
+      selectedBrand &&
+      (trend.availableBrands.length < 2 ||
+        !trend.availableBrands.includes(selectedBrand))
+    ) {
+      setSelectedBrand(null);
+    }
+  }, [selectedBrand, trend.availableBrands]);
+
+  const activeBrand =
+    trend.availableBrands.length > 1 &&
+    selectedBrand &&
+    trend.availableBrands.includes(selectedBrand)
+      ? selectedBrand
+      : null;
+
+  const partialTodayDelta = useMemo(() => {
+    const partials: number[] = [];
+    for (const series of trend.platformSeries) {
+      for (const acc of series.accounts) {
+        if (acc.todayDelta !== null) {
+          partials.push(acc.todayDelta);
+        }
+      }
+    }
+    if (partials.length === 0) return null;
+    return partials.reduce((sum, val) => sum + val, 0);
+  }, [trend.platformSeries]);
+
+  const heroTodayDelta = trend.todayDelta ?? partialTodayDelta;
+
+  const laggingSummary = useMemo(() => {
+    if (trend.laggingAccounts.length === 0) {
+      return null;
+    }
+    const tooltip = trend.laggingAccounts
+      .map((item) => `${normalizePlatformName(item.account.platform)} · ${item.account.displayName}`)
+      .join('\n');
+    return {
+      count: trend.laggingAccounts.length,
+      tooltip,
+    };
+  }, [trend.laggingAccounts]);
+
+  const latestCapturedAt = useMemo(() => {
+    let best: string | null = null;
+    for (const series of trend.platformSeries) {
+      if (
+        series.latestCapturedAt &&
+        (!best || series.latestCapturedAt > best)
+      ) {
+        best = series.latestCapturedAt;
+      }
+    }
+    return best ?? snapshot?.updatedAt ?? null;
+  }, [trend.platformSeries, snapshot?.updatedAt]);
+
+  const creds = snapshot?.credentialsStatus;
+  const gatewayConfigured = Boolean(
+    creds?.monid.configured || creds?.tikhub.configured,
+  );
+  const accounts = snapshot?.accounts ?? [];
+  const bindings = snapshot?.platformBindings ?? {};
+  const eligibleBoundAccounts = useMemo(
+    () =>
+      accounts.filter((a) => {
+        const plat = normalizePlatformName(a.platform);
+        return (
+          a.enabled && Boolean(bindings[a.id]) && API_SUPPORTED_PLATFORMS.has(plat)
+        );
+      }),
+    [accounts, bindings],
+  );
+
+  const canRefresh =
+    !refreshing && gatewayConfigured && eligibleBoundAccounts.length > 0;
+
+  const refreshDisabledReason = !gatewayConfigured
+    ? '请先在主窗口配置 Monid 或 TikHub 密钥'
+    : eligibleBoundAccounts.length === 0
+      ? '暂无支持自动刷新的已绑定账号'
+      : undefined;
+
+  const handleRefresh = async () => {
+    if (!canRefresh) return;
+    setRefreshing(true);
+    setRefreshError(null);
+    setRefreshMessage(null);
+    setRefreshProgress(null);
+
+    let unlisten: (() => void) | undefined;
+    try {
+      unlisten = await subscribeRefreshProgress((ev) => {
+        if (mountedRef.current) {
+          setRefreshProgress(ev);
+        }
+      });
+      const result = await refreshAllAccounts();
+      await refreshSnapshot();
+      if (mountedRef.current) {
+        const failedCount = Object.keys(result.errors ?? {}).length;
+        const updatedCount = result.updatedCount;
+        if (failedCount > 0 && updatedCount === 0) {
+          setRefreshError(`刷新失败 (${failedCount})`);
+        } else if (failedCount > 0) {
+          setRefreshMessage(`已更新 ${updatedCount} 个，失败 ${failedCount} 个`);
+        } else {
+          setRefreshMessage(`已刷新 ${updatedCount} 个账号`);
+        }
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setRefreshError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      unlisten?.();
+      if (mountedRef.current) {
+        setRefreshing(false);
+        setRefreshProgress(null);
+      }
+    }
+  };
+
+  const footerStatusText = refreshError
+    ? refreshError
+    : refreshing && refreshProgress?.message
+      ? refreshProgress.message
+      : refreshMessage
+        ? refreshMessage
+        : loading && !snapshot
+          ? '加载中…'
+          : formatUpdateTimeLabel(latestCapturedAt, todayDay);
+
+  return (
+    <div className="tray-viewport" data-testid="tray-card-root">
+      <div className="tray-shell">
+        <div className="tray-dot-band" aria-hidden="true" />
+        <div className="tray-content">
+          {trend.availableBrands.length > 1 ? (
+            <div
+              className="tray-brand-bar"
+              role="group"
+              aria-label="按品牌筛选"
+              data-testid="tray-brand-bar"
+            >
+              <button
+                type="button"
+                className="tray-brand-pill"
+                aria-pressed={activeBrand === null}
+                onClick={() => setSelectedBrand(null)}
+                data-testid="tray-brand-filter-all"
+              >
+                全部
+              </button>
+              {trend.availableBrands.map((brand) => (
+                <button
+                  key={brand}
+                  type="button"
+                  className="tray-brand-pill"
+                  aria-pressed={activeBrand === brand}
+                  onClick={() => setSelectedBrand(brand)}
+                  data-testid={`tray-brand-filter-${brand}`}
+                >
+                  {brand}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <hr className="tray-divider tray-divider--strong" />
+
+          <section className="tray-hero" aria-label="粉丝概览">
+            <div className="tray-hero-left">
+              <div className="tray-hero-label" data-testid="tray-hero-title">
+                {activeBrand ? `${activeBrand} · 粉丝` : '全平台粉丝'}
+              </div>
+              <div
+                className="tray-hero-total tabular-nums"
+                data-testid="tray-hero-total"
+              >
+                {formatHeroFollowers(trend.currentFollowers)}
+              </div>
+            </div>
+
+            <div className="tray-hero-right">
+              {heroTodayDelta !== null ? (
+                <DeltaBadge
+                  delta={heroTodayDelta}
+                  prefix="今日 "
+                  variant="hatched"
+                  size="sm"
+                />
+              ) : (
+                <span
+                  className="tray-hero-empty-badge"
+                  data-testid="tray-hero-delta-empty"
+                >
+                  今日未取数
+                </span>
+              )}
+
+              {laggingSummary ? (
+                <span
+                  className="tray-lagging-hint"
+                  title={laggingSummary.tooltip}
+                  data-testid="tray-lagging-hint"
+                >
+                  {laggingSummary.count} 个账号未更新
+                </span>
+              ) : null}
+            </div>
+          </section>
+
+          <hr className="tray-divider tray-divider--strong" />
+
+          {trend.platformSeries.length === 0 ? (
+            <div className="tray-empty-state" data-testid="tray-empty-state">
+              还没有账号数据。在「账号」里添加账号后，这里每天显示涨粉。
+            </div>
+          ) : (
+            <div
+              className="tray-rows sketch-scrollable"
+              data-testid="tray-platform-list"
+            >
+              {trend.platformSeries.map((series, index) => {
+                const singleAccount =
+                  series.accounts.length === 1
+                    ? series.accounts[0].account
+                    : null;
+                const primaryAccount = series.accounts[0]?.account ?? null;
+                const rowSubLabel =
+                  singleAccount &&
+                  singleAccount.displayName !== series.platform
+                    ? singleAccount.displayName
+                    : series.accounts.length > 1
+                      ? `${series.accounts.length} 个账号`
+                      : null;
+                const hasLaggingOnPlatform = series.accounts.some(
+                  (a) => a.isLagging,
+                );
+                const rowTooltip = series.accounts
+                  .map((a) => a.account.displayName)
+                  .join('、');
+
+                return (
+                  <div key={series.platform} className="tray-row-wrap">
+                    <button
+                      type="button"
+                      className="tray-row"
+                      title={rowTooltip || series.platform}
+                      onClick={() =>
+                        void openAccountFromTray({
+                          brand:
+                            activeBrand ?? primaryAccount?.brand ?? null,
+                          platform: series.platform,
+                          accountId: primaryAccount?.id ?? null,
+                        })
+                      }
+                      data-testid={`tray-platform-row-${series.platform}`}
+                    >
+                      <span className="tray-row-platform">
+                        <PlatformLogo platform={series.platform} size={16} />
+                        <span className="tray-row-names">
+                          <span className="tray-row-title">
+                            {series.platform}
+                          </span>
+                          {rowSubLabel ? (
+                            <span className="tray-row-subtitle" title={rowSubLabel}>
+                              {rowSubLabel}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+
+                      <TraySparkline
+                        points={series.points}
+                        color={getPlatformChartColor(series.platform)}
+                      />
+
+                      <span className="tray-row-followers">
+                        <TabularNumber
+                          value={series.currentFollowers}
+                          format="integer"
+                        />
+                      </span>
+
+                      <span className="tray-row-delta">
+                        {series.todayDelta !== null ? (
+                          <DeltaBadge delta={series.todayDelta} variant="inline" />
+                        ) : hasLaggingOnPlatform ? (
+                          <span
+                            className="tray-row-stale"
+                            data-testid={`tray-platform-stale-${series.platform}`}
+                          >
+                            未更新
+                          </span>
+                        ) : (
+                          <span className="tray-row-none">—</span>
+                        )}
+                      </span>
+                    </button>
+                    {index < trend.platformSeries.length - 1 ? (
+                      <hr className="tray-divider" />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <hr className="tray-divider" />
+
+          <footer className="tray-footer">
+            <span
+              className={`tray-footer-status${refreshError ? ' tray-footer-status--error' : ''}`}
+              title={footerStatusText}
+              data-testid="tray-update-time"
+            >
+              {footerStatusText}
+            </span>
+
+            <div className="tray-footer-actions">
+              <SketchButton
+                variant="quiet"
+                size="sm"
+                onClick={() => void handleRefresh()}
+                disabled={!canRefresh}
+                title={refreshDisabledReason}
+                data-testid="tray-refresh-btn"
+              >
+                {refreshing ? '刷新中…' : '刷新'}
+              </SketchButton>
+              <SketchButton
+                variant="primaryInk"
+                size="sm"
+                onClick={() => void showMainWindow()}
+                data-testid="tray-open-main-btn"
+              >
+                打开积微 ↗
+              </SketchButton>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </div>
+  );
+}

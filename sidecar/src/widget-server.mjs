@@ -5,8 +5,23 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SIDECAR_ROOT, loadConfig } from './config.mjs';
+import { SIDECAR_ROOT, loadConfig, supportDefault } from './config.mjs';
 import { fetchWidgetSummary } from './inchwise-bridge.mjs';
+
+export function defaultThumbCacheDir({ env = process.env, platform = process.platform, rootOverride, config } = {}) {
+  const pathMod = platform === 'win32' ? path.win32 : path;
+  const dbEnv = String(env.SIDECAR_DB || '').trim();
+  if (dbEnv && dbEnv !== ':memory:') {
+    return pathMod.join(pathMod.dirname(pathMod.resolve(dbEnv)), 'thumbs');
+  }
+  if (rootOverride) {
+    return pathMod.join(pathMod.resolve(rootOverride), 'sidecar', 'data', 'thumbs');
+  }
+  if (config?.inchwiseRoot) {
+    return pathMod.join(pathMod.resolve(config.inchwiseRoot), 'sidecar', 'data', 'thumbs');
+  }
+  return pathMod.join(supportDefault(undefined, { platform, env }), 'Inchwise', 'sidecar', 'data', 'thumbs');
+}
 
 export function timingSafeTokenEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
@@ -16,7 +31,56 @@ export function timingSafeTokenEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export function makeThumbnailJPEG(srcPath, maxWidth = 480, cacheDir = path.join(SIDECAR_ROOT, 'data', 'thumbs')) {
+function runWindowsSystemDrawingThumb(srcPath, tmpPath, width, execFileSyncImpl) {
+  const psScript = [
+    'Add-Type -AssemblyName System.Drawing',
+    '$src = $env:INCHWISE_THUMB_SRC',
+    '$out = $env:INCHWISE_THUMB_OUT',
+    '$maxW = [int]$env:INCHWISE_THUMB_MAXW',
+    '$img = [System.Drawing.Image]::FromFile($src)',
+    'try {',
+    '  $w = $img.Width; $h = $img.Height',
+    '  if ($w -gt $maxW -and $w -gt 0) {',
+    '    $h = [Math]::Max(1, [int][Math]::Round($h * ($maxW / [double]$w)))',
+    '    $w = $maxW',
+    '  }',
+    '  $bmp = New-Object System.Drawing.Bitmap($w, $h)',
+    '  try {',
+    '    $g = [System.Drawing.Graphics]::FromImage($bmp)',
+    '    try {',
+    '      $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic',
+    '      $g.DrawImage($img, 0, 0, $w, $h)',
+    '    } finally { $g.Dispose() }',
+    "    $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1",
+    '    $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)',
+    '    $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, 78L)',
+    '    $bmp.Save($out, $codec, $ep)',
+    '  } finally { $bmp.Dispose() }',
+    '} finally { $img.Dispose() }',
+  ].join('\n');
+  execFileSyncImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+    env: {
+      ...process.env,
+      INCHWISE_THUMB_SRC: srcPath,
+      INCHWISE_THUMB_OUT: tmpPath,
+      INCHWISE_THUMB_MAXW: String(width),
+    },
+    windowsHide: true,
+    stdio: 'ignore',
+    timeout: 20000,
+  });
+}
+
+export function makeThumbnailJPEG(
+  srcPath,
+  maxWidth = 480,
+  cacheDir = defaultThumbCacheDir(),
+  deps = {},
+) {
+  const platform = deps.platform ?? process.platform;
+  const execFileSyncImpl = deps.execFileSync || execFileSync;
+  const existsSyncImpl = deps.existsSync || fs.existsSync;
+  let tmpPath = null;
   try {
     if (!srcPath || !fs.existsSync(srcPath)) return null;
     const st = fs.statSync(srcPath);
@@ -25,13 +89,58 @@ export function makeThumbnailJPEG(srcPath, maxWidth = 480, cacheDir = path.join(
     const outPath = path.join(cacheDir, `${key}.jpg`);
     if (fs.existsSync(outPath)) return fs.lstatSync(outPath).isFile() ? outPath : null;
     fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-    if (fs.existsSync('/usr/bin/sips')) {
-      execFileSync('/usr/bin/sips', ['-Z', String(width), '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', srcPath, '--out', outPath], { stdio: 'ignore', timeout: 20000 });
-      if (fs.existsSync(outPath)) return fs.lstatSync(outPath).isFile() ? outPath : null;
+    tmpPath = path.join(cacheDir, `.${key}.${process.pid}.${Date.now()}.tmp.jpg`);
+
+    if (platform === 'darwin' && existsSyncImpl('/usr/bin/sips')) {
+      try {
+        execFileSyncImpl('/usr/bin/sips', ['-Z', String(width), '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', srcPath, '--out', tmpPath], {
+          stdio: 'ignore',
+          timeout: 20000,
+        });
+      } catch {}
+    } else if (platform === 'win32' && /\.(png|jpe?g|bmp|gif)$/i.test(srcPath)) {
+      try {
+        runWindowsSystemDrawingThumb(srcPath, tmpPath, width, execFileSyncImpl);
+      } catch {}
+    }
+
+    if (!fs.existsSync(tmpPath) && platform !== 'darwin') {
+      try {
+        execFileSyncImpl('ffmpeg', [
+          '-v', 'error', '-y', '-i', srcPath,
+          '-vf', `scale='min(${width},iw)':-2`,
+          '-frames:v', '1', '-f', 'image2', '-vcodec', 'mjpeg', '-q:v', '4',
+          tmpPath,
+        ], {
+          windowsHide: true,
+          stdio: 'ignore',
+          timeout: 20000,
+        });
+      } catch {}
+    }
+
+    if (fs.existsSync(tmpPath) && fs.lstatSync(tmpPath).isFile()) {
+      const fd = fs.openSync(tmpPath, 'r');
+      let head = Buffer.alloc(16);
+      try {
+        const readBytes = fs.readSync(fd, head, 0, head.length, 0);
+        head = head.subarray(0, readBytes);
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (imageMime(head) === 'image/jpeg') {
+        fs.renameSync(tmpPath, outPath);
+        tmpPath = null;
+        return fs.lstatSync(outPath).isFile() ? outPath : null;
+      }
     }
     return null;
   } catch {
     return null;
+  } finally {
+    if (tmpPath && fs.existsSync(tmpPath)) {
+      try { fs.unlinkSync(tmpPath); } catch {}
+    }
   }
 }
 
@@ -253,7 +362,7 @@ export function fetchInchwiseWidgetSummary(config, opts = {}) {
     generatedAt: raw.generatedAt || new Date().toISOString(),
     activeOnly: true,
     name: config.web?.name || '积微',
-    owner: config.web?.owner || '墨点实验室 · 莫扬',
+    owner: config.web?.owner || 'Inchwise',
     totalFollowers: raw.totalFollowers || 0,
     brands: raw.brands || [],
     latestEpisode: raw.latestEpisode || null,
@@ -265,8 +374,9 @@ export function createWidgetRequestHandler({
   config = loadConfig(),
   rootOverride,
   getSummary,
-  thumbCacheDir = path.join(SIDECAR_ROOT, 'data', 'thumbs'),
+  thumbCacheDir,
 } = {}) {
+  const resolvedThumbCacheDir = thumbCacheDir || defaultThumbCacheDir({ rootOverride, config });
   const token = String(config.web?.widgetToken || '');
   const summaryLoader = getSummary || (() => fetchInchwiseWidgetSummary(config, { rootOverride }));
 
@@ -308,7 +418,7 @@ export function createWidgetRequestHandler({
         return send(res, 404, { error: '暂无已生效封面' });
       }
       // A thumbnail, or the original only when it's already a JPEG/PNG the phone can show.
-      const thumbPath = makeThumbnailJPEG(coverPath, url.searchParams.get('w') || 480, thumbCacheDir);
+      const thumbPath = makeThumbnailJPEG(coverPath, url.searchParams.get('w') || 480, resolvedThumbCacheDir);
       const chosen = thumbPath || (/\.(jpe?g|png)$/i.test(coverPath) ? coverPath : null);
       const bytes = chosen ? fs.readFileSync(chosen) : null;
       // A file named .png that isn't one (a cover imported under the wrong name) is never sent as-is.
@@ -321,9 +431,20 @@ export function createWidgetRequestHandler({
   };
 }
 
-export function startTunnelIfConfigured(config) {
+export function startTunnelIfConfigured(config, deps = {}) {
   if (!config.web?.tunnelEnabled) return null;
-  if (!fs.existsSync('/opt/homebrew/bin/cloudflared') && !fs.existsSync('/usr/local/bin/cloudflared')) {
+  const platform = deps.platform ?? process.platform;
+  const execFileSyncImpl = deps.execFileSync || execFileSync;
+  let hasCloudflared = false;
+  if (platform === 'win32') {
+    try {
+      execFileSyncImpl('where.exe', ['cloudflared'], { windowsHide: true, stdio: 'ignore', timeout: 3000 });
+      hasCloudflared = true;
+    } catch {}
+  } else {
+    hasCloudflared = fs.existsSync('/opt/homebrew/bin/cloudflared') || fs.existsSync('/usr/local/bin/cloudflared');
+  }
+  if (!hasCloudflared) {
     console.warn('[widget] 已启用 tunnelEnabled，但本机未找到 cloudflared，跳过隧道启动');
     return null;
   }
@@ -331,6 +452,7 @@ export function startTunnelIfConfigured(config) {
   const child = spawn('cloudflared', ['tunnel', '--url', `http://127.0.0.1:${port}`], {
     stdio: 'ignore',
     detached: true,
+    ...(platform === 'win32' ? { windowsHide: true } : {}),
   });
   child.unref();
   return child;
@@ -348,7 +470,13 @@ export function startWidgetServer({
   if (isWeakWidgetToken(config.web?.widgetToken)) {
     return Promise.reject(new Error('请在 sidecar/config.json 中把 web.widgetToken 设成至少 24 位的随机口令后再启动小组件网关'));
   }
-  const handler = createWidgetRequestHandler({ config, rootOverride, getSummary, thumbCacheDir });
+  const resolvedThumbCacheDir = thumbCacheDir || defaultThumbCacheDir({ rootOverride, config });
+  const handler = createWidgetRequestHandler({
+    config,
+    rootOverride,
+    getSummary,
+    thumbCacheDir: resolvedThumbCacheDir,
+  });
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res)).catch((err) => {
       send(res, 500, { error: err.message });

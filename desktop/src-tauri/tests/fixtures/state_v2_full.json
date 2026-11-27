@@ -1,0 +1,399 @@
+{
+  "accountCsvMappings" : [
+    {
+      "dateColumn" : "日期",
+      "followersColumn" : "粉丝数",
+      "likesColumn" : "",
+      "name" : "B站默认导出",
+      "platform" : "B站",
+      "viewsColumn" : "播放量",
+      "worksColumn" : ""
+    }
+  ],
+  "accountPresetsSeeded" : true,
+  "accounts" : [
+    {
+      "brand" : "示例品牌A",
+      "customTag" : "keep-me",
+      "displayName" : "测试账号B站",
+      "enabled" : true,
+      "handle" : "测试账号B站",
+      "id" : "acc_mock_bili",
+      "notes" : "",
+      "ownerScope" : "self",
+      "platform" : "B站",
+      "sourceKind" : "manual",
+      "sourceRef" : "native:account:acc_mock_bili",
+      "status" : "active",
+      "url" : "https:\/\/space.bilibili.com\/10000001"
+    },
+    {
+      "brand" : "示例品牌A",
+      "displayName" : "测试账号小红书",
+      "enabled" : true,
+      "handle" : "测试账号小红书",
+      "id" : "acc_mock_xhs",
+      "notes" : "note",
+      "ownerScope" : "self",
+      "platform" : "小红书",
+      "sourceKind" : "manual",
+      "sourceRef" : "native:account:acc_mock_xhs",
+      "status" : "active",
+      "url" : null
+    },
+    {
+      "brand" : "示例品牌A",
+      "displayName" : "测试账号抖音",
+      "enabled" : true,
+      "handle" : "测试账号抖音",
+      "id" : "acc_mock_dy",
+      "notes" : "",
+      "platform" : "抖音",
+      "status" : "active",
+      "url" : null
+    },
+    {
+      "brand" : "示例品牌A",
+      "displayName" : "测试账号视频号",
+      "enabled" : true,
+      "handle" : "测试账号视频号",
+      "id" : "acc_mock_sph",
+      "notes" : "",
+      "platform" : "视频号",
+      "status" : "active",
+      "url" : null
+    },
+    {
+      "brand" : "示例品牌A",
+      "displayName" : "MockCreatorYT",
+      "enabled" : true,
+      "handle" : "@mockyt",
+      "id" : "acc_mock_yt",
+      "notes" : "",
+      "platform" : "YouTube",
+      "status" : "active",
+      "url" : "https:\/\/www.youtube.com\/@mockyt"
+    },
+    {
+      "brand" : "示例品牌B",
+      "displayName" : "MockCreatorX",
+      "enabled" : false,
+      "handle" : "@mockx",
+      "id" : "acc_mock_x",
+      "notes" : "",
+      "platform" : "X",
+      "status" : "disabled",
+      "url" : "https:\/\/x.com\/mockx"
+    },
+    {
+      "brand" : "示例品牌B",
+      "displayName" : "MockCreatorIG",
+      "enabled" : true,
+      "handle" : "mockig",
+      "id" : "acc_mock_ig",
+      "notes" : "",
+      "platform" : "Instagram",
+      "status" : "active",
+      "url" : null
+    },
+    {
+      "brand" : "示例品牌B",
+      "displayName" : "MockCreatorTT",
+      "enabled" : true,
+      "handle" : "@mocktt",
+      "id" : "acc_mock_tt",
+      "notes" : "",
+      "platform" : "TikTok",
+      "status" : "active",
+      "url" : null
+    }
+  ],
+  "accountSnapshots" : [
+    {
+      "accountId" : "acc_mock_bili",
+      "capturedAt" : "2026-11-25T09:00:00Z",
+      "date" : "2026-11-25",
+      "decidedAt" : "2026-11-25T09:00:00Z",
+      "followers" : 12450,
+      "id" : "acctsnap_mock_01",
+      "likes" : null,
+      "previousValuesNote" : "",
+      "source" : "api",
+      "status" : "active",
+      "submittedAt" : "",
+      "submittedBy" : "",
+      "views" : 180500,
+      "works" : 38
+    }
+  ],
+  "assets" : [
+
+  ],
+  "benchmarkAccounts" : [
+    {
+      "addedAt" : "2026-11-24T12:00:00Z",
+      "binding" : "UCbenchMock0000000001",
+      "id" : "bench_mock00000001",
+      "name" : "MockBenchmarkChannel",
+      "platform" : "YouTube",
+      "url" : "https:\/\/www.youtube.com\/channel\/UCbenchMock0000000001"
+    }
+  ],
+  "benchmarkSnapshots" : {
+    "bench_mock00000001" : [
+      {
+        "day" : "2026-11-25",
+        "followers" : 85000
+      }
+    ]
+  },
+  "benchmarkVideos" : [
+    {
+      "addedAt" : "2026-11-24T15:00:00Z",
+      "aiBreakdown" : "1. 前 3 秒钩子与留人机制。",
+      "author" : "示例对标博主",
+      "canonicalID" : "BV1benchMock01",
+      "collects" : 1200,
+      "comments" : 230,
+      "coverFilename" : null,
+      "downloadError" : null,
+      "downloadState" : "idle",
+      "durationSeconds" : 185,
+      "fileSizeBytes" : null,
+      "id" : "bvid_mock00000001",
+      "likes" : 4100,
+      "localVideoFilename" : null,
+      "notes" : "[00:03] 抛出反常识结论",
+      "platform" : "B站",
+      "publishedAt" : "2026-11-20T00:00:00Z",
+      "shares" : 180,
+      "sourceBenchmarkAccountID" : null,
+      "sourceURL" : "https:\/\/www.bilibili.com\/video\/BV1benchMock01",
+      "summaryText" : "高留存开场结构",
+      "title" : "对标拆解样片",
+      "transcript" : "大家好，今天我们拆解三个关键指标。",
+      "updatedAt" : "2026-11-25T09:30:00Z",
+      "views" : 95000
+    }
+  ],
+  "benchmarkWorks" : {
+    "bench_mock00000001" : {
+      "fetchedAt" : "2026-11-25T12:00:00Z",
+      "works" : [
+        {
+          "id" : "mockVid001",
+          "title" : "Benchmark Short",
+          "views" : 42000
+        }
+      ]
+    }
+  },
+  "contentRecords" : [
+
+  ],
+  "coreMeta" : {
+    "hashAlgorithm" : "canonical-json-v1",
+    "protocol" : "media-workbench\/core",
+    "revision" : 7,
+    "schemaVersion" : 2,
+    "source" : {
+      "kind" : "fixture",
+      "ref" : "state_v2_full.json"
+    },
+    "stateHash" : "sha256:a89311c32ab269f505286710019b35ebe4637a3ee9262c818c6cb49b88bdf66c",
+    "stateId" : "11111111-2222-4333-8444-555555555555",
+    "updatedAt" : "2026-11-26T00:00:00Z",
+    "updatedBy" : {
+      "id" : "rust-m0-2",
+      "kind" : "test-fixture"
+    }
+  },
+  "decisions" : [
+
+  ],
+  "draftVersions" : [
+
+  ],
+  "episodes" : [
+
+  ],
+  "extraCompatField" : {
+    "coreMeta" : {
+      "nestedMarker" : "must-stay-in-hash"
+    },
+    "deep" : {
+      "level2" : {
+        "level3" : [
+          {
+            "level4" : {
+              "level5" : {
+                "flag" : false,
+                "nothing" : null,
+                "ratio" : 0.125,
+                "zero" : 0,
+                "键🚀" : "值"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "followerAttemptDays" : {
+    "acc_mock_bili" : "2026-11-25"
+  },
+  "followerReviewNotes" : [
+    {
+      "id" : "note_001",
+      "text" : "前3秒钩子清晰",
+      "workId" : "BV1mock000001"
+    }
+  ],
+  "followerWorkHistory" : {
+    "acc_mock_bili" : {
+      "BV1mock000001" : [
+        {
+          "at" : "2026-11-25T09:00:00Z",
+          "comments" : 64,
+          "likes" : 890,
+          "saves" : 210,
+          "shares" : 32,
+          "views" : 15200
+        }
+      ]
+    }
+  },
+  "followerWorks" : {
+    "acc_mock_bili" : [
+      {
+        "collects" : 210,
+        "comments" : 64,
+        "fetchedAt" : 1764028800,
+        "id" : "BV1mock000001",
+        "likes" : 890,
+        "pageIndex" : 0,
+        "previousValues" : {
+
+        },
+        "publishedAt" : 1763942400,
+        "shares" : 32,
+        "title" : "示例复盘视频：脚本拆解",
+        "url" : "https:\/\/www.bilibili.com\/video\/BV1mock000001",
+        "views" : 15200
+      },
+      [
+        "BV1legacy0002",
+        "历史元组作品 · 播放 3200 · 赞 120"
+      ]
+    ]
+  },
+  "followerWorksLists" : {
+    "acc_mock_bili" : {
+      "binding" : "10000001",
+      "complete" : true,
+      "seen" : 1
+    },
+    "acc_mock_yt#shorts" : {
+      "binding" : "UCmockChannel0000000001",
+      "complete" : false,
+      "resume" : {
+        "cursor" : "abc123"
+      },
+      "retryAfter" : "2026-11-26T10:00:00Z",
+      "seen" : [
+        "short_01",
+        "short_02"
+      ]
+    }
+  },
+  "followerWorksOwners" : {
+    "acc_mock_bili" : "B站:10000001"
+  },
+  "generationRuns" : [
+
+  ],
+  "hashAlgorithm" : "canonical-json-v1",
+  "items" : [
+
+  ],
+  "metrics" : [
+
+  ],
+  "metricSnapshots" : [
+
+  ],
+  "platformBindings" : {
+    "acc_mock_bili" : {
+      "id" : "10000001",
+      "platform" : "B站"
+    },
+    "acc_mock_yt" : {
+      "id" : "UCmockChannel0000000001",
+      "platform" : "YouTube"
+    }
+  },
+  "platformVariants" : [
+
+  ],
+  "proposals" : [
+
+  ],
+  "protocol" : "media-workbench\/core",
+  "publishSchedules" : [
+    {
+      "benchmarkVideoID" : "bvid_mock00000001",
+      "brand" : "示例品牌A",
+      "createdAt" : "2026-11-25T08:00:00Z",
+      "id" : "sched_mock00000001",
+      "linkedWorkID" : null,
+      "notes" : "",
+      "platforms" : [
+        "B站",
+        "YouTube"
+      ],
+      "scheduledDay" : "2026-11-28",
+      "status" : "已排期",
+      "title" : "第12期工具实测",
+      "updatedAt" : "2026-11-25T08:00:00Z"
+    },
+    {
+      "brand" : "示例品牌A",
+      "createdAt" : "2026-11-25T08:30:00Z",
+      "id" : "sched_mock00000002",
+      "notes" : "omitted optionals test",
+      "platforms" : [
+        "抖音"
+      ],
+      "scheduledDay" : "2026-11-29",
+      "status" : "待写稿",
+      "title" : "第13期选题草稿",
+      "updatedAt" : "2026-11-25T08:30:00Z"
+    }
+  ],
+  "releases" : [
+
+  ],
+  "reviews" : [
+
+  ],
+  "revision" : 7,
+  "sampleCleared" : true,
+  "scheduleSlots" : [
+    {
+      "day" : "2026-11-30",
+      "id" : "slot_legacy_01",
+      "platform" : "B站"
+    }
+  ],
+  "schemaVersion" : 2,
+  "stateId" : "11111111-2222-4333-8444-555555555555",
+  "updatedAt" : "2026-11-26T00:00:00Z",
+  "version" : 1,
+  "workReviews" : {
+    "B站:BV1mock000001" : {
+      "improvements" : "增加案例切片",
+      "shortcomings" : "中段节奏略慢",
+      "updatedAt" : "2026-11-25T10:00:00.123Z"
+    }
+  }
+}

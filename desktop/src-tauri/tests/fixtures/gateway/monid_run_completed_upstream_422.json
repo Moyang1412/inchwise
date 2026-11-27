@@ -1,0 +1,10 @@
+{
+  "runId": "run_mock_422_001",
+  "status": "COMPLETED",
+  "cost": { "value": 0.0 },
+  "providerResponse": {
+    "httpStatus": 422,
+    "error": { "message": "missing required query param" }
+  },
+  "output": null
+}

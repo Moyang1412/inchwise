@@ -1,0 +1,28 @@
+{
+  "runId": "run_mock_wx_64bit",
+  "status": "COMPLETED",
+  "cost": { "value": 0.01 },
+  "providerResponse": {
+    "httpStatus": 200
+  },
+  "output": {
+    "baseResponse": { "ret": 0 },
+    "accounts": [
+      {
+        "username": "gh_mock_official_001",
+        "nickname": "同名公众号占位应过滤",
+        "head_url": "https://wx.qlogo.cn/mmhead/mock_gh.jpg",
+        "fans_count": 5000,
+        "docID": 18446744073709551615
+      },
+      {
+        "username": "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+        "nickname": "测试视频号创作者",
+        "head_url": "https://wx.qlogo.cn/mmhead/mock_finder.jpg",
+        "fans_count": 21300,
+        "docID": 18446744073709551615,
+        "feedNonceId": 9007199254740993
+      }
+    ]
+  }
+}

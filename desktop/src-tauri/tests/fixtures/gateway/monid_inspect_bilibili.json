@@ -1,0 +1,6 @@
+{
+  "provider": "tikhub",
+  "endpoint": "/api/v1/bilibili/web/fetch_user_relation_stat",
+  "method": "GET",
+  "queryParams": ["uid"]
+}

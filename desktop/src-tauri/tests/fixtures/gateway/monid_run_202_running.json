@@ -1,0 +1,7 @@
+{
+  "runId": "run_mock_async_001",
+  "status": "RUNNING",
+  "cost": { "value": 0.0 },
+  "providerResponse": null,
+  "output": null
+}
