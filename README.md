@@ -6,12 +6,12 @@
   </picture>
 </p>
 
-<h1 align="center">积微 · Inchwise 1.0</h1>
+<h1 align="center">积微 · Inchwise 1.1</h1>
 
 <p align="center"><b>跨平台（macOS & Windows）本地优先创作者数据工作台：基于 Tauri v2 + Rust + React 19，在一处看清全平台粉丝增长、作品复盘、发布排期与对标拆解。</b></p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest">下载 1.0 正式版</a> ·
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest">下载 v1.1.0 正式版</a> ·
   <a href="#六大页面与分栏工作室">六大页面</a> ·
   <a href="#全-8-平台与双数据网关">8 平台与双网关</a> ·
   <a href="#byok-引导与凭据安全">BYOK 凭据</a> ·
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.0.1" src="https://img.shields.io/badge/Release-v1.0.1-111?style=flat-square"></a>
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.1.0" src="https://img.shields.io/badge/Release-v1.1.0-111?style=flat-square"></a>
   <img alt="Tauri v2 + Rust + React 19" src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React%2019-111?style=flat-square">
   <img alt="macOS Universal & Windows x64" src="https://img.shields.io/badge/Platform-macOS%20Universal%20%7C%20Windows%20x64-111?style=flat-square">
   <img alt="Sketchbook Light & Dark" src="https://img.shields.io/badge/Theme-Light%20%2F%20Dark-111?style=flat-square">
@@ -30,10 +30,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/today-light.png" alt="积微 Inchwise 1.0「今天」页面（浅色模式）" width="100%">
+  <img src="docs/screenshots/today-light.png" alt="积微 Inchwise 1.1「今天」页面（浅色模式）" width="100%">
 </p>
 
-积微（Inchwise）面向同时在国内外多平台创作的个人与团队，将分散在各平台后台的粉丝趋势、作品表现、评论反馈、月度排期与对标拉片统一沉淀在本机。**1.0 正式版**基于 **Tauri v2 + Rust + TypeScript / React 19** 打造，提供 macOS（Universal 通用包）与 Windows（`.exe` / `.msi`）双端一致的原生级分栏工作台，内置 **Monid + TikHub 双数据网关**、**自带密钥（BYOK）引导**、**全局 `⌘K` 命令与链接面板**以及**跨平台 Chrome / Edge Sidecar 浏览器助手**，并完整兼容历史 `state.json` v2 数据协议。
+积微（Inchwise）面向同时在国内外多平台创作的个人与团队，将分散在各平台后台的粉丝趋势、作品表现、评论反馈、月度排期与对标拉片统一沉淀在本机。**1.1 正式版（UI 2.0）**基于 **Tauri v2 + Rust + TypeScript / React 19** 打造，提供 macOS（Universal 通用包）与 Windows（`.exe` / `.msi`）双端一致的原生级分栏工作台，带来 4 层中性深浅色视觉体系、**非阻塞冷启动**、**诚实增长曲线（Honest Growth Chart）**、**沉浸对标拉片室**与**核心分析链路百倍提速**，内置 **Monid + TikHub 双数据网关**、**自带密钥（BYOK）引导**、**全局 `⌘K` 命令与链接面板**以及**跨平台 Chrome / Edge Sidecar 浏览器免密同步**，并完整兼容历史 `state.json` v2 数据协议。
 
 > 下文截图中的品牌、账号、作品与数值均为脱敏演示数据；实际运行时全部工作区数据仅保存在本机（macOS `~/Library/Application Support/Inchwise/`，Windows `%APPDATA%\Inchwise\`），仅在你主动发起数据采集或 AI 分析时向你自己配置的 API 网关发送对应请求。
 
@@ -43,15 +43,15 @@
 
 前往 [**GitHub Releases**](https://github.com/Moyang1412/inchwise/releases/latest) 直接下载对应平台安装包：
 
-- **macOS（Apple Silicon & Intel）**：下载 `Inchwise_1.0.1_universal.dmg`，拖入「应用程序」即可使用。
+- **macOS（Apple Silicon & Intel）**：下载 `Inchwise_1.1.0_universal.dmg`，拖入「应用程序」即可使用。
   - 若当前为未公证构建，首次打开时如遇系统提示，可在「系统设置 → 隐私与安全性」中点击「仍要打开」，或在终端执行 `xattr -cr /Applications/Inchwise.app`。
-- **Windows（x64）**：下载 `Inchwise_1.0.1_x64-setup.exe`（NSIS 安装包）或 `Inchwise_1.0.1_x64_en-US.msi`（WiX 安装包）。
+- **Windows（x64）**：下载 `Inchwise_1.1.0_x64-setup.exe`（NSIS 安装包）或 `Inchwise_1.1.0_x64_en-US.msi`（WiX 安装包）。
 
 ---
 
 ## 双主题界面、全局 `⌘K` 与预热托盘卡片
 
-积微 1.0 采用克制的现代桌面设计语言：细墨线边框、等宽数字（`tabular-nums`）、A5 极简叶序品牌徽标、可折叠侧栏与可拖拽记忆栏宽的 **100vh 分栏工作室**，并随系统外观实时切换 **Light / Dark** 双主题。
+积微 1.1（UI 2.0）采用 4 层中性灰阶与克制的现代桌面设计语言：细墨线边框、等宽数字（`tabular-nums`）、A5 极简叶序品牌徽标、可折叠侧栏与可拖拽记忆栏宽的 **100vh 分栏工作室**，并随系统外观实时切换 **Light / Dark** 双主题。
 
 <table>
   <tr>
@@ -96,12 +96,12 @@
 
 | 页面 | 快捷键 | 核心能力 |
 | --- | --- | --- |
-| **今天** | `⌘1` | 全平台总粉与整数关口进度（含里程碑庆祝动效）、多品牌胶囊切换与头像缓存、近 7 / 30 / 90 天增量/总量曲线、每日涨粉柱、平台明细与悬浮速览、健康状态条、智能刷新菜单（当日已拉取作品自动跳过省额度 / 仅刷粉丝 / 强制全量）及一键用登录账号（Sidecar）拉取。 |
-| **排期** | `⌘2` | 月历与双周清单双视图标注已发布作品与排期计划、本月/上月对比、`±1` 天自动对账、右侧当日明细与排期 CRUD。 |
-| **复盘** | `⌘3` | 作品按发布日分组，与同账号历史中位数对比（跑赢平常 / 平常 / 低于平常）、同龄增长对比曲线、`inchwise-media://` HTTP 206 Range 本地成片回看、评论拉取/本地词频与 AI 洞察（自动脱敏 PII）、双栏复盘笔记自动保存与 `↑/↓` 键盘切换。 |
-| **账号** | `⌘4` | 品牌与平台矩阵树、8 平台统一绑定弹窗、微信视频号扫码快捷入口、待审冲突快照审核、支持 `万/w/千/k` 的手工补录、CSV 批量导入、`⌘Z` 跨页撤销及内置 Sidecar 控制面板。 |
-| **对标** | `⌘5` | 三栏拉片工作室：贴入无水印链接下载（直链优先 + `yt-dlp`/`ffmpeg` 兜底）、拉片库（上限 200 条）与对标博主（上限 20 名）、倍速 / `±3s` / `J/K/L` 控速 / `,/.` 逐帧 / `⌘T` 时间码打点、口播逐字稿与 5 模块 AI 结构拆解并一键转为排期选题。 |
-| **设置** | `⌘,` | 定时自动刷新与数据目录管理、Light / Dark 双主题与红涨绿跌配色、BYOK 密钥与数据源路由（实时 Monid 余额与 TikHub 月度预算护栏）、本机依赖就绪检查（`yt-dlp` / `ffmpeg` / Node / Chrome & Edge）及备份恢复。 |
+| **今天** | `⌘1` | 全平台总粉与整数关口进度（含里程碑庆祝动效）、多品牌胶囊切换与头像缓存、近 7 / 30 / 90 天**诚实增长曲线**（未记录区间斜纹提示 + 增量 / 相对增速 `%` / 总量切换）、每日涨粉柱、平台明细与悬浮速览、健康状态条及合一的「智能同步 ▾」菜单（含当日跳过已拉取作品 / 仅刷粉丝 / 浏览器免密同步）。 |
+| **排期** | `⌘2` | 主选题药丸卡片（Master-Topic Chips）与周行自适应高度、月历与双周清单双视图、本月/上月对比、索引化 `±1` 天自动对账、右侧当日明细与排期 CRUD。 |
+| **复盘** | `⌘3` | `1→2→3` 同屏复盘流（冷启动/小样本徽标 + 同账号历史中位数对比）、同龄增长对比曲线、`inchwise-media://` HTTP 206 Range 本地成片回看、评论拉取/本地词频与 AI 洞察（自动脱敏 PII）、双栏复盘笔记自动保存与 `↑/↓` 键盘切换。 |
+| **账号** | `⌘4` | 品牌与平台矩阵树、精简头部操作栏（≤3 主操作 + `···` 菜单）、8 平台统一绑定弹窗、微信视频号扫码快捷入口、待审冲突与 `±30%` 异常斜率预警、支持 `万/w/千/k` 的手工补录与原子跨日编辑、CSV 导入、`⌘Z` 撤销及去工程化的「浏览器免密同步（Sidecar）」面板。 |
+| **对标** | `⌘5` | 三栏与**沉浸拉片模式（Focus Screening）**一键切换：贴入无水印链接下载（直链优先 + `yt-dlp`/`ffmpeg` 兜底）、拉片库（上限 200 条）与对标博主（上限 20 名）、单行导控台（倍速 / `±3s` / `J/K/L` / `,/.` 逐帧 / `⌘T` 打点）、进度条 AI 五段结构色带、卡拉 OK 同步逐字稿并一键转为排期选题。 |
+| **设置** | `⌘,` | 去工程化设置面板、定时自动刷新与数据目录管理、Light / Dark 双主题与红涨绿跌配色、BYOK 密钥与数据源路由（实时 Monid 余额与 TikHub 月度预算护栏及可用天数估算）、本机依赖就绪检查（`yt-dlp` / `ffmpeg` / Node / Chrome & Edge）及备份恢复。 |
 
 <table>
   <tr>
@@ -175,9 +175,9 @@
 
 ## BYOK 引导与凭据安全
 
-### 首次启动 2 步向导
+### 非阻塞冷启动与 2 步 BYOK 向导
 
-首次打开积微 1.0 会自动弹出 **2 步 BYOK 配置向导**（也可随时在「设置 → 数据源与密钥」或页面内「去配置密钥…」重新唤起）：
+首次打开积微 1.1 直接进入简洁的空态「今天」工作台，不再弹窗拦截；可随时点击页面内「去配置密钥…」或在「设置 → 数据源与密钥」中唤起 **2 步 BYOK 配置向导**：
 1. **第 1 步（数据网关）**：直观对比 **Monid（推荐）**、**TikHub** 与 **暂不配密钥（本地免费使用 Sidecar + 手工录入/CSV）**，提供获取直达链接、单次成本估算与「测试连接」按钮。
 2. **第 2 步（AI 模型 · 可选）**：配置 DeepSeek 或任意 OpenAI-Compatible `Base URL` / `Model` / `API Key`，用于作品评论洞察与对标视频 5 模块拆解。
 

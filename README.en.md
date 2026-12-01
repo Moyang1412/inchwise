@@ -6,12 +6,12 @@
   </picture>
 </p>
 
-<h1 align="center">Inchwise 1.0 · 积微</h1>
+<h1 align="center">Inchwise 1.1 · 积微</h1>
 
 <p align="center"><b>A local-first, cross-platform (macOS & Windows) creator analytics workbench built with Tauri v2, Rust, and React 19 — track follower growth, review post performance, plan your schedule, and break down benchmark videos in one place.</b></p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest">Download v1.0.1</a> ·
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest">Download v1.1.0</a> ·
   <a href="#six-pages--split-studio-workbenches">Six Pages</a> ·
   <a href="#8-platforms--dual-data-gateways">8 Platforms & Gateways</a> ·
   <a href="#byok-onboarding--credential-security">BYOK & Security</a> ·
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.0.1" src="https://img.shields.io/badge/Release-v1.0.1-111?style=flat-square"></a>
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.1.0" src="https://img.shields.io/badge/Release-v1.1.0-111?style=flat-square"></a>
   <img alt="Tauri v2 + Rust + React 19" src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React%2019-111?style=flat-square">
   <img alt="macOS Universal & Windows x64" src="https://img.shields.io/badge/Platform-macOS%20Universal%20%7C%20Windows%20x64-111?style=flat-square">
   <img alt="Light & Dark Theme" src="https://img.shields.io/badge/Theme-Light%20%2F%20Dark-111?style=flat-square">
@@ -30,10 +30,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/today-light.png" alt="Inchwise 1.0 Today page in Light theme" width="100%">
+  <img src="docs/screenshots/today-light.png" alt="Inchwise 1.1 Today page in Light theme" width="100%">
 </p>
 
-Inchwise brings multi-account, multi-platform creator metrics into one local-first desktop workbench. **Version 1.0** is powered by **Tauri v2 + Rust + TypeScript / React 19** for both **macOS** (Universal) and **Windows** (`.exe` / `.msi`), preserving full compatibility with the `state.json` v2 contract. It ships with **100vh resizable split-pane studios**, a **global `⌘K` command & link-drop palette**, **Monid + TikHub dual data gateways**, **Bring Your Own Key (BYOK)** onboarding, and a **cross-platform Chrome / Edge Sidecar helper**.
+Inchwise brings multi-account, multi-platform creator metrics into one local-first desktop workbench. **Version 1.1 (UI 2.0)** is powered by **Tauri v2 + Rust + TypeScript / React 19** for both **macOS** (Universal) and **Windows** (`.exe` / `.msi`), preserving full compatibility with the `state.json` v2 contract. It ships with a refined **4-level Light/Dark surface system**, **non-blocking cold start**, **Honest Growth Chart**, **Focus Screening benchmark studio**, **100× faster core analytics hot paths**, **global `⌘K` command & link-drop palette**, **Monid + TikHub dual data gateways**, **Bring Your Own Key (BYOK)** setup, and a **cross-platform Chrome / Edge Sidecar helper**.
 
 > All brands, accounts, posts, and numbers shown in the screenshots are sanitized demo data. At runtime, workspace data stays locally on your machine (`~/Library/Application Support/Inchwise/` on macOS, `%APPDATA%\Inchwise\` on Windows). Outbound requests are sent only to the data gateway or AI endpoint you configure. (The UI copy is currently in Simplified Chinese.)
 
@@ -43,15 +43,15 @@ Inchwise brings multi-account, multi-platform creator metrics into one local-fir
 
 Grab the prebuilt installers from [**GitHub Releases**](https://github.com/Moyang1412/inchwise/releases/latest):
 
-- **macOS (Apple Silicon & Intel)**: Download `Inchwise_1.0.1_universal.dmg` and drag `Inchwise.app` to Applications.
+- **macOS (Apple Silicon & Intel)**: Download `Inchwise_1.1.0_universal.dmg` and drag `Inchwise.app` to Applications.
   - For unsigned builds, allow it via **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/Inchwise.app`.
-- **Windows (x64)**: Download `Inchwise_1.0.1_x64-setup.exe` (NSIS installer) or `Inchwise_1.0.1_x64_en-US.msi` (WiX installer).
+- **Windows (x64)**: Download `Inchwise_1.1.0_x64-setup.exe` (NSIS installer) or `Inchwise_1.1.0_x64_en-US.msi` (WiX installer).
 
 ---
 
 ## Dual Themes, Global `⌘K` Palette & Pre-warmed Tray Card
 
-Inchwise 1.0 uses a restrained, native-feeling desktop design system: crisp hairline borders, tabular monospace numbers (`tabular-nums`), an A5 minimalist phyllotaxis brand mark, collapsible sidebar, resizable **100vh split studios**, and live **Light / Dark** theme switching aligned with the host OS.
+Inchwise 1.1 (UI 2.0) uses a 4-level neutral surface hierarchy and restrained, native-feeling desktop design system: crisp hairline borders, tabular monospace numbers (`tabular-nums`), an A5 minimalist phyllotaxis brand mark, collapsible sidebar, resizable **100vh split studios**, and live **Light / Dark** theme switching aligned with the host OS.
 
 <table>
   <tr>
@@ -96,12 +96,12 @@ Schedule, Review, Accounts, and Benchmark run in independently scrollable split-
 
 | Page | Shortcut | Capabilities |
 | --- | --- | --- |
-| **今天 (Today)** | `⌘1` | Total followers & milestone progress (with celebration confetti), multi-brand roster pills & cached creator avatars, 7/30/90-day gain/total curves, daily gain bars, platform cards & peek popovers, health bar, smart refresh menu (auto-skips works already synced today / followers-only / force full), and one-click Sidecar browser collection. |
-| **排期 (Schedule)** | `⌘2` | Monthly calendar & 2-week list views plotting published posts and scheduled drafts, month-over-month comparison, `±1` day automatic reconciliation, and side-panel CRUD. |
-| **复盘 (Review)** | `⌘3` | Posts grouped by publish day, compared against the account median (above / at / below usual), age-matched growth curve, `inchwise-media://` HTTP 206 Range local video playback, comment fetching + local word frequency + PII-scrubbed AI insight, auto-saving review notes, and `↑/↓` keyboard navigation. |
-| **账号 (Accounts)** | `⌘4` | Brand & platform matrix tree, unified 8-platform binding modal, WeChat Channels QR quick entry, pending conflict review queue, manual entry (`万/w/千/k`), CSV bulk import, `⌘Z` undo, and embedded Sidecar control panel. |
-| **对标 (Benchmark)** | `⌘5` | 3-column breakdown studio: paste-link watermark-free download (direct CDN stream first with `yt-dlp` + `ffmpeg` fallback), clip library (up to 200) and benchmark creators (up to 20), speed / `±3s` / `J/K/L` / frame-step `,/.` / `⌘T` timestamped notes, ASR transcript & 5-module AI breakdown with one-click send to Schedule. |
-| **设置 (Settings)** | `⌘,` | Daily auto-refresh scheduler & workspace backups, Light/Dark theme & delta colors, BYOK gateway routing (live Monid wallet balance & TikHub monthly budget guard), and local dependency readiness checks (`yt-dlp`, `ffmpeg`, Node.js, Chrome/Edge). |
+| **今天 (Today)** | `⌘1` | Total followers & milestone progress (with celebration confetti), multi-brand roster pills & cached creator avatars, 7/30/90-day **Honest Growth Chart** (unrecorded-period band + gain / relative `%` / total modes), daily gain bars, platform cards & peek popovers, health bar, and a consolidated **Smart Sync ▾** menu (auto-skips works already synced today / followers-only / Sidecar browser sync). |
+| **排期 (Schedule)** | `⌘2` | Master-Topic Chips with dynamic week row heights, monthly calendar & 2-week list views, month-over-month comparison, indexed `±1` day automatic reconciliation, and side-panel CRUD. |
+| **复盘 (Review)** | `⌘3` | `1→2→3` co-screen review flow with ramp-up/small-sample badges & account median comparison, age-matched growth curve, `inchwise-media://` HTTP 206 Range local video playback, comment fetching + local word frequency + PII-scrubbed AI insight, auto-saving review notes, and `↑/↓` keyboard navigation. |
+| **账号 (Accounts)** | `⌘4` | Brand & platform matrix tree, streamlined `≤3`-action header + `···` overflow menu, unified 8-platform binding modal, WeChat Channels QR quick entry, pending conflict review & `±30%` slope warning, manual entry (`万/w/千/k`) with atomic cross-date editing, CSV bulk import, `⌘Z` undo, and de-engineered browser auto-sync (Sidecar) panel. |
+| **对标 (Benchmark)** | `⌘5` | 3-column studio + one-click **Focus Screening Mode**: paste-link watermark-free download (direct CDN stream first with `yt-dlp` + `ffmpeg` fallback), clip library (up to 200) & benchmark creators (up to 20), single-row director bar (speed / `±3s` / `J/K/L` / frame-step `,/.` / `⌘T` notes), AI 5-segment progress color bands, Karaoke-synced transcript, and one-click send to Schedule. |
+| **设置 (Settings)** | `⌘,` | De-engineered settings UI, daily auto-refresh scheduler & workspace backups, Light/Dark theme & delta colors, BYOK gateway routing (live Monid wallet balance & TikHub monthly budget guard with remaining-days forecast), and local dependency readiness checks (`yt-dlp`, `ffmpeg`, Node.js, Chrome/Edge). |
 
 <table>
   <tr>
@@ -175,9 +175,9 @@ Schedule, Review, Accounts, and Benchmark run in independently scrollable split-
 
 ## BYOK Onboarding & Credential Security
 
-### First-Launch 2-Step BYOK Wizard
+### Non-Blocking Cold Start & 2-Step BYOK Wizard
 
-On first launch, Inchwise 1.0 presents a **2-step BYOK setup wizard** (also re-openable anytime from **Settings → Data Sources & Keys** or inline prompts):
+On first launch, Inchwise 1.1 opens straight into a clean empty **Today** workspace without modal interruption. You can open the **2-step BYOK setup wizard** anytime from the top inline prompt or **Settings → Data Sources & Keys**:
 1. **Step 1 (Data Gateway)**: Compares **Monid (Recommended)**, **TikHub**, and **Skip keys for now** (free local Sidecar + manual/CSV mode) with direct key links, cost estimates, and connection testing.
 2. **Step 2 (AI Model · Optional)**: Configures DeepSeek or any OpenAI-Compatible `Base URL`, `Model`, and `API Key` for comment insights and 5-module benchmark breakdowns.
 

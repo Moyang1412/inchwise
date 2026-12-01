@@ -1269,7 +1269,7 @@ async fn gateway_router_refresh_youtube_bundle_and_credential_masking() {
             state_file: dir.path().join("state.json"),
             is_isolated_root: true,
         },
-        version: "1.0.1",
+        version: "1.1.0",
     };
     let usage = compute_tikhub_usage(&config).unwrap();
     assert_eq!(usage.used, 0);

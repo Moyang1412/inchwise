@@ -1338,7 +1338,7 @@ export async function installMockBridge(
           case 'app_info':
             return {
               name: 'Inchwise',
-              version: '1.0.1',
+              version: '1.1.0',
               platform: 'macos',
               arch: 'aarch64',
               rootDir: '/tmp/inchwise-e2e-isolated',
