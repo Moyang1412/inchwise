@@ -23,15 +23,13 @@ const SPLIT_STUDIO_TABS = new Set<NavTab>(['schedule', 'review', 'accounts', 'be
 export function AppShell() {
   const {
     activeTab,
-    openSetupWizard,
     isSetupWizardOpen,
     isCommandPaletteOpen,
     closeCommandPalette,
   } = useNavigation();
   const { preferences } = useUiPreferences();
-  const { snapshot, loading, refreshSnapshot } = useWorkspace();
+  const { refreshSnapshot } = useWorkspace();
   const { pendingUndo, undoFeedback, undoing, performUndo, dismissUndo } = useAccountUndo();
-  const hasAutoPromptedRef = useRef(false);
   const hasSyncedTrayVisibilityRef = useRef(false);
 
   const macOverlay = isMacOverlayRuntime();
@@ -78,20 +76,8 @@ export function AppShell() {
     };
   }, []);
 
-  // Auto-open 2-step BYOK onboarding wizard on first launch when neither gateway is configured
-  useEffect(() => {
-    if (hasAutoPromptedRef.current || loading || !snapshot) {
-      return;
-    }
-    if (!snapshot.startupStatus.ready) {
-      return;
-    }
-    hasAutoPromptedRef.current = true;
-    const { monid, tikhub } = snapshot.credentialsStatus;
-    if (!preferences.onboardingCompleted && !monid.configured && !tikhub.configured) {
-      openSetupWizard(1);
-    }
-  }, [loading, snapshot, preferences.onboardingCompleted, openSetupWizard]);
+  // Cold-start onboarding is non-blocking (rendered as a calm inline bar on TodayPage);
+  // users can open ByokWizardModal on demand via "去配置密钥…" or Settings.
 
   const renderPage = () => {
     switch (activeTab) {
@@ -125,6 +111,13 @@ export function AppShell() {
         data-layout={viewportLayout}
       >
         <PageBackdrop tab={activeTab} layout={viewportLayout}>
+          {macOverlay ? (
+            <div
+              className="sketch-mac-drag-strip"
+              data-tauri-drag-region
+              aria-hidden="true"
+            />
+          ) : null}
           <StartupDiagnosticBanner />
           <div key={activeTab} className="sketch-page-enter" data-layout={viewportLayout}>
             {renderPage()}

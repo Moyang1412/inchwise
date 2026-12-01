@@ -18,6 +18,15 @@ pub struct BrandCommentInsightsDto {
     pub works: usize,
 }
 
+fn benchmark_input_matches(
+    snapshot: &(String, String, String),
+    current: Option<(&str, &str, &str)>,
+) -> bool {
+    current.is_some_and(|(title, summary_text, transcript)| {
+        snapshot.0 == title && snapshot.1 == summary_text && snapshot.2 == transcript
+    })
+}
+
 struct TranscribeTokenGuard {
     video_id: String,
     tokens: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, DownloadCancelToken>>>,
@@ -122,29 +131,35 @@ pub async fn transcribe_benchmark_video<R: tauri::Runtime>(
     active_transcriptions: tauri::State<'_, ManagedActiveTranscriptions>,
     video_id: String,
 ) -> Result<String, String> {
-    let source_path = managed.with_store(|store| {
-        let video = store
-            .state()
-            .benchmark_videos()
-            .into_iter()
-            .find(|v| v.id == video_id)
-            .ok_or_else(|| "找不到对标视频。".to_string())?;
-        let fname = video
-            .local_video_filename
-            .as_deref()
-            .filter(|n| BenchmarkVideo::is_safe_filename(n))
-            .ok_or_else(|| "请先下载或导入本地视频。".to_string())?;
-        let path = store
-            .paths()
-            .root_dir
-            .join("benchmarks")
-            .join("videos")
-            .join(fname);
-        if !path.is_file() {
-            return Err("本地视频文件不存在，请重新下载或导入。".into());
-        }
-        Ok(path)
-    })?;
+    let (restore_epoch, expected_filename, source_path) = {
+        let _workspace_guard = super::gateway::workspace_refresh_barrier().read_owned().await;
+        let epoch = super::gateway::workspace_restore_epoch();
+        let (fname, path) = managed.with_store(|store| {
+            let video = store
+                .state()
+                .benchmark_videos()
+                .into_iter()
+                .find(|v| v.id == video_id)
+                .ok_or_else(|| "找不到对标视频。".to_string())?;
+            let fname = video
+                .local_video_filename
+                .as_deref()
+                .filter(|n| BenchmarkVideo::is_safe_filename(n))
+                .ok_or_else(|| "请先下载或导入本地视频。".to_string())?
+                .to_string();
+            let path = store
+                .paths()
+                .root_dir
+                .join("benchmarks")
+                .join("videos")
+                .join(&fname);
+            if !path.is_file() {
+                return Err("本地视频文件不存在，请重新下载或导入。".into());
+            }
+            Ok((fname, path))
+        })?;
+        (epoch, fname, path)
+    };
 
     let client = DeepSeekClient::from_credential_store(cred_store.inner().inner())
         .map_err(|e| e.to_string())?;
@@ -184,14 +199,30 @@ pub async fn transcribe_benchmark_video<R: tauri::Runtime>(
         return Err("未生成转写内容。".into());
     }
 
-    let rev = managed.with_store_mut(|store| {
-        store
-            .update_benchmark_video(&video_id, Utc::now(), |v| {
-                v.transcript = transcript.clone();
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(store.snapshot().revision)
-    })?;
+    let rev = {
+        let _workspace_guard = super::gateway::workspace_refresh_barrier().read_owned().await;
+        if super::gateway::workspace_restore_epoch() != restore_epoch {
+            return Err("工作区已恢复备份，已中止写入旧转写结果。".into());
+        }
+        managed.with_store_mut(|store| {
+            let still_matches = store
+                .state()
+                .benchmark_videos()
+                .into_iter()
+                .find(|v| v.id == video_id)
+                .and_then(|v| v.local_video_filename)
+                .is_some_and(|f| f == expected_filename);
+            if !still_matches {
+                return Err("对标视频已被替换或删除，已中止写入旧转写结果。".into());
+            }
+            store
+                .update_benchmark_video(&video_id, Utc::now(), |v| {
+                    v.transcript = transcript.clone();
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(store.snapshot().revision)
+        })?
+    };
     emit_state_updated(&app, "transcribe_benchmark_video", rev);
     Ok(transcript)
 }
@@ -220,14 +251,24 @@ pub async fn analyze_benchmark_structure<R: tauri::Runtime>(
     cred_store: tauri::State<'_, ManagedCredentialStore>,
     video_id: String,
 ) -> Result<String, String> {
-    let video = managed.with_store(|store| {
-        store
-            .state()
-            .benchmark_videos()
-            .into_iter()
-            .find(|v| v.id == video_id)
-            .ok_or_else(|| "找不到对标视频。".to_string())
-    })?;
+    let (restore_epoch, video, input_fingerprint) = {
+        let _workspace_guard = super::gateway::workspace_refresh_barrier().read_owned().await;
+        let epoch = super::gateway::workspace_restore_epoch();
+        let video = managed.with_store(|store| {
+            store
+                .state()
+                .benchmark_videos()
+                .into_iter()
+                .find(|v| v.id == video_id)
+                .ok_or_else(|| "找不到对标视频。".to_string())
+        })?;
+        let input_fingerprint = (
+            video.title.clone(),
+            video.summary_text.clone(),
+            video.transcript.clone(),
+        );
+        (epoch, video, input_fingerprint)
+    };
 
     let client = DeepSeekClient::from_credential_store(cred_store.inner().inner())
         .map_err(|e| e.to_string())?;
@@ -235,14 +276,53 @@ pub async fn analyze_benchmark_structure<R: tauri::Runtime>(
         .await
         .map_err(|e| e.to_string())?;
 
-    let rev = managed.with_store_mut(|store| {
-        store
-            .update_benchmark_video(&video_id, Utc::now(), |v| {
-                v.ai_breakdown = breakdown.clone();
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(store.snapshot().revision)
-    })?;
+    let rev = {
+        let _workspace_guard = super::gateway::workspace_refresh_barrier().read_owned().await;
+        if super::gateway::workspace_restore_epoch() != restore_epoch {
+            return Err("工作区已恢复备份，已中止写入旧分析结果。".into());
+        }
+        managed.with_store_mut(|store| {
+            let current = store
+                .state()
+                .benchmark_videos()
+                .into_iter()
+                .find(|v| v.id == video_id);
+            let Some(current) = current else {
+                return Err("对标视频信息已更新或删除，已中止写入旧分析结果。".into());
+            };
+            if !benchmark_input_matches(
+                &input_fingerprint,
+                Some((&current.title, &current.summary_text, &current.transcript)),
+            ) {
+                return Err("对标视频信息已更新或删除，已中止写入旧分析结果。".into());
+            }
+            store
+                .update_benchmark_video(&video_id, Utc::now(), |v| {
+                    v.ai_breakdown = breakdown.clone();
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(store.snapshot().revision)
+        })?
+    };
     emit_state_updated(&app, "analyze_benchmark_structure", rev);
     Ok(breakdown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::benchmark_input_matches;
+
+    #[test]
+    fn benchmark_input_fingerprint_rejects_changed_or_deleted_video() {
+        let snapshot = ("标题".to_string(), "简介".to_string(), "逐字稿".to_string());
+        assert!(benchmark_input_matches(
+            &snapshot,
+            Some(("标题", "简介", "逐字稿"))
+        ));
+        assert!(!benchmark_input_matches(
+            &snapshot,
+            Some(("标题已改", "简介", "逐字稿"))
+        ));
+        assert!(!benchmark_input_matches(&snapshot, None));
+    }
 }

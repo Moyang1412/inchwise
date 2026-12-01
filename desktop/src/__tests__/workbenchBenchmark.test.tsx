@@ -128,8 +128,10 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
       expect.stringContaining('inchwise-media://localhost/benchmarks/videos/'),
     );
 
-    // Speed 1.5× & ±3s seek & ⌘T timecode insertion
+    // Speed 1.5× (via dropdown) & ±3s seek & ⌘T timecode insertion
+    fireEvent.click(screen.getByTestId('benchmark-speed-trigger'));
     fireEvent.click(screen.getByTestId('benchmark-speed-1.5'));
+    expect(screen.getByTestId('benchmark-speed-trigger')).toHaveTextContent('1.5×');
     fireEvent.click(screen.getByTestId('benchmark-seek-forward'));
     fireEvent.click(screen.getByTestId('benchmark-seek-forward'));
     expect(screen.getByTestId('benchmark-clock')).toHaveTextContent('00:06');
@@ -167,7 +169,8 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
       '1. 前 3 秒钩子与留人机制',
     );
 
-    // Delete local file keeps notes & transcript
+    // Delete local file (via overflow menu) keeps notes & transcript
+    fireEvent.click(screen.getByTestId('benchmark-more-menu-btn'));
     fireEvent.click(screen.getByTestId('benchmark-remove-local-btn'));
     fireEvent.click(screen.getByTestId('benchmark-confirm-remove-local-btn'));
     expect(await screen.findByTestId('benchmark-pending-strip')).toBeInTheDocument();
@@ -659,6 +662,115 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
       ).toBe('绝不能丢的笔记');
     } finally {
       invokeSpy.mockRestore();
+      createObjSpy.mockRestore();
+      revokeObjSpy.mockRestore();
+    }
+  });
+
+  it('evicts least-recently-used blob URL after revisiting video #1 when exceeding 8 cached blobs, and blocks cross-account replaceSnapshotId', async () => {
+    const { bridge, ownAcc } = await setupBenchmarkWorkspace();
+    const today = getLocalTodayDay();
+
+    // Cross-account replaceSnapshotId must reject without deleting the other account's snapshot
+    const otherAcc = (await bridge.invoke('create_account', {
+      input: { brand: '副品牌', platform: '抖音', displayName: '副号抖音' },
+    })) as { id: string };
+    const snapOther = (await bridge.invoke('record_account_snapshot', {
+      input: { accountId: otherAcc.id, date: today, followers: 5000, source: 'manual' },
+    })) as { snapshot: { id: string } };
+    await expect(
+      bridge.invoke('record_account_snapshot', {
+        input: {
+          accountId: ownAcc.id,
+          date: today,
+          followers: 12000,
+          source: 'manual',
+          replaceSnapshotId: snapOther.snapshot.id,
+        },
+      }),
+    ).rejects.toThrow(/不属于当前账号/);
+    expect(
+      bridge.buildWorkspaceSnapshot().accountSnapshots.some((s) => s.id === snapOther.snapshot.id),
+    ).toBe(true);
+
+    // Seed 9 benchmark videos to test bounded LRU (cap = 8) with touch-on-read
+    const videos = Array.from({ length: 9 }, (_, i) => ({
+      id: `bv-lru-${i + 1}`,
+      platform: 'B站',
+      sourceUrl: `https://www.bilibili.com/video/BV1lru00000${i + 1}`,
+      canonicalId: `BV1lru00000${i + 1}`,
+      author: 'UP',
+      title: `LRU测试视频${i + 1}`,
+      summaryText: '',
+      publishedAt: null,
+      views: 1000,
+      likes: 10,
+      comments: 1,
+      shares: 0,
+      collects: 0,
+      durationSeconds: 30,
+      localVideoFilename: null,
+      coverFilename: null,
+      playbackUrl: null,
+      coverUrl: null,
+      fileSizeBytes: null,
+      downloadState: 'pending' as const,
+      downloadError: null,
+      notes: '',
+      transcript: '',
+      aiBreakdown: '',
+      sourceBenchmarkAccountId: null,
+      addedAt: `${today}T09:0${8 - i}:00Z`,
+      updatedAt: `${today}T09:0${8 - i}:00Z`,
+    }));
+    bridge.seedBenchmarkVideos(videos);
+
+    let seq = 0;
+    const createObjSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation(() => `blob:lru-${++seq}`);
+    const revokeObjSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    try {
+      render(<App />);
+      expect(await screen.findByTestId('benchmark-page')).toBeInTheDocument();
+
+      // Attach local videos 1..8
+      for (let i = 1; i <= 8; i++) {
+        fireEvent.click(screen.getByTestId(`benchmark-video-row-bv-lru-${i}`));
+        await waitFor(() => {
+          expect(screen.getByTestId('benchmark-video-title')).toHaveTextContent(`LRU测试视频${i}`);
+        });
+        fireEvent.change(screen.getByTestId('benchmark-local-file-input'), {
+          target: { files: [new File([`v${i}`], `lru-${i}.mp4`, { type: 'video/mp4' })] },
+        });
+        await waitFor(() => {
+          expect(screen.getByTestId('benchmark-video-player')).toHaveAttribute('src', `blob:lru-${i}`);
+        });
+      }
+      expect(revokeObjSpy).not.toHaveBeenCalled();
+
+      // Revisit video #1 -> refreshes LRU recency so #2 is now the oldest
+      fireEvent.click(screen.getByTestId('benchmark-video-row-bv-lru-1'));
+      await waitFor(() => {
+        expect(screen.getByTestId('benchmark-video-player')).toHaveAttribute('src', 'blob:lru-1');
+      });
+
+      // Attach video #9 -> must evict blob:lru-2 (NOT blob:lru-1!)
+      fireEvent.click(screen.getByTestId('benchmark-video-row-bv-lru-9'));
+      await waitFor(() => {
+        expect(screen.getByTestId('benchmark-video-title')).toHaveTextContent('LRU测试视频9');
+      });
+      fireEvent.change(screen.getByTestId('benchmark-local-file-input'), {
+        target: { files: [new File(['v9'], 'lru-9.mp4', { type: 'video/mp4' })] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('benchmark-video-player')).toHaveAttribute('src', 'blob:lru-9');
+      });
+
+      expect(revokeObjSpy).toHaveBeenCalledWith('blob:lru-2');
+      expect(revokeObjSpy).not.toHaveBeenCalledWith('blob:lru-1');
+    } finally {
       createObjSpy.mockRestore();
       revokeObjSpy.mockRestore();
     }

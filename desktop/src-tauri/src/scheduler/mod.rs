@@ -46,99 +46,21 @@ fn deserialize_minute_of_day<'de, D>(deserializer: D) -> Result<u16, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    struct MinuteVisitor;
-
-    impl<'de> serde::de::Visitor<'de> for MinuteVisitor {
-        type Value = u16;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("an integer minute of day")
-        }
-
-        fn visit_i64<E>(self, value: i64) -> Result<u16, E> {
-            if (0..1440).contains(&value) {
-                Ok(value as u16)
-            } else {
-                Ok(DEFAULT_MINUTE_OF_DAY)
-            }
-        }
-
-        fn visit_u64<E>(self, value: u64) -> Result<u16, E> {
-            if value < 1440 {
-                Ok(value as u16)
-            } else {
-                Ok(DEFAULT_MINUTE_OF_DAY)
-            }
-        }
-
-        fn visit_i128<E>(self, value: i128) -> Result<u16, E> {
-            if (0..1440).contains(&value) {
-                Ok(value as u16)
-            } else {
-                Ok(DEFAULT_MINUTE_OF_DAY)
-            }
-        }
-
-        fn visit_u128<E>(self, value: u128) -> Result<u16, E> {
-            if value < 1440 {
-                Ok(value as u16)
-            } else {
-                Ok(DEFAULT_MINUTE_OF_DAY)
-            }
-        }
-
-        fn visit_f64<E>(self, value: f64) -> Result<u16, E> {
-            if value.is_finite() && value.fract() == 0.0 && (0.0..1440.0).contains(&value) {
-                Ok(value as u16)
-            } else {
-                Ok(DEFAULT_MINUTE_OF_DAY)
-            }
-        }
-
-        fn visit_unit<E>(self) -> Result<u16, E> {
-            Ok(DEFAULT_MINUTE_OF_DAY)
-        }
-
-        fn visit_none<E>(self) -> Result<u16, E> {
-            Ok(DEFAULT_MINUTE_OF_DAY)
-        }
-
-        fn visit_some<D2>(self, deserializer: D2) -> Result<u16, D2::Error>
-        where
-            D2: serde::Deserializer<'de>,
-        {
-            deserializer.deserialize_any(self)
-        }
-
-        fn visit_str<E>(self, _value: &str) -> Result<u16, E> {
-            Ok(DEFAULT_MINUTE_OF_DAY)
-        }
-
-        fn visit_bool<E>(self, _value: bool) -> Result<u16, E> {
-            Ok(DEFAULT_MINUTE_OF_DAY)
-        }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<u16, A::Error>
-        where
-            A: serde::de::SeqAccess<'de>,
-        {
-            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-            Ok(DEFAULT_MINUTE_OF_DAY)
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<u16, A::Error>
-        where
-            A: serde::de::MapAccess<'de>,
-        {
-            while map
-                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
-                .is_some()
-            {}
-            Ok(DEFAULT_MINUTE_OF_DAY)
-        }
-    }
-
-    deserializer.deserialize_any(MinuteVisitor)
+    let val = serde_json::Value::deserialize(deserializer)?;
+    let parsed = match val {
+        serde_json::Value::Number(n) => n
+            .as_u64()
+            .filter(|&v| v < 1440)
+            .map(|v| v as u16)
+            .or_else(|| n.as_i64().filter(|&v| (0..1440).contains(&v)).map(|v| v as u16))
+            .or_else(|| {
+                n.as_f64()
+                    .filter(|&f| f.is_finite() && f.fract() == 0.0 && (0.0..1440.0).contains(&f))
+                    .map(|f| f as u16)
+            }),
+        _ => None,
+    };
+    Ok(parsed.unwrap_or(DEFAULT_MINUTE_OF_DAY))
 }
 
 impl Default for DailyRefreshSettings {
@@ -808,21 +730,8 @@ fn atomic_write_bytes_sync_0600(
             )));
         }
     }
-    std::fs::create_dir_all(root_dir).map_err(|err| {
-        MediaError::Io(format!("unable to create '{}': {err}", root_dir.display()))
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(root_dir, std::fs::Permissions::from_mode(0o700)).map_err(
-            |err| {
-                MediaError::Io(format!(
-                    "unable to set 0700 permissions on '{}': {err}",
-                    root_dir.display()
-                ))
-            },
-        )?;
-    }
+    crate::state::persistence::ensure_dir_0700(root_dir)
+        .map_err(|err| MediaError::Io(err.to_string()))?;
 
     if let Ok(meta) = std::fs::symlink_metadata(target) {
         if meta.file_type().is_symlink() {
@@ -833,62 +742,6 @@ fn atomic_write_bytes_sync_0600(
         }
     }
 
-    let tmp_path = root_dir.join(format!(
-        ".daily-refresh-{}-{}.tmp",
-        std::process::id(),
-        &uuid::Uuid::new_v4().simple().to_string()[..8]
-    ));
-
-    struct Cleanup(Option<PathBuf>);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            if let Some(p) = self.0.take() {
-                let _ = std::fs::remove_file(p);
-            }
-        }
-    }
-    let mut cleanup = Cleanup(Some(tmp_path.clone()));
-
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    use std::io::Write as _;
-    let mut file = opts
-        .open(&tmp_path)
-        .map_err(|err| MediaError::Io(format!("unable to create temp file: {err}")))?;
-    file.write_all(bytes)
-        .map_err(|err| MediaError::Io(format!("unable to write temp file: {err}")))?;
-    file.sync_all()
-        .map_err(|err| MediaError::Io(format!("unable to fsync temp file: {err}")))?;
-    drop(file);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
-    }
-
-    std::fs::rename(&tmp_path, target).map_err(|err| {
-        MediaError::Io(format!(
-            "unable to rename '{}' -> '{}': {err}",
-            tmp_path.display(),
-            target.display()
-        ))
-    })?;
-    cleanup.0 = None;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o600));
-        if let Ok(dir_file) = std::fs::File::open(root_dir) {
-            let _ = dir_file.sync_all();
-        }
-    }
-
-    Ok(())
+    crate::state::persistence::atomic_write_bytes(target, ".daily-refresh-", bytes)
+        .map_err(|err| MediaError::Io(err.to_string()))
 }

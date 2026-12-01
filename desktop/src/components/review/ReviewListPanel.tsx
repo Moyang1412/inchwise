@@ -166,18 +166,23 @@ export function ReviewListPanel({
           </>
         ) : null}
 
-        <input
-          type="search"
-          className="sketch-input sketch-input--compact"
-          placeholder="搜索标题、作者或平台…"
-          value={searchQuery}
-          onChange={(e) => onSearchQueryChange(e.target.value)}
-          aria-label="搜索作品"
-          data-testid="review-search-input"
-        />
-
-        <div className="wb-toolbar-row" style={{ gap: 5 }}>
-          <div className="sketch-segmented-group" role="group" aria-label="复盘状态筛选">
+        <div className="wb-toolbar-row" style={{ gap: 5, flexWrap: 'nowrap' }}>
+          <input
+            type="search"
+            className="sketch-input sketch-input--compact"
+            style={{ flex: '1 1 0', minWidth: 0 }}
+            placeholder="搜索标题或平台…"
+            value={searchQuery}
+            onChange={(e) => onSearchQueryChange(e.target.value)}
+            aria-label="搜索作品"
+            data-testid="review-search-input"
+          />
+          <div
+            className="sketch-segmented-group"
+            role="group"
+            aria-label="复盘状态筛选"
+            style={{ flexShrink: 0 }}
+          >
             <button
               type="button"
               className="sketch-segmented-btn"
@@ -197,11 +202,13 @@ export function ReviewListPanel({
               待复盘 {remainingCount}
             </button>
           </div>
+        </div>
 
+        <div className="wb-filter-row" style={{ gap: 5, flexWrap: 'nowrap' }}>
           {availableBrands.length >= 2 ? (
             <select
               className="sketch-select"
-              style={{ minWidth: 0, flex: '1 1 78px', fontSize: 11.5 }}
+              style={{ fontSize: 11.5, height: 26, minHeight: 26 }}
               aria-label="按品牌筛选"
               value={brandFilter ?? ''}
               onChange={(e) => onBrandFilterChange(e.target.value || null)}
@@ -215,9 +222,6 @@ export function ReviewListPanel({
               ))}
             </select>
           ) : null}
-        </div>
-
-        <div className="wb-filter-row" style={{ gap: 5 }}>
           <select
             className="sketch-select"
             style={{ fontSize: 11.5, height: 26, minHeight: 26 }}
@@ -330,7 +334,9 @@ export function ReviewListPanel({
                       {work.hasReview ? '✓' : ''}
                     </span>
 
-                    {work.coverUrl && !failedCovers.has(work.id) ? (
+                    {work.coverUrl &&
+                    !work.coverUrl.startsWith('data:image/svg+xml') &&
+                    !failedCovers.has(work.id) ? (
                       <span className="wb-list-thumb" aria-hidden="true">
                         <img
                           src={work.coverUrl}
@@ -341,7 +347,24 @@ export function ReviewListPanel({
                           }
                         />
                       </span>
-                    ) : null}
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: 24,
+                          height: 24,
+                          borderRadius: 6,
+                          backgroundColor: 'var(--sketch-subtle-paper)',
+                          flexShrink: 0,
+                          marginTop: 1,
+                        }}
+                      >
+                        <PlatformLogo platform={work.platform} size={15} />
+                      </span>
+                    )}
 
                     <div className="wb-list-row-body">
                       <span className="wb-list-row-title">{work.title}</span>

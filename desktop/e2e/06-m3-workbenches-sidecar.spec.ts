@@ -291,9 +291,10 @@ test.describe('E2E 06: M3 Workbenches (Review / Schedule / Benchmark) & Sidecar'
       )
       .toBe(true);
 
-    // 2. Speed 1.5x, +3s seek, insert [mm:ss] timestamp & click pill to seek
+    // 2. Speed 1.5x (via dropdown), +3s seek, insert [mm:ss] timestamp & click pill to seek
+    await page.getByTestId('benchmark-speed-trigger').click();
     await page.getByTestId('benchmark-speed-1.5').click();
-    await expect(page.getByTestId('benchmark-speed-1.5')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('benchmark-speed-trigger')).toContainText('1.5×');
     await page.getByTestId('benchmark-seek-forward').click();
     await page.getByTestId('benchmark-insert-timestamp-btn').click();
     const pill = page.locator('[data-testid^="timestamp-pill-"]').first();
@@ -361,9 +362,10 @@ test.describe('E2E 06: M3 Workbenches (Review / Schedule / Benchmark) & Sidecar'
     await page.getByTestId('sidecar-collect-btn-积微工坊').click();
     await expect(page.getByTestId('sidecar-feedback')).toContainText('采集完成');
 
-    await expect(page.getByTestId('sidecar-widget-pill')).toContainText('不花 TikHub 额度');
+    await expect(page.getByTestId('sidecar-widget-pill')).toContainText('免 API 额度');
+    await page.getByText('高级工具：iPhone 小组件与外部投递').click();
     await page.getByTestId('sidecar-widget-toggle-btn').click();
-    await expect(page.getByTestId('sidecar-widget-pill')).toContainText('小组件网关运行中');
+    await expect(page.getByTestId('sidecar-widget-pill')).toContainText('小组件已开启');
 
     // Verify raw widget token never leaks into DOM
     const bodyText = await page.evaluate(() => document.body.textContent || '');

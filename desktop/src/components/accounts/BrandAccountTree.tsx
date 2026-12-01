@@ -10,6 +10,7 @@ import {
   getLocalTodayDay,
 } from '../../domain/followerTrends';
 import {
+  API_SUPPORTED_PLATFORMS,
   CreatorAvatar,
   DeltaBadge,
   PlatformLogo,
@@ -18,15 +19,6 @@ import {
   normalizePlatformName,
   resolveBrandAvatarUrl,
 } from '../sketchbook';
-
-const API_SUPPORTED_PLATFORMS = new Set([
-  'B站',
-  '小红书',
-  '抖音',
-  '视频号',
-  'YouTube',
-  'TikTok',
-]);
 
 export interface BrandAccountTreeProps {
   accounts: AccountDto[];
@@ -383,7 +375,7 @@ export function BrandAccountTree({
                           }}
                           data-testid={`row-connect-${acc.id}`}
                         >
-                          {plat === '视频号' ? '绑定…' : '连接…'}
+                          连接
                         </button>
                       ) : showQuickWechatScan ? (
                         <button
@@ -395,7 +387,7 @@ export function BrandAccountTree({
                           }}
                           data-testid={`row-wechat-scan-${acc.id}`}
                         >
-                          扫码…
+                          扫码
                         </button>
                       ) : null}
                     </div>

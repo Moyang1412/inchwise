@@ -33,7 +33,7 @@
   <img src="docs/screenshots/today-light.png" alt="Inchwise 1.0 Today page in Light theme" width="100%">
 </p>
 
-Inchwise brings multi-account, multi-platform creator metrics into one local-first desktop workbench. **Version 1.0** is powered by **Tauri v2 + Rust + TypeScript / React 19** for both **macOS** (Universal) and **Windows** (`.exe` / `.msi`), while preserving the earlier native Swift (`macos/`) build and `state.json` v2 contract with zero regression. It ships with **100vh resizable split-pane studios**, a **global `⌘K` command & link-drop palette**, **Monid + TikHub dual data gateways**, **Bring Your Own Key (BYOK)** onboarding, and a **cross-platform Chrome / Edge Sidecar helper**.
+Inchwise brings multi-account, multi-platform creator metrics into one local-first desktop workbench. **Version 1.0** is powered by **Tauri v2 + Rust + TypeScript / React 19** for both **macOS** (Universal) and **Windows** (`.exe` / `.msi`), preserving full compatibility with the `state.json` v2 contract. It ships with **100vh resizable split-pane studios**, a **global `⌘K` command & link-drop palette**, **Monid + TikHub dual data gateways**, **Bring Your Own Key (BYOK)** onboarding, and a **cross-platform Chrome / Edge Sidecar helper**.
 
 > All brands, accounts, posts, and numbers shown in the screenshots are sanitized demo data. At runtime, workspace data stays locally on your machine (`~/Library/Application Support/Inchwise/` on macOS, `%APPDATA%\Inchwise\` on Windows). Outbound requests are sent only to the data gateway or AI endpoint you configure. (The UI copy is currently in Simplified Chinese.)
 
@@ -252,7 +252,7 @@ npm run build:mac-bundle
 ```
 
 `npm run build:mac-bundle` invokes `desktop/scripts/prepare-macos-icon.sh` before `tauri build`:
-- **Full Xcode environment (including GitHub Actions `macos-15`)**: Runs `xcrun actool` on `macos/Assets/AppIcon-1024.png` and `AppIcon-Dark-1024.png` to compile `Assets.car` with `CFBundleIconName = AppIcon` for system-wide Light/Dark adaptive icons.
+- **Full Xcode environment (including GitHub Actions `macos-15`)**: Runs `xcrun actool` on `desktop/src-tauri/icons/macos-assets/AppIcon-1024.png` and `AppIcon-Dark-1024.png` to compile `Assets.car` with `CFBundleIconName = AppIcon` for system-wide Light/Dark adaptive icons.
 - **Command Line Tools only (no `Xcode.app`)**: Automatically selects the static `AppIcon.icns` or `AppIcon-Dark.icns` matching host `AppleInterfaceStyle` (override with `INCHWISE_STATIC_ICON=auto|light|dark`) so local builds never ship without an icon.
 
 ### Windows Build (`.exe` NSIS & `.msi` WiX)
@@ -266,15 +266,9 @@ npx tauri build --bundles nsis,msi
 
 Installers are written to `desktop/src-tauri/target/release/bundle/nsis/*.exe` and `msi/*.msi`. The app bundles a multi-size `.ico` (16–256px) and monitors `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme` via `RegNotifyChangeKeyValue` to switch Light/Dark tray icons live.
 
-### Native `macos/` Swift Build (Preserved)
+### Legacy Native `macos/` Swift Build (Archived)
 
-The earlier AppKit native macOS app (`macos/`) remains intact and shares the `state.json` v2 schema & `CanonicalJSON` SHA-256 contract:
-
-```bash
-bash macos/build-app.sh       # Build native macOS app to dist-next/Inchwise.app
-bash macos/lint.sh            # Static & frozen-key compatibility lint
-bash macos/test-native.sh     # Native Swift self-tests, exports & isolated replay
-```
+The earlier AppKit native macOS app (`macos/`) is archived in full under the git tag `archive/macos-native`. From v1.0 onward, `main` is exclusively powered by Tauri v2 (`desktop/`) while maintaining full compatibility with the `state.json` v2 contract.
 
 ---
 
@@ -311,10 +305,6 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
 # Cross-platform Sidecar tests
 cd sidecar && npm test
-
-# Native macOS regression baseline
-bash macos/lint.sh
-bash macos/test-native.sh
 ```
 
 ---

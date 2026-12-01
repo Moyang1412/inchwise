@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from 'react';
+import { useMemo, useRef, useState, type RefObject } from 'react';
 import { openExternalUrl, type WorkGrowthSampleDto } from '../../api';
 import {
   formatCompactNumber,
@@ -19,7 +19,7 @@ import {
 import { ReviewCommentsSection } from './ReviewCommentsSection';
 import { ReviewGrowthChart } from './ReviewGrowthChart';
 import { ReviewNoteEditors, type ReviewSaveStatus } from './ReviewNoteEditors';
-import { ReviewVideoStage } from './ReviewVideoStage';
+import { ReviewVideoStage, type ReviewVideoStageHandle } from './ReviewVideoStage';
 
 export interface ReviewDetailPanelProps {
   work: ReviewWorkItem | null;
@@ -100,6 +100,7 @@ export function ReviewDetailPanel({
   improvementsRef,
 }: ReviewDetailPanelProps) {
   const [hoveredPeerId, setHoveredPeerId] = useState<string | null>(null);
+  const videoStageRef = useRef<ReviewVideoStageHandle | null>(null);
 
   const comparison = useMemo(
     () => (work ? computeWorkComparison(work, allWorks) : null),
@@ -138,6 +139,21 @@ export function ReviewDetailPanel({
     draftShortcomings,
     draftImprovements,
   );
+
+  const isRampUp48h = (() => {
+    if (!work.publishedAt) return false;
+    const pubMs = Date.parse(work.publishedAt);
+    if (!Number.isFinite(pubMs)) return false;
+    const refMs =
+      work.fetchedAt && Number.isFinite(Date.parse(work.fetchedAt))
+        ? Date.parse(work.fetchedAt)
+        : Date.now();
+    const ageHours = (refMs - pubMs) / (1000 * 60 * 60);
+    return ageHours >= 0 && ageHours < 48;
+  })();
+
+  const isSmallSample = comparison.totalWithOwn > 0 && comparison.totalWithOwn < 5;
+  const hasAttachedVideo = Boolean(draftLocalVideoPath && draftLocalVideoPath.trim());
 
   const handleOpenExternal = () => {
     if (!work.url) return;
@@ -383,9 +399,7 @@ export function ReviewDetailPanel({
               type="button"
               className="wb-check-step"
               data-status={checklist.step2Watch}
-              onClick={() =>
-                document.querySelector<HTMLButtonElement>('[data-testid="review-video-select-btn"]')?.click()
-              }
+              onClick={() => videoStageRef.current?.focusOrPick()}
             >
               <span>{checklist.step2Watch === 'done' ? '✓' : '2'}</span>
               <span>2. 回看成片（可选）</span>
@@ -408,35 +422,69 @@ export function ReviewDetailPanel({
           </div>
         </header>
 
-        {/* Diagnostic Verdict Card (Plan 1: 3-zone beeswarm spectrum + top-layer colored beacon) */}
-        <SketchCard variant="raised" data-testid="review-verdict-card">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="wb-toolbar-row">
-              <span
-                className="sketch-badge"
-                style={{
-                  color: verdictAccent,
-                  borderColor: `color-mix(in srgb, ${verdictAccent} 55%, transparent)`,
-                  backgroundColor: `color-mix(in srgb, ${verdictAccent} 12%, transparent)`,
-                }}
-                data-testid="review-verdict-badge"
-              >
-                {comparison.verdictBadge}
-              </span>
-              <span
-                className="tabular-nums"
-                style={{
-                  fontSize: 'var(--text-caption)',
-                  color: hoveredPeer ? 'var(--sketch-ink)' : 'var(--sketch-ink-muted)',
-                }}
-              >
-                {hoveredPeer
-                  ? `「${hoveredPeer.title}」 · ${work.basis} ${formatCompactNumber(hoveredPeer.value)}`
-                  : comparison.peerDots.length > 0
-                    ? `同账号 ${comparison.totalWithOwn} 条可比作品（滑过查看，点击切换）`
-                    : ''}
-              </span>
-            </div>
+        {/* 1 → 2 Co-Screen: Verdict + Metrics (left) paired with Video Stage (right when attached, compact bar above Notes when unattached) */}
+        <div
+          className={hasAttachedVideo ? 'wb-review-coscreen' : 'wb-review-stack'}
+          data-testid="review-coscreen-section"
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+            {/* Diagnostic Verdict Card (Plan 1: 3-zone beeswarm spectrum + top-layer colored beacon) */}
+            <SketchCard variant="raised" data-testid="review-verdict-card">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="wb-toolbar-row">
+                  <div className="wb-inline-actions" style={{ gap: 6 }}>
+                    <span
+                      className="sketch-badge"
+                      style={{
+                        color: verdictAccent,
+                        borderColor: `color-mix(in srgb, ${verdictAccent} 55%, transparent)`,
+                        backgroundColor: `color-mix(in srgb, ${verdictAccent} 12%, transparent)`,
+                      }}
+                      data-testid="review-verdict-badge"
+                    >
+                      {comparison.verdictBadge}
+                    </span>
+                    {isRampUp48h ? (
+                      <span
+                        className="sketch-badge"
+                        style={{
+                          color: 'var(--status-warn)',
+                          borderColor: 'color-mix(in srgb, var(--status-warn) 45%, transparent)',
+                          backgroundColor: 'color-mix(in srgb, var(--status-warn) 10%, transparent)',
+                        }}
+                        data-testid="review-rampup-pill"
+                      >
+                        ⏱ 首日爬坡中（同龄对比）
+                      </span>
+                    ) : null}
+                    {isSmallSample ? (
+                      <span
+                        className="sketch-badge tabular-nums"
+                        style={{
+                          color: 'var(--sketch-ink-muted)',
+                          borderColor: 'var(--sketch-ink-border)',
+                          backgroundColor: 'var(--sketch-subtle-paper)',
+                        }}
+                        data-testid="review-small-sample-pill"
+                      >
+                        同账号第 {comparison.totalWithOwn} 条作品
+                      </span>
+                    ) : null}
+                  </div>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontSize: 'var(--text-caption)',
+                      color: hoveredPeer ? 'var(--sketch-ink)' : 'var(--sketch-ink-muted)',
+                    }}
+                  >
+                    {hoveredPeer
+                      ? `「${hoveredPeer.title}」 · ${work.basis} ${formatCompactNumber(hoveredPeer.value)}`
+                      : comparison.peerDots.length > 0
+                        ? `同账号 ${comparison.totalWithOwn} 条可比作品（滑过查看，点击切换）`
+                        : ''}
+                  </span>
+                </div>
 
             <div style={{ fontSize: '14.5px', fontWeight: 700 }} data-testid="review-verdict-headline">
               {comparison.verdictHeadline}
@@ -651,35 +699,45 @@ export function ReviewDetailPanel({
           </div>
         </SketchCard>
 
-        {/* Compact Metric Strip */}
-        {metricTiles.length > 0 ? (
-          <div className="wb-metric-grid" data-testid="review-metric-grid">
-            {metricTiles.map((tile) => (
-              <div key={tile.key} className="wb-metric-tile">
-                <span className="wb-metric-label">{tile.label}</span>
-                <span className="wb-metric-value tabular-nums">
-                  {tile.value}
-                  {tile.deltaText ? (
-                    <span
-                      style={{
-                        fontSize: 'var(--text-caption)',
-                        marginLeft: 6,
-                        color: 'var(--sketch-positive-green)',
-                      }}
-                    >
-                      {tile.deltaText}
+            {/* Compact Metric Strip */}
+            {metricTiles.length > 0 ? (
+              <div className="wb-metric-grid" data-testid="review-metric-grid">
+                {metricTiles.map((tile) => (
+                  <div key={tile.key} className="wb-metric-tile">
+                    <span className="wb-metric-label">{tile.label}</span>
+                    <span className="wb-metric-value tabular-nums">
+                      {tile.value}
+                      {tile.deltaText ? (
+                        <span
+                          style={{
+                            fontSize: 'var(--text-caption)',
+                            marginLeft: 6,
+                            color: 'var(--sketch-positive-green)',
+                          }}
+                        >
+                          {tile.deltaText}
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
-                {tile.subText ? (
-                  <span className="wb-metric-sub tabular-nums">{tile.subText}</span>
-                ) : null}
+                    {tile.subText ? (
+                      <span className="wb-metric-sub tabular-nums">{tile.subText}</span>
+                    ) : null}
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : null}
           </div>
-        ) : null}
 
-        {/* Side-by-side Notes elevated right below metrics so user writes while seeing the verdict */}
+          {/* Step 2: Video Stage (side-by-side when attached, quiet 1-line strip above Notes when unattached) */}
+          <ReviewVideoStage
+            ref={videoStageRef}
+            localVideoPath={draftLocalVideoPath}
+            onAttachPath={onAttachVideoPath}
+            onUnlinkVideo={onUnlinkVideoPath}
+          />
+        </div>
+
+        {/* Step 3: Side-by-side Notes directly below 1 → 2 co-screen */}
         <ReviewNoteEditors
           shortcomings={draftShortcomings}
           improvements={draftImprovements}
@@ -693,13 +751,6 @@ export function ReviewDetailPanel({
           onNextPendingWork={onNextPendingWork}
           shortcomingsRef={shortcomingsRef}
           improvementsRef={improvementsRef}
-        />
-
-        {/* Compact video stage (1-line slim drop strip until a video is attached) */}
-        <ReviewVideoStage
-          localVideoPath={draftLocalVideoPath}
-          onAttachPath={onAttachVideoPath}
-          onUnlinkVideo={onUnlinkVideoPath}
         />
 
         {/* Linked Growth Comparison Curve */}

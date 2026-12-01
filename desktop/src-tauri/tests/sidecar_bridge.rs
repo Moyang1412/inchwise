@@ -315,6 +315,7 @@ fn headless_cli_handles_exports_snapshot_add_and_removed_flags() {
                 status_override: Some(AccountSnapshotStatus::Active),
                 submitted_by: None,
                 submitted_at: None,
+            replace_snapshot_id: None,
             },
             Utc::now(),
         )
@@ -333,6 +334,7 @@ fn headless_cli_handles_exports_snapshot_add_and_removed_flags() {
                 status_override: Some(AccountSnapshotStatus::Pending),
                 submitted_by: None,
                 submitted_at: None,
+            replace_snapshot_id: None,
             },
             Utc::now(),
         )

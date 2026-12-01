@@ -11,6 +11,7 @@ import {
   type GatewayRefreshProgressEvent,
 } from '../api';
 import {
+  API_SUPPORTED_PLATFORMS,
   CreatorAvatar,
   DeltaBadge,
   PlatformLogo,
@@ -36,15 +37,6 @@ import {
   subscribeSystemTheme,
 } from '../styles/theme';
 import { TraySparkline } from './TraySparkline';
-
-const API_SUPPORTED_PLATFORMS = new Set([
-  'B站',
-  '小红书',
-  '抖音',
-  '视频号',
-  'YouTube',
-  'TikTok',
-]);
 
 export function TrayApp() {
   const { snapshot, loading, refreshSnapshot } = useWorkspace();
@@ -356,6 +348,13 @@ export function TrayApp() {
           ? '加载中…'
           : formatUpdateTimeLabel(latestCapturedAt, todayDay);
 
+  const displayPlatformSeries = useMemo(() => {
+    if (trend.platformSeries.length <= 5) return trend.platformSeries;
+    return [...trend.platformSeries].sort(
+      (a, b) => Math.abs(b.todayDelta ?? 0) - Math.abs(a.todayDelta ?? 0),
+    );
+  }, [trend.platformSeries]);
+
   return (
     <div className="tray-viewport" data-testid="tray-card-root">
       <div
@@ -450,7 +449,7 @@ export function TrayApp() {
               className="tray-rows sketch-scrollable"
               data-testid="tray-platform-list"
             >
-              {trend.platformSeries.map((series, index) => {
+              {displayPlatformSeries.map((series, index) => {
                 const singleAccount =
                   series.accounts.length === 1
                     ? series.accounts[0].account
@@ -543,7 +542,7 @@ export function TrayApp() {
                         )}
                       </span>
                     </button>
-                    {index < trend.platformSeries.length - 1 ? (
+                    {index < displayPlatformSeries.length - 1 ? (
                       <hr className="tray-divider" />
                     ) : null}
                   </div>

@@ -20,10 +20,12 @@ import { BenchmarkAccountModal } from '../components/benchmark/BenchmarkAccountM
 import { BenchmarkBloggerDetail } from '../components/benchmark/BenchmarkBloggerDetail';
 import {
   BenchmarkStudyWorkspace,
+  parseAiModules,
   type StudySaveStatus,
   type StudyTab,
 } from '../components/benchmark/BenchmarkStudyWorkspace';
 import { BenchmarkVideoStage } from '../components/benchmark/BenchmarkVideoStage';
+import { extractShareUrl } from '../components/layout/CommandPaletteModal';
 import {
   formatCompactNumber,
   LineArtEmptyState,
@@ -34,6 +36,7 @@ import {
   useResizablePaneWidth,
 } from '../components/sketchbook';
 import {
+  BENCHMARK_VIDEO_LIMIT,
   BENCHMARK_VIDEO_PLATFORMS,
   computeBenchmarkAccountSummary,
   extractBenchmarkTimestamps,
@@ -94,6 +97,8 @@ export function BenchmarkPage() {
   );
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [studyTab, setStudyTab] = useState<StudyTab>('notes');
+  const [focusMode, setFocusMode] = useState(false);
+  const [playbackTime, setPlaybackTime] = useState(0);
 
   const [notesDraft, setNotesDraft] = useState('');
   const [saveStatus, setSaveStatus] = useState<StudySaveStatus>('idle');
@@ -282,35 +287,62 @@ export function BenchmarkPage() {
     }
   }, [selectedVideo]);
 
+  const saveSeqRef = useRef(0);
+  const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
+
   const flushNotesSave = useCallback(async (): Promise<boolean> => {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    const { videoId, notes } = latestNotesRef.current;
-    if (!videoId || !dirtyRef.current) return true;
-    if (mountedRef.current) {
-      setSaveStatus('saving');
-      setSaveError(null);
+    if (inFlightSaveRef.current) {
+      const prevOk = await inFlightSaveRef.current;
+      if (!dirtyRef.current) return prevOk;
     }
+
+    const runSerialized = async (): Promise<boolean> => {
+      let lastOk = true;
+      while (dirtyRef.current && latestNotesRef.current.videoId) {
+        const { videoId, notes } = latestNotesRef.current;
+        const seq = ++saveSeqRef.current;
+        if (mountedRef.current) {
+          setSaveStatus('saving');
+          setSaveError(null);
+        }
+        try {
+          await updateBenchmarkVideo({ id: videoId, notes });
+          lastAutoFlushSigRef.current = null;
+          const stillSameVideo = latestNotesRef.current.videoId === videoId;
+          const unchangedSinceSave =
+            stillSameVideo &&
+            latestNotesRef.current.notes === notes &&
+            saveSeqRef.current === seq;
+          if (unchangedSinceSave) {
+            dirtyRef.current = false;
+            if (mountedRef.current) {
+              setSaveStatus('saved');
+            }
+          }
+          lastOk = true;
+        } catch (err) {
+          if (mountedRef.current && latestNotesRef.current.videoId === videoId) {
+            setSaveStatus('error');
+            setSaveError(err instanceof Error ? err.message : String(err));
+          }
+          return false;
+        }
+      }
+      return lastOk;
+    };
+
+    const promise = runSerialized();
+    inFlightSaveRef.current = promise;
     try {
-      await updateBenchmarkVideo({ id: videoId, notes });
-      lastAutoFlushSigRef.current = null;
-      const stillSameVideo = latestNotesRef.current.videoId === videoId;
-      const unchangedSinceSave = stillSameVideo && latestNotesRef.current.notes === notes;
-      if (unchangedSinceSave) {
-        dirtyRef.current = false;
+      return await promise;
+    } finally {
+      if (inFlightSaveRef.current === promise) {
+        inFlightSaveRef.current = null;
       }
-      if (mountedRef.current && stillSameVideo) {
-        setSaveStatus('saved');
-      }
-      return true;
-    } catch (err) {
-      if (mountedRef.current && latestNotesRef.current.videoId === videoId) {
-        setSaveStatus('error');
-        setSaveError(err instanceof Error ? err.message : String(err));
-      }
-      return false;
     }
   }, []);
 
@@ -427,7 +459,8 @@ export function BenchmarkPage() {
     setQuickStatusError(false);
     setQuickStatusLabel('正在解析链接…');
     try {
-      const parsed = await parseBenchmarkVideoLink(raw);
+      const extracted = extractShareUrl(raw);
+      const parsed = await parseBenchmarkVideoLink(extracted ?? raw);
       if (dirtyRef.current || saveStatus === 'error') {
         const ok = await flushNotesSave();
         if (!ok) {
@@ -564,6 +597,10 @@ export function BenchmarkPage() {
       snapshot?.credentialsStatus.tikhub.configured,
   );
   const aiConfigured = Boolean(snapshot?.credentialsStatus.ai.configured);
+  const selectedAiModules = useMemo(
+    () => (selectedVideo ? parseAiModules(selectedVideo.aiBreakdown) : []),
+    [selectedVideo],
+  );
 
   const renderVideoRowStatus = (v: BenchmarkVideoDto) => {
     const prog = downloadProgressMap[v.id];
@@ -617,6 +654,7 @@ export function BenchmarkPage() {
   return (
     <section
       className="wb-studio-page wb-split-studio"
+      data-focus-mode={focusMode && sidebarTab === 'videos' && Boolean(selectedVideo) ? 'true' : 'false'}
       style={{ '--wb-left-pane-width': `${listPane.width}px` } as CSSProperties}
       aria-labelledby="benchmark-page-title"
       data-testid="benchmark-page"
@@ -666,7 +704,7 @@ export function BenchmarkPage() {
                 type="text"
                 className="sketch-input sketch-input--compact"
                 style={{ flex: '1 1 0', minWidth: 0, fontSize: 12 }}
-                placeholder="粘贴抖音、B站、小红书、YouTube、TikTok 链接…"
+                placeholder="粘贴视频链接或分享口令…"
                 value={quickLinkInput}
                 onChange={(e) => setQuickLinkInput(e.target.value)}
                 data-testid="benchmark-quick-link-input"
@@ -858,6 +896,12 @@ export function BenchmarkPage() {
           )}
         </div>
 
+        {sidebarTab === 'videos' ? (
+          <div className="wb-list-watermark tabular-nums" data-testid="benchmark-storage-watermark">
+            已存 {allVideos.length} / {BENCHMARK_VIDEO_LIMIT} 条
+          </div>
+        ) : null}
+
         <SplitPaneResizer
           width={listPane.width}
           minWidth={listPane.minWidth}
@@ -894,6 +938,26 @@ export function BenchmarkPage() {
                     {fallbackBenchmarkTitle(selectedVideo)}
                   </h2>
                   <div className="wb-inline-actions">
+                    {focusMode ? (
+                      <SketchButton
+                        variant="quiet"
+                        size="sm"
+                        onClick={() => setFocusMode(false)}
+                        data-testid="benchmark-expand-list-btn"
+                      >
+                        ◫ 展开列表
+                      </SketchButton>
+                    ) : (
+                      <SketchButton
+                        variant="quiet"
+                        size="sm"
+                        aria-pressed={focusMode}
+                        onClick={() => setFocusMode(true)}
+                        data-testid="benchmark-focus-toggle"
+                      >
+                        专注拉片
+                      </SketchButton>
+                    )}
                     <SketchButton
                       variant="primaryInk"
                       size="sm"
@@ -973,6 +1037,7 @@ export function BenchmarkPage() {
                 ytDlpReady={ytDlpReady}
                 videoRef={videoRef}
                 timestamps={noteTimestamps}
+                aiSegments={selectedAiModules}
                 isShortcutActive={
                   activeTab === 'benchmarks' &&
                   sidebarTab === 'videos' &&
@@ -981,6 +1046,7 @@ export function BenchmarkPage() {
                 }
                 onInsertTimestamp={handleInsertTimestamp}
                 onSeekToSeconds={handleSeekToSeconds}
+                onTimeChange={setPlaybackTime}
                 onClearDownloadProgress={(videoId) => {
                   setDownloadProgressMap((prev) => {
                     if (!(videoId in prev)) return prev;
@@ -1026,6 +1092,7 @@ export function BenchmarkPage() {
                   onSeekToSeconds={handleSeekToSeconds}
                   aiConfigured={aiConfigured}
                   transcribeProgress={transcribeProgressMap[selectedVideo.id] ?? null}
+                  currentTime={playbackTime}
                 />
               </div>
             </div>

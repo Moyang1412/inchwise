@@ -52,13 +52,13 @@ function parseTranscriptLines(transcript: string): ParsedTranscriptLine[] {
   });
 }
 
-interface ParsedAiModule {
+export interface ParsedAiModule {
   indexLabel: string;
   heading: string;
   body: string;
 }
 
-function parseAiModules(aiBreakdown: string): ParsedAiModule[] {
+export function parseAiModules(aiBreakdown: string): ParsedAiModule[] {
   const trimmed = aiBreakdown.trim();
   if (!trimmed) return [];
   const headerRe = /(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?([1-9][.、．]\s*[^\n*]+)(?:\*\*)?/g;
@@ -99,6 +99,7 @@ export interface BenchmarkStudyWorkspaceProps {
   onSeekToSeconds: (seconds: number) => void;
   aiConfigured: boolean;
   transcribeProgress: TranscribeProgressEvent | null;
+  currentTime?: number;
 }
 
 export function BenchmarkStudyWorkspace({
@@ -114,14 +115,25 @@ export function BenchmarkStudyWorkspace({
   onSeekToSeconds,
   aiConfigured,
   transcribeProgress,
+  currentTime = 0,
 }: BenchmarkStudyWorkspaceProps) {
   const [transcribingById, setTranscribingById] = useState<Record<string, boolean>>({});
   const [analyzingById, setAnalyzingById] = useState<Record<string, boolean>>({});
   const [aiError, setAiError] = useState<string | null>(null);
   const [needsAiKeyError, setNeedsAiKeyError] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const activeVideoIdRef = useRef(video.id);
   activeVideoIdRef.current = video.id;
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setAiError(null);
@@ -160,8 +172,14 @@ export function BenchmarkStudyWorkspace({
   const handleCopyText = async (key: string, text: string) => {
     try {
       await navigator.clipboard?.writeText(text);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(null), 1400);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedKey(null);
+      }, 1400);
     } catch {
       // ignore
     }
@@ -456,29 +474,42 @@ export function BenchmarkStudyWorkspace({
 
             {hasTranscript ? (
               <div className="wb-transcript-list" data-testid="benchmark-transcript-text">
-                {transcriptLines.map((line, idx) => (
-                  <div key={`${idx}-${line.raw.slice(0, 12)}`} className="wb-transcript-line">
-                    {line.seconds !== null && line.clockLabel ? (
+                {transcriptLines.map((line, idx) => {
+                  const nextTimed = transcriptLines
+                    .slice(idx + 1)
+                    .find((l) => l.seconds !== null);
+                  const isActiveLine =
+                    line.seconds !== null &&
+                    currentTime >= line.seconds &&
+                    (nextTimed?.seconds == null || currentTime < nextTimed.seconds);
+                  return (
+                    <div
+                      key={`${idx}-${line.raw.slice(0, 12)}`}
+                      className="wb-transcript-line"
+                      data-active={isActiveLine ? 'true' : 'false'}
+                    >
+                      {line.seconds !== null && line.clockLabel ? (
+                        <button
+                          type="button"
+                          className="wb-timestamp-pill tabular-nums"
+                          style={{ flexShrink: 0 }}
+                          onClick={() => onSeekToSeconds(line.seconds!)}
+                        >
+                          ▶ {line.clockLabel}
+                        </button>
+                      ) : null}
+                      <span className="wb-transcript-line-body">{line.body}</span>
                       <button
                         type="button"
-                        className="wb-timestamp-pill tabular-nums"
-                        style={{ flexShrink: 0 }}
-                        onClick={() => onSeekToSeconds(line.seconds!)}
+                        className="wb-transcript-quote-btn"
+                        title="引用此句到拆解笔记"
+                        onClick={() => handleQuoteTranscriptLine(line)}
                       >
-                        ▶ {line.clockLabel}
+                        + 引用
                       </button>
-                    ) : null}
-                    <span className="wb-transcript-line-body">{line.body}</span>
-                    <button
-                      type="button"
-                      className="wb-transcript-quote-btn"
-                      title="引用此句到拆解笔记"
-                      onClick={() => handleQuoteTranscriptLine(line)}
-                    >
-                      + 引用
-                    </button>
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <p

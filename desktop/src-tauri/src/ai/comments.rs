@@ -3,10 +3,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use uuid::Uuid;
 
 pub const MAX_COMMENT_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -277,33 +274,8 @@ pub fn save_work_comments(root: &Path, file: &WorkCommentFile) -> Result<PathBuf
         return Err(AiError::InvalidInput("评论数据超过 16 MiB 上限。".into()));
     }
 
-    let tmp_path = account_dir.join(format!(".comments-{}.tmp", Uuid::new_v4().simple()));
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = opts.open(&tmp_path)?;
-        f.write_all(&bytes)?;
-        f.sync_all()?;
-        Ok(())
-    })();
-    if let Err(err) = write_res {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(AiError::Io(format!("写入评论临时文件失败：{err}")));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
-    }
-    if let Err(err) = std::fs::rename(&tmp_path, &file_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(AiError::Io(format!("保存评论文件失败：{err}")));
-    }
+    crate::state::persistence::atomic_write_bytes(&file_path, ".comments-", &bytes)
+        .map_err(|err| AiError::Io(format!("保存评论文件失败：{err}")))?;
     Ok(file_path)
 }
 

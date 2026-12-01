@@ -2,22 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import type { AccountDto, FollowerWorkDto, PlatformBindingDto } from '../../api';
 import { formatMonthDay } from '../../domain/followerTrends';
 import {
+  API_SUPPORTED_PLATFORMS,
+  NO_PUBLIC_VIEWS_PLATFORMS,
   PlatformLogo,
   SketchButton,
   SketchCard,
   TabularNumber,
   normalizePlatformName,
 } from '../sketchbook';
-
-const NO_PUBLIC_VIEWS_PLATFORMS = new Set(['抖音', '小红书', '视频号']);
-const API_SUPPORTED_PLATFORMS = new Set([
-  'B站',
-  '小红书',
-  '抖音',
-  '视频号',
-  'YouTube',
-  'TikTok',
-]);
 
 export interface AccountWorksCardProps {
   account: AccountDto;

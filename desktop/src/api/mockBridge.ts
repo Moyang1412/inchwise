@@ -71,6 +71,12 @@ import type {
   WorkspaceStartupStatus,
 } from './types';
 import { TAURI_EVENTS } from './types';
+import {
+  API_SUPPORTED_PLATFORMS,
+  NO_PUBLIC_VIEWS_PLATFORMS,
+  normalizePlatformName,
+} from '../components/sketchbook/PlatformLogo';
+import { addDaysToCivilDay, getLocalTodayDay } from '../domain/followerTrends';
 
 export type MockEventHandler<T = unknown> = (payload: T) => void;
 export type MockUnlistenFn = () => void;
@@ -92,15 +98,6 @@ declare global {
 }
 
 const MAX_NUMERIC_VALUE = 1_000_000_000_000;
-const API_SUPPORTED_PLATFORMS = new Set([
-  'B站',
-  '小红书',
-  '抖音',
-  '视频号',
-  'YouTube',
-  'TikTok',
-]);
-const NO_PUBLIC_VIEWS_PLATFORMS = new Set(['抖音', '小红书', '视频号']);
 const VALID_IMAGE_FOLDERS = new Set([
   'avatars',
   'workCovers',
@@ -108,38 +105,14 @@ const VALID_IMAGE_FOLDERS = new Set([
   'covers/works',
 ]);
 
-function normalizeCanonicalPlatform(raw: string): string {
-  const trimmed = raw.trim();
-  const lower = trimmed.toLowerCase();
-  if (lower === 'bilibili' || lower === 'b站' || lower === 'b') return 'B站';
-  if (lower === 'xiaohongshu' || lower === 'xhs' || lower === '小红书') return '小红书';
-  if (lower === 'douyin' || lower === '抖音') return '抖音';
-  if (
-    lower === 'shipinhao' ||
-    lower === 'wechatchannels' ||
-    lower === 'wechat_channels' ||
-    lower === 'channels' ||
-    lower === '视频号'
-  ) {
-    return '视频号';
-  }
-  if (lower === 'youtube' || lower === 'yt') return 'YouTube';
-  if (lower === 'x' || lower === 'twitter') return 'X';
-  if (lower === 'instagram' || lower === 'ig') return 'Instagram';
-  if (lower === 'tiktok') return 'TikTok';
-  return trimmed;
-}
+const normalizeCanonicalPlatform = (raw: string): string =>
+  raw.trim() ? normalizePlatformName(raw) : '';
 
-function maskSecret(secret: string): string {
+const maskSecret = (secret: string): string => {
   const clean = secret.trim();
-  if (!clean) {
-    return '***';
-  }
-  if (clean.length <= 8) {
-    return '••••';
-  }
-  return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
-}
+  if (!clean) return '***';
+  return clean.length <= 8 ? '••••' : `${clean.slice(0, 6)}...${clean.slice(-4)}`;
+};
 
 function parseChineseInt(raw: string, fieldName = '数字'): number {
   const label = fieldName.trim() || '数字';
@@ -199,13 +172,7 @@ function normalizeDay(raw: string): string {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function todayLocalDay(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
+const todayLocalDay = (): string => getLocalTodayDay();
 
 function toLocalDateKey(raw: string): string | null {
   const trimmed = String(raw || '').trim();
@@ -213,12 +180,7 @@ function toLocalDateKey(raw: string): string | null {
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(trimmed)) {
     const dt = new Date(trimmed);
-    if (!Number.isNaN(dt.getTime())) {
-      const y = dt.getFullYear();
-      const m = String(dt.getMonth() + 1).padStart(2, '0');
-      const d = String(dt.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
+    if (!Number.isNaN(dt.getTime())) return getLocalTodayDay(dt);
   }
   const m = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
   return m ? m[1] : null;
@@ -227,28 +189,21 @@ function toLocalDateKey(raw: string): string | null {
 function formatAuditTimestamp(iso: string): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso.slice(5, 16).replace('T', ' ');
-  const m = String(parsed.getMonth() + 1).padStart(2, '0');
-  const d = String(parsed.getDate()).padStart(2, '0');
-  const hh = String(parsed.getHours()).padStart(2, '0');
-  const mm = String(parsed.getMinutes()).padStart(2, '0');
-  return `${m}-${d} ${hh}:${mm}`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
 }
 
-function appendNote(existing: string, addition: string): string {
-  if (!addition.trim()) return existing;
-  return existing.trim() ? `${existing.trim()}; ${addition.trim()}` : addition.trim();
-}
+const appendNote = (existing: string, addition: string): string => {
+  const add = addition.trim();
+  if (!add) return existing;
+  return existing.trim() ? `${existing.trim()}; ${add}` : add;
+};
 
 function parseDelimitedTable(rawText: string): string[][] {
   const clean = rawText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const trimmed = clean.trim();
-  if (!trimmed) {
-    throw new Error('CSV 内容不能为空。');
-  }
-  const firstNonEmptyLine =
-    clean.split('\n').find((line) => line.trim().length > 0) ?? '';
-  const delimiter =
-    !firstNonEmptyLine.includes(',') && firstNonEmptyLine.includes('\t') ? '\t' : ',';
+  if (!clean.trim()) throw new Error('CSV 内容不能为空。');
+  const firstNonEmpty = clean.split('\n').find((l) => l.trim().length > 0) ?? '';
+  const delimiter = !firstNonEmpty.includes(',') && firstNonEmpty.includes('\t') ? '\t' : ',';
 
   const rows: string[][] = [];
   let row: string[] = [];
@@ -268,41 +223,21 @@ function parseDelimitedTable(rawText: string): string[][] {
           inQuotes = false;
         }
       } else {
-        if (ch === '\n') {
-          lineNum += 1;
-        }
+        if (ch === '\n') lineNum += 1;
         cell += ch;
       }
       continue;
     }
-
-    if (ch === '"') {
-      if (cell.trim().length === 0) {
-        cell = '';
-        inQuotes = true;
-        quoteStartLine = lineNum;
-      } else {
-        cell += ch;
-      }
+    if (ch === '"' && cell.trim().length === 0) {
+      cell = '';
+      inQuotes = true;
+      quoteStartLine = lineNum;
     } else if (ch === delimiter) {
       row.push(cell.trim());
       cell = '';
-    } else if (ch === '\r') {
-      if (clean[i + 1] === '\n') {
-        i += 1;
-      }
-      row.push(cell.trim());
-      if (row.some((c) => c.length > 0)) {
-        rows.push(row);
-      }
-      row = [];
-      cell = '';
-      lineNum += 1;
     } else if (ch === '\n') {
       row.push(cell.trim());
-      if (row.some((c) => c.length > 0)) {
-        rows.push(row);
-      }
+      if (row.some((c) => c.length > 0)) rows.push(row);
       row = [];
       cell = '';
       lineNum += 1;
@@ -310,18 +245,11 @@ function parseDelimitedTable(rawText: string): string[][] {
       cell += ch;
     }
   }
-
-  if (inQuotes) {
-    throw new Error(`第 ${quoteStartLine} 行有未闭合的双引号。`);
-  }
-
+  if (inQuotes) throw new Error(`第 ${quoteStartLine} 行有未闭合的双引号。`);
   if (cell.length > 0 || row.length > 0) {
     row.push(cell.trim());
-    if (row.some((c) => c.length > 0)) {
-      rows.push(row);
-    }
+    if (row.some((c) => c.length > 0)) rows.push(row);
   }
-
   return rows;
 }
 
@@ -377,19 +305,19 @@ function civilDayToEpochDays(day: string): number | null {
   return Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000);
 }
 
-function addDaysToDay(day: string, offset: number): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.trim());
-  if (!m) return day;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + offset));
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-}
+const addDaysToDay = (day: string, offset: number): string =>
+  addDaysToCivilDay(day.trim(), offset);
 
 function parseMockBenchmarkVideoLink(rawInput: string): BenchmarkVideoLink {
   const trimmed = rawInput.trim();
   if (!trimmed) {
     throw new Error('请粘贴视频链接。');
   }
-  const urlMatches = trimmed.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  const urlMatches = (
+    trimmed.match(
+      /https?:\/\/[^\s<>\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF，。！？；：“”‘’「」『』【】《》()（）[\]"']+/gi,
+    ) ?? []
+  ).map((u) => u.replace(/[.,;!]+$/, ''));
   if (urlMatches.length > 1) {
     throw new Error('一次请只粘贴一条视频链接。');
   }
@@ -476,59 +404,33 @@ function formatMinuteOfDay(minute: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function buildDefaultEnvReport(): LocalEnvironmentReportDto {
-  return {
-    platform: 'macos',
-    readyCount: 4,
-    totalCount: 4,
-    tools: [
-      {
-        id: 'yt-dlp',
-        name: 'yt-dlp',
-        status: 'ready',
-        path: '/usr/local/bin/yt-dlp',
-        version: '2026.01.01',
-        requirement: null,
-        hint: '用于对标视频兜底下载',
-        installCommand: 'brew install yt-dlp',
-        packageManager: 'brew',
-      },
-      {
-        id: 'ffmpeg',
-        name: 'FFmpeg',
-        status: 'ready',
-        path: '/usr/local/bin/ffmpeg',
-        version: '7.1',
-        requirement: null,
-        hint: '用于音频转写切片与混流',
-        installCommand: 'brew install ffmpeg',
-        packageManager: 'brew',
-      },
-      {
-        id: 'node',
-        name: 'Node.js',
-        status: 'ready',
-        path: '/usr/local/bin/node',
-        version: 'v22.15.0',
-        requirement: '>= 22.5',
-        hint: '用于 Sidecar 浏览器助手',
-        installCommand: 'brew upgrade node',
-        packageManager: 'brew',
-      },
-      {
-        id: 'chrome',
-        name: 'Google Chrome',
-        status: 'ready',
-        path: '/Applications/Google Chrome.app',
-        version: '136.0.0.0',
-        requirement: null,
-        hint: '支持 CDP 扫码同步',
-        installCommand: 'brew install --cask google-chrome',
-        packageManager: 'brew',
-      },
-    ],
-  };
-}
+const DEFAULT_ENV_TOOLS: Array<
+  [string, string, string, string, string | null, string, string]
+> = [
+  ['yt-dlp', 'yt-dlp', '/usr/local/bin/yt-dlp', '2026.01.01', null, '用于对标视频兜底下载', 'brew install yt-dlp'],
+  ['ffmpeg', 'FFmpeg', '/usr/local/bin/ffmpeg', '7.1', null, '用于音频转写切片与混流', 'brew install ffmpeg'],
+  ['node', 'Node.js', '/usr/local/bin/node', 'v22.15.0', '>= 22.5', '用于 Sidecar 浏览器助手', 'brew upgrade node'],
+  ['chrome', 'Google Chrome', '/Applications/Google Chrome.app', '136.0.0.0', null, '支持 CDP 扫码同步', 'brew install --cask google-chrome'],
+];
+
+const buildDefaultEnvReport = (): LocalEnvironmentReportDto => ({
+  platform: 'macos',
+  readyCount: DEFAULT_ENV_TOOLS.length,
+  totalCount: DEFAULT_ENV_TOOLS.length,
+  tools: DEFAULT_ENV_TOOLS.map(
+    ([id, name, path, version, requirement, hint, installCommand]) => ({
+      id,
+      name,
+      status: 'ready' as const,
+      path,
+      version,
+      requirement,
+      hint,
+      installCommand,
+      packageManager: 'brew',
+    }),
+  ),
+});
 
 interface TombstoneEntry {
   undoId: string;
@@ -896,6 +798,81 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
     };
   }
 
+  private requireAccount(id: string): AccountDto {
+    const found = this.accounts.find((a) => a.id === id);
+    if (!found) throw new Error(`账号不存在: ${id}`);
+    return found;
+  }
+
+  private requireBenchmarkVideo(id: string): BenchmarkVideoDto {
+    const found = this.benchmarkVideos.find((v) => v.id === id);
+    if (!found) throw new Error(`对标视频不存在: ${id}`);
+    return found;
+  }
+
+  private requirePendingSnapshot(id: string): AccountSnapshotDto {
+    const snap = this.snapshots.find((s) => s.id === id);
+    if (!snap) throw new Error(`找不到待审快照: ${id}`);
+    if (snap.status !== 'pending') throw new Error('该快照已不是待审状态。');
+    return snap;
+  }
+
+  private parseRefreshMode(rawMode: unknown): RefreshMode {
+    if (
+      rawMode != null &&
+      rawMode !== 'smart' &&
+      rawMode !== 'followersOnly' &&
+      rawMode !== 'forceWithWorks'
+    ) {
+      throw new Error(`无效的刷新模式: ${String(rawMode)}`);
+    }
+    return (rawMode as RefreshMode | null | undefined) ?? 'smart';
+  }
+
+  private defaultTikHubUsage(): TikHubBudgetUsageDto {
+    return (
+      this.tikhubUsageOverride ?? {
+        used: 42,
+        limit: 5000,
+        estimatedUsd: 0.42,
+        budgetText: '42 / 5,000 次（预估 $0.42）',
+      }
+    );
+  }
+
+  private buildMockConnectivity(source: GatewaySource, summary: string): ConnectivityStatus {
+    const isMonid = source === 'monid';
+    return {
+      source,
+      ok: true,
+      balanceUsd: isMonid ? 12.5 : null,
+      heldUsd: isMonid ? 0 : null,
+      freeCreditUsd: isMonid ? 0.5 : null,
+      currency: 'USD',
+      accountLabel: isMonid ? 'Monid Preview' : 'TikHub Preview',
+      topupUrl: isMonid ? 'https://monid.ai' : 'https://api.tikhub.io',
+      monthlyQuotaUsed: isMonid ? null : 42,
+      monthlyQuotaLimit: isMonid ? null : 5000,
+      summary,
+    };
+  }
+
+  private emitDownloadProgress(
+    videoId: string,
+    state: BenchmarkVideoDto['downloadState'],
+    stageText: string,
+    fraction: number | null = null,
+    error: string | null = null,
+  ): void {
+    this.emit(TAURI_EVENTS.DOWNLOAD_PROGRESS, {
+      videoId,
+      fraction,
+      stageText,
+      state,
+      error,
+    });
+  }
+
   private finalizeBenchmarkDownload(item: BenchmarkVideoDto): void {
     item.localVideoFilename = `${item.id}.mp4`;
     item.playbackUrl = `inchwise-media://localhost/benchmarks/videos/${item.id}.mp4`;
@@ -906,17 +883,9 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
     if (!item.title || item.title === '未命名对标视频') {
       item.title = `${item.platform} 对标拆解样例 ${item.canonicalId ?? item.id}`;
     }
-    if (!item.author) {
-      item.author = '对标创作者';
-    }
+    if (!item.author) item.author = '对标创作者';
     item.updatedAt = new Date().toISOString();
-    this.emit(TAURI_EVENTS.DOWNLOAD_PROGRESS, {
-      videoId: item.id,
-      fraction: 1,
-      stageText: '下载完成',
-      state: 'ready',
-      error: null,
-    });
+    this.emitDownloadProgress(item.id, 'ready', '下载完成', 1);
   }
 
   private buildReconciledSchedules(): ReconciledSchedulesResult {
@@ -1335,8 +1304,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       }
       case 'update_account': {
         const input = args.input as UpdateAccountInput;
-        const found = this.accounts.find((a) => a.id === input.id);
-        if (!found) throw new Error(`账号不存在: ${input.id}`);
+        const found = this.requireAccount(input.id);
         if (input.brand != null) {
           const clean = input.brand.trim();
           if (!clean) throw new Error('品牌名称不能为空。');
@@ -1345,9 +1313,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         if (input.platform != null) {
           const clean = normalizeCanonicalPlatform(input.platform);
           if (!clean) throw new Error('平台名称不能为空。');
-          if (found.platform !== clean) {
-            delete this.worksFetchedDays[input.id];
-          }
+          if (found.platform !== clean) delete this.worksFetchedDays[input.id];
           found.platform = clean;
         }
         if (input.displayName != null) {
@@ -1362,11 +1328,8 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         return { ...found };
       }
       case 'set_account_enabled': {
-        const id = String(args.id ?? '');
-        const enabled = Boolean(args.enabled);
-        const found = this.accounts.find((a) => a.id === id);
-        if (!found) throw new Error(`账号不存在: ${id}`);
-        found.enabled = enabled;
+        const found = this.requireAccount(String(args.id ?? ''));
+        found.enabled = Boolean(args.enabled);
         this.bumpRevision('set_account_enabled');
         return { ...found };
       }
@@ -1488,37 +1451,20 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         return normalizeDay(String(args.raw ?? ''));
       case 'record_account_snapshot': {
         const input = args.input as RecordSnapshotInput;
-        if (!this.accounts.some((a) => a.id === input.accountId)) {
-          throw new Error(`账号不存在: ${input.accountId}`);
-        }
+        this.requireAccount(input.accountId);
         const date = normalizeDay(input.date);
+        const parseOpt = (val: number | null | undefined, raw: string | null | undefined, label: string) =>
+          val != null ? val : raw?.trim() ? parseChineseInt(raw, label) : null;
         const followers =
           input.followers != null
             ? input.followers
             : input.followersRaw != null
               ? parseChineseInt(input.followersRaw, '粉丝数')
               : 0;
-        if (followers < 0) {
-          throw new Error('粉丝数不能为负数');
-        }
-        const views =
-          input.views !== undefined && input.views !== null
-            ? input.views
-            : input.viewsRaw && input.viewsRaw.trim()
-              ? parseChineseInt(input.viewsRaw, '播放量')
-              : null;
-        const likes =
-          input.likes !== undefined && input.likes !== null
-            ? input.likes
-            : input.likesRaw && input.likesRaw.trim()
-              ? parseChineseInt(input.likesRaw, '获赞数')
-              : null;
-        const works =
-          input.works !== undefined && input.works !== null
-            ? input.works
-            : input.worksRaw && input.worksRaw.trim()
-              ? parseChineseInt(input.worksRaw, '作品数')
-              : null;
+        if (followers < 0) throw new Error('粉丝数不能为负数');
+        const views = parseOpt(input.views, input.viewsRaw, '播放量');
+        const likes = parseOpt(input.likes, input.likesRaw, '获赞数');
+        const works = parseOpt(input.works, input.worksRaw, '作品数');
 
         const source = input.source?.trim() || 'manual';
         const capturedAt = input.capturedAt ?? new Date().toISOString();
@@ -1528,6 +1474,16 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         const existingActive = this.snapshots.find(
           (s) => s.accountId === input.accountId && s.date === date && s.status === 'active',
         );
+
+        if (input.replaceSnapshotId?.trim()) {
+          const oldId = input.replaceSnapshotId.trim();
+          const oldSnap = this.snapshots.find(
+            (s) => s.id === oldId && s.accountId === input.accountId && s.status === 'active',
+          );
+          if (!oldSnap) {
+            throw new Error('要替换的旧快照不存在或不属于当前账号。');
+          }
+        }
 
         // statusGuardingZero: non-manual 0-follower overwrite guard
         if (
@@ -1564,6 +1520,12 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
 
         if (status === 'active') {
           this.upsertActiveSnapshot(snap);
+          if (input.replaceSnapshotId?.trim() && input.replaceSnapshotId.trim() !== snap.id) {
+            const oldId = input.replaceSnapshotId.trim();
+            this.snapshots = this.snapshots.filter(
+              (s) => !(s.id === oldId && s.accountId === input.accountId),
+            );
+          }
         } else {
           this.snapshots.push(snap);
         }
@@ -1596,15 +1558,9 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           );
       }
       case 'approve_pending_snapshot': {
-        const id = String(args.id ?? '');
+        const snap = this.requirePendingSnapshot(String(args.id ?? ''));
         const force = Boolean(args.force);
-        const snap = this.snapshots.find((s) => s.id === id);
-        if (!snap) throw new Error(`找不到待审快照: ${id}`);
-        if (snap.status !== 'pending') {
-          throw new Error('该快照已不是待审状态。');
-        }
-        const nowIso = new Date().toISOString();
-        snap.decidedAt = nowIso;
+        snap.decidedAt = new Date().toISOString();
 
         const newerActive = !force ? this.findNewerActiveConflict(snap) : null;
         if (newerActive) {
@@ -1624,18 +1580,11 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         return { ...snap };
       }
       case 'reject_pending_snapshot': {
-        const id = String(args.id ?? '');
+        const snap = this.requirePendingSnapshot(String(args.id ?? ''));
         const reason = args.reason ? String(args.reason).trim() : '';
-        const snap = this.snapshots.find((s) => s.id === id);
-        if (!snap) throw new Error(`找不到待审快照: ${id}`);
-        if (snap.status !== 'pending') {
-          throw new Error('该快照已不是待审状态。');
-        }
         snap.status = 'rejected';
         snap.decidedAt = new Date().toISOString();
-        if (reason) {
-          snap.previousValuesNote = appendNote(snap.previousValuesNote, `rejected: ${reason}`);
-        }
+        if (reason) snap.previousValuesNote = appendNote(snap.previousValuesNote, `rejected: ${reason}`);
         this.bumpRevision('reject_pending_snapshot');
         return { ...snap };
       }
@@ -1696,93 +1645,59 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       case 'preview_csv_import': {
         const input = args.input as PreviewCsvInput;
         const rows = parseDelimitedTable(input.csvText);
-        if (rows.length === 0) {
-          throw new Error('CSV 表头不能为空。');
-        }
+        if (rows.length === 0) throw new Error('CSV 表头不能为空。');
         const headers = rows[0];
-        if (headers.some((h) => !h.trim())) {
-          throw new Error('CSV 表头存在空列名。');
-        }
+        if (headers.some((h) => !h.trim())) throw new Error('CSV 表头存在空列名。');
         const headerSet = new Set<string>();
         for (const h of headers) {
-          if (headerSet.has(h)) {
-            throw new Error(`CSV 表头存在重复列名: ${h}`);
-          }
+          if (headerSet.has(h)) throw new Error(`CSV 表头存在重复列名: ${h}`);
           headerSet.add(h);
         }
 
-        const dateCol = input.mapping.dateColumn.trim();
-        const followersCol = input.mapping.followersColumn.trim();
-        if (!dateCol || !followersCol) {
-          throw new Error('请先指定日期列与粉丝数列。');
-        }
-
-        const chosenColumns = [
-          dateCol,
-          followersCol,
+        const colNames = [
+          input.mapping.dateColumn.trim(),
+          input.mapping.followersColumn.trim(),
           input.mapping.viewsColumn?.trim() ?? '',
           input.mapping.likesColumn?.trim() ?? '',
           input.mapping.worksColumn?.trim() ?? '',
-        ].filter(Boolean);
-        if (new Set(chosenColumns).size !== chosenColumns.length) {
-          throw new Error('不能把多个字段映射到同一列。');
-        }
+        ] as const;
+        if (!colNames[0] || !colNames[1]) throw new Error('请先指定日期列与粉丝数列。');
+        const chosen = colNames.filter(Boolean);
+        if (new Set(chosen).size !== chosen.length) throw new Error('不能把多个字段映射到同一列。');
 
-        const dateIdx = headers.indexOf(dateCol);
-        const followersIdx = headers.indexOf(followersCol);
-        if (dateIdx === -1) {
-          throw new Error(`找不到日期列: ${dateCol}`);
-        }
-        if (followersIdx === -1) {
-          throw new Error(`找不到粉丝数列: ${followersCol}`);
-        }
-        const viewsCol = input.mapping.viewsColumn?.trim();
-        const likesCol = input.mapping.likesColumn?.trim();
-        const worksCol = input.mapping.worksColumn?.trim();
-        const viewsIdx = viewsCol ? headers.indexOf(viewsCol) : -1;
-        const likesIdx = likesCol ? headers.indexOf(likesCol) : -1;
-        const worksIdx = worksCol ? headers.indexOf(worksCol) : -1;
-        if (viewsCol && viewsIdx === -1) throw new Error(`找不到播放列: ${viewsCol}`);
-        if (likesCol && likesIdx === -1) throw new Error(`找不到获赞列: ${likesCol}`);
-        if (worksCol && worksIdx === -1) throw new Error(`找不到作品数列: ${worksCol}`);
+        const colLabels = ['日期列', '粉丝数列', '播放列', '获赞列', '作品数列'] as const;
+        const [dateIdx, followersIdx, viewsIdx, likesIdx, worksIdx] = colNames.map((col, i) => {
+          if (!col) return -1;
+          const idx = headers.indexOf(col);
+          if (idx === -1) throw new Error(`找不到${colLabels[i]}: ${col}`);
+          return idx;
+        });
 
+        const activeDates = new Set(
+          this.snapshots
+            .filter((s) => s.accountId === input.accountId && s.status === 'active')
+            .map((s) => s.date),
+        );
         const validRows: CsvImportPreview['validRows'] = [];
         const invalidRows: CsvImportPreview['invalidRows'] = [];
         const seenDates = new Set<string>();
+        const parseCol = (cols: string[], idx: number, label: string) =>
+          idx >= 0 && (cols[idx] ?? '').trim() ? parseChineseInt(cols[idx], label) : null;
 
         for (let i = 1; i < rows.length; i++) {
           const cols = rows[i];
           try {
             const date = normalizeDay(cols[dateIdx] ?? '');
             const followers = parseChineseInt(cols[followersIdx] ?? '', '粉丝数');
-            const views =
-              viewsIdx >= 0 && (cols[viewsIdx] ?? '').trim()
-                ? parseChineseInt(cols[viewsIdx], '播放量')
-                : null;
-            const likes =
-              likesIdx >= 0 && (cols[likesIdx] ?? '').trim()
-                ? parseChineseInt(cols[likesIdx], '获赞数')
-                : null;
-            const works =
-              worksIdx >= 0 && (cols[worksIdx] ?? '').trim()
-                ? parseChineseInt(cols[worksIdx], '作品数')
-                : null;
-            const willOverwrite =
-              seenDates.has(date) ||
-              this.snapshots.some(
-                (s) =>
-                  s.accountId === input.accountId &&
-                  s.date === date &&
-                  s.status === 'active',
-              );
+            const willOverwrite = seenDates.has(date) || activeDates.has(date);
             seenDates.add(date);
             validRows.push({
               lineNumber: i + 1,
               date,
               followers,
-              views,
-              likes,
-              works,
+              views: parseCol(cols, viewsIdx, '播放量'),
+              likes: parseCol(cols, likesIdx, '获赞数'),
+              works: parseCol(cols, worksIdx, '作品数'),
               willOverwrite,
             });
           } catch (err) {
@@ -1793,12 +1708,13 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
             });
           }
         }
+        const willOverwriteCount = validRows.filter((r) => r.willOverwrite).length;
         return {
           headers,
           validRows,
           invalidRows,
-          willInsertCount: validRows.filter((r) => !r.willOverwrite).length,
-          willOverwriteCount: validRows.filter((r) => r.willOverwrite).length,
+          willInsertCount: validRows.length - willOverwriteCount,
+          willOverwriteCount,
         } satisfies CsvImportPreview;
       }
       case 'commit_csv_import': {
@@ -1934,11 +1850,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         const title = (input.title ?? '').trim();
         const brand = (input.brand ?? '').trim();
         const platforms = Array.from(
-          new Set(
-            (input.platforms ?? [])
-              .map((p) => normalizeCanonicalPlatform(p))
-              .filter(Boolean),
-          ),
+          new Set((input.platforms ?? []).map(normalizeCanonicalPlatform).filter(Boolean)),
         );
         if (!title) throw new Error('排期标题不能为空。');
         if (!brand) throw new Error('排期品牌不能为空。');
@@ -1953,14 +1865,8 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           scheduledDay: normalizeDay(input.scheduledDay),
           status: normalizeScheduleStatus(input.status),
           notes: input.notes ?? '',
-          benchmarkVideoId:
-            input.benchmarkVideoId && input.benchmarkVideoId.trim()
-              ? input.benchmarkVideoId.trim()
-              : null,
-          linkedWorkId:
-            input.linkedWorkId && input.linkedWorkId.trim()
-              ? input.linkedWorkId.trim()
-              : null,
+          benchmarkVideoId: input.benchmarkVideoId?.trim() || null,
+          linkedWorkId: input.linkedWorkId?.trim() || null,
           createdAt: now,
           updatedAt: now,
         };
@@ -1983,27 +1889,15 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           item.brand = clean;
         }
         if (input.platforms != null) {
-          const plats = Array.from(
-            new Set(
-              input.platforms.map((p) => normalizeCanonicalPlatform(p)).filter(Boolean),
-            ),
-          );
+          const plats = Array.from(new Set(input.platforms.map(normalizeCanonicalPlatform).filter(Boolean)));
           if (plats.length === 0) throw new Error('至少选择一个发布平台。');
           item.platforms = plats;
         }
         if (input.scheduledDay != null) item.scheduledDay = normalizeDay(input.scheduledDay);
         if (input.status != null) item.status = normalizeScheduleStatus(input.status);
         if (input.notes != null) item.notes = input.notes;
-        if (input.benchmarkVideoId !== undefined) {
-          item.benchmarkVideoId =
-            input.benchmarkVideoId && input.benchmarkVideoId.trim()
-              ? input.benchmarkVideoId.trim()
-              : null;
-        }
-        if (input.linkedWorkId !== undefined) {
-          item.linkedWorkId =
-            input.linkedWorkId && input.linkedWorkId.trim() ? input.linkedWorkId.trim() : null;
-        }
+        if (input.benchmarkVideoId !== undefined) item.benchmarkVideoId = input.benchmarkVideoId?.trim() || null;
+        if (input.linkedWorkId !== undefined) item.linkedWorkId = input.linkedWorkId?.trim() || null;
         item.updatedAt = new Date().toISOString();
         this.bumpRevision('update_publish_schedule');
         return deepClone(item);
@@ -2217,36 +2111,14 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         ] satisfies GatewayCandidate[];
       }
       case 'refresh_account_data': {
-        const accountId = String(args.accountId ?? '');
-        const rawMode = args.mode;
-        if (
-          rawMode != null &&
-          rawMode !== 'smart' &&
-          rawMode !== 'followersOnly' &&
-          rawMode !== 'forceWithWorks'
-        ) {
-          throw new Error(`无效的刷新模式: ${String(rawMode)}`);
-        }
-        const mode: RefreshMode = rawMode ?? 'smart';
-        const account = this.accounts.find((a) => a.id === accountId);
-        if (!account) {
-          throw new Error(`账号不存在: ${accountId}`);
-        }
+        const mode = this.parseRefreshMode(args.mode);
+        const account = this.requireAccount(String(args.accountId ?? ''));
         const res = this.performAccountRefresh(account, mode);
         this.bumpRevision('refresh_account_data');
         return res;
       }
       case 'refresh_all_accounts': {
-        const rawMode = args.mode;
-        if (
-          rawMode != null &&
-          rawMode !== 'smart' &&
-          rawMode !== 'followersOnly' &&
-          rawMode !== 'forceWithWorks'
-        ) {
-          throw new Error(`无效的刷新模式: ${String(rawMode)}`);
-        }
-        const mode: RefreshMode = rawMode ?? 'smart';
+        const mode = this.parseRefreshMode(args.mode);
         const eligible = this.accounts.filter((a) => {
           const plat = normalizeCanonicalPlatform(a.platform);
           return a.enabled && Boolean(this.bindings[a.id]) && API_SUPPORTED_PLATFORMS.has(plat);
@@ -2260,14 +2132,8 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
             errors[acc.id] = err instanceof Error ? err.message : String(err);
           }
         }
-        if (results.length > 0) {
-          this.bumpRevision('refresh_all_accounts');
-        }
-        return {
-          updatedCount: results.length,
-          results,
-          errors,
-        } satisfies RefreshAllAccountsResultDto;
+        if (results.length > 0) this.bumpRevision('refresh_all_accounts');
+        return { updatedCount: results.length, results, errors } satisfies RefreshAllAccountsResultDto;
       }
       case 'refresh_benchmarks': {
         this.assertGatewayConfigured();
@@ -2356,146 +2222,66 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         const source = (args.source as GatewaySource | undefined) ?? 'monid';
         const temporaryApiKey =
           typeof args.temporaryApiKey === 'string' ? args.temporaryApiKey.trim() : '';
-        const savedKey = source === 'monid' ? this.monidKey : this.tikhubKey;
-        const effectiveKey = temporaryApiKey || savedKey || '';
+        const effectiveKey = temporaryApiKey || (source === 'monid' ? this.monidKey : this.tikhubKey) || '';
         if (!effectiveKey) {
-          throw new Error(
-            source === 'monid' ? '未配置 Monid API Key' : '未配置 TikHub API Key',
-          );
+          throw new Error(source === 'monid' ? '未配置 Monid API Key' : '未配置 TikHub API Key');
         }
-        return {
+        return this.buildMockConnectivity(
           source,
-          ok: true,
-          balanceUsd: source === 'monid' ? 12.5 : null,
-          heldUsd: source === 'monid' ? 0 : null,
-          freeCreditUsd: source === 'monid' ? 0.5 : null,
-          currency: 'USD',
-          accountLabel: source === 'monid' ? 'Monid Preview' : 'TikHub Preview',
-          topupUrl: source === 'monid' ? 'https://monid.ai' : 'https://api.tikhub.io',
-          monthlyQuotaUsed: source === 'tikHub' ? 42 : null,
-          monthlyQuotaLimit: source === 'tikHub' ? 5000 : null,
-          summary:
-            source === 'monid'
-              ? 'Monid 连通正常（当前余额 $12.50）'
-              : 'TikHub 连通正常（本月已用 42 / 5000 次）',
-        } satisfies ConnectivityStatus;
+          source === 'monid'
+            ? 'Monid 连通正常（当前余额 $12.50）'
+            : 'TikHub 连通正常（本月已用 42 / 5000 次）',
+        );
       }
       case 'get_monid_wallet_balance': {
-        if (!this.monidKey) {
-          throw new Error('请先在服务设置中配置 Monid API 密钥。');
-        }
-        return {
-          source: 'monid',
-          ok: true,
-          balanceUsd: 12.5,
-          heldUsd: 0,
-          freeCreditUsd: 0.5,
-          currency: 'USD',
-          accountLabel: 'Monid Preview',
-          topupUrl: 'https://monid.ai',
-          monthlyQuotaUsed: null,
-          monthlyQuotaLimit: null,
-          summary: '余额 $12.50',
-        } satisfies ConnectivityStatus;
+        if (!this.monidKey) throw new Error('请先在服务设置中配置 Monid API 密钥。');
+        return this.buildMockConnectivity('monid', '余额 $12.50');
       }
       case 'get_tikhub_monthly_usage':
-        return (
-          this.tikhubUsageOverride ?? {
-            used: 42,
-            limit: 5000,
-            estimatedUsd: 0.42,
-            budgetText: '42 / 5,000 次（预估 $0.42）',
-          }
-        ) satisfies TikHubBudgetUsageDto;
+        return this.defaultTikHubUsage();
       case 'get_gateway_connectivity':
         return {
           dataSource: this.dataSource,
-          monid: this.monidKey
-            ? ((await this.invoke('get_monid_wallet_balance')) as ConnectivityStatus)
-            : null,
-          tikhub: this.tikhubKey
-            ? ({
-                source: 'tikHub',
-                ok: true,
-                balanceUsd: null,
-                heldUsd: null,
-                freeCreditUsd: null,
-                currency: 'USD',
-                accountLabel: 'TikHub Preview',
-                topupUrl: 'https://api.tikhub.io',
-                monthlyQuotaUsed: 42,
-                monthlyQuotaLimit: 5000,
-                summary: 'TikHub 连通正常',
-              } satisfies ConnectivityStatus)
-            : null,
-          tikhubUsage:
-            this.tikhubUsageOverride ?? {
-              used: 42,
-              limit: 5000,
-              estimatedUsd: 0.42,
-              budgetText: '42 / 5,000 次（预估 $0.42）',
-            },
+          monid: this.monidKey ? this.buildMockConnectivity('monid', '余额 $12.50') : null,
+          tikhub: this.tikhubKey ? this.buildMockConnectivity('tikHub', 'TikHub 连通正常') : null,
+          tikhubUsage: this.defaultTikHubUsage(),
         } satisfies GatewayConnectivityDto;
 
       case 'get_credential_status':
         return this.buildCredentialsStatus();
       case 'save_credentials': {
         const input = args.input as SaveCredentialsInput;
-        const applySecret = (
-          update: SecretFieldUpdate | null | undefined,
-          current: string | null,
-        ): string | null => {
-          if (!update || update.action === 'unchanged') return current;
-          if (update.action === 'remove') return null;
-          return update.value.trim();
-        };
-        const applyText = (
-          update: TextFieldUpdate | null | undefined,
-          current: string,
-          fallback: string,
-        ): string => {
-          if (!update || update.action === 'unchanged') return current;
-          if (update.action === 'resetDefault') return fallback;
-          return update.value.trim();
-        };
+        const applySecret = (u: SecretFieldUpdate | null | undefined, cur: string | null) =>
+          !u || u.action === 'unchanged' ? cur : u.action === 'remove' ? null : u.value.trim();
+        const applyText = (u: TextFieldUpdate | null | undefined, cur: string, fb: string) =>
+          !u || u.action === 'unchanged' ? cur : u.action === 'resetDefault' ? fb : u.value.trim();
+        const changed = (u: SecretFieldUpdate | null | undefined) =>
+          u?.action === 'set' || u?.action === 'remove';
         this.monidKey = applySecret(input.monidApiKey, this.monidKey);
         this.tikhubKey = applySecret(input.tikhubApiKey, this.tikhubKey);
         this.aiKey = applySecret(input.aiApiKey, this.aiKey);
-        if (input.monidApiKey?.action === 'set' || input.monidApiKey?.action === 'remove') {
-          this.monidSourceOverride = null;
-        }
-        if (input.tikhubApiKey?.action === 'set' || input.tikhubApiKey?.action === 'remove') {
-          this.tikhubSourceOverride = null;
-        }
-        if (input.aiApiKey?.action === 'set' || input.aiApiKey?.action === 'remove') {
-          this.aiSourceOverride = null;
-        }
+        if (changed(input.monidApiKey)) this.monidSourceOverride = null;
+        if (changed(input.tikhubApiKey)) this.tikhubSourceOverride = null;
+        if (changed(input.aiApiKey)) this.aiSourceOverride = null;
         this.aiBaseUrl = applyText(input.aiBaseUrl, this.aiBaseUrl, 'https://api.deepseek.com');
         this.aiModel = applyText(input.aiModel, this.aiModel, 'deepseek-flash');
-        if (input.dataSource) {
-          this.dataSource = input.dataSource;
-        }
+        if (input.dataSource) this.dataSource = input.dataSource;
         return this.buildCredentialsStatus();
       }
       case 'migrate_keychain_credentials': {
         const migratedProviders: CredentialProvider[] = [];
-        if (this.monidKey && this.monidSourceOverride === 'keychain') {
-          this.monidSourceOverride = 'localFile';
-          migratedProviders.push('monid');
-        }
-        if (this.tikhubKey && this.tikhubSourceOverride === 'keychain') {
-          this.tikhubSourceOverride = 'localFile';
-          migratedProviders.push('tikHub');
-        }
-        if (this.aiKey && this.aiSourceOverride === 'keychain') {
-          this.aiSourceOverride = 'localFile';
-          migratedProviders.push('deepSeek');
+        for (const [keyField, srcField, provider] of [
+          ['monidKey', 'monidSourceOverride', 'monid'],
+          ['tikhubKey', 'tikhubSourceOverride', 'tikHub'],
+          ['aiKey', 'aiSourceOverride', 'deepSeek'],
+        ] as const) {
+          if (this[keyField] && this[srcField] === 'keychain') {
+            this[srcField] = 'localFile';
+            migratedProviders.push(provider);
+          }
         }
         this.usesKeychainOverride = false;
-        return {
-          migratedProviders,
-          status: this.buildCredentialsStatus(),
-        } satisfies MigrateKeychainResult;
+        return { migratedProviders, status: this.buildCredentialsStatus() } satisfies MigrateKeychainResult;
       }
       case 'test_ai_connection': {
         const input = (args.input as TestAiConnectionInput | null | undefined) ?? {};
@@ -2646,45 +2432,26 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         return parseMockBenchmarkVideoLink(String(args.input ?? ''));
       case 'download_benchmark_video': {
         const videoId = String(args.videoId ?? '');
-        const found = this.benchmarkVideos.find((v) => v.id === videoId);
-        if (!found) throw new Error(`对标视频不存在: ${videoId}`);
+        const found = this.requireBenchmarkVideo(videoId);
         if (this.activeBenchmarkDownloads.has(videoId)) {
           throw new Error('该视频正在下载中，请稍候。');
         }
         if (this.benchmarkDownloadMode === 'fail') {
           found.downloadState = 'failed';
           found.downloadError = this.benchmarkDownloadFailMsg;
-          this.emit(TAURI_EVENTS.DOWNLOAD_PROGRESS, {
-            videoId,
-            fraction: null,
-            stageText: '下载失败',
-            state: 'failed',
-            error: this.benchmarkDownloadFailMsg,
-          });
+          this.emitDownloadProgress(videoId, 'failed', '下载失败', null, this.benchmarkDownloadFailMsg);
           this.bumpRevision('download_benchmark_video');
           throw new Error(this.benchmarkDownloadFailMsg);
         }
         if (this.benchmarkDownloadMode === 'pending') {
           found.downloadState = 'downloading';
           found.downloadError = null;
-          this.emit(TAURI_EVENTS.DOWNLOAD_PROGRESS, {
-            videoId,
-            fraction: 0.35,
-            stageText: '正在下载视频流…',
-            state: 'downloading',
-            error: null,
-          });
+          this.emitDownloadProgress(videoId, 'downloading', '正在下载视频流…', 0.35);
           return await new Promise<BenchmarkVideoDto>((resolve, reject) => {
             this.activeBenchmarkDownloads.set(videoId, { resolve, reject });
           });
         }
-        this.emit(TAURI_EVENTS.DOWNLOAD_PROGRESS, {
-          videoId,
-          fraction: 0.4,
-          stageText: '正在下载视频…',
-          state: 'downloading',
-          error: null,
-        });
+        this.emitDownloadProgress(videoId, 'downloading', '正在下载视频…', 0.4);
         this.finalizeBenchmarkDownload(found);
         this.bumpRevision('download_benchmark_video');
         return deepClone(found);
@@ -2699,13 +2466,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           found.downloadState = found.localVideoFilename ? 'ready' : 'pending';
           found.downloadError = null;
         }
-        this.emit(TAURI_EVENTS.DOWNLOAD_PROGRESS, {
-          videoId,
-          fraction: null,
-          stageText: '已取消',
-          state: found?.downloadState ?? 'pending',
-          error: null,
-        });
+        this.emitDownloadProgress(videoId, found?.downloadState ?? 'pending', '已取消');
         this.bumpRevision('cancel_benchmark_download');
         pending.reject(new Error('已取消'));
         return true;

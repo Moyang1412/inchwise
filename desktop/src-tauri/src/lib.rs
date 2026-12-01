@@ -166,14 +166,42 @@ pub struct ManagedActiveDownloads {
     pub tokens: Arc<Mutex<HashMap<String, media::DownloadCancelToken>>>,
 }
 
+impl ManagedActiveDownloads {
+    pub fn cancel_all(&self) {
+        if let Ok(guard) = self.tokens.lock() {
+            for token in guard.values() {
+                token.cancel();
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ManagedActiveTranscriptions {
     pub tokens: Arc<Mutex<HashMap<String, media::DownloadCancelToken>>>,
 }
 
+impl ManagedActiveTranscriptions {
+    pub fn cancel_all(&self) {
+        if let Ok(guard) = self.tokens.lock() {
+            for token in guard.values() {
+                token.cancel();
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ManagedAccountUndo {
     pub last_deleted: Mutex<Option<state::DeletedAccountTombstone>>,
+}
+
+impl ManagedAccountUndo {
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.last_deleted.lock() {
+            *guard = None;
+        }
+    }
 }
 
 pub struct ManagedScheduler {

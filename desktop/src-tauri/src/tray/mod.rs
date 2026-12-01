@@ -357,16 +357,31 @@ pub fn handle_tray_window_event<R: Runtime>(window: &Window<R>, event: &WindowEv
     }
 }
 
+pub fn apply_tray_visibility<F>(
+    state: &ManagedTrayState,
+    visible: bool,
+    apply_os: F,
+) -> Result<bool, String>
+where
+    F: FnOnce(bool) -> Result<(), String>,
+{
+    apply_os(visible)?;
+    state.visible.store(visible, Ordering::SeqCst);
+    Ok(visible)
+}
+
 #[tauri::command]
 pub fn set_tray_visible<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, ManagedTrayState>,
     visible: bool,
 ) -> Result<bool, String> {
-    state.visible.store(visible, Ordering::SeqCst);
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        tray.set_visible(visible).map_err(|e| e.to_string())?;
-    }
+    apply_tray_visibility(&state, visible, |v| {
+        if let Some(tray) = app.tray_by_id(TRAY_ID) {
+            tray.set_visible(v).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })?;
     if !visible {
         if let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) {
             let _ = tray_win.hide();

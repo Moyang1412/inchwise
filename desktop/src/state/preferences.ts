@@ -16,7 +16,7 @@ export type NavTab =
 
 export type TrendColorScheme = 'red-up-green-down' | 'green-up-red-down';
 export type TodayPeriodDays = 7 | 30 | 90;
-export type TodayChartMode = 'gain' | 'total';
+export type TodayChartMode = 'gain' | 'percent' | 'total';
 
 export interface UiPreferences {
   onboardingCompleted: boolean;
@@ -186,7 +186,7 @@ export function readUiPreferences(): UiPreferences {
         ? periodRaw
         : DEFAULT_UI_PREFERENCES.todayPeriodDays,
     todayChartMode:
-      chartRaw === 'gain' || chartRaw === 'total'
+      chartRaw === 'gain' || chartRaw === 'percent' || chartRaw === 'total'
         ? chartRaw
         : DEFAULT_UI_PREFERENCES.todayChartMode,
     todayChartBrand: normalizeNullableFilter(chartBrandRaw),

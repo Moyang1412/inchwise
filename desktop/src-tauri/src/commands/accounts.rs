@@ -80,6 +80,8 @@ pub struct RecordSnapshotInput {
     pub source: Option<String>,
     pub captured_at: Option<String>,
     pub status_override: Option<String>,
+    #[serde(default)]
+    pub replace_snapshot_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -262,13 +264,14 @@ pub async fn update_account<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn set_account_enabled<R: tauri::Runtime>(
+pub async fn set_account_enabled<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     image_cache: tauri::State<'_, ManagedImageCache>,
     id: String,
     enabled: bool,
 ) -> Result<AccountDto, String> {
+    let _account_guard = super::gateway::account_refresh_lock(&id).lock_owned().await;
     let (dto, rev) = managed.with_store_mut(|store| {
         let rec = store
             .set_account_enabled(&id, enabled)
@@ -332,12 +335,32 @@ pub async fn delete_account<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn undo_delete_account<R: tauri::Runtime>(
+pub async fn undo_delete_account<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     undo_state: tauri::State<'_, ManagedAccountUndo>,
     undo_id: Option<String>,
 ) -> Result<UndoDeleteResult, String> {
+    let target_account_id = {
+        let guard = undo_state
+            .last_deleted
+            .lock()
+            .map_err(|_| "undo lock poisoned".to_string())?;
+        let Some(ref current) = *guard else {
+            return Err("没有可撤销的删除操作。".into());
+        };
+        if let Some(ref requested) = undo_id {
+            if current.undo_id != *requested {
+                return Err("撤销编号已过期或不匹配。".into());
+            }
+        }
+        current.account_id.clone()
+    };
+
+    let _account_guard = super::gateway::account_refresh_lock(&target_account_id)
+        .lock_owned()
+        .await;
+
     let tombstone = {
         let mut guard = undo_state
             .last_deleted
@@ -350,6 +373,9 @@ pub fn undo_delete_account<R: tauri::Runtime>(
             if current.undo_id != *requested {
                 return Err("撤销编号已过期或不匹配。".into());
             }
+        }
+        if current.account_id != target_account_id {
+            return Err("撤销目标已变更，请重试。".into());
         }
         guard.take().expect("checked Some")
     };
@@ -480,6 +506,7 @@ pub fn record_account_snapshot<R: tauri::Runtime>(
         status_override,
         submitted_by: None,
         submitted_at: None,
+        replace_snapshot_id: input.replace_snapshot_id,
     };
 
     let (dto, rev) = managed.with_store_mut(|store| {

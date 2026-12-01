@@ -322,21 +322,13 @@ export function SidecarGuideCard({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <PlatformLogo platform={platform || '视频号'} size={18} />
-          <strong style={{ fontSize: '14px' }}>浏览器助手（Sidecar）</strong>
+          <strong style={{ fontSize: '14px' }}>浏览器免密同步</strong>
           <span
             className={`sketch-badge ${widgetRunning ? 'sketch-badge--ok' : 'sketch-badge--muted'}`}
             data-testid="sidecar-widget-pill"
           >
-            {widgetRunning ? '小组件网关运行中' : '不花 TikHub 额度'}
+            {widgetRunning ? '小组件已开启' : '免 API 额度'}
           </span>
-          {widgetStatus?.tokenConfigured && widgetStatus.maskedToken ? (
-            <span
-              style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}
-              data-testid="sidecar-widget-token-mask"
-            >
-              口令 {widgetStatus.maskedToken}
-            </span>
-          ) : null}
         </div>
         {onDismiss ? (
           <SketchButton variant="inline" size="sm" onClick={onDismiss}>
@@ -346,7 +338,7 @@ export function SidecarGuideCard({
       </div>
 
       <p style={{ margin: 0, fontSize: '12px', color: 'var(--sketch-ink-muted)' }}>
-        通过 Chrome / Edge CDP 协议为每个品牌启动独立浏览器，登录创作者后台直接采集精确粉丝数、30 天曲线与作品评论，不消耗 Monid / TikHub API 额度。
+        为每个品牌启动独立浏览器，登录创作者后台即可直接同步精确粉丝数、30 天曲线与作品评论，不消耗云端 API 额度。
       </p>
 
       {missingTools.length > 0 ? (
@@ -418,31 +410,31 @@ export function SidecarGuideCard({
                   variant="quiet"
                   size="sm"
                   disabled={isBusy}
-                  onClick={() => handleBrandLogin(row.brand)}
-                  data-testid={`sidecar-login-btn-${row.brand}`}
+                  onClick={() => handleBrandCollect(row.brand)}
+                  data-testid={`sidecar-collect-btn-${row.brand}`}
                 >
-                  登录
+                  同步数据
                 </SketchButton>
                 <SketchButton
                   variant="quiet"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => handleBrandLogin(row.brand)}
+                  data-testid={`sidecar-login-btn-${row.brand}`}
+                >
+                  重新扫码
+                </SketchButton>
+                <SketchButton
+                  variant="inline"
                   size="sm"
                   disabled={isBusy}
                   onClick={() => handleBrandDoctor(row.brand)}
                   data-testid={`sidecar-doctor-btn-${row.brand}`}
                 >
-                  体检
+                  检查登录
                 </SketchButton>
                 <SketchButton
-                  variant="quiet"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={() => handleBrandCollect(row.brand)}
-                  data-testid={`sidecar-collect-btn-${row.brand}`}
-                >
-                  采集
-                </SketchButton>
-                <SketchButton
-                  variant="quiet"
+                  variant="inline"
                   size="sm"
                   disabled={isBusy}
                   onClick={() => handleBrandComments(row.brand)}
@@ -464,43 +456,51 @@ export function SidecarGuideCard({
           onClick={handleCollectAll}
           data-testid="sidecar-collect-all-btn"
         >
-          用登录账号刷新全部
-        </SketchButton>
-        <SketchButton
-          variant="quiet"
-          size="sm"
-          disabled={isBusy}
-          onClick={handleToggleWidget}
-          data-testid="sidecar-widget-toggle-btn"
-        >
-          {widgetRunning ? '停止小组件' : '启动 iPhone 小组件'}
-        </SketchButton>
-        <SketchButton
-          variant="quiet"
-          size="sm"
-          disabled={isBusy}
-          onClick={handleCopyWidgetUrl}
-          data-testid="sidecar-widget-copy-btn"
-        >
-          复制小组件地址
-        </SketchButton>
-        <SketchButton
-          variant="quiet"
-          size="sm"
-          disabled={isBusy}
-          onClick={handleScanInbox}
-          data-testid="sidecar-scan-inbox-btn"
-        >
-          扫描投递
+          同步全部品牌
         </SketchButton>
         <SketchButton
           variant="inline"
           size="sm"
           onClick={() => navigateTo({ tab: 'settings', settingsSection: 'connections' })}
         >
-          检查 Node / 浏览器依赖 →
+          检查运行依赖 →
         </SketchButton>
       </div>
+
+      <details style={{ fontSize: '12px', color: 'var(--sketch-ink-muted)' }}>
+        <summary style={{ cursor: 'pointer', userSelect: 'none' }}>
+          高级工具：iPhone 小组件与外部投递
+        </summary>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '8px' }}>
+          <SketchButton
+            variant="quiet"
+            size="sm"
+            disabled={isBusy}
+            onClick={handleToggleWidget}
+            data-testid="sidecar-widget-toggle-btn"
+          >
+            {widgetRunning ? '停止小组件' : '启动 iPhone 小组件'}
+          </SketchButton>
+          <SketchButton
+            variant="quiet"
+            size="sm"
+            disabled={isBusy}
+            onClick={handleCopyWidgetUrl}
+            data-testid="sidecar-widget-copy-btn"
+          >
+            复制小组件地址
+          </SketchButton>
+          <SketchButton
+            variant="quiet"
+            size="sm"
+            disabled={isBusy}
+            onClick={handleScanInbox}
+            data-testid="sidecar-scan-inbox-btn"
+          >
+            扫描外部投递
+          </SketchButton>
+        </div>
+      </details>
 
       {feedback ? (
         <div

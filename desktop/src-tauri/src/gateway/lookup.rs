@@ -690,123 +690,81 @@ pub async fn search_users_via_invoker(
         .map(|c| c.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
 
-    let payload = match platform {
-        Platform::Bilibili => {
-            let mut query = vec![
-                ("keyword".to_string(), trimmed.to_string()),
-                ("search_type".to_string(), "user".to_string()),
-            ];
-            query.extend(extra);
-            invoke_data_payload(
-                invoker,
-                "/api/v1/bilibili/app/fetch_search_by_type",
-                EndpointMethod::Get,
-                query,
-                None,
-                TIMEOUT_FOLLOWER_REQUEST,
-                Some(platform),
-            )
-            .await?
-        }
-        Platform::Xiaohongshu => {
-            let mut query = vec![
-                ("keyword".to_string(), trimmed.to_string()),
-                ("page".to_string(), "1".to_string()),
-            ];
-            query.extend(extra);
-            invoke_data_payload(
-                invoker,
-                "/api/v1/xiaohongshu/app_v2/search_users",
-                EndpointMethod::Get,
-                query,
-                None,
-                TIMEOUT_FOLLOWER_REQUEST,
-                Some(platform),
-            )
-            .await?
-        }
-        Platform::Douyin => {
-            let mut body = serde_json::Map::new();
-            body.insert("keyword".to_string(), json!(trimmed));
-            body.insert("cursor".to_string(), json!(0));
-            for (k, v) in extra {
-                body.insert(k, json!(v));
+    let (path, method, query, body): (&str, EndpointMethod, Vec<(String, String)>, Option<Value>) =
+        match platform {
+            Platform::Bilibili => {
+                let mut query = vec![
+                    ("keyword".to_string(), trimmed.to_string()),
+                    ("search_type".to_string(), "user".to_string()),
+                ];
+                query.extend(extra);
+                ("/api/v1/bilibili/app/fetch_search_by_type", EndpointMethod::Get, query, None)
             }
-            invoke_data_payload(
-                invoker,
-                "/api/v1/douyin/search/fetch_user_search_v2",
-                EndpointMethod::Post,
-                Vec::new(),
-                Some(Value::Object(body)),
-                TIMEOUT_FOLLOWER_REQUEST,
-                Some(platform),
-            )
-            .await?
-        }
-        Platform::WeChatChannels => {
-            let mut body = serde_json::Map::new();
-            body.insert("keyword".to_string(), json!(trimmed));
-            body.insert("business_type".to_string(), json!("account"));
-            body.insert("raw".to_string(), json!(false));
-            for (k, v) in extra {
-                body.insert(k, json!(v));
+            Platform::Xiaohongshu => {
+                let mut query = vec![
+                    ("keyword".to_string(), trimmed.to_string()),
+                    ("page".to_string(), "1".to_string()),
+                ];
+                query.extend(extra);
+                ("/api/v1/xiaohongshu/app_v2/search_users", EndpointMethod::Get, query, None)
             }
-            invoke_data_payload(
-                invoker,
-                "/api/v1/wechat_search/v2/fetch_search",
-                EndpointMethod::Post,
-                Vec::new(),
-                Some(Value::Object(body)),
-                TIMEOUT_FOLLOWER_REQUEST,
-                Some(platform),
-            )
-            .await?
-        }
-        Platform::YouTube => {
-            let mut query = vec![
-                ("keyword".to_string(), trimmed.to_string()),
-                ("need_format".to_string(), "true".to_string()),
-            ];
-            query.extend(extra);
-            invoke_data_payload(
-                invoker,
-                "/api/v1/youtube/web_v2/search_channels",
-                EndpointMethod::Get,
-                query,
-                None,
-                TIMEOUT_FOLLOWER_REQUEST,
-                Some(platform),
-            )
-            .await?
-        }
-        Platform::TikTok => {
-            let mut query = vec![
-                ("keyword".to_string(), trimmed.to_string()),
-                ("offset".to_string(), "0".to_string()),
-                ("count".to_string(), "20".to_string()),
-            ];
-            for (k, v) in extra {
-                if let Some(existing) = query.iter_mut().find(|(ek, _)| ek == &k) {
-                    existing.1 = v;
-                } else {
-                    query.push((k, v));
+            Platform::Douyin => {
+                let mut body = serde_json::Map::new();
+                body.insert("keyword".to_string(), json!(trimmed));
+                body.insert("cursor".to_string(), json!(0));
+                for (k, v) in extra {
+                    body.insert(k, json!(v));
                 }
+                ("/api/v1/douyin/search/fetch_user_search_v2", EndpointMethod::Post, Vec::new(), Some(Value::Object(body)))
             }
-            invoke_data_payload(
-                invoker,
-                "/api/v1/tiktok/app/v3/fetch_user_search_result",
-                EndpointMethod::Get,
-                query,
-                None,
-                TIMEOUT_FOLLOWER_REQUEST,
-                Some(platform),
-            )
-            .await?
-        }
-        Platform::X | Platform::Instagram => {
-            return Err(GatewayError::UnsupportedPlatform(platform));
-        }
-    };
+            Platform::WeChatChannels => {
+                let mut body = serde_json::Map::new();
+                body.insert("keyword".to_string(), json!(trimmed));
+                body.insert("business_type".to_string(), json!("account"));
+                body.insert("raw".to_string(), json!(false));
+                for (k, v) in extra {
+                    body.insert(k, json!(v));
+                }
+                ("/api/v1/wechat_search/v2/fetch_search", EndpointMethod::Post, Vec::new(), Some(Value::Object(body)))
+            }
+            Platform::YouTube => {
+                let mut query = vec![
+                    ("keyword".to_string(), trimmed.to_string()),
+                    ("need_format".to_string(), "true".to_string()),
+                ];
+                query.extend(extra);
+                ("/api/v1/youtube/web_v2/search_channels", EndpointMethod::Get, query, None)
+            }
+            Platform::TikTok => {
+                let mut query = vec![
+                    ("keyword".to_string(), trimmed.to_string()),
+                    ("offset".to_string(), "0".to_string()),
+                    ("count".to_string(), "20".to_string()),
+                ];
+                for (k, v) in extra {
+                    if let Some(existing) = query.iter_mut().find(|(ek, _)| ek == &k) {
+                        existing.1 = v;
+                    } else {
+                        query.push((k, v));
+                    }
+                }
+                ("/api/v1/tiktok/app/v3/fetch_user_search_result", EndpointMethod::Get, query, None)
+            }
+            Platform::X | Platform::Instagram => {
+                return Err(GatewayError::UnsupportedPlatform(platform));
+            }
+        };
+
+    let payload = invoke_data_payload(
+        invoker,
+        path,
+        method,
+        query,
+        body,
+        TIMEOUT_FOLLOWER_REQUEST,
+        Some(platform),
+    )
+    .await?;
 
     Ok(parse_account_candidates(platform, &payload))
 }

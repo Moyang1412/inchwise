@@ -1,11 +1,14 @@
 import type {
-  AccountSnapshotDto,
   PublishedWorkView,
   PublishScheduleDto,
   WorkspaceSnapshotDto,
 } from '../api';
 import { formatCompactNumber, normalizePlatformName } from '../components/sketchbook';
-import { addDaysToCivilDay, getLocalTodayDay } from './followerTrends';
+import {
+  addDaysToCivilDay,
+  getLocalTodayDay,
+  getSnapshotTrendIndex,
+} from './followerTrends';
 
 export type ScheduleStatusValue = '待写稿' | '制作中' | '已排期';
 
@@ -432,29 +435,20 @@ export function computeSelectedDaySummary(
   let followerDelta: number | null = null;
   if (selectedDay <= calendarData.todayDay && snapshot) {
     const prevDay = addDaysToCivilDay(selectedDay, -1);
-    const activeAccounts = snapshot.accounts.filter(
-      (a) => a.enabled && (!brandFilter || a.brand.trim() === brandFilter),
+    const { snapshotsByAccount } = getSnapshotTrendIndex(
+      snapshot.accountSnapshots,
+      calendarData.todayDay,
     );
-    const byAccDay = new Map<string, Map<string, AccountSnapshotDto>>();
-    for (const s of snapshot.accountSnapshots) {
-      if (s.status !== 'active') continue;
-      let map = byAccDay.get(s.accountId);
-      if (!map) {
-        map = new Map();
-        byAccDay.set(s.accountId, map);
-      }
-      const existing = map.get(s.date);
-      if (!existing || s.capturedAt > existing.capturedAt) {
-        map.set(s.date, s);
-      }
-    }
 
     let deltaSum = 0;
     let counted = 0;
-    for (const acc of activeAccounts) {
-      const map = byAccDay.get(acc.id);
-      const cur = map?.get(selectedDay);
-      const prev = map?.get(prevDay);
+    for (let i = 0; i < snapshot.accounts.length; i++) {
+      const a = snapshot.accounts[i];
+      if (!a.enabled || (brandFilter && a.brand.trim() !== brandFilter)) continue;
+      const byDay = snapshotsByAccount.get(a.id);
+      if (!byDay) continue;
+      const cur = byDay.get(selectedDay);
+      const prev = byDay.get(prevDay);
       if (cur && prev) {
         deltaSum += cur.followers - prev.followers;
         counted += 1;
@@ -465,21 +459,22 @@ export function computeSelectedDaySummary(
     }
   }
 
-  // Nearest non-empty day within ±365 days
-  const nonEmptyDays = Array.from(calendarData.dayMap.entries())
-    .filter(([, list]) => list.length > 0)
-    .map(([d]) => d)
-    .sort();
+  // Nearest non-empty day within ±365 days in one O(K) pass without copying or sorting
   const minDay = addDaysToCivilDay(selectedDay, -365);
   const maxDay = addDaysToCivilDay(selectedDay, 365);
 
   let nearestPrevDay: string | null = null;
   let nearestNextDay: string | null = null;
-  for (const d of nonEmptyDays) {
+  for (const [d, list] of calendarData.dayMap.entries()) {
+    if (list.length === 0) continue;
     if (d < selectedDay && d >= minDay) {
-      nearestPrevDay = d;
-    } else if (d > selectedDay && d <= maxDay && nearestNextDay === null) {
-      nearestNextDay = d;
+      if (nearestPrevDay === null || d > nearestPrevDay) {
+        nearestPrevDay = d;
+      }
+    } else if (d > selectedDay && d <= maxDay) {
+      if (nearestNextDay === null || d < nearestNextDay) {
+        nearestNextDay = d;
+      }
     }
   }
 

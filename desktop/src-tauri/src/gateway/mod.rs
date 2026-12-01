@@ -480,6 +480,27 @@ impl fmt::Debug for GatewayRouter {
     }
 }
 
+macro_rules! route_rpc {
+    ($self:expr, |$gw:ident| $call:expr) => {{
+        let (primary, backup) = $self.route_plan()?;
+        match {
+            let $gw = primary.as_ref();
+            $call.await
+        } {
+            Ok(val) => Ok(val),
+            Err(err) => {
+                if !err.is_ambiguous_charge() && err.is_safe_to_fallback() {
+                    if let Some(backup_gw) = backup {
+                        let $gw = backup_gw.as_ref();
+                        return $call.await;
+                    }
+                }
+                Err(err)
+            }
+        }
+    }};
+}
+
 impl GatewayRouter {
     pub fn new(
         preference: DataSourcePreference,
@@ -628,18 +649,7 @@ impl GatewayRouter {
         keyword: &str,
         cursor: Option<&WorksCursor>,
     ) -> Result<Vec<GatewayCandidate>, GatewayError> {
-        let (primary, backup) = self.route_plan()?;
-        match primary.search_users(platform, keyword, cursor).await {
-            Ok(val) => Ok(val),
-            Err(err) => {
-                if !err.is_ambiguous_charge() && err.is_safe_to_fallback() {
-                    if let Some(backup_gw) = backup {
-                        return backup_gw.search_users(platform, keyword, cursor).await;
-                    }
-                }
-                Err(err)
-            }
-        }
+        route_rpc!(self, |gw| gw.search_users(platform, keyword, cursor))
     }
 
     pub async fn resolve_account(
@@ -647,18 +657,7 @@ impl GatewayRouter {
         platform: Platform,
         input: &str,
     ) -> Result<Vec<GatewayCandidate>, GatewayError> {
-        let (primary, backup) = self.route_plan()?;
-        match primary.resolve_account(platform, input).await {
-            Ok(val) => Ok(val),
-            Err(err) => {
-                if !err.is_ambiguous_charge() && err.is_safe_to_fallback() {
-                    if let Some(backup_gw) = backup {
-                        return backup_gw.resolve_account(platform, input).await;
-                    }
-                }
-                Err(err)
-            }
-        }
+        route_rpc!(self, |gw| gw.resolve_account(platform, input))
     }
 
     pub async fn fetch_account_profile(
@@ -667,23 +666,11 @@ impl GatewayRouter {
         account_id: &str,
         include_avatar_backfill: bool,
     ) -> Result<GatewayProfile, GatewayError> {
-        let (primary, backup) = self.route_plan()?;
-        match primary
-            .fetch_account_profile(platform, account_id, include_avatar_backfill)
-            .await
-        {
-            Ok(val) => Ok(val),
-            Err(err) => {
-                if !err.is_ambiguous_charge() && err.is_safe_to_fallback() {
-                    if let Some(backup_gw) = backup {
-                        return backup_gw
-                            .fetch_account_profile(platform, account_id, include_avatar_backfill)
-                            .await;
-                    }
-                }
-                Err(err)
-            }
-        }
+        route_rpc!(self, |gw| gw.fetch_account_profile(
+            platform,
+            account_id,
+            include_avatar_backfill
+        ))
     }
 
     pub async fn fetch_account_works(
@@ -693,23 +680,9 @@ impl GatewayRouter {
         operation: WorksOperation,
         cursor: Option<&WorksCursor>,
     ) -> Result<WorksPage, GatewayError> {
-        let (primary, backup) = self.route_plan()?;
-        match primary
-            .fetch_account_works(platform, account_id, operation, cursor)
-            .await
-        {
-            Ok(val) => Ok(val),
-            Err(err) => {
-                if !err.is_ambiguous_charge() && err.is_safe_to_fallback() {
-                    if let Some(backup_gw) = backup {
-                        return backup_gw
-                            .fetch_account_works(platform, account_id, operation, cursor)
-                            .await;
-                    }
-                }
-                Err(err)
-            }
-        }
+        route_rpc!(self, |gw| gw.fetch_account_works(
+            platform, account_id, operation, cursor
+        ))
     }
 
     pub async fn fetch_work_detail(
@@ -717,33 +690,11 @@ impl GatewayRouter {
         platform: Platform,
         share_url_or_id: &str,
     ) -> Result<GatewayWorkDetail, GatewayError> {
-        let (primary, backup) = self.route_plan()?;
-        match primary.fetch_work_detail(platform, share_url_or_id).await {
-            Ok(val) => Ok(val),
-            Err(err) => {
-                if !err.is_ambiguous_charge() && err.is_safe_to_fallback() {
-                    if let Some(backup_gw) = backup {
-                        return backup_gw.fetch_work_detail(platform, share_url_or_id).await;
-                    }
-                }
-                Err(err)
-            }
-        }
+        route_rpc!(self, |gw| gw.fetch_work_detail(platform, share_url_or_id))
     }
 
     pub async fn check_connectivity_and_balance(&self) -> Result<ConnectivityStatus, GatewayError> {
-        let (primary, backup) = self.route_plan()?;
-        match primary.check_connectivity_and_balance().await {
-            Ok(val) => Ok(val),
-            Err(err) => {
-                if !err.is_ambiguous_charge() && err.is_safe_to_fallback() {
-                    if let Some(backup_gw) = backup {
-                        return backup_gw.check_connectivity_and_balance().await;
-                    }
-                }
-                Err(err)
-            }
-        }
+        route_rpc!(self, |gw| gw.check_connectivity_and_balance())
     }
 }
 

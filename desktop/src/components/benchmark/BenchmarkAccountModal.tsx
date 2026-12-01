@@ -15,6 +15,7 @@ import {
   PlatformLogo,
   SketchButton,
 } from '../sketchbook';
+import { useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import {
   BENCHMARK_ACCOUNT_LIMIT,
   BENCHMARK_ACCOUNT_PLATFORMS,
@@ -86,25 +87,7 @@ export function BenchmarkAccountModal({
     setErrorMsg(null);
   }, [open]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) {
-        if (typeof dialog.showModal === 'function') {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute('open', '');
-        }
-      }
-    } else if (dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    }
-  }, [open]);
+  useModalDialog(dialogRef, open);
 
   const directParsed = useMemo(
     () => parseDirectBenchmarkAccount(queryInput, selectedPlatform),

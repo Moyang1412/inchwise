@@ -5,8 +5,17 @@ import type {
   WorkReviewNoteDto,
   WorkspaceSnapshotDto,
 } from '../api';
-import { formatCompactNumber, normalizePlatformName } from '../components/sketchbook';
-import { addDaysToCivilDay, getLocalTodayDay } from './followerTrends';
+import {
+  NO_PUBLIC_VIEWS_PLATFORMS,
+  formatCompactNumber,
+  normalizePlatformName,
+} from '../components/sketchbook';
+import {
+  addDaysToCivilDay,
+  comparePublishedWorksDesc,
+  getLocalTodayDay,
+  getSnapshotTrendIndex,
+} from './followerTrends';
 
 export type ReviewBasis = '播放' | '赞';
 export type ReviewPerformanceFilter = 'all' | 'outperform' | 'underperform';
@@ -198,8 +207,7 @@ export function buildReviewWorkItems(
 
       const { title, caption } = splitWorkTitle(work.title, platform);
       const dayMatch = work.publishedAt ? /^(\d{4}-\d{2}-\d{2})/.exec(work.publishedAt) : null;
-      const isHiddenPlaysPlatform =
-        platform === '抖音' || platform === '小红书' || platform === '视频号';
+      const isHiddenPlaysPlatform = NO_PUBLIC_VIEWS_PLATFORMS.has(platform);
       const basis: ReviewBasis =
         (isHiddenPlaysPlatform || work.views === null || work.views === 0) &&
         work.likes !== null
@@ -243,24 +251,7 @@ export function buildReviewWorkItems(
     }
   }
 
-  items.sort((a, b) => {
-    const pubA = a.publishedAt ?? '';
-    const pubB = b.publishedAt ?? '';
-    if (pubA && !pubB) return -1;
-    if (!pubA && pubB) return 1;
-    if (pubA !== pubB) return pubB.localeCompare(pubA);
-
-    const fetchA = a.fetchedAt ?? '';
-    const fetchB = b.fetchedAt ?? '';
-    if (fetchA !== fetchB) return fetchB.localeCompare(fetchA);
-
-    if (a.accountId !== b.accountId) return a.accountId.localeCompare(b.accountId);
-    const pageA = a.pageIndex ?? Number.MAX_SAFE_INTEGER;
-    const pageB = b.pageIndex ?? Number.MAX_SAFE_INTEGER;
-    if (pageA !== pageB) return pageA - pageB;
-    return a.rawWorkId.localeCompare(b.rawWorkId);
-  });
-
+  items.sort(comparePublishedWorksDesc);
   return items;
 }
 
@@ -346,23 +337,135 @@ export interface WorkMetricComparison {
   };
 }
 
+interface PeerBucket {
+  items: ReviewWorkItem[];
+  sortedValues: number[];
+  /** Maps rawWorkId -> exact index in sortedValues, or -1 if rawWorkId occurs >1 time in bucket */
+  rankByRawWorkId: Map<string, number>;
+}
+
+interface PeerIndexCacheEntry {
+  length: number;
+  first: ReviewWorkItem | undefined;
+  last: ReviewWorkItem | undefined;
+  mid: ReviewWorkItem | undefined;
+  firstVal: number | null | undefined;
+  midVal: number | null | undefined;
+  lastVal: number | null | undefined;
+  buckets: Map<string, PeerBucket>;
+}
+
+const peerIndexCache = new WeakMap<readonly ReviewWorkItem[], PeerIndexCacheEntry>();
+
+function getPeerBucket(
+  allWorks: readonly ReviewWorkItem[],
+  accountId: string,
+  basis: ReviewBasis,
+): PeerBucket | undefined {
+  const len = allWorks.length;
+  const first = allWorks[0];
+  const last = allWorks[len - 1];
+  const mid = allWorks[len >>> 1];
+
+  const cached = peerIndexCache.get(allWorks);
+  let index: Map<string, PeerBucket>;
+  if (
+    cached &&
+    cached.length === len &&
+    cached.first === first &&
+    cached.last === last &&
+    cached.mid === mid &&
+    cached.firstVal === first?.basisValue &&
+    cached.midVal === mid?.basisValue &&
+    cached.lastVal === last?.basisValue
+  ) {
+    index = cached.buckets;
+  } else {
+    index = new Map<string, PeerBucket>();
+    const rawGroups = new Map<string, ReviewWorkItem[]>();
+    for (let i = 0; i < len; i++) {
+      const w = allWorks[i];
+      if (w.basisValue === null || w.basisValue <= 0) continue;
+      const key = `${w.accountId}\0${w.basis}`;
+      let list = rawGroups.get(key);
+      if (!list) {
+        list = [];
+        rawGroups.set(key, list);
+      }
+      list.push(w);
+    }
+    for (const [key, items] of rawGroups.entries()) {
+      const pairs = items
+        .map((w) => ({ rawWorkId: w.rawWorkId, value: w.basisValue as number }))
+        .sort((a, b) => a.value - b.value);
+      const sortedValues = new Array<number>(pairs.length);
+      const rankByRawWorkId = new Map<string, number>();
+      for (let i = 0; i < pairs.length; i++) {
+        sortedValues[i] = pairs[i].value;
+        const prev = rankByRawWorkId.get(pairs[i].rawWorkId);
+        rankByRawWorkId.set(pairs[i].rawWorkId, prev === undefined ? i : -1);
+      }
+      index.set(key, { items, sortedValues, rankByRawWorkId });
+    }
+    peerIndexCache.set(allWorks, {
+      length: len,
+      first,
+      last,
+      mid,
+      firstVal: first?.basisValue,
+      midVal: mid?.basisValue,
+      lastVal: last?.basisValue,
+      buckets: index,
+    });
+  }
+  return index.get(`${accountId}\0${basis}`);
+}
+
+/**
+ * Exact O(1) leave-one-out median on an ascending sorted array, removing element at `excludeRank`.
+ * Proof: The bijection f(j) = j < r ? j : j + 1 maps [0..K-2] order-isomorphically onto [0..K-1] \ {r}.
+ */
+function leaveOneOutMedianFromSorted(
+  sorted: readonly number[],
+  excludeRank: number | undefined,
+): number | null {
+  const k = sorted.length;
+  if (excludeRank === undefined) {
+    if (k < MINIMUM_PEERS) return null;
+    const mid = Math.floor(k / 2);
+    return k % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  const m = k - 1;
+  if (m < MINIMUM_PEERS) return null;
+  const at = (j: number) => sorted[j < excludeRank ? j : j + 1];
+  const mid = Math.floor(m / 2);
+  return m % 2 === 1 ? at(mid) : (at(mid - 1) + at(mid)) / 2;
+}
+
 export function computeReviewPace(
   work: ReviewWorkItem,
   allWorks: ReviewWorkItem[],
 ): { label: string; tone: -1 | 0 | 1 } | null {
   if (work.basisValue === null || work.basisValue <= 0) return null;
-  const peerValues = allWorks
-    .filter(
-      (w) =>
-        w.accountId === work.accountId &&
-        w.rawWorkId !== work.rawWorkId &&
-        w.basis === work.basis &&
-        w.basisValue !== null &&
-        w.basisValue > 0,
-    )
-    .map((w) => w.basisValue as number);
-  if (peerValues.length < MINIMUM_PEERS) return null;
-  const median = computeMedian(peerValues);
+  const bucket = getPeerBucket(allWorks, work.accountId, work.basis);
+  if (!bucket) return null;
+
+  const rank = bucket.rankByRawWorkId.get(work.rawWorkId);
+  let median: number | null;
+  if (rank === -1) {
+    // Rare synthetic duplicate rawWorkId fallback: preserve exact exclusion of all matching rawWorkIds
+    const peerValues: number[] = [];
+    for (const w of bucket.items) {
+      if (w.rawWorkId !== work.rawWorkId) {
+        peerValues.push(w.basisValue as number);
+      }
+    }
+    if (peerValues.length < MINIMUM_PEERS) return null;
+    median = computeMedian(peerValues);
+  } else {
+    median = leaveOneOutMedianFromSorted(bucket.sortedValues, rank);
+  }
+
   if (median === null || median <= 0) return null;
   const v = computeVersus(work.basisValue, median);
   if (v.tone === 0) return null;
@@ -373,16 +476,11 @@ export function computeWorkComparison(
   work: ReviewWorkItem,
   allWorks: ReviewWorkItem[],
 ): WorkMetricComparison {
-  const peers = allWorks.filter(
-    (w) =>
-      w.accountId === work.accountId &&
-      w.rawWorkId !== work.rawWorkId &&
-      w.basis === work.basis &&
-      w.basisValue !== null &&
-      w.basisValue > 0,
-  );
-  const peerValues = peers.map((w) => w.basisValue as number);
-  const peerCount = peerValues.length;
+  const bucket = getPeerBucket(allWorks, work.accountId, work.basis);
+  const peers = bucket
+    ? bucket.items.filter((w) => w.rawWorkId !== work.rawWorkId)
+    : [];
+  const peerCount = peers.length;
   const ownVal = work.basisValue;
 
   const rateMedians = (key: 'likes' | 'comments' | 'shares' | 'collects'): number | null => {
@@ -455,7 +553,11 @@ export function computeWorkComparison(
     };
   }
 
-  const basisMedian = computeMedian(peerValues)!;
+  const ownRank = bucket?.rankByRawWorkId.get(work.rawWorkId);
+  const basisMedian =
+    bucket && ownRank !== -1
+      ? leaveOneOutMedianFromSorted(bucket.sortedValues, ownRank)!
+      : computeMedian(peers.map((w) => w.basisValue as number))!;
   const versus = computeVersus(ownVal, basisMedian);
   const ratio = ownVal / basisMedian;
 
@@ -476,7 +578,7 @@ export function computeWorkComparison(
   }
 
   const verdictHeadline =
-    versus.tone === 0
+    versus.text === '持平'
       ? `${work.basis}与平常持平，${allSameBasis.length} 条里第 ${rank ?? '-'}`
       : `${work.basis}${versus.text}，${allSameBasis.length} 条里第 ${rank ?? '-'}`;
 
@@ -557,24 +659,30 @@ function buildWorkCurve(
 }
 
 function interpolateCurveAt(curve: GrowthPoint[], ageHours: number): number | null {
-  if (curve.length === 0) return null;
-  if (ageHours < curve[0].ageHours || ageHours > curve[curve.length - 1].ageHours) {
+  const n = curve.length;
+  if (n === 0) return null;
+  if (ageHours < curve[0].ageHours || ageHours > curve[n - 1].ageHours) {
     return null;
   }
-  for (let i = 0; i < curve.length; i++) {
-    if (Math.abs(curve[i].ageHours - ageHours) < 1e-6) {
-      return curve[i].value;
-    }
-    if (i + 1 < curve.length && curve[i + 1].ageHours >= ageHours) {
-      const a = curve[i];
-      const b = curve[i + 1];
-      const span = b.ageHours - a.ageHours;
-      if (span <= 0) return b.value;
-      const ratio = (ageHours - a.ageHours) / span;
-      return a.value + (b.value - a.value) * ratio;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (curve[mid].ageHours < ageHours) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
     }
   }
-  return null;
+  if (Math.abs(curve[lo].ageHours - ageHours) < 1e-6) {
+    return curve[lo].value;
+  }
+  if (lo === 0) return curve[0].value;
+  const a = curve[lo - 1];
+  const b = curve[lo];
+  const span = b.ageHours - a.ageHours;
+  if (span <= 0) return b.value;
+  return a.value + (b.value - a.value) * ((ageHours - a.ageHours) / span);
 }
 
 function formatAgeLabel(ageHours: number): string {
@@ -698,19 +806,41 @@ export function findPreviousCallout(
   current: ReviewWorkItem,
   allWorks: ReviewWorkItem[],
 ): PreviousReviewCallout | null {
-  const curPub = current.publishedAt ?? '';
-  const candidates = allWorks.filter((w) => {
+  // CE-12 fix: compare exact UTC epoch instants (not lexicographic ISO strings),
+  // exclude undated works when `current` has a valid published timestamp, and pick the
+  // strictly most recent earlier work regardless of `allWorks` array ordering.
+  const curPubMs = parseTimestampMs(current.publishedAt);
+  let target: ReviewWorkItem | null = null;
+  let targetPubMs: number | null = null;
+
+  for (let i = 0; i < allWorks.length; i++) {
+    const w = allWorks[i];
     if (w.accountId !== current.accountId || w.rawWorkId === current.rawWorkId) {
-      return false;
+      continue;
     }
     const imp = w.note?.improvements?.trim();
-    if (!imp) return false;
-    if (curPub && w.publishedAt) {
-      return w.publishedAt < curPub;
+    if (!imp) continue;
+    const wPubMs = parseTimestampMs(w.publishedAt);
+    if (curPubMs !== null) {
+      if (wPubMs === null || wPubMs >= curPubMs) continue;
+      if (
+        target === null ||
+        targetPubMs === null ||
+        wPubMs > targetPubMs ||
+        (wPubMs === targetPubMs && w.rawWorkId > target.rawWorkId)
+      ) {
+        target = w;
+        targetPubMs = wPubMs;
+      }
+    } else if (target === null) {
+      target = w;
+      targetPubMs = wPubMs;
+    } else if (wPubMs !== null && (targetPubMs === null || wPubMs > targetPubMs)) {
+      target = w;
+      targetPubMs = wPubMs;
     }
-    return true;
-  });
-  const target = candidates[0];
+  }
+
   if (!target || !target.note) return null;
   const shortTitle =
     target.title.length > 18 ? `${target.title.slice(0, 18)}…` : target.title;
@@ -906,23 +1036,65 @@ export function computeWeeklyReport(
   );
   const scopedAccountIds = new Set(scopedAccounts.map((a) => a.id));
 
-  const sumFollowerDeltaForRange = (startDay: string, endDay: string): number | null => {
-    const baselineDay = addDaysToCivilDay(startDay, -1);
-    let totalDelta = 0;
-    let counted = 0;
-    for (const accId of scopedAccountIds) {
-      const snaps = (snapshot?.accountSnapshots ?? [])
-        .filter((s) => s.status === 'active' && s.accountId === accId)
-        .sort((a, b) => a.date.localeCompare(b.date));
-      const endSnap = [...snaps].reverse().find((s) => s.date >= startDay && s.date <= endDay);
-      const baseSnap = [...snaps].reverse().find((s) => s.date <= baselineDay);
-      if (endSnap && baseSnap) {
-        totalDelta += endSnap.followers - baseSnap.followers;
-        counted += 1;
+  const weekBaseline = addDaysToCivilDay(weekStart, -1);
+  const prevBaseline = addDaysToCivilDay(prevStart, -1);
+
+  // Reuse cached SnapshotTrendIndex (unbounded future date) + O(log H) binary search per account
+  // turning O(S) full-history scans into O(A * log H) with identical (date, capturedAt, id) tie-breaking.
+  const { sortedHistoryByAccount } = getSnapshotTrendIndex(
+    snapshot?.accountSnapshots,
+    '9999-12-31',
+  );
+
+  const findLatestOnOrBefore = (
+    hist: ReadonlyArray<{ date: string; followers: number }>,
+    upperDay: string,
+  ): { date: string; followers: number } | null => {
+    let lo = 0;
+    let hi = hist.length - 1;
+    let ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (hist[mid].date <= upperDay) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
-    return counted > 0 ? totalDelta : null;
+    return ans >= 0 ? hist[ans] : null;
   };
+
+  let curDeltaTotal = 0;
+  let curCounted = 0;
+  let prevDeltaTotal = 0;
+  let prevCounted = 0;
+
+  for (const accId of scopedAccountIds) {
+    const hist = sortedHistoryByAccount.get(accId);
+    if (!hist || hist.length === 0) continue;
+
+    const curEnd = findLatestOnOrBefore(hist, weekEnd);
+    if (curEnd && curEnd.date >= weekStart) {
+      const curBase = findLatestOnOrBefore(hist, weekBaseline);
+      if (curBase) {
+        curDeltaTotal += curEnd.followers - curBase.followers;
+        curCounted += 1;
+      }
+    }
+
+    const prevEndEntry = findLatestOnOrBefore(hist, prevEnd);
+    if (prevEndEntry && prevEndEntry.date >= prevStart) {
+      const prevBase = findLatestOnOrBefore(hist, prevBaseline);
+      if (prevBase) {
+        prevDeltaTotal += prevEndEntry.followers - prevBase.followers;
+        prevCounted += 1;
+      }
+    }
+  }
+
+  const followerDelta = curCounted > 0 ? curDeltaTotal : null;
+  const prevWeekFollowerDelta = prevCounted > 0 ? prevDeltaTotal : null;
 
   const weekWorks = works.filter(
     (w) =>
@@ -964,8 +1136,8 @@ export function computeWeeklyReport(
   return {
     weekStart,
     weekEnd,
-    followerDelta: sumFollowerDeltaForRange(weekStart, weekEnd),
-    prevWeekFollowerDelta: sumFollowerDeltaForRange(prevStart, prevEnd),
+    followerDelta,
+    prevWeekFollowerDelta,
     publishedCount: weekWorks.length,
     reviewedCount,
     topWorks,

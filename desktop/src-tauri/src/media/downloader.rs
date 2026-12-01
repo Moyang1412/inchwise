@@ -49,7 +49,7 @@ impl BenchmarkVideoLink {
 
         static URL_RE: OnceLock<Regex> = OnceLock::new();
         let re = URL_RE.get_or_init(|| {
-            Regex::new(r#"(?i)https?://[^\s<>\u{3000}-\u{303F}，。！？；：“”‘’「」『』【】《》()（）\[\]"]+"#)
+            Regex::new(r#"(?i)https?://[^\s<>\u{3000}-\u{303F}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}，。！？；：“”‘’「」『』【】《》()（）\[\]"]+"#)
                 .expect("valid url extraction regex")
         });
 
@@ -700,6 +700,56 @@ pub struct TestDownloaderConfig {
     pub ytdlp_timeout: Option<Duration>,
 }
 
+pub struct StagedBenchmarkDownload {
+    _staging_guard: StagingDirGuard,
+    destination_dir: PathBuf,
+    video_id: String,
+    staged_video: PathBuf,
+    video_ext: String,
+    staged_cover: Option<(PathBuf, String)>,
+    file_size_bytes: i64,
+    metadata: BenchmarkVideoMetadata,
+}
+
+impl StagedBenchmarkDownload {
+    /// Atomically publishes staged video & cover files into `benchmarks/videos/` and cleans up
+    /// superseded extensions for `video_id`. Dropping without calling `commit()` automatically
+    /// removes the staging directory with zero side effects on `benchmarks/videos/`.
+    pub fn commit(self) -> Result<BenchmarkDownloadedMedia, MediaError> {
+        let final_video = self
+            .destination_dir
+            .join(format!("{}.{}", self.video_id, self.video_ext));
+        atomic_move_file_sync(&self.staged_video, &final_video)?;
+        cleanup_old_video_files_sync(&self.destination_dir, &self.video_id, &final_video);
+
+        let mut cover_filename = None;
+        if let Some((cover_source, cover_ext)) = self.staged_cover {
+            let final_cover = self
+                .destination_dir
+                .join(format!("{}.{cover_ext}", self.video_id));
+            if atomic_move_file_sync(&cover_source, &final_cover).is_ok() {
+                cover_filename = Some(format!("{}.{cover_ext}", self.video_id));
+            }
+        }
+
+        Ok(BenchmarkDownloadedMedia {
+            video_filename: format!("{}.{}", self.video_id, self.video_ext),
+            cover_filename,
+            file_size_bytes: self.file_size_bytes,
+            title: self.metadata.title,
+            author: self.metadata.author,
+            summary_text: self.metadata.summary_text,
+            published_at: self.metadata.published_at,
+            duration_seconds: self.metadata.duration_seconds,
+            views: self.metadata.views,
+            likes: self.metadata.likes,
+            comments: self.metadata.comments,
+            shares: self.metadata.shares,
+            collects: self.metadata.collects,
+        })
+    }
+}
+
 pub struct BenchmarkDownloader {
     gateway_router: Option<Arc<GatewayRouter>>,
     ytdlp_timeout: Duration,
@@ -738,6 +788,22 @@ impl BenchmarkDownloader {
     where
         F: Fn(BenchmarkDownloadProgress) + Send + Sync + 'static,
     {
+        self.download_staged(video_id, link, workspace_root, cancel, progress)
+            .await?
+            .commit()
+    }
+
+    pub async fn download_staged<F>(
+        &self,
+        video_id: &str,
+        link: &BenchmarkVideoLink,
+        workspace_root: &Path,
+        cancel: &DownloadCancelToken,
+        progress: F,
+    ) -> Result<StagedBenchmarkDownload, MediaError>
+    where
+        F: Fn(BenchmarkDownloadProgress) + Send + Sync + 'static,
+    {
         if !is_valid_downloader_video_id(video_id) {
             return Err(MediaError::InvalidInput("对标视频编号无效。".into()));
         }
@@ -752,7 +818,7 @@ impl BenchmarkDownloader {
         let staging_name = format!(".staging-{video_id}-{}", Uuid::new_v4().simple());
         let staging_dir = destination_dir.join(staging_name);
         super::ensure_dir_0700_sync(&staging_dir)?;
-        let _staging_guard = StagingDirGuard(staging_dir.clone());
+        let staging_guard = StagingDirGuard(staging_dir.clone());
 
         let progress_cb: Arc<dyn Fn(BenchmarkDownloadProgress) + Send + Sync> = Arc::new(progress);
         let mut prefetched_detail: Option<GatewayWorkDetail> = None;
@@ -808,21 +874,12 @@ impl BenchmarkDownloader {
                                     })
                                 {
                                     Ok((size, ext)) => {
-                                        let final_video =
-                                            destination_dir.join(format!("{video_id}.{ext}"));
-                                        atomic_move_file_sync(&part_path, &final_video)?;
-                                        cleanup_old_video_files_sync(
-                                            &destination_dir,
-                                            video_id,
-                                            &final_video,
-                                        );
-                                        let cover_filename = self
+                                        let staged_cover = self
                                             .download_cover_best_effort(
                                                 detail.cover_url.as_deref(),
                                                 link.platform,
-                                                video_id,
                                                 &staging_dir,
-                                                &destination_dir,
+                                                cancel,
                                             )
                                             .await;
                                         let metadata = metadata_from_detail(&detail);
@@ -830,20 +887,15 @@ impl BenchmarkDownloader {
                                             fraction: Some(1.0),
                                             stage_text: "下载完成".into(),
                                         });
-                                        return Ok(BenchmarkDownloadedMedia {
-                                            video_filename: format!("{video_id}.{ext}"),
-                                            cover_filename,
+                                        return Ok(StagedBenchmarkDownload {
+                                            _staging_guard: staging_guard,
+                                            destination_dir,
+                                            video_id: video_id.to_string(),
+                                            staged_video: part_path,
+                                            video_ext: ext.to_string(),
+                                            staged_cover,
                                             file_size_bytes: size as i64,
-                                            title: metadata.title,
-                                            author: metadata.author,
-                                            summary_text: metadata.summary_text,
-                                            published_at: metadata.published_at,
-                                            duration_seconds: metadata.duration_seconds,
-                                            views: metadata.views,
-                                            likes: metadata.likes,
-                                            comments: metadata.comments,
-                                            shares: metadata.shares,
-                                            collects: metadata.collects,
+                                            metadata,
                                         });
                                     }
                                     Err(MediaError::Cancelled) => return Err(MediaError::Cancelled),
@@ -904,17 +956,7 @@ impl BenchmarkDownloader {
         }
 
         let (video_source, video_ext, video_size) = find_staging_video_sync(&staging_dir)?;
-        let final_video = destination_dir.join(format!("{video_id}.{video_ext}"));
-        atomic_move_file_sync(&video_source, &final_video)?;
-        cleanup_old_video_files_sync(&destination_dir, video_id, &final_video);
-
-        let mut cover_filename = None;
-        if let Some((cover_source, cover_ext)) = find_staging_cover_sync(&staging_dir) {
-            let final_cover = destination_dir.join(format!("{video_id}.{cover_ext}"));
-            if atomic_move_file_sync(&cover_source, &final_cover).is_ok() {
-                cover_filename = Some(format!("{video_id}.{cover_ext}"));
-            }
-        }
+        let staged_cover = find_staging_cover_sync(&staging_dir);
 
         let mut metadata = read_staging_info_json_sync(&staging_dir).unwrap_or_default();
         if prefetched_detail.is_none() && !attempted_gateway && link.platform != Platform::YouTube {
@@ -933,20 +975,15 @@ impl BenchmarkDownloader {
             stage_text: "下载完成".into(),
         });
 
-        Ok(BenchmarkDownloadedMedia {
-            video_filename: format!("{video_id}.{video_ext}"),
-            cover_filename,
+        Ok(StagedBenchmarkDownload {
+            _staging_guard: staging_guard,
+            destination_dir,
+            video_id: video_id.to_string(),
+            staged_video: video_source,
+            video_ext,
+            staged_cover,
             file_size_bytes: video_size as i64,
-            title: metadata.title,
-            author: metadata.author,
-            summary_text: metadata.summary_text,
-            published_at: metadata.published_at,
-            duration_seconds: metadata.duration_seconds,
-            views: metadata.views,
-            likes: metadata.likes,
-            comments: metadata.comments,
-            shares: metadata.shares,
-            collects: metadata.collects,
+            metadata,
         })
     }
 
@@ -1217,18 +1254,19 @@ impl BenchmarkDownloader {
         &self,
         cover_url_raw: Option<&str>,
         platform: Platform,
-        video_id: &str,
-        _staging_dir: &Path,
-        destination_dir: &Path,
-    ) -> Option<String> {
+        staging_dir: &Path,
+        cancel: &DownloadCancelToken,
+    ) -> Option<(PathBuf, String)> {
+        if cancel.is_cancelled() {
+            return None;
+        }
         let raw = cover_url_raw?;
         let cover_url = normalize_remote_media_url(raw)?;
         self.check_url_ssrf(&cover_url).ok()?;
         let client = self.build_ssrf_client(COVER_FETCH_TIMEOUT).ok()?;
         let headers = stream_request_headers(platform);
-        let cancel = DownloadCancelToken::new();
         let (mut resp, _) = self
-            .send_following_safe_redirects(&client, &cover_url, &headers, &cancel)
+            .send_following_safe_redirects(&client, &cover_url, &headers, cancel)
             .await
             .ok()?;
         if !resp.status().is_success() {
@@ -1246,15 +1284,15 @@ impl BenchmarkDownloader {
         }
         let mut bytes = Vec::new();
         while let Ok(Some(chunk)) = resp.chunk().await {
-            if bytes.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
+            if cancel.is_cancelled() || bytes.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
                 return None;
             }
             bytes.extend_from_slice(&chunk);
         }
         let (ext, _) = detect_and_validate_raster_image(&bytes, content_type.as_deref()).ok()?;
-        let final_cover = destination_dir.join(format!("{video_id}.{ext}"));
-        atomic_write_bytes_sync(&final_cover, ".cover-", &bytes).ok()?;
-        Some(format!("{video_id}.{ext}"))
+        let staged_cover = staging_dir.join(format!("cover.{ext}"));
+        atomic_write_bytes_sync(&staged_cover, ".cover-", &bytes).ok()?;
+        Some((staged_cover, ext.to_string()))
     }
 }
 
@@ -1801,109 +1839,6 @@ struct CommandOutcome {
     stderr_tail: String,
 }
 
-#[cfg(windows)]
-struct WindowsJobGuard {
-    handle: windows_sys::Win32::Foundation::HANDLE,
-}
-
-#[cfg(windows)]
-unsafe impl Send for WindowsJobGuard {}
-#[cfg(windows)]
-unsafe impl Sync for WindowsJobGuard {}
-
-#[cfg(windows)]
-impl WindowsJobGuard {
-    fn create_and_assign(child: &tokio::process::Child) -> Option<Self> {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        };
-
-        let raw_proc = child.raw_handle()?;
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if job.is_null() {
-            return None;
-        }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let set_ok = unsafe {
-            SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                (&raw const info).cast(),
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        };
-        if set_ok == 0 {
-            unsafe {
-                CloseHandle(job);
-            }
-            return None;
-        }
-        let assigned = unsafe { AssignProcessToJobObject(job, raw_proc) };
-        if assigned == 0 {
-            unsafe {
-                CloseHandle(job);
-            }
-            return None;
-        }
-        Some(Self { handle: job })
-    }
-
-    fn terminate(&self) {
-        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
-        unsafe {
-            TerminateJobObject(self.handle, 1);
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Drop for WindowsJobGuard {
-    fn drop(&mut self) {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        unsafe {
-            CloseHandle(self.handle);
-        }
-    }
-}
-
-async fn kill_process_tree(
-    child: &mut tokio::process::Child,
-    #[cfg(windows)] job: Option<&WindowsJobGuard>,
-) {
-    #[cfg(unix)]
-    {
-        if let Some(pid) = child.id() {
-            if let Ok(pgid) = libc::pid_t::try_from(pid) {
-                if pgid > 0 {
-                    unsafe {
-                        libc::kill(-pgid, libc::SIGKILL);
-                    }
-                }
-            }
-        }
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-    }
-
-    #[cfg(windows)]
-    {
-        if let Some(j) = job {
-            j.terminate();
-        }
-        if let Some(pid) = child.id() {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .output();
-        }
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-    }
-}
-
 async fn run_ytdlp_with_process_tree_kill(
     executable: &Path,
     args: &[String],
@@ -1911,6 +1846,9 @@ async fn run_ytdlp_with_process_tree_kill(
     cancel: &DownloadCancelToken,
     progress: &Arc<dyn Fn(BenchmarkDownloadProgress) + Send + Sync>,
 ) -> Result<CommandOutcome, MediaError> {
+    #[cfg(windows)]
+    use crate::sidecar::{WindowsJobGuard, WindowsJobPolicy};
+
     let mut cmd = tokio::process::Command::new(executable);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
@@ -1918,21 +1856,7 @@ async fn run_ytdlp_with_process_tree_kill(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
 
-    #[cfg(unix)]
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::sidecar::configure_subprocess_platform(&mut cmd);
 
     let mut child = cmd.spawn().map_err(|err| {
         MediaError::ExternalTool(format!(
@@ -1942,7 +1866,7 @@ async fn run_ytdlp_with_process_tree_kill(
     })?;
 
     #[cfg(windows)]
-    let job_guard = WindowsJobGuard::create_and_assign(&child);
+    let job_guard = WindowsJobGuard::create_and_assign(&child, WindowsJobPolicy::KillOnClose);
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -2001,18 +1925,18 @@ async fn run_ytdlp_with_process_tree_kill(
     let status = tokio::select! {
         _ = cancel.cancelled() => {
             #[cfg(windows)]
-            kill_process_tree(&mut child, job_guard.as_ref()).await;
+            crate::sidecar::kill_child_tree(&mut child, false, job_guard.as_ref()).await;
             #[cfg(not(windows))]
-            kill_process_tree(&mut child).await;
+            crate::sidecar::kill_child_tree(&mut child, false).await;
             let _ = stdout_task.await;
             let _ = stderr_task.await;
             return Err(MediaError::Cancelled);
         }
         _ = &mut sleep_timeout => {
             #[cfg(windows)]
-            kill_process_tree(&mut child, job_guard.as_ref()).await;
+            crate::sidecar::kill_child_tree(&mut child, false, job_guard.as_ref()).await;
             #[cfg(not(windows))]
-            kill_process_tree(&mut child).await;
+            crate::sidecar::kill_child_tree(&mut child, false).await;
             let _ = stdout_task.await;
             let _ = stderr_task.await;
             return Err(MediaError::Timeout("下载超时，请检查网络后重试。".into()));

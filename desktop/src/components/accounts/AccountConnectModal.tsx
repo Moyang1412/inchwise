@@ -10,10 +10,12 @@ import {
   type GatewayCandidate,
 } from '../../api';
 import { sidecarLogin } from '../../api/sidecar';
+import { useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import { useNavigation } from '../../state/navigation';
 import { useWorkspace } from '../../state/workspace';
 import {
   ALL_SUPPORTED_PLATFORMS,
+  API_SUPPORTED_PLATFORMS,
   KeySetupPrompt,
   PlatformLogo,
   SketchButton,
@@ -21,15 +23,6 @@ import {
   normalizePlatformName,
 } from '../sketchbook';
 import type { SidecarFeedback } from './SidecarGuideCard';
-
-const API_SUPPORTED_PLATFORMS = new Set([
-  'B站',
-  '小红书',
-  '抖音',
-  '视频号',
-  'YouTube',
-  'TikTok',
-]);
 
 export type AccountConnectMode = 'create' | 'connect' | 'edit';
 
@@ -260,27 +253,7 @@ export function AccountConnectModal({
     }
   }, [open, mode, takenPlatformsForBrand, selectedPlatform]);
 
-  // Native <dialog> showModal / close
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (open) {
-      if (!dialog.open) {
-        if (typeof dialog.showModal === 'function') {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute('open', '');
-        }
-      }
-    } else if (dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    }
-  }, [open]);
+  useModalDialog(dialogRef, open);
 
   const handleClose = () => {
     if (submitting) return;

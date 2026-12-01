@@ -164,6 +164,33 @@ export function ScheduleDayPanel({
 
         <strong className="wb-schedule-entry-title wb-line-clamp-2">{entry.title}</strong>
 
+        {Object.keys(entry.reconciledWorks).length > 0 ? (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              fontSize: '11px',
+              color: 'var(--sketch-positive-green)',
+            }}
+            data-testid={`schedule-reconciled-pill-${entry.scheduleId}`}
+          >
+            <span>
+              ✓ 已核销 {Object.keys(entry.reconciledWorks).length} 平台（原排{' '}
+              {formatShortMonthDay(entry.schedule.scheduledDay)}）
+            </span>
+            <button
+              type="button"
+              className="sketch-btn sketch-btn--inline sketch-btn--sm"
+              style={{ padding: 0, minHeight: 18, fontSize: 11 }}
+              onClick={() => onEditSchedule(entry)}
+            >
+              管理关联
+            </button>
+          </div>
+        ) : null}
+
         {isConfirming ? (
           <div
             className="sketch-feedback sketch-feedback--error"

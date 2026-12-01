@@ -71,4 +71,44 @@ describe('CommandPalette (⌘K) & Resizable Split Shell', () => {
     fireEvent.doubleClick(sidebarResizer);
     expect(sidebarResizer).toHaveAttribute('aria-valuenow', '200');
   });
+
+  it('extracts embedded URLs from Chinese Douyin/XHS share text inside ⌘K (P0-04)', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+    await screen.findByTestId('runtime-status');
+
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const input = screen.getByTestId('command-palette-input');
+    fireEvent.change(input, {
+      target: {
+        value: '7.43 复制打开抖音，看看【作者的作品】 https://www.bilibili.com/video/BV1xx411c7mD，复制此链接打开',
+      },
+    });
+
+    const urlAction = await screen.findByTestId('palette-item-quick-add-url');
+    expect(urlAction).toHaveTextContent('https://www.bilibili.com/video/BV1xx411c7mD');
+    expect(urlAction).not.toHaveTextContent('复制此链接打开');
+  });
+
+  it('skips malformed earlier URL tokens and extracts the valid subsequent share URL inside ⌘K (CE-23)', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+    await screen.findByTestId('runtime-status');
+
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const input = screen.getByTestId('command-palette-input');
+    fireEvent.change(input, {
+      target: {
+        value: '先试 https://a/b 再看 https://v.douyin.com/iRNB2X9/',
+      },
+    });
+
+    const urlAction = await screen.findByTestId('palette-item-quick-add-url');
+    expect(urlAction).toHaveTextContent('https://v.douyin.com/iRNB2X9/');
+    expect(urlAction).not.toHaveTextContent('https://a/b');
+  });
 });

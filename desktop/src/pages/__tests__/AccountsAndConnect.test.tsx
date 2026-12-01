@@ -253,7 +253,8 @@ describe('AccountsPage & AccountConnectModal (FI-12b) comprehensive behavior', (
     render(<App />);
     await screen.findByTestId('account-detail-header');
 
-    // Delete active account (accB)
+    // Delete active account (accB) via overflow menu
+    fireEvent.click(screen.getByTestId('account-more-menu-btn'));
     fireEvent.click(screen.getByTestId('account-delete-btn'));
     fireEvent.click(screen.getByTestId('account-confirm-delete-btn'));
 
@@ -289,12 +290,14 @@ describe('AccountsPage & AccountConnectModal (FI-12b) comprehensive behavior', (
     expect(await screen.findByTestId(`snapshot-row-${today}`)).toBeInTheDocument();
 
     // Verify single-slot tombstone: deleting accB then accDy overwrites accB's undoId
+    fireEvent.click(screen.getByTestId('account-more-menu-btn'));
     fireEvent.click(screen.getByTestId('account-delete-btn'));
     fireEvent.click(screen.getByTestId('account-confirm-delete-btn'));
     await screen.findByTestId('account-undo-toast');
 
     // Delete second account accDy
     fireEvent.click(screen.getByTestId(`brand-platform-row-${accDy.id}`));
+    fireEvent.click(screen.getByTestId('account-more-menu-btn'));
     fireEvent.click(screen.getByTestId('account-delete-btn'));
     fireEvent.click(screen.getByTestId('account-confirm-delete-btn'));
     await waitFor(() => {
@@ -494,6 +497,7 @@ describe('AccountsPage & AccountConnectModal (FI-12b) comprehensive behavior', (
 
     // Edit mode checkbox has explicit label association
     fireEvent.click(screen.getByTestId(`brand-platform-row-${accB.id}`));
+    fireEvent.click(screen.getByTestId('account-more-menu-btn'));
     fireEvent.click(screen.getByTestId('account-edit-btn'));
     expect(
       screen.getByLabelText('启用该账号（参与「今天」总览统计与一键刷新）'),

@@ -23,6 +23,7 @@ test.describe('E2E 05: Light/Dark visual theme screenshots (system colorScheme)'
           themeOverride: 'system',
         });
         await page.goto('/');
+        await page.getByTestId('goto-configure-key').click();
         await page.getByTestId('byok-wizard-dialog').waitFor({ state: 'visible' });
         await page.getByTestId('gateway-option-monid').click();
         await page.screenshot({

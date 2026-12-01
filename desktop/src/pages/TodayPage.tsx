@@ -17,7 +17,9 @@ import {
   formatHeaderDate,
   formatHeroFollowers,
   formatMonthDay,
+  formatUpdateTimeLabel,
   getLocalTodayDay,
+  getSnapshotTrendIndex,
 } from '../domain/followerTrends';
 import {
   FollowerGrowthChart,
@@ -27,6 +29,7 @@ import {
   SystemHealthBar,
 } from '../components/today';
 import {
+  API_SUPPORTED_PLATFORMS,
   ConfettiBurst,
   CreatorAvatar,
   DeltaBadge,
@@ -44,15 +47,6 @@ import { useNavigation } from '../state/navigation';
 import { useUiPreferences } from '../state/preferences';
 import { useWorkspace } from '../state/workspace';
 import { REFRESH_REQUEST_EVENT } from '../hooks/useDesktopWindowPolish';
-
-const API_SUPPORTED_PLATFORMS = new Set([
-  'B站',
-  '小红书',
-  '抖音',
-  '视频号',
-  'YouTube',
-  'TikTok',
-]);
 
 let cachedEnvReport: LocalEnvironmentReportDto | null = null;
 
@@ -89,6 +83,7 @@ export function TodayPage() {
   const [refreshSummary, setRefreshSummary] = useState<string | null>(null);
   const [refreshErrors, setRefreshErrors] = useState<string[]>([]);
   const [refreshWarnings, setRefreshWarnings] = useState<string[]>([]);
+  const [failedPlatforms, setFailedPlatforms] = useState<Set<string>>(() => new Set());
   const [showBrowserLoginShortcut, setShowBrowserLoginShortcut] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
   const mountedRef = useRef(true);
@@ -181,25 +176,6 @@ export function TodayPage() {
 
   const works = useMemo(() => buildPublishedWorks(snapshot), [snapshot]);
 
-  const trend = useMemo(
-    () =>
-      computeFollowerTrend(snapshot, {
-        days: preferences.todayPeriodDays,
-        brand: preferences.todayChartBrand,
-        platform: preferences.todayChartPlatform,
-        hiddenPlatforms: preferences.hiddenPlatforms,
-        today: todayDay,
-      }),
-    [
-      snapshot,
-      preferences.todayPeriodDays,
-      preferences.todayChartBrand,
-      preferences.todayChartPlatform,
-      preferences.hiddenPlatforms,
-      todayDay,
-    ],
-  );
-
   const trend90 = useMemo(
     () =>
       computeFollowerTrend(snapshot, {
@@ -218,50 +194,54 @@ export function TodayPage() {
     ],
   );
 
+  const trend = useMemo(
+    () =>
+      preferences.todayPeriodDays === 90
+        ? trend90
+        : computeFollowerTrend(snapshot, {
+            days: preferences.todayPeriodDays,
+            brand: preferences.todayChartBrand,
+            platform: preferences.todayChartPlatform,
+            hiddenPlatforms: preferences.hiddenPlatforms,
+            today: todayDay,
+          }),
+    [
+      snapshot,
+      trend90,
+      preferences.todayPeriodDays,
+      preferences.todayChartBrand,
+      preferences.todayChartPlatform,
+      preferences.hiddenPlatforms,
+      todayDay,
+    ],
+  );
+
   // Build A1 Brand Identity Cards across all enabled accounts (unaffected by active brand filter)
+  // Reuses cached SnapshotTrendIndex so Hero total and Brand Roster share one source of truth in O(A).
   const brandRoster = useMemo<BrandRosterItem[]>(() => {
     const yesterdayDay = addDaysToCivilDay(todayDay, -1);
-    const latestMap = new Map<string, { date: string; capturedAt: string; followers: number }>();
-    const yesterdayMap = new Map<string, { capturedAt: string; followers: number }>();
-
-    for (const snap of snapshot?.accountSnapshots ?? []) {
-      if (snap.status !== 'active') continue;
-      const prev = latestMap.get(snap.accountId);
-      if (
-        !prev ||
-        snap.date > prev.date ||
-        (snap.date === prev.date && snap.capturedAt > prev.capturedAt)
-      ) {
-        latestMap.set(snap.accountId, {
-          date: snap.date,
-          capturedAt: snap.capturedAt,
-          followers: snap.followers,
-        });
-      }
-      if (snap.date === yesterdayDay) {
-        const prevY = yesterdayMap.get(snap.accountId);
-        if (!prevY || snap.capturedAt > prevY.capturedAt) {
-          yesterdayMap.set(snap.accountId, {
-            capturedAt: snap.capturedAt,
-            followers: snap.followers,
-          });
-        }
-      }
-    }
+    const { snapshotsByAccount, latestByAccount } = getSnapshotTrendIndex(
+      snapshot?.accountSnapshots,
+      todayDay,
+    );
 
     const brandOrder: string[] = [];
-    const seen = new Set<string>();
+    const accountsByBrand = new Map<string, typeof accounts>();
     for (const acc of accounts) {
       if (!acc.enabled) continue;
       const b = acc.brand.trim();
-      if (b && !seen.has(b)) {
-        seen.add(b);
+      if (!b) continue;
+      let list = accountsByBrand.get(b);
+      if (!list) {
+        list = [];
+        accountsByBrand.set(b, list);
         brandOrder.push(b);
       }
+      list.push(acc);
     }
 
     return brandOrder.map((brand) => {
-      const brandAccs = accounts.filter((a) => a.enabled && a.brand.trim() === brand);
+      const brandAccs = accountsByBrand.get(brand) ?? [];
       const platforms: string[] = [];
       const platSeen = new Set<string>();
       let totalFollowers = 0;
@@ -275,12 +255,12 @@ export function TodayPage() {
           platSeen.add(plat);
           platforms.push(plat);
         }
-        const latest = latestMap.get(acc.id);
+        const latest = latestByAccount.get(acc.id);
         if (latest) {
           hasFollowers = true;
           totalFollowers += latest.followers;
           if (latest.date === todayDay) {
-            const ySnap = yesterdayMap.get(acc.id);
+            const ySnap = snapshotsByAccount.get(acc.id)?.get(yesterdayDay);
             if (ySnap) {
               todayDeltaSum += latest.followers - ySnap.followers;
               hasTodayDelta = true;
@@ -410,6 +390,7 @@ export function TodayPage() {
     setRefreshSummary(null);
     setRefreshErrors([]);
     setRefreshWarnings([]);
+    setFailedPlatforms(new Set());
     setShowBrowserLoginShortcut(false);
     setRefreshProgress(null);
 
@@ -425,6 +406,12 @@ export function TodayPage() {
       const errEntries = Object.entries(res.errors ?? {}).map(
         ([accId, msg]) => `${formatAccountErrorLabel(accId)}：${msg}`,
       );
+      const nextFailedPlats = new Set<string>();
+      for (const accId of Object.keys(res.errors ?? {})) {
+        const acc = accountById.get(accId);
+        if (acc) nextFailedPlats.add(normalizePlatformName(acc.platform));
+      }
+      setFailedPlatforms(nextFailedPlats);
       const warnEntries = (res.results ?? [])
         .filter((r) => Boolean(r.warning))
         .map((r) => `${formatAccountErrorLabel(r.accountId)}：${r.warning}`);
@@ -474,6 +461,7 @@ export function TodayPage() {
     setRefreshSummary(null);
     setRefreshErrors([]);
     setRefreshWarnings([]);
+    setFailedPlatforms(new Set());
     setShowBrowserLoginShortcut(false);
 
     try {
@@ -565,6 +553,19 @@ export function TodayPage() {
               data-testid="today-date-label"
             >
               {headerDateText}
+              {trend.platformSeries.length > 0
+                ? (() => {
+                    const latestTs = trend.platformSeries.reduce<string | null>(
+                      (best, s) =>
+                        s.latestCapturedAt && (!best || s.latestCapturedAt > best)
+                          ? s.latestCapturedAt
+                          : best,
+                      null,
+                    );
+                    const lbl = formatUpdateTimeLabel(latestTs, todayDay);
+                    return lbl ? ` · ${lbl}` : '';
+                  })()
+                : ''}
             </span>
             <SystemHealthBar signals={healthSignals} onNavigate={navigateTo} />
           </div>
@@ -579,32 +580,6 @@ export function TodayPage() {
         </div>
 
         <div className="sketch-today-header-actions" ref={refreshMenuRef}>
-          {accounts.length > 0 ? (
-            <SketchButton
-              variant="quiet"
-              size="sm"
-              className="sketch-header-ghost-btn"
-              onClick={() => void handleBrowserCollect()}
-              disabled={browserCollecting || refreshing}
-              title="使用本机已登录的平台账号采集最新粉丝数（免 API 额度，支持视频号等全部平台）"
-              data-testid="today-browser-collect-btn"
-            >
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 16 16"
-                fill="none"
-                aria-hidden="true"
-                className={browserCollecting ? 'sketch-spin-icon' : undefined}
-              >
-                <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
-                <ellipse cx="8" cy="8" rx="2.7" ry="6" stroke="currentColor" strokeWidth="1.2" />
-                <path d="M2.4 8h11.2" stroke="currentColor" strokeWidth="1.2" />
-              </svg>
-              <span>{browserCollecting ? '采集中…' : '用登录账号拉取'}</span>
-            </SketchButton>
-          ) : null}
-
           <div className="sketch-split-refresh-wrap">
             <div className="sketch-split-refresh">
               <button
@@ -619,7 +594,7 @@ export function TodayPage() {
                 }
                 title={
                   !gatewayConfigured
-                    ? '请先配置 Monid 或 TikHub 密钥'
+                    ? '请先配置 Monid 或 TikHub 密钥（可点右侧下拉改用登录浏览器同步）'
                     : eligibleBoundAccounts.length === 0
                       ? '暂无已绑定且启用网关同步的账号'
                       : allWorksFetchedToday
@@ -634,7 +609,7 @@ export function TodayPage() {
                   viewBox="0 0 16 16"
                   fill="none"
                   aria-hidden="true"
-                  className={refreshing ? 'sketch-spin-icon' : undefined}
+                  className={refreshing || browserCollecting ? 'sketch-spin-icon' : undefined}
                 >
                   <path
                     d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.8v2.7h-2.7"
@@ -644,23 +619,20 @@ export function TodayPage() {
                     strokeLinejoin="round"
                   />
                 </svg>
-                <span>{refreshing ? '刷新中…' : '一键刷新'}</span>
-                {!refreshing && allWorksFetchedToday ? (
+                <span>
+                  {browserCollecting ? '采集中…' : refreshing ? '同步中…' : '智能同步'}
+                </span>
+                {!refreshing && !browserCollecting && allWorksFetchedToday ? (
                   <span className="sketch-split-refresh-hint">仅刷粉丝</span>
                 ) : null}
               </button>
               <button
                 type="button"
                 className="sketch-split-refresh-caret"
-                aria-label="选择刷新方式"
+                aria-label="选择同步方式"
                 aria-haspopup="menu"
                 aria-expanded={refreshMenuOpen}
-                disabled={
-                  refreshing ||
-                  browserCollecting ||
-                  !gatewayConfigured ||
-                  eligibleBoundAccounts.length === 0
-                }
+                disabled={refreshing || browserCollecting || accounts.length === 0}
                 onClick={() => setRefreshMenuOpen((prev) => !prev)}
                 data-testid="today-refresh-menu-btn"
               >
@@ -681,6 +653,7 @@ export function TodayPage() {
                   type="button"
                   role="menuitem"
                   className="sketch-refresh-menu-item"
+                  disabled={!gatewayConfigured || eligibleBoundAccounts.length === 0}
                   onClick={() => void handleRefreshAll('smart')}
                   data-testid="refresh-mode-smart"
                 >
@@ -698,6 +671,7 @@ export function TodayPage() {
                   type="button"
                   role="menuitem"
                   className="sketch-refresh-menu-item"
+                  disabled={!gatewayConfigured || eligibleBoundAccounts.length === 0}
                   onClick={() => void handleRefreshAll('followersOnly')}
                   data-testid="refresh-mode-followers"
                 >
@@ -715,6 +689,7 @@ export function TodayPage() {
                   type="button"
                   role="menuitem"
                   className="sketch-refresh-menu-item"
+                  disabled={!gatewayConfigured || eligibleBoundAccounts.length === 0}
                   onClick={() => void handleRefreshAll('forceWithWorks')}
                   data-testid="refresh-mode-works"
                 >
@@ -727,6 +702,21 @@ export function TodayPage() {
                   </span>
                 </button>
                 <div className="sketch-refresh-menu-divider" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sketch-refresh-menu-item"
+                  onClick={() => void handleBrowserCollect()}
+                  data-testid="today-browser-collect-btn"
+                >
+                  <span className="sketch-refresh-menu-title">
+                    <span>用登录浏览器同步</span>
+                    <span className="sketch-refresh-menu-tag">免 API 额度</span>
+                  </span>
+                  <span className="sketch-refresh-menu-desc">
+                    通过本机已登录平台窗口采集粉丝数，支持视频号等全平台
+                  </span>
+                </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -981,12 +971,14 @@ export function TodayPage() {
               works={works}
               bindings={bindings}
               pinnedPlatform={pinnedPlatform}
+              failedPlatforms={failedPlatforms}
               onPinPlatform={setPinnedPlatform}
               onHoverPlatform={setHoveredPlatform}
               onHidePlatform={(platform) => toggleHiddenPlatform(platform)}
               onShowAllHidden={() => updatePreferences({ hiddenPlatforms: [] })}
               onNavigate={navigateTo}
               onAfterRefresh={refreshSnapshot}
+              onBrowserFallback={() => void handleBrowserCollect()}
             />
 
             {/* Layer 3 (Center Golden Position): Follower Growth Curve */}
@@ -1059,6 +1051,15 @@ export function TodayPage() {
                       data-testid="chart-mode-gain"
                     >
                       增量
+                    </button>
+                    <button
+                      type="button"
+                      className="sketch-segmented-btn"
+                      aria-pressed={preferences.todayChartMode === 'percent'}
+                      onClick={() => updatePreferences({ todayChartMode: 'percent' })}
+                      data-testid="chart-mode-percent"
+                    >
+                      相对增速 %
                     </button>
                     <button
                       type="button"

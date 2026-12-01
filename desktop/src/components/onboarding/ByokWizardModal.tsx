@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { saveCredentials, type SaveCredentialsInput } from '../../api';
+import { useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import { useNavigation } from '../../state/navigation';
 import { updateUiPreferences } from '../../state/preferences';
 import { useWorkspace } from '../../state/workspace';
@@ -98,27 +99,7 @@ export function ByokWizardModal() {
     }
   }, [isSetupWizardOpen, wizardInitialStep, credentialsStatus]);
 
-  // Native <dialog> showModal / close lifecycle
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isSetupWizardOpen) {
-      if (!dialog.open) {
-        if (typeof dialog.showModal === 'function') {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute('open', '');
-        }
-      }
-    } else if (dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    }
-  }, [isSetupWizardOpen]);
+  useModalDialog(dialogRef, isSetupWizardOpen);
 
   const handleClose = () => {
     if (saving) return;

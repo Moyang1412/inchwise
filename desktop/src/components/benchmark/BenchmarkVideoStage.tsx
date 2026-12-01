@@ -16,7 +16,7 @@ import {
   type BenchmarkVideoDto,
   type MediaDownloadProgressEvent,
 } from '../../api';
-import { SketchButton, SketchCard } from '../sketchbook';
+import { SketchButton, SketchCard, normalizePlatformName } from '../sketchbook';
 import {
   formatClock,
   formatFileSize,
@@ -25,6 +25,31 @@ import {
 import { isEditableElement } from '../../state/navigation';
 
 const SPEED_OPTIONS = [0.5, 1, 1.25, 1.5, 2] as const;
+const MAX_CACHED_BLOB_URLS = 8;
+
+export function inferInitialPortrait(platform: string, sourceUrl?: string | null): boolean {
+  if (sourceUrl) {
+    let pathname = sourceUrl;
+    try {
+      pathname = new URL(sourceUrl).pathname;
+    } catch {
+      pathname = sourceUrl.split(/[?#]/, 1)[0] ?? sourceUrl;
+    }
+    if (/\/(?:shorts|reels?)(?:\/|$)/i.test(pathname)) return true;
+  }
+  const normalized = normalizePlatformName(platform);
+  return (
+    normalized === '抖音' ||
+    normalized === 'TikTok' ||
+    normalized === '小红书' ||
+    normalized === '视频号'
+  );
+}
+
+export interface BenchmarkAiBandSegment {
+  indexLabel: string;
+  heading: string;
+}
 
 export interface BenchmarkVideoStageProps {
   video: BenchmarkVideoDto;
@@ -32,9 +57,11 @@ export interface BenchmarkVideoStageProps {
   ytDlpReady: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   timestamps?: BenchmarkTimestamp[];
+  aiSegments?: BenchmarkAiBandSegment[];
   isShortcutActive: boolean;
   onInsertTimestamp: (seconds: number) => void;
   onSeekToSeconds?: (seconds: number) => void;
+  onTimeChange?: (seconds: number) => void;
   onClearDownloadProgress?: (videoId: string) => void;
   onStageNotice?: (msg: string) => void;
 }
@@ -45,15 +72,19 @@ export function BenchmarkVideoStage({
   ytDlpReady,
   videoRef,
   timestamps = [],
+  aiSegments = [],
   isShortcutActive,
   onInsertTimestamp,
   onSeekToSeconds,
+  onTimeChange,
   onClearDownloadProgress,
   onStageNotice,
 }: BenchmarkVideoStageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrubberRef = useRef<HTMLDivElement | null>(null);
-  const localBlobUrlsRef = useRef<Record<string, string>>({});
+  const controlsBarRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const localBlobUrlsRef = useRef<Map<string, string>>(new Map());
   const currentTimeRef = useRef(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(video.durationSeconds ?? 0);
@@ -64,26 +95,53 @@ export function BenchmarkVideoStage({
   const [showPathInput, setShowPathInput] = useState(false);
   const [manualPath, setManualPath] = useState('');
   const [confirmRemoveLocal, setConfirmRemoveLocal] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'none' | 'speed' | 'shortcuts' | 'more'>('none');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localBlobUrls, setLocalBlobUrls] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    const map = localBlobUrlsRef.current;
+    const hit = map.get(video.id);
+    if (hit !== undefined) {
+      map.delete(video.id);
+      map.set(video.id, hit);
+    }
+  }, [video.id]);
+
+  useEffect(() => {
     currentTimeRef.current = 0;
     setCurrentTime(0);
+    onTimeChange?.(0);
     setDuration(video.durationSeconds ?? 0);
     setIsPlaying(false);
-    setIsPortrait(
-      video.platform === '抖音' ||
-        video.platform === 'TikTok' ||
-        video.platform === '小红书' ||
-        video.platform === '视频号',
-    );
+    setIsPortrait(inferInitialPortrait(video.platform, video.sourceUrl));
     setPlaybackRate(1);
     setConfirmRemoveLocal(false);
     setShowPathInput(false);
+    setOpenMenu('none');
     setErrorMsg(null);
-  }, [video.id, video.durationSeconds, video.platform]);
+  }, [video.id, video.durationSeconds, video.platform, video.sourceUrl, onTimeChange]);
+
+  useEffect(() => {
+    if (openMenu === 'none') return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (controlsBarRef.current && !controlsBarRef.current.contains(e.target as Node)) {
+        setOpenMenu('none');
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu('none');
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenu]);
 
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -94,14 +152,16 @@ export function BenchmarkVideoStage({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      for (const u of Object.values(localBlobUrlsRef.current)) {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+      for (const u of localBlobUrlsRef.current.values()) {
         try {
           URL.revokeObjectURL(u);
         } catch {
           // ignore
         }
       }
-      localBlobUrlsRef.current = {};
+      localBlobUrlsRef.current.clear();
     };
   }, []);
 
@@ -114,7 +174,8 @@ export function BenchmarkVideoStage({
       try {
         await attachLocalBenchmarkVideo(video.id, trimmed);
         if (!mountedRef.current) return;
-        const prevUrl = localBlobUrlsRef.current[video.id];
+        const map = localBlobUrlsRef.current;
+        const prevUrl = map.get(video.id);
         if (file) {
           try {
             const blobUrl = URL.createObjectURL(file);
@@ -125,8 +186,29 @@ export function BenchmarkVideoStage({
                 // ignore
               }
             }
-            localBlobUrlsRef.current[video.id] = blobUrl;
-            setLocalBlobUrls((prev) => ({ ...prev, [video.id]: blobUrl }));
+            map.delete(video.id);
+            map.set(video.id, blobUrl);
+            // Bounded LRU eviction: cap memory while preserving recent multi-video switching
+            const evictedIds: string[] = [];
+            while (map.size > MAX_CACHED_BLOB_URLS) {
+              const oldestKey = map.keys().next().value;
+              if (oldestKey === undefined) break;
+              const oldestUrl = map.get(oldestKey);
+              map.delete(oldestKey);
+              evictedIds.push(oldestKey);
+              if (oldestUrl) {
+                try {
+                  URL.revokeObjectURL(oldestUrl);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            setLocalBlobUrls((prev) => {
+              const next = { ...prev, [video.id]: blobUrl };
+              for (const k of evictedIds) delete next[k];
+              return next;
+            });
           } catch {
             // ignore
           }
@@ -136,7 +218,7 @@ export function BenchmarkVideoStage({
           } catch {
             // ignore
           }
-          delete localBlobUrlsRef.current[video.id];
+          map.delete(video.id);
           setLocalBlobUrls((prev) => {
             if (!(video.id in prev)) return prev;
             const copy = { ...prev };
@@ -217,6 +299,7 @@ export function BenchmarkVideoStage({
       const maxSec = duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
       const clamped = Math.max(0, Math.min(maxSec, seconds));
       setCurrentTime(clamped);
+      onTimeChange?.(clamped);
       if (el) {
         try {
           el.currentTime = clamped;
@@ -225,7 +308,7 @@ export function BenchmarkVideoStage({
         }
       }
     },
-    [duration, videoRef],
+    [duration, videoRef, onTimeChange],
   );
 
   const handleSeekOffset = useCallback(
@@ -326,14 +409,21 @@ export function BenchmarkVideoStage({
     if (duration <= 0) return;
     if ((e.target as HTMLElement | null)?.closest('.wb-scrubber-pin')) return;
     e.preventDefault();
+    dragCleanupRef.current?.();
     scrubFromClientX(e.clientX);
     const onMove = (ev: PointerEvent) => scrubFromClientX(ev.clientX);
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
   const handleTriggerDownload = async () => {
@@ -369,14 +459,14 @@ export function BenchmarkVideoStage({
     try {
       await removeBenchmarkVideoLocalFile(video.id);
       onClearDownloadProgress?.(video.id);
-      const prevUrl = localBlobUrlsRef.current[video.id];
+      const prevUrl = localBlobUrlsRef.current.get(video.id);
       if (prevUrl) {
         try {
           URL.revokeObjectURL(prevUrl);
         } catch {
           // ignore
         }
-        delete localBlobUrlsRef.current[video.id];
+        localBlobUrlsRef.current.delete(video.id);
       }
       setLocalBlobUrls((prev) => {
         const copy = { ...prev };
@@ -465,6 +555,7 @@ export function BenchmarkVideoStage({
                 onTimeUpdate={(e) => {
                   if (Number.isFinite(e.currentTarget.currentTime)) {
                     setCurrentTime(e.currentTarget.currentTime);
+                    onTimeChange?.(e.currentTarget.currentTime);
                   }
                 }}
                 onRateChange={(e) => {
@@ -474,6 +565,36 @@ export function BenchmarkVideoStage({
                 }}
               />
             </div>
+
+            {/* 5-segment AI Structure Color Bands above scrubber */}
+            {aiSegments.length >= 2 ? (
+              <div
+                className="wb-ai-bands"
+                role="group"
+                aria-label="AI 结构分段色带"
+                data-testid="benchmark-ai-bands"
+              >
+                {aiSegments.slice(0, 5).map((seg, idx, list) => {
+                  const targetSec = duration > 0 ? (idx / list.length) * duration : 0;
+                  return (
+                    <button
+                      key={seg.heading}
+                      type="button"
+                      className="wb-ai-band"
+                      data-band-idx={idx}
+                      title={seg.heading}
+                      aria-label={`跳至分段：${seg.heading}`}
+                      onClick={() => {
+                        if (onSeekToSeconds) onSeekToSeconds(targetSec);
+                        else seekAbsolute(targetSec);
+                      }}
+                    >
+                      <span className="wb-ai-band-label">{seg.indexLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
 
             {/* Custom Sketchbook Timeline Scrubber with Note Timestamp Pins */}
             <div
@@ -535,8 +656,12 @@ export function BenchmarkVideoStage({
                 : null}
             </div>
 
-            <div className="wb-player-controls" data-testid="benchmark-player-controls">
-              <div className="wb-inline-actions">
+            <div
+              ref={controlsBarRef}
+              className="wb-player-controls"
+              data-testid="benchmark-player-controls"
+            >
+              <div className="wb-inline-actions" style={{ gap: 4 }}>
                 <SketchButton
                   variant="quiet"
                   size="sm"
@@ -546,22 +671,6 @@ export function BenchmarkVideoStage({
                   data-testid="benchmark-play-toggle"
                 >
                   {isPlaying ? '⏸' : '▶'}
-                </SketchButton>
-                <SketchButton
-                  variant="quiet"
-                  size="sm"
-                  onClick={() => handleSeekOffset(-3)}
-                  data-testid="benchmark-seek-back"
-                >
-                  -3秒
-                </SketchButton>
-                <SketchButton
-                  variant="quiet"
-                  size="sm"
-                  onClick={() => handleSeekOffset(3)}
-                  data-testid="benchmark-seek-forward"
-                >
-                  +3秒
                 </SketchButton>
                 <span
                   className="sketch-mono tabular-nums"
@@ -575,24 +684,65 @@ export function BenchmarkVideoStage({
                 >
                   {formatClock(currentTime)} / {formatClock(duration)}
                 </span>
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={() => handleSeekOffset(-3)}
+                  data-testid="benchmark-seek-back"
+                >
+                  -3s
+                </SketchButton>
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={() => handleSeekOffset(3)}
+                  data-testid="benchmark-seek-forward"
+                >
+                  +3s
+                </SketchButton>
               </div>
 
-              <div className="wb-inline-actions">
-                <div className="wb-inline-actions" role="group" aria-label="播放倍速">
-                  {SPEED_OPTIONS.map((rate) => (
-                    <button
-                      key={rate}
-                      type="button"
-                      className="sketch-chip tabular-nums"
-                      style={{ padding: '2px 7px', minHeight: 24, fontSize: 11 }}
-                      aria-pressed={Math.abs(playbackRate - rate) < 0.01}
-                      onClick={() => handleSpeedChange(rate)}
-                      data-testid={`benchmark-speed-${rate}`}
+              <div className="wb-inline-actions" style={{ gap: 4 }}>
+                {/* Speed Dropdown */}
+                <div className="wb-director-menu-wrap">
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    aria-expanded={openMenu === 'speed'}
+                    aria-haspopup="menu"
+                    onClick={() => setOpenMenu((m) => (m === 'speed' ? 'none' : 'speed'))}
+                    data-testid="benchmark-speed-trigger"
+                  >
+                    <span className="tabular-nums">{playbackRate}× ▾</span>
+                  </SketchButton>
+                  {openMenu === 'speed' ? (
+                    <div
+                      className="wb-director-popover"
+                      role="menu"
+                      aria-label="播放倍速"
                     >
-                      {rate}×
-                    </button>
-                  ))}
+                      {SPEED_OPTIONS.map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={Math.abs(playbackRate - rate) < 0.01}
+                          aria-pressed={Math.abs(playbackRate - rate) < 0.01}
+                          className="wb-director-menu-item tabular-nums"
+                          onClick={() => {
+                            handleSpeedChange(rate);
+                            setOpenMenu('none');
+                          }}
+                          data-testid={`benchmark-speed-${rate}`}
+                        >
+                          <span>{rate}×</span>
+                          {Math.abs(playbackRate - rate) < 0.01 ? <span>✓</span> : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
+
                 <SketchButton
                   variant="primaryInk"
                   size="sm"
@@ -605,39 +755,98 @@ export function BenchmarkVideoStage({
                 >
                   插时间码 ⌘T
                 </SketchButton>
-              </div>
-            </div>
 
-            <div
-              className="wb-toolbar-row"
-              style={{
-                fontSize: '11px',
-                color: 'var(--sketch-ink-muted)',
-              }}
-            >
-              <span className="tabular-nums">
-                {video.localVideoFilename || '已缓存本地视频'}
-                {video.fileSizeBytes ? ` · ${formatFileSize(video.fileSizeBytes)}` : ''}
-                {' · '}
-                <span>快捷键：J/K/L 控速 · ,/. 逐帧 · ⌘T 打点</span>
-              </span>
-              <div className="wb-inline-actions">
-                <SketchButton
-                  variant="inline"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                  data-testid="benchmark-replace-local-btn"
-                >
-                  替换视频…
-                </SketchButton>
-                <SketchButton
-                  variant="inline"
-                  size="sm"
-                  onClick={() => setConfirmRemoveLocal(true)}
-                  data-testid="benchmark-remove-local-btn"
-                >
-                  删本地视频
-                </SketchButton>
+                {/* Shortcuts Disclosure [?] */}
+                <div className="wb-director-menu-wrap">
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    aria-label="拉片快捷键说明"
+                    aria-expanded={openMenu === 'shortcuts'}
+                    onClick={() =>
+                      setOpenMenu((m) => (m === 'shortcuts' ? 'none' : 'shortcuts'))
+                    }
+                    data-testid="benchmark-shortcuts-btn"
+                  >
+                    ?
+                  </SketchButton>
+                  {openMenu === 'shortcuts' ? (
+                    <div
+                      className="wb-director-popover wb-director-popover--wide"
+                      role="dialog"
+                      aria-label="拉片快捷键"
+                    >
+                      <div className="wb-director-popover-title">拉片快捷键</div>
+                      <div className="wb-director-shortcut-row">
+                        <span>Space / K</span>
+                        <span>播放 / 暂停</span>
+                      </div>
+                      <div className="wb-director-shortcut-row">
+                        <span>J / L / ← / →</span>
+                        <span>快退 / 快进 5 秒</span>
+                      </div>
+                      <div className="wb-director-shortcut-row">
+                        <span>, / .</span>
+                        <span>逐帧微调</span>
+                      </div>
+                      <div className="wb-director-shortcut-row">
+                        <span>⌘T / Ctrl+T</span>
+                        <span>插入当前时间码</span>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Overflow Menu [⋯] */}
+                <div className="wb-director-menu-wrap">
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    aria-label="更多视频操作"
+                    aria-expanded={openMenu === 'more'}
+                    aria-haspopup="menu"
+                    onClick={() => setOpenMenu((m) => (m === 'more' ? 'none' : 'more'))}
+                    data-testid="benchmark-more-menu-btn"
+                  >
+                    ⋯
+                  </SketchButton>
+                  {openMenu === 'more' ? (
+                    <div
+                      className="wb-director-popover wb-director-popover--wide"
+                      role="menu"
+                      aria-label="本地视频文件操作"
+                    >
+                      <div className="wb-director-popover-meta tabular-nums">
+                        {video.localVideoFilename || '已缓存本地视频'}
+                        {video.fileSizeBytes ? ` · ${formatFileSize(video.fileSizeBytes)}` : ''}
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="wb-director-menu-item"
+                        onClick={() => {
+                          setOpenMenu('none');
+                          fileInputRef.current?.click();
+                        }}
+                        data-testid="benchmark-replace-local-btn"
+                      >
+                        替换本地视频…
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="wb-director-menu-item wb-director-menu-item--danger"
+                        onClick={() => {
+                          setOpenMenu('none');
+                          setConfirmRemoveLocal(true);
+                        }}
+                        data-testid="benchmark-remove-local-btn"
+                      >
+                        删除本地缓存视频
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
               </div>
             </div>
 

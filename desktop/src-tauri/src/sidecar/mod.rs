@@ -8,9 +8,8 @@ use crate::AppPaths;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::OpenOptions;
-use std::io::Write;
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -329,9 +328,9 @@ impl ManagedSidecarState {
 
         if let Some(err) = wait_err {
             #[cfg(windows)]
-            kill_child_tree(&mut child, job.as_ref()).await;
+            kill_child_tree(&mut child, true, job.as_ref()).await;
             #[cfg(not(windows))]
-            kill_child_tree(&mut child).await;
+            kill_child_tree(&mut child, true).await;
             drain_task.abort();
             let clean_err = redact_token(&err, &cfg.widget_token);
             self.set_last_message(&clean_err);
@@ -364,9 +363,9 @@ impl ManagedSidecarState {
             return false;
         };
         #[cfg(windows)]
-        kill_child_tree(&mut h.child, h.job.as_ref()).await;
+        kill_child_tree(&mut h.child, true, h.job.as_ref()).await;
         #[cfg(not(windows))]
-        kill_child_tree(&mut h.child).await;
+        kill_child_tree(&mut h.child, true).await;
         h._drain_task.abort();
         true
     }
@@ -780,7 +779,7 @@ pub fn ensure_sidecar_config(
     if modified {
         write_config_atomic_0600(&paths.config_path, &Value::Object(obj.clone()))?;
     } else {
-        enforce_0600(&paths.config_path);
+        let _ = crate::state::persistence::set_file_0600(&paths.config_path);
     }
 
     let profiles = obj
@@ -979,46 +978,11 @@ fn write_config_atomic_0600(path: &Path, val: &Value) -> Result<(), String> {
         .ok_or_else(|| format!("无效配置路径：{}", path.display()))?;
     std::fs::create_dir_all(parent)
         .map_err(|e| format!("创建 Sidecar 配置目录失败（{}）：{e}", parent.display()))?;
-    let serialized = serde_json::to_string_pretty(val)
+    let mut bytes = serde_json::to_vec_pretty(val)
         .map_err(|e| format!("序列化 Sidecar 配置失败：{e}"))?;
-    let tmp = parent.join(format!(".config-{}.tmp", Uuid::new_v4().simple()));
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = opts.open(&tmp)?;
-        f.write_all(serialized.as_bytes())?;
-        f.write_all(b"\n")?;
-        f.sync_all()?;
-        Ok(())
-    })();
-    if let Err(err) = write_res {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("写入 Sidecar 配置临时文件失败：{err}"));
-    }
-    enforce_0600(&tmp);
-    if let Err(err) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("保存 Sidecar 配置失败：{err}"));
-    }
-    enforce_0600(path);
-    Ok(())
-}
-
-fn enforce_0600(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-    }
+    bytes.push(b'\n');
+    crate::state::persistence::atomic_write_bytes(path, ".config-", &bytes)
+        .map_err(|e| format!("保存 Sidecar 配置失败：{e}"))
 }
 
 pub fn is_secret_env_key(key: &str) -> bool {
@@ -1035,15 +999,19 @@ pub fn is_secret_env_key(key: &str) -> bool {
         || upper.ends_with("_TOKEN")
 }
 
-pub fn build_child_env(
+pub fn build_child_env_from_iter<I>(
+    vars: I,
     node_bin: &Path,
     paths: &SidecarPaths,
     inchwise_bin: &Path,
-) -> Vec<(OsString, OsString)> {
+) -> Vec<(OsString, OsString)>
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
     let mut filtered: BTreeMap<OsString, OsString> = BTreeMap::new();
     let mut existing_path: Option<OsString> = None;
 
-    for (k, v) in std::env::vars_os() {
+    for (k, v) in vars {
         let key_str = k.to_string_lossy();
         if is_secret_env_key(&key_str) {
             continue;
@@ -1095,6 +1063,14 @@ pub fn build_child_env(
     );
 
     filtered.into_iter().collect()
+}
+
+pub fn build_child_env(
+    node_bin: &Path,
+    paths: &SidecarPaths,
+    inchwise_bin: &Path,
+) -> Vec<(OsString, OsString)> {
+    build_child_env_from_iter(std::env::vars_os(), node_bin, paths, inchwise_bin)
 }
 
 fn is_noisy_node_warning(line: &str) -> bool {
@@ -1171,13 +1147,13 @@ pub async fn run_hub_command(
                 let _ = child.kill().await;
                 let _ = child.wait().await;
             } else {
-                kill_child_tree(&mut child, job.as_ref().map(ActiveHubJobLease::job)).await;
                 if let Some(lease) = job.as_mut() {
-                    lease.disarm();
+                    lease.terminate_now();
                 }
+                kill_child_tree(&mut child, true, None).await;
             }
             #[cfg(not(windows))]
-            kill_child_tree(&mut child).await;
+            kill_child_tree(&mut child, true).await;
             exit_code = 124;
         }
         wait_res = child.wait() => {
@@ -1433,7 +1409,7 @@ pub fn build_install_url(port: u16, widget_token: &str) -> String {
     format!("http://{host}:{port}/widget?t={encoded}")
 }
 
-fn configure_subprocess_platform(cmd: &mut Command) {
+pub(crate) fn configure_subprocess_platform(cmd: &mut Command) {
     #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
@@ -1449,13 +1425,11 @@ fn configure_subprocess_platform(cmd: &mut Command) {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-
-    let _ = OsStr::new("");
 }
 
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum WindowsJobPolicy {
+pub(crate) enum WindowsJobPolicy {
     ChildOnly,
     TerminateTreeOnTimeout,
     KillOnClose,
@@ -1481,7 +1455,7 @@ impl WindowsJobPolicy {
 }
 
 #[cfg(windows)]
-struct WindowsJobGuard {
+pub(crate) struct WindowsJobGuard {
     handle: windows_sys::Win32::Foundation::HANDLE,
 }
 
@@ -1492,7 +1466,7 @@ unsafe impl Sync for WindowsJobGuard {}
 
 #[cfg(windows)]
 impl WindowsJobGuard {
-    fn create_and_assign(child: &Child, policy: WindowsJobPolicy) -> Option<Self> {
+    pub(crate) fn create_and_assign(child: &Child, policy: WindowsJobPolicy) -> Option<Self> {
         use windows_sys::Win32::System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
             SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -1526,7 +1500,7 @@ impl WindowsJobGuard {
         Some(guard)
     }
 
-    fn terminate(&self) {
+    pub(crate) fn terminate(&self) {
         use windows_sys::Win32::System::JobObjects::TerminateJobObject;
         unsafe {
             TerminateJobObject(self.handle, 1);
@@ -1544,62 +1518,134 @@ impl Drop for WindowsJobGuard {
     }
 }
 
-#[cfg(windows)]
-static ACTIVE_HUB_JOBS: std::sync::OnceLock<
-    Mutex<std::collections::HashMap<u64, Arc<WindowsJobGuard>>>,
-> = std::sync::OnceLock::new();
-
-#[cfg(windows)]
-static NEXT_HUB_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-#[cfg(windows)]
-struct ActiveHubJobLease {
-    id: u64,
-    job: Arc<WindowsJobGuard>,
-    disarmed: bool,
+#[cfg(any(windows, test))]
+trait TerminatableJob: Send + Sync {
+    fn terminate_job(&self);
 }
 
-#[cfg(windows)]
-impl ActiveHubJobLease {
-    fn register(job: WindowsJobGuard) -> Self {
-        let id = NEXT_HUB_JOB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let shared = Arc::new(job);
-        let map = ACTIVE_HUB_JOBS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
-        if let Ok(mut guard) = map.lock() {
-            guard.insert(id, Arc::clone(&shared));
-        }
+#[cfg(any(windows, test))]
+struct HubJobRegistry<T: TerminatableJob> {
+    next_id: std::sync::atomic::AtomicU64,
+    jobs: Mutex<std::collections::HashMap<u64, Arc<T>>>,
+}
+
+#[cfg(any(windows, test))]
+impl<T: TerminatableJob> HubJobRegistry<T> {
+    fn new() -> Self {
         Self {
+            next_id: std::sync::atomic::AtomicU64::new(1),
+            jobs: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn register(self: &Arc<Self>, job: T) -> HubJobLease<T> {
+        let id = self
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let shared = Arc::new(job);
+        self.jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(id, Arc::clone(&shared));
+        HubJobLease {
             id,
+            registry: Arc::clone(self),
             job: shared,
             disarmed: false,
         }
     }
 
-    fn job(&self) -> &WindowsJobGuard {
-        &self.job
+    fn terminate_all(&self) {
+        let jobs: Vec<Arc<T>> = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .drain()
+            .map(|(_, job)| job)
+            .collect();
+        for job in jobs {
+            job.terminate_job();
+        }
     }
 
+    #[cfg(test)]
+    fn active_count(&self) -> usize {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
+}
+
+#[cfg(any(windows, test))]
+struct HubJobLease<T: TerminatableJob> {
+    id: u64,
+    registry: Arc<HubJobRegistry<T>>,
+    job: Arc<T>,
+    disarmed: bool,
+}
+
+#[cfg(any(windows, test))]
+impl<T: TerminatableJob> HubJobLease<T> {
     fn disarm(&mut self) {
         self.disarmed = true;
-        if let Some(map) = ACTIVE_HUB_JOBS.get() {
-            if let Ok(mut guard) = map.lock() {
-                guard.remove(&self.id);
-            }
+        self.registry
+            .jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.id);
+    }
+
+    /// Atomically claims ownership from the registry and terminates the job at most once,
+    /// preventing double-termination against concurrent `terminate_all()` or future cancellation.
+    fn terminate_now(&mut self) {
+        self.disarmed = true;
+        let removed = self
+            .registry
+            .jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.id);
+        if removed.is_some() {
+            self.job.terminate_job();
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+impl<T: TerminatableJob> Drop for HubJobLease<T> {
+    fn drop(&mut self) {
+        let removed = self
+            .registry
+            .jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.id);
+        if !self.disarmed && removed.is_some() {
+            self.job.terminate_job();
         }
     }
 }
 
 #[cfg(windows)]
-impl Drop for ActiveHubJobLease {
-    fn drop(&mut self) {
-        if let Some(map) = ACTIVE_HUB_JOBS.get() {
-            if let Ok(mut guard) = map.lock() {
-                guard.remove(&self.id);
-            }
-        }
-        if !self.disarmed {
-            self.job.terminate();
-        }
+impl TerminatableJob for WindowsJobGuard {
+    fn terminate_job(&self) {
+        self.terminate();
+    }
+}
+
+#[cfg(windows)]
+static ACTIVE_HUB_JOBS: std::sync::OnceLock<Arc<HubJobRegistry<WindowsJobGuard>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(windows)]
+type ActiveHubJobLease = HubJobLease<WindowsJobGuard>;
+
+#[cfg(windows)]
+impl HubJobLease<WindowsJobGuard> {
+    fn register(job: WindowsJobGuard) -> Self {
+        let reg = ACTIVE_HUB_JOBS.get_or_init(|| Arc::new(HubJobRegistry::new()));
+        reg.register(job)
     }
 }
 
@@ -1607,27 +1653,27 @@ impl Drop for ActiveHubJobLease {
 /// preventing orphaned Node/Chrome processes while leaving user-launched `login` browsers intact.
 pub fn terminate_active_hub_jobs_blocking() {
     #[cfg(windows)]
-    if let Some(map) = ACTIVE_HUB_JOBS.get() {
-        let jobs: Vec<Arc<WindowsJobGuard>> = match map.lock() {
-            Ok(mut guard) => guard.drain().map(|(_, job)| job).collect(),
-            Err(poisoned) => poisoned.into_inner().drain().map(|(_, job)| job).collect(),
-        };
-        for job in jobs {
-            job.terminate();
-        }
+    if let Some(reg) = ACTIVE_HUB_JOBS.get() {
+        reg.terminate_all();
     }
 }
 
-async fn kill_child_tree(child: &mut Child, #[cfg(windows)] job: Option<&WindowsJobGuard>) {
+pub(crate) async fn kill_child_tree(
+    child: &mut Child,
+    graceful_sigterm: bool,
+    #[cfg(windows)] job: Option<&WindowsJobGuard>,
+) {
     #[cfg(unix)]
     {
         if let Some(pid) = child.id() {
             if let Ok(pgid) = libc::pid_t::try_from(pid) {
                 if pgid > 0 {
-                    unsafe {
-                        libc::kill(-pgid, libc::SIGTERM);
+                    if graceful_sigterm {
+                        unsafe {
+                            libc::kill(-pgid, libc::SIGTERM);
+                        }
+                        tokio::time::sleep(Duration::from_millis(120)).await;
                     }
-                    tokio::time::sleep(Duration::from_millis(120)).await;
                     unsafe {
                         libc::kill(-pgid, libc::SIGKILL);
                     }
@@ -1640,6 +1686,7 @@ async fn kill_child_tree(child: &mut Child, #[cfg(windows)] job: Option<&Windows
 
     #[cfg(windows)]
     {
+        let _ = graceful_sigterm;
         if let Some(j) = job {
             j.terminate();
         }
@@ -1687,6 +1734,162 @@ mod tests {
             let policy = WindowsJobPolicy::for_hub(Some(command));
             assert_eq!(policy, WindowsJobPolicy::TerminateTreeOnTimeout);
             assert_eq!(policy.kill_on_close(), Some(false));
+        }
+    }
+
+    #[test]
+    fn prop_windows_job_policy_never_kills_on_close_for_any_hub_command() {
+        // Property (Bug 4 / v1.0.1): NO hub.mjs invocation may ever get KillOnClose,
+        // and `login` MUST get ChildOnly (None) so detached Chrome/Edge survives exit.
+        let mut seed: u64 = 0x51de_cafe_0004;
+        let next_u64 = |s: &mut u64| {
+            *s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = *s;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let alphabet = b"abcdefghijklmnopqrstuvwxyz0123456789-_";
+        assert_eq!(WindowsJobPolicy::for_hub(None), WindowsJobPolicy::TerminateTreeOnTimeout);
+        assert_eq!(WindowsJobPolicy::for_hub(None).kill_on_close(), Some(false));
+        assert_eq!(WindowsJobPolicy::for_hub(Some("login")), WindowsJobPolicy::ChildOnly);
+        assert_eq!(WindowsJobPolicy::for_hub(Some("login")).kill_on_close(), None);
+
+        for _ in 0..500 {
+            let len = (next_u64(&mut seed) % 16) as usize;
+            let mut cmd = String::with_capacity(len);
+            for _ in 0..len {
+                cmd.push(alphabet[(next_u64(&mut seed) as usize) % alphabet.len()] as char);
+            }
+            let policy = WindowsJobPolicy::for_hub(Some(&cmd));
+            assert_ne!(
+                policy,
+                WindowsJobPolicy::KillOnClose,
+                "hub command '{cmd}' must never use KillOnClose"
+            );
+            if cmd == "login" {
+                assert_eq!(policy, WindowsJobPolicy::ChildOnly);
+                assert_eq!(policy.kill_on_close(), None);
+            } else {
+                assert_eq!(policy, WindowsJobPolicy::TerminateTreeOnTimeout);
+                assert_eq!(policy.kill_on_close(), Some(false));
+            }
+        }
+    }
+
+    #[test]
+    fn prop_hub_job_registry_disarm_drop_and_exit_cleanup_state_machine() {
+        use super::{HubJobRegistry, TerminatableJob};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        struct MockJob {
+            terminated: Arc<AtomicUsize>,
+        }
+        impl TerminatableJob for MockJob {
+            fn terminate_job(&self) {
+                self.terminated.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let reg = Arc::new(HubJobRegistry::<MockJob>::new());
+        let mut seed: u64 = 0x51de_b004_9999;
+        let next_u64 = |s: &mut u64| {
+            *s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = *s;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+
+        // 1. Disarmed (normal-exit) leases are deregistered and NEVER terminated
+        let mut disarmed_counters = Vec::new();
+        for _ in 0..80 {
+            let c = Arc::new(AtomicUsize::new(0));
+            let mut lease = reg.register(MockJob {
+                terminated: Arc::clone(&c),
+            });
+            lease.disarm();
+            drop(lease);
+            disarmed_counters.push(c);
+        }
+        assert_eq!(reg.active_count(), 0);
+        for c in &disarmed_counters {
+            assert_eq!(c.load(Ordering::SeqCst), 0);
+        }
+
+        // 2. Randomized mix of normal-exit (disarmed), timeout-terminated (terminate_now),
+        //    cancelled-early (dropped armed), and still-in-flight leases terminated on app exit
+        let mut inflight = Vec::new();
+        let mut inflight_counters = Vec::new();
+        for _ in 0..160 {
+            let c = Arc::new(AtomicUsize::new(0));
+            let mut lease = reg.register(MockJob {
+                terminated: Arc::clone(&c),
+            });
+            match next_u64(&mut seed) % 4 {
+                0 => {
+                    // Normal completion -> disarm
+                    lease.disarm();
+                    drop(lease);
+                    assert_eq!(c.load(Ordering::SeqCst), 0);
+                }
+                1 => {
+                    // Explicit timeout kill via terminate_now() -> terminates once even if called repeatedly or dropped
+                    lease.terminate_now();
+                    lease.terminate_now();
+                    drop(lease);
+                    assert_eq!(c.load(Ordering::SeqCst), 1);
+                }
+                2 => {
+                    // Future cancelled / dropped while armed -> MUST terminate once on Drop
+                    drop(lease);
+                    assert_eq!(c.load(Ordering::SeqCst), 1);
+                }
+                _ => {
+                    // Still in-flight when app exits
+                    inflight.push(lease);
+                    inflight_counters.push(c);
+                }
+            }
+        }
+        assert_eq!(reg.active_count(), inflight.len());
+        // App exit cleanup terminates every remaining in-flight non-login hub job ONCE
+        reg.terminate_all();
+        assert_eq!(reg.active_count(), 0);
+        // Repeated exit cleanup is idempotent
+        reg.terminate_all();
+        for c in &inflight_counters {
+            assert_eq!(
+                c.load(Ordering::SeqCst),
+                1,
+                "every in-flight non-login hub job must be terminated exactly once on app exit"
+            );
+        }
+        // Dropping leases STILL ARMED, calling terminate_now(), or calling disarm()
+        // after terminate_all() must NEVER trigger double-termination!
+        for (idx, mut lease) in inflight.into_iter().enumerate() {
+            match idx % 3 {
+                0 => drop(lease), // Abrupt runtime shutdown: drop armed lease without disarm()
+                1 => {
+                    lease.terminate_now();
+                    drop(lease);
+                }
+                _ => {
+                    lease.disarm();
+                    drop(lease);
+                }
+            }
+        }
+        for c in &inflight_counters {
+            assert_eq!(
+                c.load(Ordering::SeqCst),
+                1,
+                "dropping armed or disarmed leases after terminate_all() must not double-terminate"
+            );
+        }
+        for c in &disarmed_counters {
+            assert_eq!(c.load(Ordering::SeqCst), 0);
         }
     }
 }

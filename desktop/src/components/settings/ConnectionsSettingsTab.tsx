@@ -19,7 +19,6 @@ import { useWorkspace } from '../../state/workspace';
 import { DEFAULT_AI_MODEL, DEFAULT_DEEPSEEK_BASE_URL } from '../onboarding/AiStep';
 import { redactSecretFromMessage, stripBearerPrefix } from '../onboarding/GatewayStep';
 import {
-  KeySetupPrompt,
   SketchButton,
   SketchCard,
   TabularNumber,
@@ -150,35 +149,37 @@ export function ConnectionsSettingsTab() {
     }
   }, [creds?.monid.configured]);
 
-  const handleDataSourceChange = async (dataSource: DataSourcePreference) => {
+  const runCredAction = async (
+    task: () => Promise<void>,
+    secretToRedact = '',
+  ) => {
     if (busyCredRef.current || busyCred) return;
     busyCredRef.current = true;
     setBusyCred(true);
     setCredError(null);
     setCredFeedback(null);
     try {
-      await saveCredentials({ dataSource });
-      await refreshSnapshot();
-      setCredFeedback(`已切换主数据源为：${dataSource}`);
+      await task();
     } catch (err) {
-      setCredError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setCredError(secretToRedact ? redactSecretFromMessage(msg, secretToRedact) : msg);
     } finally {
       busyCredRef.current = false;
       setBusyCred(false);
     }
   };
 
-  const handleSaveProviderKey = async (provider: 'monid' | 'tikHub') => {
-    if (busyCredRef.current || busyCred) return;
-    const raw = provider === 'monid' ? monidDraft : tikhubDraft;
-    const clean = stripBearerPrefix(raw);
-    if (!clean) return;
+  const handleDataSourceChange = (dataSource: DataSourcePreference) =>
+    runCredAction(async () => {
+      await saveCredentials({ dataSource });
+      await refreshSnapshot();
+      setCredFeedback(`已切换主数据源为：${dataSource}`);
+    });
 
-    busyCredRef.current = true;
-    setBusyCred(true);
-    setCredError(null);
-    setCredFeedback(null);
-    try {
+  const handleSaveProviderKey = (provider: 'monid' | 'tikHub') => {
+    const clean = stripBearerPrefix(provider === 'monid' ? monidDraft : tikhubDraft);
+    if (!clean) return;
+    return runCredAction(async () => {
       await saveCredentials({
         ...(provider === 'monid'
           ? { monidApiKey: { action: 'set', value: clean } }
@@ -189,49 +190,23 @@ export function ConnectionsSettingsTab() {
       else setTikhubDraft('');
       await refreshSnapshot();
       setCredFeedback(`${provider === 'monid' ? 'Monid' : 'TikHub'} 密钥已保存（仅展示掩码）。`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setCredError(redactSecretFromMessage(msg, clean));
-    } finally {
-      busyCredRef.current = false;
-      setBusyCred(false);
-    }
+    }, clean);
   };
 
-  const handleTestProviderKey = async (provider: 'monid' | 'tikHub') => {
-    if (busyCredRef.current || busyCred) return;
-    const raw = provider === 'monid' ? monidDraft : tikhubDraft;
-    const clean = stripBearerPrefix(raw);
-    busyCredRef.current = true;
-    setBusyCred(true);
-    setCredError(null);
-    setCredFeedback(null);
-    try {
+  const handleTestProviderKey = (provider: 'monid' | 'tikHub') => {
+    const clean = stripBearerPrefix(provider === 'monid' ? monidDraft : tikhubDraft);
+    return runCredAction(async () => {
       const res = await testGatewayConnection({
         source: provider,
         temporaryApiKey: clean || null,
       });
-      if (res.ok) {
-        setCredFeedback(res.summary || '网关连通测试通过');
-      } else {
-        setCredError(redactSecretFromMessage(res.summary || '测试未通过', clean));
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setCredError(redactSecretFromMessage(msg, clean));
-    } finally {
-      busyCredRef.current = false;
-      setBusyCred(false);
-    }
+      if (res.ok) setCredFeedback(res.summary || '网关连通测试通过');
+      else setCredError(redactSecretFromMessage(res.summary || '测试未通过', clean));
+    }, clean);
   };
 
-  const handleRemoveProviderKey = async (provider: 'monid' | 'tikHub' | 'ai') => {
-    if (busyCredRef.current || busyCred) return;
-    busyCredRef.current = true;
-    setBusyCred(true);
-    setCredError(null);
-    setCredFeedback(null);
-    try {
+  const handleRemoveProviderKey = (provider: 'monid' | 'tikHub' | 'ai') =>
+    runCredAction(async () => {
       await saveCredentials({
         ...(provider === 'monid'
           ? { monidApiKey: { action: 'remove' } }
@@ -242,49 +217,24 @@ export function ConnectionsSettingsTab() {
       setConfirmRemoveProvider(null);
       await refreshSnapshot();
       setCredFeedback('已清除保存的密钥。');
-    } catch (err) {
-      setCredError(err instanceof Error ? err.message : String(err));
-    } finally {
-      busyCredRef.current = false;
-      setBusyCred(false);
-    }
-  };
+    });
 
-  const handleTestAi = async () => {
-    if (busyCredRef.current || busyCred) return;
+  const handleTestAi = () => {
     const clean = stripBearerPrefix(aiKeyDraft);
-    busyCredRef.current = true;
-    setBusyCred(true);
-    setCredError(null);
-    setCredFeedback(null);
-    try {
+    return runCredAction(async () => {
       const res = await testAiConnection({
         baseUrl: aiBaseUrl.trim() || null,
         model: aiModel.trim() || null,
         apiKey: clean || null,
       });
-      if (res.ok) {
-        setCredFeedback(res.message);
-      } else {
-        setCredError(redactSecretFromMessage(res.message, clean));
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setCredError(redactSecretFromMessage(msg, clean));
-    } finally {
-      busyCredRef.current = false;
-      setBusyCred(false);
-    }
+      if (res.ok) setCredFeedback(res.message);
+      else setCredError(redactSecretFromMessage(res.message, clean));
+    }, clean);
   };
 
-  const handleSaveAi = async () => {
-    if (busyCredRef.current || busyCred) return;
+  const handleSaveAi = () => {
     const clean = stripBearerPrefix(aiKeyDraft);
-    busyCredRef.current = true;
-    setBusyCred(true);
-    setCredError(null);
-    setCredFeedback(null);
-    try {
+    return runCredAction(async () => {
       await saveCredentials({
         ...(clean ? { aiApiKey: { action: 'set', value: clean } } : {}),
         aiBaseUrl: aiBaseUrl.trim()
@@ -298,22 +248,11 @@ export function ConnectionsSettingsTab() {
       setAiKeyDraft('');
       await refreshSnapshot();
       setCredFeedback('AI 配置已保存。');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setCredError(redactSecretFromMessage(msg, clean));
-    } finally {
-      busyCredRef.current = false;
-      setBusyCred(false);
-    }
+    }, clean);
   };
 
-  const handleMigrateKeychain = async () => {
-    if (busyCredRef.current || busyCred) return;
-    busyCredRef.current = true;
-    setBusyCred(true);
-    setCredError(null);
-    setCredFeedback(null);
-    try {
+  const handleMigrateKeychain = () =>
+    runCredAction(async () => {
       const res = await migrateKeychainCredentials();
       await refreshSnapshot();
       setCredFeedback(
@@ -321,13 +260,7 @@ export function ConnectionsSettingsTab() {
           ? `已将 ${res.migratedProviders.join('、')} 从系统钥匙串迁移至本机安全存储。`
           : '未发现需要迁移的钥匙串凭据。',
       );
-    } catch (err) {
-      setCredError(err instanceof Error ? err.message : String(err));
-    } finally {
-      busyCredRef.current = false;
-      setBusyCred(false);
-    }
-  };
+    });
 
   const handleCopyCommand = async (toolId: string, cmd: string) => {
     if (copyTimerRef.current !== null) {
@@ -651,6 +584,13 @@ export function ConnectionsSettingsTab() {
           </div>
           <div style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
             每月上限 5,000 次（约 $50）；超额将自动暂停请求以免超支。
+            {(() => {
+              const enabledCount = (snapshot?.accounts ?? []).filter((a) => a.enabled).length;
+              const remaining = Math.max(0, 5000 - (tikhubUsage?.used ?? 0));
+              if (enabledCount <= 0) return '';
+              const estDays = Math.floor(remaining / enabledCount);
+              return ` 按当前 ${enabledCount} 个启用账号日刷 1 次估算，剩余额度约可用 ${estDays} 天。`;
+            })()}
           </div>
 
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -789,13 +729,6 @@ export function ConnectionsSettingsTab() {
           </div>
         </div>
       </SketchCard>
-
-      {!creds?.monid.configured && !creds?.tikhub.configured ? (
-        <KeySetupPrompt kind="gateway" variant="banner" />
-      ) : null}
-      {!creds?.ai.configured ? (
-        <KeySetupPrompt kind="ai" variant="banner" testId="goto-configure-ai-key" />
-      ) : null}
 
       {/* Local Environment Check (yt-dlp / ffmpeg / node / chrome-edge) */}
       <SketchCard

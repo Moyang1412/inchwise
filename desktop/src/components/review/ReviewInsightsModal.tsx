@@ -4,6 +4,7 @@ import {
   type BrandCommentInsightsDto,
   type WorkspaceSnapshotDto,
 } from '../../api';
+import { useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import { SketchButton, SketchCard } from '../sketchbook';
 import { addDaysToCivilDay, getLocalTodayDay } from '../../domain/followerTrends';
 import {
@@ -58,25 +59,7 @@ export function ReviewInsightsModal({
     }
   }, [open, initialTab, initialBrand, todayDay]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) {
-        if (typeof dialog.showModal === 'function') {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute('open', '');
-        }
-      }
-    } else if (dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    }
-  }, [open]);
+  useModalDialog(dialogRef, open);
 
   useEffect(() => {
     if (!open || tab !== 'patterns') return;

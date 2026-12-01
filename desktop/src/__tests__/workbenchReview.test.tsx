@@ -652,4 +652,74 @@ describe('FI-14a ReviewPage & domain logic', () => {
       invokeSpy.mockRestore();
     }
   });
+
+  it('evicts least-recently-used blob URL in ReviewVideoStage after revisiting work #1 when exceeding 8 cached blobs', async () => {
+    const { bridge, accB } = await setupReviewWorkspace();
+    const today = getLocalTodayDay();
+    const lruWorks = Array.from({ length: 9 }, (_, i) => ({
+      id: `rv-lru-${i + 1}`,
+      title: `复盘LRU测试${i + 1}`,
+      url: null,
+      publishedAt: `${today}T09:0${8 - i}:00Z`,
+      fetchedAt: `${today}T10:00:00Z`,
+      views: 10000 + i * 100,
+      likes: 200,
+      comments: 10,
+      shares: 5,
+      collects: 20,
+      previousValues: null,
+      pageIndex: 0,
+      coverUrl: null,
+    }));
+    bridge.seedFollowerWorks(accB.id, lruWorks);
+
+    let seq = 0;
+    const createObjSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation(() => `blob:rv-lru-${++seq}`);
+    const revokeObjSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    try {
+      render(<App />);
+      expect(await screen.findByTestId('review-page')).toBeInTheDocument();
+
+      for (let i = 1; i <= 8; i++) {
+        fireEvent.click(screen.getByTestId(`review-row-rv-lru-${i}`));
+        await waitFor(() => {
+          expect(screen.getByTestId('review-detail-title')).toHaveTextContent(`复盘LRU测试${i}`);
+        });
+        fireEvent.change(screen.getByTestId('review-video-file-input'), {
+          target: { files: [new File([`rv${i}`], `rv-lru-${i}.mp4`, { type: 'video/mp4' })] },
+        });
+        await waitFor(() => {
+          expect(screen.getByTestId('review-video-player')).toHaveAttribute('src', `blob:rv-lru-${i}`);
+        });
+      }
+      expect(revokeObjSpy).not.toHaveBeenCalled();
+
+      // Revisit work #1 -> refreshes LRU recency so #2 is now the oldest
+      fireEvent.click(screen.getByTestId('review-row-rv-lru-1'));
+      await waitFor(() => {
+        expect(screen.getByTestId('review-video-player')).toHaveAttribute('src', 'blob:rv-lru-1');
+      });
+
+      // Attach video on work #9 -> must evict blob:rv-lru-2 (NOT blob:rv-lru-1!)
+      fireEvent.click(screen.getByTestId('review-row-rv-lru-9'));
+      await waitFor(() => {
+        expect(screen.getByTestId('review-detail-title')).toHaveTextContent('复盘LRU测试9');
+      });
+      fireEvent.change(screen.getByTestId('review-video-file-input'), {
+        target: { files: [new File(['rv9'], 'rv-lru-9.mp4', { type: 'video/mp4' })] },
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('review-video-player')).toHaveAttribute('src', 'blob:rv-lru-9');
+      });
+
+      expect(revokeObjSpy).toHaveBeenCalledWith('blob:rv-lru-2');
+      expect(revokeObjSpy).not.toHaveBeenCalledWith('blob:rv-lru-1');
+    } finally {
+      createObjSpy.mockRestore();
+      revokeObjSpy.mockRestore();
+    }
+  });
 });

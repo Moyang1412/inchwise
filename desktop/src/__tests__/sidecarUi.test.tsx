@@ -186,10 +186,10 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     fireEvent.click(screen.getByTestId('sidecar-comments-btn-积微主号'));
     await waitFor(() => expect(commentsSpy).toHaveBeenCalledWith({ brand: '积微主号', targetBrand: '积微主号' }));
 
-    // Global widget start -> copyInstallUrl -> stop; raw token MUST NOT appear in DOM!
+    // Global widget start -> copyInstallUrl -> stop; raw token & masked token MUST NOT appear in main card DOM!
     fireEvent.click(screen.getByTestId('sidecar-widget-toggle-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId('sidecar-widget-pill')).toHaveTextContent('小组件网关运行中');
+      expect(screen.getByTestId('sidecar-widget-pill')).toHaveTextContent('小组件已开启');
     });
 
     fireEvent.click(screen.getByTestId('sidecar-widget-copy-btn'));
@@ -199,11 +199,11 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
       );
     });
     expect(document.body.textContent).not.toContain('mock_secret_widget_token_abcdef1234567890');
-    expect(screen.getByTestId('sidecar-widget-token-mask')).toHaveTextContent('mock...7890');
+    expect(screen.queryByTestId('sidecar-widget-token-mask')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('sidecar-widget-toggle-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId('sidecar-widget-pill')).toHaveTextContent('不花 TikHub 额度');
+      expect(screen.getByTestId('sidecar-widget-pill')).toHaveTextContent('免 API 额度');
     });
 
     // Scan agent inbox

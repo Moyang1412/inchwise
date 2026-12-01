@@ -7,6 +7,7 @@ import {
   type PublishedWorkView,
   type PublishScheduleDto,
 } from '../../api';
+import { useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import {
   ALL_SUPPORTED_PLATFORMS,
   normalizePlatformName,
@@ -120,25 +121,7 @@ export function ScheduleModal({
     setBenchmarkVideoId(prefill?.benchmarkVideoId ?? null);
   }, [open, mode, schedule, prefill, initialDay, accounts, availableBrands]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) {
-        if (typeof dialog.showModal === 'function') {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute('open', '');
-        }
-      }
-    } else if (dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    }
-  }, [open]);
+  useModalDialog(dialogRef, open);
 
   const effectiveBrand =
     brandChoice === NEW_BRAND_OPTION ? customBrand.trim() : brandChoice.trim();

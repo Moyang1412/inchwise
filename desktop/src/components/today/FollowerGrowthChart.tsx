@@ -14,17 +14,18 @@ import {
 } from '../../domain/followerTrends';
 import {
   formatCompactNumber,
+  formatIntegerZh,
   getPlatformChartColor,
   normalizePlatformName,
 } from '../sketchbook';
 
 export interface FollowerGrowthChartProps {
   trend: FollowerTrendResult;
-  mode: 'gain' | 'total';
+  mode: 'gain' | 'percent' | 'total';
   works: PublishedWorkItem[];
   highlightedPlatform: string | null;
   onSelectWork: (work: PublishedWorkItem) => void;
-  onSwitchMode?: (mode: 'gain' | 'total') => void;
+  onSwitchMode?: (mode: 'gain' | 'percent' | 'total') => void;
 }
 
 const DEFAULT_SVG_WIDTH = 760;
@@ -59,10 +60,18 @@ function computeNiceTicks(minVal: number, maxVal: number): { ticks: number[]; st
   return { ticks, step: Math.max(1, Math.round(step)) };
 }
 
-function formatAxisTick(value: number, step: number, signed = false): string {
+function formatAxisTick(
+  value: number,
+  step: number,
+  signed = false,
+  isPercent = false,
+): string {
   const prefix = signed && value > 0 ? '+' : '';
+  if (isPercent) {
+    return `${prefix}${Math.abs(value) < 10 ? value.toFixed(1) : Math.round(value)}%`;
+  }
   if (Math.abs(value) < 10_000) {
-    return `${prefix}${new Intl.NumberFormat('zh-CN').format(Math.round(value))}`;
+    return `${prefix}${formatIntegerZh(value)}`;
   }
   const decimals = step % 1_000 === 0 ? 1 : step % 100 === 0 ? 2 : 3;
   const raw = (value / 10_000).toFixed(decimals);
@@ -71,7 +80,7 @@ function formatAxisTick(value: number, step: number, signed = false): string {
 
 function formatTotalEndCount(value: number): string {
   if (Math.abs(value) < 10_000) {
-    return new Intl.NumberFormat('zh-CN').format(Math.round(value));
+    return formatIntegerZh(value);
   }
   return `${(value / 10_000).toFixed(2)}万`;
 }
@@ -129,7 +138,7 @@ export function FollowerGrowthChart({
   const dates = trend.displayedDates;
   const numDays = dates.length;
   const leftMargin = mode === 'total' ? 54 : 46;
-  const rightMargin = mode === 'gain' ? 148 : 138;
+  const rightMargin = mode === 'total' ? 138 : 148;
   const plotWidth = Math.max(120, svgWidth - leftMargin - rightMargin);
   const plotMaxX = leftMargin + plotWidth;
 
@@ -139,22 +148,32 @@ export function FollowerGrowthChart({
   };
 
   const chartModel = useMemo(() => {
-    if (mode === 'gain') {
+    if (mode === 'gain' || mode === 'percent') {
+      const isPercent = mode === 'percent';
       const seriesList = trend.platformSeries.map((s) => {
         const anchor =
           s.baselineFollowers ??
           s.points.find((v): v is number => v !== null) ??
           null;
-        const gainPoints = s.points.map((v) =>
-          v !== null && anchor !== null ? v - anchor : null,
-        );
+        const plotPoints = s.points.map((v) => {
+          if (v === null || anchor === null) return null;
+          if (isPercent) {
+            return anchor > 0 ? ((v - anchor) / anchor) * 100 : 0;
+          }
+          return v - anchor;
+        });
+        const pctDelta =
+          isPercent && anchor !== null && anchor > 0 && s.currentFollowers !== null
+            ? ((s.currentFollowers - anchor) / anchor) * 100
+            : null;
         return {
           platform: s.platform,
           color: getPlatformChartColor(s.platform),
-          points: gainPoints,
+          points: plotPoints,
           rawPoints: s.points,
           currentFollowers: s.currentFollowers,
           periodDelta: s.periodDelta ?? s.rangeGain?.value ?? null,
+          pctDelta,
         };
       });
 
@@ -166,14 +185,24 @@ export function FollowerGrowthChart({
       }
       const rawMin = Math.min(...allVals);
       const rawMax = Math.max(...allVals);
-      const spread = Math.max(10, rawMax - rawMin);
-      const pad = Math.max(2, spread * 0.12);
+      const spread = Math.max(isPercent ? 1 : 10, rawMax - rawMin);
+      const pad = Math.max(isPercent ? 0.2 : 2, spread * 0.12);
       const yMin = rawMin < 0 ? rawMin - pad : 0;
       const yMax = rawMax + pad;
       const yForVal = (v: number) =>
-        PLOT_BOTTOM - ((v - yMin) / Math.max(1, yMax - yMin)) * (PLOT_BOTTOM - PLOT_TOP);
-      const { ticks, step } = computeNiceTicks(yMin, yMax);
-      const gainTicks = ticks.includes(0) ? ticks : [0, ...ticks.filter((t) => Math.abs(t) >= step * 0.5)].slice(0, 4);
+        PLOT_BOTTOM - ((v - yMin) / Math.max(0.1, yMax - yMin)) * (PLOT_BOTTOM - PLOT_TOP);
+      const { ticks, step } = isPercent
+        ? (() => {
+            const hi = Math.max(1, Math.ceil(yMax));
+            const lo = yMin < 0 ? Math.floor(yMin) : 0;
+            const mid = Math.round(((hi + lo) / 2) * 10) / 10;
+            const list = Array.from(new Set([lo, 0, mid, hi])).sort((a, b) => a - b);
+            return { ticks: list.slice(0, 4), step: 1 };
+          })()
+        : computeNiceTicks(yMin, yMax);
+      const gainTicks = ticks.includes(0)
+        ? ticks
+        : [0, ...ticks.filter((t) => Math.abs(t) >= step * 0.5)].slice(0, 4);
 
       const rawLabels = seriesList
         .map((s) => {
@@ -185,8 +214,8 @@ export function FollowerGrowthChart({
             }
           }
           if (lastIdx === -1) return null;
-          const lastGain = s.points[lastIdx]!;
-          const rawY = yForVal(lastGain);
+          const lastVal = s.points[lastIdx]!;
+          const rawY = yForVal(lastVal);
           return {
             platform: s.platform,
             color: s.color,
@@ -196,6 +225,7 @@ export function FollowerGrowthChart({
             lastX: xForIndex(lastIdx),
             currentFollowers: s.currentFollowers,
             periodDelta: s.periodDelta,
+            pctDelta: s.pctDelta,
           };
         })
         .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -216,6 +246,7 @@ export function FollowerGrowthChart({
 
       return {
         kind: 'gain' as const,
+        isPercent,
         seriesList,
         yForVal,
         zeroY: yForVal(0),
@@ -444,7 +475,21 @@ export function FollowerGrowthChart({
       ? Math.max(0, activeSvgX - 12 - tooltipWidth)
       : activeSvgX + 12;
 
-  const chartAriaSummary = `近 ${trend.days} 天粉丝${mode === 'gain' ? '增量' : '总量'}趋势图，涵盖 ${trend.platformSeries.map((s) => s.platform).join('、')}。使用左右方向键查看每日详情。`;
+  const earliestRecordedIdx = (() => {
+    let earliest = numDays;
+    if (chartModel.kind === 'gain') {
+      for (const s of chartModel.seriesList) {
+        const idx = s.points.findIndex((p) => p !== null);
+        if (idx >= 0 && idx < earliest) earliest = idx;
+      }
+    } else {
+      const idx = chartModel.totalPoints.findIndex((p) => p !== null);
+      if (idx >= 0) earliest = idx;
+    }
+    return earliest < numDays ? earliest : 0;
+  })();
+
+  const chartAriaSummary = `近 ${trend.days} 天粉丝${mode === 'gain' ? '增量' : mode === 'percent' ? '相对增速' : '总量'}趋势图，涵盖 ${trend.platformSeries.map((s) => s.platform).join('、')}。使用左右方向键查看每日详情。`;
 
   const activeBar = activeIndex !== null ? barModel.bars[activeIndex] : null;
 
@@ -495,7 +540,59 @@ export function FollowerGrowthChart({
             <stop offset="0%" stopColor="var(--sketch-ink)" stopOpacity="0.10" />
             <stop offset="100%" stopColor="var(--sketch-ink)" stopOpacity="0.01" />
           </linearGradient>
+          <pattern
+            id={`${gradPrefix}-unrecorded-hatch`}
+            width="8"
+            height="8"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <line
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="8"
+              stroke="var(--sketch-ink)"
+              strokeOpacity="0.065"
+              strokeWidth="2"
+            />
+          </pattern>
         </defs>
+
+        {/* Honest Unrecorded Leading Band: never fake a leading slope before first recorded day */}
+        {earliestRecordedIdx > 0 && dates[earliestRecordedIdx] ? (
+          <g data-testid="chart-unrecorded-band">
+            <rect
+              x={leftMargin}
+              y={PLOT_TOP}
+              width={Math.max(0, xForIndex(earliestRecordedIdx) - leftMargin)}
+              height={PLOT_BOTTOM - PLOT_TOP}
+              fill={`url(#${gradPrefix}-unrecorded-hatch)`}
+              rx="3"
+            />
+            <line
+              x1={xForIndex(earliestRecordedIdx)}
+              y1={PLOT_TOP}
+              x2={xForIndex(earliestRecordedIdx)}
+              y2={PLOT_BOTTOM}
+              stroke="var(--sketch-ink-border)"
+              strokeDasharray="2 3"
+              strokeWidth="1"
+            />
+            {xForIndex(earliestRecordedIdx) - leftMargin >= 56 ? (
+              <text
+                x={leftMargin + (xForIndex(earliestRecordedIdx) - leftMargin) / 2}
+                y={(PLOT_TOP + PLOT_BOTTOM) / 2 + 3}
+                textAnchor="middle"
+                fontSize="10"
+                fill="var(--sketch-ink-muted)"
+                opacity="0.82"
+              >
+                {formatMonthDay(dates[earliestRecordedIdx])} 起记录
+              </text>
+            ) : null}
+          </g>
+        ) : null}
 
         {chartModel.kind === 'gain' ? (
           <g key={drawKey} className={shouldPlayDrawIn ? 'sketch-chart-draw' : undefined}>
@@ -522,7 +619,11 @@ export function FollowerGrowthChart({
                     fill="var(--sketch-ink-muted)"
                     className="tabular-nums"
                   >
-                    {tick === 0 ? '0' : formatAxisTick(tick, chartModel.tickStep, true)}
+                    {tick === 0
+                      ? chartModel.isPercent
+                        ? '0%'
+                        : '0'
+                      : formatAxisTick(tick, chartModel.tickStep, true, chartModel.isPercent)}
                   </text>
                 </g>
               );
@@ -629,8 +730,11 @@ export function FollowerGrowthChart({
                 ? normalizePlatformName(highlightedPlatform)
                 : null;
               const dimmed = normH !== null && lbl.platform !== normH;
-              const deltaText =
-                lbl.periodDelta !== null
+              const deltaText = chartModel.isPercent
+                ? lbl.pctDelta !== null
+                  ? `${lbl.pctDelta >= 0 ? '+' : ''}${lbl.pctDelta.toFixed(1)}%`
+                  : ''
+                : lbl.periodDelta !== null
                   ? lbl.periodDelta >= 0
                     ? `+${formatCompactNumber(lbl.periodDelta)}`
                     : `-${formatCompactNumber(Math.abs(lbl.periodDelta))}`
@@ -1002,6 +1106,12 @@ export function FollowerGrowthChart({
           {trend.platformSeries.map((s) => {
             const val = s.points[activeIndex];
             const d = s.dailyDeltas[activeIndex];
+            const anchor =
+              s.baselineFollowers ?? s.points.find((v): v is number => v !== null) ?? null;
+            const pctStr =
+              mode === 'percent' && val !== null && anchor !== null && anchor > 0
+                ? ` (${(((val - anchor) / anchor) * 100) >= 0 ? '+' : ''}${(((val - anchor) / anchor) * 100).toFixed(1)}%)`
+                : null;
             return (
               <div
                 key={s.platform}
@@ -1010,7 +1120,7 @@ export function FollowerGrowthChart({
                 <span style={{ color: 'var(--sketch-ink-muted)' }}>{s.platform}</span>
                 <span className="tabular-nums">
                   {val !== null ? formatCompactNumber(val) : '—'}
-                  {d !== null ? ` (${d >= 0 ? `+${d}` : d})` : ''}
+                  {pctStr ?? (d !== null ? ` (${d >= 0 ? `+${d}` : d})` : '')}
                 </span>
               </div>
             );

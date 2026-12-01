@@ -168,6 +168,7 @@ export interface RecordSnapshotInput {
   source?: string | null;
   capturedAt?: string | null;
   statusOverride?: string | null;
+  replaceSnapshotId?: string | null;
 }
 
 export interface RecordSnapshotResultDto {

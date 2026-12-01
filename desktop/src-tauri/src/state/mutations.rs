@@ -46,8 +46,10 @@ pub fn normalize_platform_name(raw: &str) -> String {
             "bilibili" => "B站".into(),
             "xiaohongshu" | "xhs" => "小红书".into(),
             "douyin" => "抖音".into(),
-            "wechatchannels" | "wechat_channels" | "wechat" => "视频号".into(),
-            "youtube" => "YouTube".into(),
+            "wechatchannels" | "wechat_channels" | "wechat" | "channels" | "shipinhao" => {
+                "视频号".into()
+            }
+            "youtube" | "yt" => "YouTube".into(),
             "tiktok" => "TikTok".into(),
             "x" | "twitter" => "X".into(),
             "instagram" | "ig" => "Instagram".into(),
@@ -121,6 +123,7 @@ pub struct RecordSnapshotParams {
     pub status_override: Option<AccountSnapshotStatus>,
     pub submitted_by: Option<String>,
     pub submitted_at: Option<String>,
+    pub replace_snapshot_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -387,6 +390,43 @@ pub struct ReconciledSchedulesResult {
 impl WorkspaceState {
     pub fn find_account(&self, id: &str) -> Option<AccountRecord> {
         self.accounts().into_iter().find(|a| a.id == id)
+    }
+
+    /// Removes historical `api:TikHub` placeholder `followers == 0` snapshots written for WeChat Channels
+    /// accounts before public-profile zero counts were rejected, preserving manual & browser-captured counts.
+    pub fn prune_wechat_placeholder_zero_snapshots(&mut self) -> usize {
+        let wechat_ids: HashSet<String> = self
+            .accounts()
+            .into_iter()
+            .filter(|a| normalize_platform_name(&a.platform) == "视频号")
+            .map(|a| a.id)
+            .collect();
+        if wechat_ids.is_empty() {
+            return 0;
+        }
+        let rows = self
+            .raw
+            .get("accountSnapshots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let before_count = rows.len();
+        let kept: Vec<Value> = rows
+            .into_iter()
+            .filter(|val| {
+                let Some(rec) = AccountSnapshotRecord::from_value(val) else {
+                    return true;
+                };
+                !(wechat_ids.contains(&rec.account_id)
+                    && rec.source == "api:TikHub"
+                    && rec.followers == 0)
+            })
+            .collect();
+        let removed = before_count.saturating_sub(kept.len());
+        if removed > 0 {
+            self.set_account_snapshots_raw(kept);
+        }
+        removed
     }
 
     pub fn status_guarding_zero(
@@ -953,13 +993,34 @@ impl WorkspaceState {
         let candidates: Vec<&PublishedWorkView> =
             works.iter().filter(|w| w.published_at.is_some()).collect();
 
-        let mut work_days: HashMap<&str, NaiveDate> = HashMap::new();
-        for w in &candidates {
-            if let Some(ref pub_str) = w.published_at {
-                if let Ok(dt) = DateTime::parse_from_rfc3339(pub_str) {
-                    let local_day = dt.with_timezone(&Local).date_naive();
-                    work_days.insert(w.id.as_str(), local_day);
-                }
+        // Pre-compute normalized platform, lowercase title, local civil day, and O(1) lookup indices.
+        // Turning O(S * P * W) nested scans into O(W + S * P * works_within_±1_day).
+        let mut work_days: Vec<Option<NaiveDate>> = Vec::with_capacity(candidates.len());
+        let mut work_norm_plats: Vec<String> = Vec::with_capacity(candidates.len());
+        let mut work_lower_titles: Vec<String> = Vec::with_capacity(candidates.len());
+        let mut by_bp_day: HashMap<(&str, &str, NaiveDate), Vec<usize>> = HashMap::new();
+        let mut by_link_id: HashMap<&str, Vec<usize>> = HashMap::new();
+
+        for (idx, w) in candidates.iter().enumerate() {
+            let local_day = w
+                .published_at
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Local).date_naive());
+            work_days.push(local_day);
+            work_norm_plats.push(normalize_platform_name(&w.platform));
+            work_lower_titles.push(w.title.trim().to_lowercase());
+            by_link_id.entry(w.id.as_str()).or_default().push(idx);
+            if w.work_id != w.id {
+                by_link_id.entry(w.work_id.as_str()).or_default().push(idx);
+            }
+        }
+        for (idx, w) in candidates.iter().enumerate() {
+            if let Some(day) = work_days[idx] {
+                by_bp_day
+                    .entry((w.brand.as_str(), work_norm_plats[idx].as_str(), day))
+                    .or_default()
+                    .push(idx);
             }
         }
 
@@ -973,40 +1034,61 @@ impl WorkspaceState {
         }
 
         let mut pairs: Vec<Pair<'_>> = Vec::new();
+        let mut seen_candidate_idx: HashSet<usize> = HashSet::new();
+
         for schedule in &schedules {
             let Ok(sched_civil) = NaiveDate::parse_from_str(&schedule.scheduled_day, "%Y-%m-%d")
             else {
                 continue;
             };
             let clean_title = schedule.title.trim().to_lowercase();
+            let adjacent_days = [
+                sched_civil.pred_opt(),
+                Some(sched_civil),
+                sched_civil.succ_opt(),
+            ];
+            let explicit_indices = schedule
+                .linked_work_id
+                .as_deref()
+                .and_then(|link| by_link_id.get(link));
+
+            let mut seen_plats: HashSet<String> = HashSet::new();
             for platform in &schedule.platforms {
                 let plat_norm = normalize_platform_name(platform);
-                for work in &candidates {
-                    if work.brand != schedule.brand
-                        || normalize_platform_name(&work.platform) != plat_norm
-                    {
-                        continue;
+                if !seen_plats.insert(plat_norm.clone()) {
+                    continue;
+                }
+                seen_candidate_idx.clear();
+
+                let mut consider_candidate = |idx: usize| {
+                    if !seen_candidate_idx.insert(idx) {
+                        return;
+                    }
+                    let work = candidates[idx];
+                    if work.brand != schedule.brand || work_norm_plats[idx] != plat_norm {
+                        return;
                     }
                     let is_explicit = schedule
                         .linked_work_id
                         .as_deref()
                         .is_some_and(|l| l == work.id || l == work.work_id);
 
-                    let day_distance = if let Some(wd) = work_days.get(work.id.as_str()) {
-                        (*wd - sched_civil).num_days().abs()
+                    let day_distance = if let Some(wd) = work_days[idx] {
+                        (wd - sched_civil).num_days().abs()
                     } else {
                         i64::MAX
                     };
 
                     if !is_explicit && day_distance > 1 {
-                        continue;
+                        return;
                     }
 
-                    let work_title = work.title.trim().to_lowercase();
+                    let work_title = work_lower_titles[idx].as_str();
                     let title_score = if work_title == clean_title {
                         3
                     } else if !clean_title.is_empty()
-                        && (work_title.contains(&clean_title) || clean_title.contains(&work_title))
+                        && !work_title.is_empty()
+                        && (work_title.contains(&clean_title) || clean_title.contains(work_title))
                     {
                         2
                     } else {
@@ -1017,12 +1099,27 @@ impl WorkspaceState {
 
                     pairs.push(Pair {
                         schedule_id: schedule.id.clone(),
-                        platform: platform.clone(),
+                        platform: plat_norm.clone(),
                         work,
                         score: explicit_score + title_score + day_score,
                         day_distance,
                         schedule_day: schedule.scheduled_day.clone(),
                     });
+                };
+
+                for day in adjacent_days.into_iter().flatten() {
+                    if let Some(bucket) =
+                        by_bp_day.get(&(schedule.brand.as_str(), plat_norm.as_str(), day))
+                    {
+                        for &idx in bucket {
+                            consider_candidate(idx);
+                        }
+                    }
+                }
+                if let Some(linked_bucket) = explicit_indices {
+                    for &idx in linked_bucket {
+                        consider_candidate(idx);
+                    }
                 }
             }
         }
@@ -1033,6 +1130,7 @@ impl WorkspaceState {
                 .then_with(|| a.day_distance.cmp(&b.day_distance))
                 .then_with(|| a.schedule_day.cmp(&b.schedule_day))
                 .then_with(|| a.schedule_id.cmp(&b.schedule_id))
+                .then_with(|| a.platform.cmp(&b.platform))
                 .then_with(|| a.work.id.cmp(&b.work.id))
         });
 
@@ -1068,11 +1166,16 @@ impl WorkspaceState {
         let mut calendar_entries = Vec::new();
         for schedule in &schedules {
             let matched_plats = reconciled.get(&schedule.id);
+            let mut emitted_plats: HashSet<String> = HashSet::new();
             for platform in &schedule.platforms {
-                if matched_plats.is_some_and(|m| m.contains_key(platform)) {
+                let plat_norm = normalize_platform_name(platform);
+                if !emitted_plats.insert(plat_norm.clone()) {
                     continue;
                 }
-                let key = (schedule.brand.clone(), normalize_platform_name(platform));
+                if matched_plats.is_some_and(|m| m.contains_key(&plat_norm)) {
+                    continue;
+                }
+                let key = (schedule.brand.clone(), plat_norm.clone());
                 let account_id = accounts_by_bp
                     .get(&key)
                     .filter(|v| v.len() == 1)
@@ -1081,7 +1184,7 @@ impl WorkspaceState {
                     day: schedule.scheduled_day.clone(),
                     account_id,
                     brand: schedule.brand.clone(),
-                    platform: platform.clone(),
+                    platform: plat_norm,
                     title: schedule.title.clone(),
                     state: "scheduled".into(),
                     schedule_id: schedule.id.clone(),
@@ -1592,41 +1695,11 @@ impl WorkspaceStore {
     }
 
     pub fn prune_wechat_placeholder_zero_snapshots(&mut self) -> Result<usize, StateError> {
-        let wechat_ids: HashSet<String> = self
-            .state
-            .accounts()
-            .into_iter()
-            .filter(|a| normalize_platform_name(&a.platform) == "视频号")
-            .map(|a| a.id)
-            .collect();
-        if wechat_ids.is_empty() {
-            return Ok(0);
-        }
-        let rows = self
-            .state
-            .raw
-            .get("accountSnapshots")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let before_count = rows.len();
-        let kept: Vec<Value> = rows
-            .into_iter()
-            .filter(|val| {
-                let Some(rec) = AccountSnapshotRecord::from_value(val) else {
-                    return true;
-                };
-                !(wechat_ids.contains(&rec.account_id)
-                    && rec.source == "api:TikHub"
-                    && rec.followers == 0)
-            })
-            .collect();
-        let removed = before_count.saturating_sub(kept.len());
+        let before = self.state.clone();
+        let removed = self.state.prune_wechat_placeholder_zero_snapshots();
         if removed == 0 {
             return Ok(0);
         }
-        let before = self.state.clone();
-        self.state.set_account_snapshots_raw(kept);
         if let Err(err) = self.persist("prune_wechat_placeholder_zero") {
             *self.state_mut() = before;
             return Err(err);
@@ -1641,6 +1714,31 @@ impl WorkspaceStore {
     ) -> Result<RecordSnapshotOutcome, StateError> {
         if self.state.find_account(&params.account_id).is_none() {
             return Err(StateError::Io("找不到这个账号。".into()));
+        }
+        let replace_snapshot_id = params
+            .replace_snapshot_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(old_id) = replace_snapshot_id {
+            let exists_for_account = self
+                .state
+                .raw
+                .get("accountSnapshots")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(AccountSnapshotRecord::from_value)
+                .any(|row| {
+                    row.id == old_id
+                        && row.account_id == params.account_id
+                        && row.status == AccountSnapshotStatus::Active
+                });
+            if !exists_for_account {
+                return Err(StateError::Validation(
+                    "要替换的旧快照不存在或不属于当前账号。".into(),
+                ));
+            }
         }
         let clean_date = ChineseNumberParser::normalize_date(&params.date).map_err(StateError::Io)?;
         let followers = MetricCeiling::clamp(params.followers);
@@ -1758,6 +1856,18 @@ impl WorkspaceStore {
         } else {
             WorkspaceState::upsert_active_snapshot_raw(&mut rows, record)
         };
+
+        if !conflict_pending {
+            if let Some(old_id) = replace_snapshot_id {
+                if saved.id != old_id {
+                    rows.retain(|value| {
+                        !(value.get("id").and_then(Value::as_str) == Some(old_id)
+                            && value.get("accountId").and_then(Value::as_str)
+                                == Some(params.account_id.as_str()))
+                    });
+                }
+            }
+        }
 
         self.state.set_account_snapshots_raw(rows);
         if let Err(err) = self.persist("record_account_snapshot") {
@@ -2089,6 +2199,7 @@ impl WorkspaceStore {
                         status_override: Some(AccountSnapshotStatus::Pending),
                         submitted_by,
                         submitted_at,
+                        replace_snapshot_id: None,
                     });
                 }
                 Ok(out)
@@ -3106,21 +3217,14 @@ impl WorkspaceStore {
             }
         }
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
-        }
+        let _ = super::persistence::set_file_0600(&tmp_path);
 
-        if let Err(e) = std::fs::rename(&tmp_path, &destination) {
+        if let Err(e) = super::persistence::rename_with_retry(&tmp_path, &destination) {
             let _ = std::fs::remove_file(&tmp_path);
             return Err(StateError::Io(format!("写入目标视频失败：{e}")));
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600));
-        }
+        let _ = super::persistence::set_file_0600(&destination);
+        super::persistence::fsync_dir(&dir);
 
         let res = self.update_benchmark_video(id, now, |v| {
             v.local_video_filename = Some(target_filename.clone());
@@ -3482,5 +3586,123 @@ mod tests {
             )
             .unwrap_err();
         assert!(bind_err.to_string().contains("http://"));
+    }
+
+    #[test]
+    fn replacing_snapshot_from_another_account_is_rejected_without_mutation() {
+        let dir = TempDir::new().unwrap();
+        let mut store = WorkspaceStore::open(dir.path(), true).unwrap();
+        let now = Utc::now();
+        let first = store
+            .create_account("品牌", "B站", "账号一", None, None, None)
+            .unwrap();
+        let second = store
+            .create_account("品牌", "B站", "账号二", None, None, None)
+            .unwrap();
+        let first_snapshot = store
+            .record_account_snapshot(
+                RecordSnapshotParams {
+                    account_id: first.id.clone(),
+                    date: "2026-12-01".into(),
+                    followers: 101,
+                    views: None,
+                    likes: None,
+                    works: None,
+                    source: "manual".into(),
+                    captured_at: None,
+                    status_override: Some(AccountSnapshotStatus::Active),
+                    submitted_by: None,
+                    submitted_at: None,
+                    replace_snapshot_id: None,
+                },
+                now,
+            )
+            .unwrap()
+            .snapshot
+            .unwrap();
+        let second_snapshot = store
+            .record_account_snapshot(
+                RecordSnapshotParams {
+                    account_id: second.id.clone(),
+                    date: "2026-12-01".into(),
+                    followers: 202,
+                    views: None,
+                    likes: None,
+                    works: None,
+                    source: "manual".into(),
+                    captured_at: None,
+                    status_override: Some(AccountSnapshotStatus::Active),
+                    submitted_by: None,
+                    submitted_at: None,
+                    replace_snapshot_id: None,
+                },
+                now,
+            )
+            .unwrap()
+            .snapshot
+            .unwrap();
+        let before = store.state().account_snapshots();
+
+        let err = store.record_account_snapshot(
+            RecordSnapshotParams {
+                account_id: first.id,
+                date: "2026-12-02".into(),
+                followers: 303,
+                views: None,
+                likes: None,
+                works: None,
+                source: "manual".into(),
+                captured_at: None,
+                status_override: Some(AccountSnapshotStatus::Active),
+                submitted_by: None,
+                submitted_at: None,
+                replace_snapshot_id: Some(second_snapshot.id.clone()),
+            },
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err, StateError::Validation(_)));
+        assert_eq!(store.state().account_snapshots(), before);
+        assert!(store
+            .state()
+            .account_snapshots()
+            .iter()
+            .any(|row| row.id == first_snapshot.id && row.followers == 101));
+        assert!(store
+            .state()
+            .account_snapshots()
+            .iter()
+            .any(|row| row.id == second_snapshot.id && row.followers == 202));
+    }
+
+    #[test]
+    fn replacing_nonexistent_snapshot_is_rejected_without_inserting() {
+        let dir = TempDir::new().unwrap();
+        let mut store = WorkspaceStore::open(dir.path(), true).unwrap();
+        let account = store
+            .create_account("品牌", "B站", "账号", None, None, None)
+            .unwrap();
+        let before = store.state().account_snapshots();
+
+        let err = store.record_account_snapshot(
+            RecordSnapshotParams {
+                account_id: account.id,
+                date: "2026-12-01".into(),
+                followers: 404,
+                views: None,
+                likes: None,
+                works: None,
+                source: "manual".into(),
+                captured_at: None,
+                status_override: Some(AccountSnapshotStatus::Active),
+                submitted_by: None,
+                submitted_at: None,
+                replace_snapshot_id: Some("missing_snapshot".into()),
+            },
+            Utc::now(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, StateError::Validation(_)));
+        assert_eq!(store.state().account_snapshots(), before);
     }
 }

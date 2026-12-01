@@ -11,8 +11,9 @@ use crate::state::{
     WorkReviewNote, WorksListState, WorkspaceStore,
 };
 use crate::{
-    build_app_info, AppConfig, AppInfo, ManagedCredentialStore, ManagedImageCache,
-    ManagedScheduler, ManagedWorkspaceStore, WorkspaceStartupStatus,
+    build_app_info, AppConfig, AppInfo, ManagedAccountUndo, ManagedActiveDownloads,
+    ManagedActiveTranscriptions, ManagedCredentialStore, ManagedImageCache, ManagedScheduler,
+    ManagedWorkspaceStore, WorkspaceStartupStatus,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -802,18 +803,29 @@ pub fn create_backup(managed: tauri::State<'_, ManagedWorkspaceStore>) -> Result
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn restore_backup<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     cred_store: tauri::State<'_, ManagedCredentialStore>,
     image_cache: tauri::State<'_, ManagedImageCache>,
     scheduler: tauri::State<'_, ManagedScheduler>,
+    active_downloads: tauri::State<'_, ManagedActiveDownloads>,
+    active_transcriptions: tauri::State<'_, ManagedActiveTranscriptions>,
+    undo_state: tauri::State<'_, ManagedAccountUndo>,
     file_name: String,
 ) -> Result<RestoreBackupResult, String> {
+    let _workspace_guard = super::gateway::workspace_refresh_barrier()
+        .write_owned()
+        .await;
     let sched_snap = Some(scheduler.scheduler.status_snapshot(Utc::now()).await);
     let startup_status = managed.startup_status();
     let (message, revision, snapshot) = managed.with_store_mut(|store| {
         let message = restore_backup_inner(store, &file_name)?;
+        super::gateway::bump_workspace_restore_epoch();
+        active_downloads.cancel_all();
+        active_transcriptions.cancel_all();
+        undo_state.clear();
         let rev = store.snapshot().revision;
         let snap = build_workspace_snapshot_from_store(
             store,

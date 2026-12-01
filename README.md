@@ -33,7 +33,7 @@
   <img src="docs/screenshots/today-light.png" alt="积微 Inchwise 1.0「今天」页面（浅色模式）" width="100%">
 </p>
 
-积微（Inchwise）面向同时在国内外多平台创作的个人与团队，将分散在各平台后台的粉丝趋势、作品表现、评论反馈、月度排期与对标拉片统一沉淀在本机。**1.0 正式版**基于 **Tauri v2 + Rust + TypeScript / React 19** 打造，提供 macOS（Universal 通用包）与 Windows（`.exe` / `.msi`）双端一致的原生级分栏工作台，内置 **Monid + TikHub 双数据网关**、**自带密钥（BYOK）引导**、**全局 `⌘K` 命令与链接面板**以及**跨平台 Chrome / Edge Sidecar 浏览器助手**，同时完整保留 `macos/` 原生 Swift 版本与 `state.json` v2 数据协议兼容。
+积微（Inchwise）面向同时在国内外多平台创作的个人与团队，将分散在各平台后台的粉丝趋势、作品表现、评论反馈、月度排期与对标拉片统一沉淀在本机。**1.0 正式版**基于 **Tauri v2 + Rust + TypeScript / React 19** 打造，提供 macOS（Universal 通用包）与 Windows（`.exe` / `.msi`）双端一致的原生级分栏工作台，内置 **Monid + TikHub 双数据网关**、**自带密钥（BYOK）引导**、**全局 `⌘K` 命令与链接面板**以及**跨平台 Chrome / Edge Sidecar 浏览器助手**，并完整兼容历史 `state.json` v2 数据协议。
 
 > 下文截图中的品牌、账号、作品与数值均为脱敏演示数据；实际运行时全部工作区数据仅保存在本机（macOS `~/Library/Application Support/Inchwise/`，Windows `%APPDATA%\Inchwise\`），仅在你主动发起数据采集或 AI 分析时向你自己配置的 API 网关发送对应请求。
 
@@ -252,7 +252,7 @@ npm run build:mac-bundle
 ```
 
 `npm run build:mac-bundle` 会先运行 `desktop/scripts/prepare-macos-icon.sh` 生成图标叠加配置：
-- **完整 Xcode 环境（含 GitHub Actions `macos-15`）**：调用 `xcrun actool` 将 `macos/Assets/AppIcon-1024.png` 与 `AppIcon-Dark-1024.png` 编译为 `Assets.car` 并写入 `CFBundleIconName = AppIcon`，实现系统级深浅图标自适应。
+- **完整 Xcode 环境（含 GitHub Actions `macos-15`）**：调用 `xcrun actool` 将 `desktop/src-tauri/icons/macos-assets/AppIcon-1024.png` 与 `AppIcon-Dark-1024.png` 编译为 `Assets.car` 并写入 `CFBundleIconName = AppIcon`，实现系统级深浅图标自适应。
 - **仅 Command Line Tools 环境（无 `Xcode.app`）**：自动按宿主 `AppleInterfaceStyle` 选择静态 `AppIcon.icns` 或 `AppIcon-Dark.icns`（可通过 `INCHWISE_STATIC_ICON=auto|light|dark` 显式指定），避免缺失 `actool` 导致无图标。
 
 ### Windows 构建（`.exe` NSIS & `.msi` WiX）
@@ -266,15 +266,9 @@ npx tauri build --bundles nsis,msi
 
 产物位于 `desktop/src-tauri/target/release/bundle/nsis/*.exe` 与 `msi/*.msi`。应用内置多尺寸 `.ico`（16–256px），并在运行时通过 `RegNotifyChangeKeyValue` 监听 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme` 实时切换托盘浅色/深色图标。
 
-### 原生 `macos/` Swift 版（保留兼容）
+### 历史原生 `macos/` Swift 版（已归档）
 
-仓库完整保留了早期的原生 AppKit 版（`macos/`），二者共享 `state.json` v2 协议与 `CanonicalJSON` SHA-256 校验算法：
-
-```bash
-bash macos/build-app.sh       # 编译原生 macOS 应用到 dist-next/Inchwise.app
-bash macos/lint.sh            # 静态与冻结兼容键检查
-bash macos/test-native.sh     # 原生 Swift 自测、导出与隔离回放
-```
+早期的原生 AppKit 版（`macos/`）已完整归档于 Git 标签 `archive/macos-native`（保留全部历史代码与构建脚本）；`main` 分支自 1.0 起统一由 Tauri v2（`desktop/`）维护，并继续兼容历史 `state.json` v2 数据协议。
 
 ---
 
@@ -311,10 +305,6 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
 # Sidecar 跨平台测试
 cd sidecar && npm test
-
-# 原生 macOS 回归基线
-bash macos/lint.sh
-bash macos/test-native.sh
 ```
 
 ---

@@ -14,7 +14,7 @@ import {
 } from '../../api';
 import { fallbackBenchmarkTitle } from '../../domain/benchmark';
 import { buildPublishedWorks } from '../../domain/followerTrends';
-import { REFRESH_REQUEST_EVENT } from '../../hooks/useDesktopWindowPolish';
+import { REFRESH_REQUEST_EVENT, useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import { useNavigation } from '../../state/navigation';
 import { useUiPreferences } from '../../state/preferences';
 import { useWorkspace } from '../../state/workspace';
@@ -41,6 +41,66 @@ export interface CommandPaletteModalProps {
   onClose: () => void;
 }
 
+const TRAILING_SHARE_PUNCT = /[.,!?;:'"]+$/;
+
+function isValidShareHostname(hostname: string): boolean {
+  if (!hostname) return false;
+  if (hostname === 'localhost') return true;
+  if (hostname.startsWith('[') && hostname.endsWith(']')) return true;
+  if (hostname.startsWith('.') || hostname.endsWith('.') || !hostname.includes('.')) {
+    return false;
+  }
+  const labels = hostname.split('.');
+  return labels.every(
+    (label) =>
+      label.length > 0 &&
+      !label.startsWith('-') &&
+      !label.endsWith('-') &&
+      /^[a-z0-9-]+$/i.test(label),
+  );
+}
+
+const SHARE_URL_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/gi;
+
+/**
+ * Extracts the first valid HTTP(S) URL from raw input or Chinese platform share text
+ * (e.g. `7.43 复制打开抖音… https://v.douyin.com/xxx/，复制打开`), stopping before
+ * whitespace or non-ASCII CJK text, preserving balanced parentheses inside URLs,
+ * stripping unmatched trailing delimiters and punctuation, and skipping malformed URL-like tokens.
+ */
+export function extractShareUrl(raw: string): string | null {
+  for (const m of raw.matchAll(SHARE_URL_RE)) {
+    let cleaned = m[0];
+    while (cleaned.length > 0) {
+      const prev = cleaned;
+      cleaned = cleaned.replace(TRAILING_SHARE_PUNCT, '');
+      if (cleaned.endsWith(')')) {
+        const opens = (cleaned.match(/\(/g) ?? []).length;
+        const closes = (cleaned.match(/\)/g) ?? []).length;
+        if (closes > opens) cleaned = cleaned.slice(0, -1);
+      }
+      if (cleaned.endsWith(']')) {
+        const opens = (cleaned.match(/\[/g) ?? []).length;
+        const closes = (cleaned.match(/\]/g) ?? []).length;
+        if (closes > opens) cleaned = cleaned.slice(0, -1);
+      }
+      if (cleaned === prev) break;
+    }
+    try {
+      const parsed = new URL(cleaned);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        isValidShareHostname(parsed.hostname)
+      ) {
+        return cleaned;
+      }
+    } catch {
+      // Continue scanning subsequent matches in multi-URL text
+    }
+  }
+  return null;
+}
+
 export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps) {
   const { snapshot } = useWorkspace();
   const { navigateTo, openSetupWizard } = useNavigation();
@@ -56,37 +116,24 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useModalDialog(dialogRef, open);
+
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      setQuery('');
-      setActiveIndex(0);
-      setBusyMessage(null);
-      setErrorMessage(null);
-      if (!dialog.open) {
-        if (typeof dialog.showModal === 'function') {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute('open', '');
-        }
-      }
-      requestAnimationFrame(() => inputRef.current?.focus());
-    } else if (dialog.open) {
-      if (typeof dialog.close === 'function') {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-    }
+    if (!open) return;
+    setQuery('');
+    setActiveIndex(0);
+    setBusyMessage(null);
+    setErrorMessage(null);
+    requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
-  const works = useMemo(() => buildPublishedWorks(snapshot), [snapshot]);
+  // Avoid sorting all published works when the palette is closed
+  const works = useMemo(() => (open ? buildPublishedWorks(snapshot) : []), [open, snapshot]);
   const accounts = snapshot?.accounts ?? [];
   const benchmarkVideos = snapshot?.benchmarkVideos ?? [];
 
   const trimmedQuery = query.trim();
-  const looksLikeUrl = /^https?:\/\/\S+/i.test(trimmedQuery);
+  const extractedUrl = useMemo(() => extractShareUrl(trimmedQuery), [trimmedQuery]);
 
   const handleQuickAddBenchmarkUrl = useCallback(
     async (rawUrl: string) => {
@@ -118,18 +165,19 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
   );
 
   const items = useMemo<PaletteItem[]>(() => {
+    if (!open) return [];
     const q = trimmedQuery.toLowerCase();
     const list: PaletteItem[] = [];
 
-    if (looksLikeUrl) {
+    if (extractedUrl) {
       list.push({
         id: 'quick-add-url',
         group: '链接直投',
         title: '解析链接并加入对标拉片台',
-        subtitle: trimmedQuery,
+        subtitle: extractedUrl,
         shortcut: '↵',
         navTab: 'benchmarks',
-        onSelect: () => handleQuickAddBenchmarkUrl(trimmedQuery),
+        onSelect: () => handleQuickAddBenchmarkUrl(extractedUrl),
       });
     }
 
@@ -259,11 +307,13 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
       return fields.some((f) => f && f.toLowerCase().includes(q));
     };
 
-    // Match accounts
-    const matchedAccounts = accounts
-      .filter((acc) => matchesQuery(acc.brand, acc.platform, acc.displayName))
-      .slice(0, q ? 8 : 4);
-    for (const acc of matchedAccounts) {
+    // Match accounts (short-circuit once limit is reached)
+    const accLimit = q ? 8 : 4;
+    let accAdded = 0;
+    for (const acc of accounts) {
+      if (accAdded >= accLimit) break;
+      if (!matchesQuery(acc.brand, acc.platform, acc.displayName)) continue;
+      accAdded += 1;
       const plat = normalizePlatformName(acc.platform);
       list.push({
         id: `acc-${acc.id}`,
@@ -282,11 +332,13 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
       });
     }
 
-    // Match published works
-    const matchedWorks = works
-      .filter((w) => matchesQuery(w.title, w.platform, w.accountName, w.brand))
-      .slice(0, q ? 10 : 5);
-    for (const w of matchedWorks) {
+    // Match published works (short-circuit once limit is reached instead of scanning all N works)
+    const workLimit = q ? 10 : 5;
+    let workAdded = 0;
+    for (const w of works) {
+      if (workAdded >= workLimit) break;
+      if (!matchesQuery(w.title, w.platform, w.accountName, w.brand)) continue;
+      workAdded += 1;
       list.push({
         id: `work-${w.accountId}-${w.id}`,
         group: '作品复盘',
@@ -311,13 +363,13 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
       });
     }
 
-    // Match benchmark videos
-    const matchedBenchmarks = benchmarkVideos
-      .filter((v) =>
-        matchesQuery(fallbackBenchmarkTitle(v), v.author, v.platform, v.notes),
-      )
-      .slice(0, q ? 8 : 3);
-    for (const v of matchedBenchmarks) {
+    // Match benchmark videos (short-circuit once limit is reached)
+    const benchLimit = q ? 8 : 3;
+    let benchAdded = 0;
+    for (const v of benchmarkVideos) {
+      if (benchAdded >= benchLimit) break;
+      if (!matchesQuery(fallbackBenchmarkTitle(v), v.author, v.platform, v.notes)) continue;
+      benchAdded += 1;
       const plat = normalizePlatformName(v.platform);
       list.push({
         id: `bench-${v.id}`,
@@ -345,10 +397,11 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
   }, [
     accounts,
     benchmarkVideos,
+    extractedUrl,
     handleQuickAddBenchmarkUrl,
-    looksLikeUrl,
     navigateTo,
     onClose,
+    open,
     openSetupWizard,
     preferences.themeOverride,
     trimmedQuery,

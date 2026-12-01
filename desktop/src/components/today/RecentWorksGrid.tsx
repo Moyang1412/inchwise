@@ -101,6 +101,8 @@ export function RecentWorksGrid({
             {topWorks.map((work) => {
               const coverKey = `${work.accountId}::${work.id}`;
               const showCover = Boolean(work.coverUrl) && !failedCovers.has(coverKey);
+              const isSvgPoster =
+                showCover && Boolean(work.coverUrl?.startsWith('data:image/svg+xml'));
               const isToday = work.publishedDay === todayDay;
 
               return (
@@ -117,7 +119,13 @@ export function RecentWorksGrid({
                     })
                   }
                 >
-                  <div className="sketch-work-cover">
+                  <div
+                    className={
+                      isSvgPoster
+                        ? 'sketch-work-cover sketch-work-cover--svg-poster'
+                        : 'sketch-work-cover'
+                    }
+                  >
                     {showCover ? (
                       <img
                         src={work.coverUrl!}
@@ -159,6 +167,7 @@ export function RecentWorksGrid({
                       fontSize: '12px',
                       fontWeight: 600,
                       lineHeight: 1.35,
+                      textWrap: 'pretty',
                       display: '-webkit-box',
                       WebkitLineClamp: 2,
                       WebkitBoxOrient: 'vertical',

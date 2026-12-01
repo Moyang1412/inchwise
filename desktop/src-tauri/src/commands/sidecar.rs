@@ -166,22 +166,21 @@ fn format_doctor_lines(output: &str) -> (bool, Vec<String>, String) {
     (!has_fail, lines, summary)
 }
 
-pub async fn run_doctor_impl(
-    sidecar_state: &ManagedSidecarState,
+fn prepare_brand_hub_command(
     app_config: &AppConfig,
     resource_dir: Option<&Path>,
-    input: SidecarBrandInput,
-) -> Result<SidecarDoctorResultDto, String> {
-    let clean_brand = input.brand.trim().to_string();
+    subcommand: &str,
+    brand: &str,
+    target_brand: Option<&str>,
+    work: Option<&str>,
+    only: Option<Vec<String>>,
+) -> Result<(String, PreparedSidecar, Vec<String>), String> {
+    let clean_brand = brand.trim().to_string();
     if clean_brand.is_empty() {
         return Err("请先选择或填写品牌名称。".to_string());
     }
     let prep = prepare_sidecar(app_config, resource_dir)?;
-    let target = input
-        .target_brand
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let target = target_brand.map(str::trim).filter(|s| !s.is_empty());
     let profile_brand = ensure_brand_profile(
         &prep.paths,
         &prep.sidecar_dir,
@@ -189,15 +188,41 @@ pub async fn run_doctor_impl(
         target.unwrap_or(&clean_brand),
     )?;
 
-    let mut args = vec!["doctor".to_string(), "--brand".to_string(), profile_brand];
+    let mut args = vec![
+        subcommand.to_string(),
+        "--brand".to_string(),
+        profile_brand,
+    ];
     if let Some(tb) = target {
         args.push("--target-brand".to_string());
         args.push(tb.to_string());
     }
-    if let Some(only) = input.only.filter(|v| !v.is_empty()) {
+    if let Some(w) = work {
+        args.push("--work".to_string());
+        args.push(w.to_string());
+    }
+    if let Some(only) = only.filter(|v| !v.is_empty()) {
         args.push("--only".to_string());
         args.push(only.join(","));
     }
+    Ok((clean_brand, prep, args))
+}
+
+pub async fn run_doctor_impl(
+    sidecar_state: &ManagedSidecarState,
+    app_config: &AppConfig,
+    resource_dir: Option<&Path>,
+    input: SidecarBrandInput,
+) -> Result<SidecarDoctorResultDto, String> {
+    let (clean_brand, prep, args) = prepare_brand_hub_command(
+        app_config,
+        resource_dir,
+        "doctor",
+        &input.brand,
+        input.target_brand.as_deref(),
+        None,
+        input.only,
+    )?;
 
     let exec = run_hub_command(
         &prep.node_bin,
@@ -238,32 +263,15 @@ pub async fn run_login_impl(
     resource_dir: Option<&Path>,
     input: SidecarBrandInput,
 ) -> Result<SidecarLoginResultDto, String> {
-    let clean_brand = input.brand.trim().to_string();
-    if clean_brand.is_empty() {
-        return Err("请先选择或填写品牌名称。".to_string());
-    }
-    let prep = prepare_sidecar(app_config, resource_dir)?;
-    let target = input
-        .target_brand
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let profile_brand = ensure_brand_profile(
-        &prep.paths,
-        &prep.sidecar_dir,
-        &prep.inchwise_bin,
-        target.unwrap_or(&clean_brand),
+    let (clean_brand, prep, args) = prepare_brand_hub_command(
+        app_config,
+        resource_dir,
+        "login",
+        &input.brand,
+        input.target_brand.as_deref(),
+        None,
+        input.only,
     )?;
-
-    let mut args = vec!["login".to_string(), "--brand".to_string(), profile_brand];
-    if let Some(tb) = target {
-        args.push("--target-brand".to_string());
-        args.push(tb.to_string());
-    }
-    if let Some(only) = input.only.filter(|v| !v.is_empty()) {
-        args.push("--only".to_string());
-        args.push(only.join(","));
-    }
 
     let exec = run_hub_command(
         &prep.node_bin,
@@ -306,6 +314,12 @@ pub async fn run_collect_impl(
     resource_dir: Option<&Path>,
     input: SidecarCollectInput,
 ) -> Result<SidecarCollectResultDto, String> {
+    let restore_epoch = {
+        let _workspace_guard = super::gateway::workspace_refresh_barrier()
+            .read_owned()
+            .await;
+        super::gateway::workspace_restore_epoch()
+    };
     let prep = prepare_sidecar(app_config, resource_dir)?;
     let mut args = vec!["collect".to_string()];
 
@@ -356,6 +370,12 @@ pub async fn run_collect_impl(
     .await?;
 
     // IMPORTANT: Reload workspace store & scan agent inbox strictly synchronously AFTER `.await`
+    let _workspace_guard = super::gateway::workspace_refresh_barrier()
+        .read_owned()
+        .await;
+    if super::gateway::workspace_restore_epoch() != restore_epoch {
+        return Err("工作区已恢复备份，已中止导入旧采集结果。".into());
+    }
     let (inbox_imported, revision) = managed_store.with_store_mut(|store| {
         store.reload().map_err(|e| e.to_string())?;
         let report = store
@@ -399,42 +419,20 @@ pub async fn run_fetch_comments_impl(
     resource_dir: Option<&Path>,
     input: SidecarCommentsInput,
 ) -> Result<SidecarCommentsResultDto, String> {
-    let clean_brand = input.brand.trim().to_string();
-    if clean_brand.is_empty() {
-        return Err("请先选择或填写品牌名称。".to_string());
-    }
-    let prep = prepare_sidecar(app_config, resource_dir)?;
-    let target = input
-        .target_brand
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let profile_brand = ensure_brand_profile(
-        &prep.paths,
-        &prep.sidecar_dir,
-        &prep.inchwise_bin,
-        target.unwrap_or(&clean_brand),
-    )?;
-
-    let mut args = vec!["comments".to_string(), "--brand".to_string(), profile_brand];
-    if let Some(tb) = target {
-        args.push("--target-brand".to_string());
-        args.push(tb.to_string());
-    }
     let work = input
         .work
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
-    if let Some(ref w) = work {
-        args.push("--work".to_string());
-        args.push(w.clone());
-    }
-    if let Some(only) = input.only.filter(|v| !v.is_empty()) {
-        args.push("--only".to_string());
-        args.push(only.join(","));
-    }
+        .filter(|s| !s.is_empty());
+    let (clean_brand, prep, args) = prepare_brand_hub_command(
+        app_config,
+        resource_dir,
+        "comments",
+        &input.brand,
+        input.target_brand.as_deref(),
+        work,
+        input.only,
+    )?;
 
     let timeout = Duration::from_secs(if work.is_some() { 300 } else { 1800 });
     let exec = run_hub_command(

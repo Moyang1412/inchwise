@@ -6,7 +6,7 @@ import type {
   BenchmarkWorksCacheDto,
   FollowerWorkDto,
 } from '../api';
-import { normalizePlatformName } from '../components/sketchbook';
+import { NO_PUBLIC_VIEWS_PLATFORMS, normalizePlatformName } from '../components/sketchbook';
 import { addDaysToCivilDay, getLocalTodayDay } from './followerTrends';
 import { computeMedian } from './workReview';
 
@@ -259,7 +259,7 @@ export function computeBenchmarkAccountSummary(
     }
   }
 
-  const useLikes = normPlat === '抖音' || normPlat === '小红书' || normPlat === '视频号';
+  const useLikes = NO_PUBLIC_VIEWS_PLATFORMS.has(normPlat);
   const metricLabel: '赞' | '播放' = useLikes ? '赞' : '播放';
   const getMetric = (w: FollowerWorkDto) => (useLikes ? w.likes : w.views);
 

@@ -831,6 +831,7 @@ fn state_mutations_full_crud_guards_csv_schedules_and_benchmarks() {
                 status_override: None,
                 submitted_by: None,
                 submitted_at: None,
+            replace_snapshot_id: None,
             },
             now,
         )
@@ -852,6 +853,7 @@ fn state_mutations_full_crud_guards_csv_schedules_and_benchmarks() {
                 status_override: None,
                 submitted_by: None,
                 submitted_at: None,
+            replace_snapshot_id: None,
             },
             now,
         )
@@ -877,6 +879,7 @@ fn state_mutations_full_crud_guards_csv_schedules_and_benchmarks() {
                 status_override: None,
                 submitted_by: None,
                 submitted_at: None,
+            replace_snapshot_id: None,
             },
             now,
         )
@@ -1409,6 +1412,7 @@ fn agent_inbox_benchmark_limits_and_force_approve_checks() {
                 status_override: None,
                 submitted_by: None,
                 submitted_at: None,
+            replace_snapshot_id: None,
             },
             now,
         )

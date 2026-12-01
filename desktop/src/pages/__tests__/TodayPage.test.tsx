@@ -303,10 +303,42 @@ describe('TodayPage (FI-12a) comprehensive behavior', () => {
       );
     });
 
-    // 1-click "用登录账号拉取" triggers sidecar collect right from Today header
+    // Browser collect is inside the consolidated split sync dropdown
+    fireEvent.click(screen.getByTestId('today-refresh-menu-btn'));
     fireEvent.click(screen.getByTestId('today-browser-collect-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent('采集完成');
     });
+  });
+
+  it('keeps brand roster totals consistent with Hero total when future-dated snapshots exist (CE-08)', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    const acc = (await bridge.invoke('create_account', {
+      input: { brand: '品牌甲', platform: 'B站', displayName: '主号甲' },
+    })) as { id: string };
+    const acc2 = (await bridge.invoke('create_account', {
+      input: { brand: '品牌乙', platform: '抖音', displayName: '主号乙' },
+    })) as { id: string };
+
+    const today = getLocalTodayDay();
+    await bridge.invoke('record_account_snapshot', {
+      input: { accountId: acc.id, date: today, followers: 1200 },
+    });
+    // Future-dated snapshot must be ignored by BOTH Hero total and Brand Roster card
+    await bridge.invoke('record_account_snapshot', {
+      input: { accountId: acc.id, date: addDaysToCivilDay(today, 5), followers: 999_999 },
+    });
+    await bridge.invoke('record_account_snapshot', {
+      input: { accountId: acc2.id, date: today, followers: 800 },
+    });
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+    const heroTotal = await screen.findByTestId('today-hero-total');
+    expect(heroTotal).toHaveTextContent('2,000');
+
+    const cardA = await screen.findByTestId('today-brand-card-品牌甲');
+    expect(cardA).toHaveTextContent('1,200');
+    expect(cardA).not.toHaveTextContent('999');
   });
 });

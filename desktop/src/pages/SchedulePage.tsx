@@ -59,8 +59,21 @@ export function SchedulePage() {
   const { schedulePrefill, clearSchedulePrefill } = useSchedulePrefill();
   const rightPane = useResizablePaneWidth('scheduleDayPane', 308, 250, 440);
 
-  const todayDay = getLocalTodayDay();
+  const [todayDay, setTodayDay] = useState<string>(() => getLocalTodayDay());
   const currentMonth = getYearMonth(todayDay);
+
+  useEffect(() => {
+    const syncDate = () => {
+      const nextDay = getLocalTodayDay();
+      setTodayDay((prev) => (prev === nextDay ? prev : nextDay));
+    };
+    window.addEventListener('focus', syncDate);
+    const timer = window.setInterval(syncDate, 60_000);
+    return () => {
+      window.removeEventListener('focus', syncDate);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const [yearMonth, setYearMonth] = useState<string>(currentMonth);
   const [selectedDay, setSelectedDay] = useState<string>(todayDay);
@@ -107,21 +120,18 @@ export function SchedulePage() {
   );
 
   const pipelineDays = useMemo(() => {
+    if (viewMode !== 'pipeline') return [];
     const start = addDaysToCivilDay(selectedDay, -3);
+    // calendarData.dayMap already indexes all works and schedules across all months.
     return Array.from({ length: 14 }, (_, idx) => {
       const day = addDaysToCivilDay(start, idx);
-      const ym = getYearMonth(day);
-      const data =
-        ym === yearMonth
-          ? calendarData
-          : buildCalendarData(snapshot, ym, brandFilter, todayDay);
       return {
         day,
         label: formatSelectedDayHeading(day, todayDay),
-        entries: data.dayMap.get(day) ?? [],
+        entries: calendarData.dayMap.get(day) ?? [],
       };
     });
-  }, [selectedDay, yearMonth, calendarData, snapshot, brandFilter, todayDay]);
+  }, [viewMode, selectedDay, calendarData, todayDay]);
 
   const handleSelectDay = useCallback(
     (day: string) => {
@@ -273,10 +283,10 @@ export function SchedulePage() {
                   data-testid="schedule-legend"
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <span className="wb-legend-swatch" /> 已发布
+                    <span aria-hidden="true">●</span> 已发布
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <span className="wb-legend-swatch wb-legend-swatch--dashed" /> 已排期
+                    <span aria-hidden="true">◌</span> 已排期
                   </span>
                 </div>
               ) : null}
@@ -303,7 +313,7 @@ export function SchedulePage() {
               ) : null}
 
               <SketchButton
-                variant="primaryInk"
+                variant="quiet"
                 size="sm"
                 onClick={() => openCreateModal(selectedDay)}
                 data-testid="schedule-new-btn"

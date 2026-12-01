@@ -334,6 +334,16 @@ export function PendingReviewSection({
                         {snap.works !== null ? ` · 作品 ${snap.works}` : ''}
                         {' · '}提交方：{snap.submittedBy || snap.source}
                       </div>
+                      {conflict && conflict.followers > 0 && Math.abs((snap.followers - conflict.followers) / conflict.followers) > 0.3 ? (
+                        <div
+                          style={{ fontSize: '11px', color: 'var(--status-warn, var(--sketch-warning-amber))', marginTop: '2px' }}
+                          data-testid={`pending-slope-warning-${snap.id}`}
+                        >
+                          ⚠ 较当前生效值（{conflict.followers.toLocaleString('zh-CN')}）跳变{' '}
+                          {snap.followers > conflict.followers ? '+' : ''}
+                          {Math.round(((snap.followers - conflict.followers) / conflict.followers) * 100)}%，请核对单位
+                        </div>
+                      ) : null}
                     </div>
                   </div>
 

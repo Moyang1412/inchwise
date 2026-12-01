@@ -40,7 +40,8 @@ export function SettingsPage() {
   return (
     <section
       aria-labelledby="settings-page-title"
-      style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
+      className="sketch-settings-container"
+      style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '820px' }}
     >
       <header className="sketch-page-header">
         <div>
