@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { PlatformBindingDto } from '../../api';
 import {
   formatMonthDay,
@@ -8,6 +8,7 @@ import {
 } from '../../domain/followerTrends';
 import type { NavigationTarget } from '../../state/navigation';
 import {
+  CreatorAvatar,
   DeltaBadge,
   PlatformLogo,
   SketchButton,
@@ -48,14 +49,29 @@ export function PlatformCardGrid({
   onAfterRefresh,
 }: PlatformCardGridProps) {
   const [peekPlatform, setPeekPlatform] = useState<string | null>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const peekSeries = peekPlatform
     ? seriesList.find((s) => s.platform === peekPlatform) ?? null
     : null;
 
+  const wideGridCols =
+    seriesList.length <= 2
+      ? 2
+      : seriesList.length === 3 || seriesList.length === 5 || seriesList.length === 6
+        ? 3
+        : 4;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <div className="sketch-platform-grid" data-testid="today-platform-grid">
+    <div
+      className="sketch-platform-grid-host"
+      style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+    >
+      <div
+        className="sketch-platform-grid"
+        data-cols={wideGridCols}
+        data-testid="today-platform-grid"
+      >
         {seriesList.map((series) => {
           const isSelected =
             peekPlatform === series.platform || pinnedPlatform === series.platform;
@@ -67,154 +83,240 @@ export function PlatformCardGrid({
               : series.rangeGain
                 ? `自${formatMonthDay(series.rangeGain.fromDay)} `
                 : `${periodDays}天 `;
+
+          const isSingleAccount = series.accounts.length === 1;
+          const singleAcc = isSingleAccount ? series.accounts[0] : null;
           const topAccounts = series.accounts.slice(0, 3);
           const extraCount = Math.max(0, series.accounts.length - 3);
 
           const togglePeek = () => {
-            setPeekPlatform((prev) =>
-              prev === series.platform ? null : series.platform,
-            );
-            onPinPlatform(
-              pinnedPlatform === series.platform ? null : series.platform,
-            );
+            if (peekPlatform === series.platform) {
+              setPeekPlatform(null);
+              onPinPlatform(null);
+              return;
+            }
+            setPeekPlatform(series.platform);
+            onPinPlatform(series.platform);
           };
 
           return (
-            <SketchCard
+            <div
               key={series.platform}
-              variant="raised"
-              selected={isSelected}
-              interactive
-              className="sketch-platform-card"
-              onMouseEnter={() => onHoverPlatform(series.platform)}
-              onMouseLeave={() => onHoverPlatform(null)}
+              data-platform-card={series.platform}
+              onClick={togglePeek}
+              ref={(node) => {
+                cardRefs.current[series.platform] = node;
+              }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '6px',
-                }}
+              <SketchCard
+                variant="raised"
+                selected={isSelected}
+                interactive
+                className="sketch-platform-card"
+                onMouseEnter={() => onHoverPlatform(series.platform)}
+                onMouseLeave={() => onHoverPlatform(null)}
               >
-                <button
-                  type="button"
+                <div
                   style={{
-                    border: 0,
-                    background: 'transparent',
-                    padding: 0,
-                    display: 'inline-flex',
+                    display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     gap: '6px',
-                    minWidth: '24px',
-                    minHeight: '26px',
                   }}
-                  onClick={togglePeek}
-                  data-testid={`platform-card-${series.platform}`}
                 >
-                  <PlatformLogo platform={series.platform} size={16} />
-                  <strong style={{ fontSize: '13px' }}>{series.platform}</strong>
-                </button>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
-                    {formatUpdateTimeLabel(series.latestCapturedAt, todayDay)}
-                  </span>
                   <button
                     type="button"
-                    className="sketch-btn sketch-btn--inline sketch-btn--sm"
-                    style={{ padding: '0 4px', minHeight: '26px', minWidth: '24px', fontSize: '11px' }}
-                    aria-label={`隐藏 ${series.platform}`}
-                    data-testid={`hide-platform-${series.platform}`}
-                    onClick={() => {
-                      if (peekPlatform === series.platform) setPeekPlatform(null);
-                      if (pinnedPlatform === series.platform) onPinPlatform(null);
-                      onHidePlatform(series.platform);
+                    aria-expanded={peekPlatform === series.platform}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePeek();
                     }}
+                    style={{
+                      border: 0,
+                      background: 'transparent',
+                      padding: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      minWidth: '24px',
+                      minHeight: '26px',
+                      overflow: 'hidden',
+                    }}
+                    data-testid={`platform-card-${series.platform}`}
                   >
-                    隐藏
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                style={{
-                  border: 0,
-                  background: 'transparent',
-                  padding: 0,
-                  textAlign: 'left',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '6px',
-                  width: '100%',
-                }}
-                onClick={togglePeek}
-              >
-                <div style={{ fontSize: '20px', fontWeight: 700, lineHeight: 1.2 }}>
-                  <TabularNumber value={series.currentFollowers} format="integer" />
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                  <DeltaBadge
-                    delta={periodDeltaVal}
-                    prefix={periodPrefix}
-                    variant="hatched"
-                  />
-                  {series.todayDelta !== null ? (
-                    <DeltaBadge
-                      delta={series.todayDelta}
-                      prefix="今天 "
-                      variant="inline"
-                    />
-                  ) : null}
-                </div>
-
-                <div className="sketch-platform-card-accounts" style={{ width: '100%' }}>
-                  {topAccounts.map((accSum) => (
-                    <div
-                      key={accSum.account.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '6px',
-                        fontSize: '11px',
-                      }}
-                    >
+                    <PlatformLogo platform={series.platform} size={16} />
+                    <strong style={{ fontSize: '13px', flexShrink: 0 }}>
+                      {series.platform}
+                    </strong>
+                    {singleAcc &&
+                    singleAcc.account.displayName &&
+                    singleAcc.account.displayName !== series.platform ? (
                       <span
-                        title={accSum.account.displayName}
+                        title={singleAcc.account.displayName}
                         style={{
+                          fontSize: '11.5px',
+                          color: 'var(--sketch-ink-muted)',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          color: 'var(--sketch-ink-muted)',
                         }}
                       >
-                        {accSum.account.displayName}
+                        · {singleAcc.account.displayName}
                       </span>
-                      <span className="tabular-nums" style={{ flexShrink: 0 }}>
-                        <TabularNumber value={accSum.latestFollowers} format="compact" />
-                        {accSum.isLagging && accSum.latestDate ? (
+                    ) : null}
+                  </button>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        color:
+                          singleAcc?.isLagging
+                            ? 'var(--sketch-warning-amber)'
+                            : 'var(--sketch-ink-muted)',
+                      }}
+                    >
+                      {formatUpdateTimeLabel(series.latestCapturedAt, todayDay)}
+                    </span>
+                    <button
+                      type="button"
+                      className="sketch-btn sketch-btn--inline sketch-btn--sm sketch-card-hover-action"
+                      style={{
+                        padding: '0 4px',
+                        minHeight: '22px',
+                        minWidth: '24px',
+                        fontSize: '11px',
+                      }}
+                      aria-label={`隐藏 ${series.platform}`}
+                      data-testid={`hide-platform-${series.platform}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (peekPlatform === series.platform) setPeekPlatform(null);
+                        if (pinnedPlatform === series.platform) onPinPlatform(null);
+                        onHidePlatform(series.platform);
+                      }}
+                    >
+                      隐藏
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    textAlign: 'left',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                    width: '100%',
+                  }}
+                >
+                  <div style={{ fontSize: '21px', fontWeight: 700, lineHeight: 1.18 }}>
+                    <TabularNumber value={series.currentFollowers} format="integer" />
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '6px',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <DeltaBadge
+                      delta={periodDeltaVal}
+                      prefix={periodPrefix}
+                      variant="pill"
+                    />
+                    {series.todayDelta !== null &&
+                    !(series.todayDelta === 0 && periodDeltaVal === 0) ? (
+                      <DeltaBadge
+                        delta={series.todayDelta}
+                        prefix="今天 "
+                        variant="inline"
+                      />
+                    ) : null}
+                  </div>
+
+                  {/* Only render sub-account breakdown when >= 2 accounts exist on this platform (eliminating single-account duplicate numbers) */}
+                  {!isSingleAccount && topAccounts.length > 0 ? (
+                    <div className="sketch-platform-card-accounts" style={{ width: '100%' }}>
+                      {topAccounts.map((accSum) => (
+                        <div
+                          key={accSum.account.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '6px',
+                            fontSize: '11.5px',
+                          }}
+                        >
                           <span
+                            title={accSum.account.displayName}
                             style={{
-                              marginLeft: '4px',
-                              color: 'var(--sketch-warning-amber)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              color: 'var(--sketch-ink-muted)',
                             }}
                           >
-                            {formatMonthDay(accSum.latestDate)}
+                            <CreatorAvatar
+                              avatarUrl={accSum.account.avatarUrl}
+                              label={accSum.account.displayName || accSum.account.brand}
+                              size={15}
+                            />
+                            <span
+                              style={{
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {accSum.account.displayName}
+                            </span>
                           </span>
-                        ) : null}
-                      </span>
-                    </div>
-                  ))}
-                  {extraCount > 0 ? (
-                    <div style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
-                      还有 {extraCount} 个账号
+                          <span className="tabular-nums" style={{ flexShrink: 0, fontWeight: 500 }}>
+                            <TabularNumber
+                              value={accSum.latestFollowers}
+                              format={
+                                accSum.latestFollowers !== null &&
+                                accSum.latestFollowers >= 1_000_000
+                                  ? 'compact'
+                                  : 'integer'
+                              }
+                            />
+                            {accSum.isLagging && accSum.latestDate ? (
+                              <span
+                                style={{
+                                  marginLeft: '4px',
+                                  color: 'var(--sketch-warning-amber)',
+                                }}
+                              >
+                                {formatMonthDay(accSum.latestDate)}
+                              </span>
+                            ) : null}
+                          </span>
+                        </div>
+                      ))}
+                      {extraCount > 0 ? (
+                        <div style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
+                          还有 {extraCount} 个账号
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
-              </button>
-            </SketchCard>
+              </SketchCard>
+            </div>
           );
         })}
       </div>
@@ -224,6 +326,7 @@ export function PlatformCardGrid({
           series={peekSeries}
           works={works}
           bindings={bindings}
+          anchorElement={peekPlatform ? cardRefs.current[peekPlatform] ?? null : null}
           onClose={() => {
             setPeekPlatform(null);
             onPinPlatform(null);

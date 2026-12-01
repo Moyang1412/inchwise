@@ -30,7 +30,7 @@ function assertNodeVersion() {
 }
 
 function printHelp() {
-  process.stdout.write(`Inchwise 4.0 Desktop Opaque-Box E2E Runner
+  process.stdout.write(`Inchwise 1.0 Desktop Opaque-Box E2E Runner
 
 Usage:
   node test/desktop-e2e/run-desktop-e2e.mjs [options]

@@ -71,7 +71,10 @@ impl PageSource<'_> {
         cursor: Option<&WorksCursor>,
     ) -> Result<super::WorksPage, GatewayError> {
         match self {
-            Self::Gateway(gw) => gw.fetch_account_works(platform, account_id, op, cursor).await,
+            Self::Gateway(gw) => {
+                gw.fetch_account_works(platform, account_id, op, cursor)
+                    .await
+            }
             Self::Router(router) => {
                 router
                     .fetch_account_works(platform, account_id, op, cursor)
@@ -214,7 +217,8 @@ async fn fetch_works_list_impl(
     };
     let mut resuming = !seen_before.is_empty() && state.resume.is_some();
     let mut previous_page: Option<Vec<String>> = None;
-    let mut budget_pages = WORKS_PAGE_LIMIT.saturating_sub(if seen_before.is_empty() { 0 } else { pages });
+    let mut budget_pages =
+        WORKS_PAGE_LIMIT.saturating_sub(if seen_before.is_empty() { 0 } else { pages });
 
     if !seen_before.is_empty() && cursor.is_none() {
         state.complete = true;
@@ -398,19 +402,16 @@ async fn fetch_youtube_works_bundle_impl(
                 sr.works
             }
             Err(_) => {
-                shorts_state.retry_after =
-                    Some(now + Duration::seconds(RETRY_AFTER_COOLDOWN_SECS));
+                shorts_state.retry_after = Some(now + Duration::seconds(RETRY_AFTER_COOLDOWN_SECS));
                 Vec::new()
             }
         }
     };
 
-    let rss_works = YouTubeRss::fetch_works_from_base(
-        rss_base_url.unwrap_or(YOUTUBE_RSS_BASE_URL),
-        channel_id,
-    )
-    .await
-    .unwrap_or_default();
+    let rss_works =
+        YouTubeRss::fetch_works_from_base(rss_base_url.unwrap_or(YOUTUBE_RSS_BASE_URL), channel_id)
+            .await
+            .unwrap_or_default();
 
     let merged = merge_youtube_works(videos_res.works, shorts_works, rss_works);
 

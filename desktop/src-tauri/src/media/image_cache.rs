@@ -1,4 +1,4 @@
-use super::downloader::{is_blocked_host, is_blocked_ip};
+use super::downloader::{is_blocked_host, is_blocked_ip, is_tun_fake_ip};
 use super::{
     atomic_write_bytes, ensure_controlled_subdir_0700_sync, is_safe_cache_key_name, sha256_hex,
     MediaError, AVATARS_SUBDIR, WORK_COVERS_SUBDIR,
@@ -80,15 +80,20 @@ impl Resolve for ImageDnsResolver {
         let host = name.as_str().trim().trim_end_matches('.').to_ascii_lowercase();
         let override_addr = self.overrides.get(&host).copied();
         Box::pin(async move {
-            if let Some(addr) = override_addr {
-                let addrs: Addrs = Box::new(std::iter::once(addr));
-                return Ok(addrs);
-            }
             if is_blocked_host(&host) {
                 return Err(Box::new(MediaError::NotAllowed(format!(
                     "blocked image host '{host}'"
-                )))
-                    as Box<dyn std::error::Error + Send + Sync>);
+                ))) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            if let Some(addr) = override_addr {
+                if is_blocked_ip(addr.ip()) && !is_tun_fake_ip(addr.ip()) {
+                    return Err(Box::new(MediaError::NotAllowed(format!(
+                        "DNS resolved '{host}' to blocked IP {}",
+                        addr.ip()
+                    ))) as Box<dyn std::error::Error + Send + Sync>);
+                }
+                let addrs: Addrs = Box::new(std::iter::once(addr));
+                return Ok(addrs);
             }
             let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
                 .await
@@ -101,7 +106,7 @@ impl Resolve for ImageDnsResolver {
                     as Box<dyn std::error::Error + Send + Sync>);
             }
             for addr in &resolved {
-                if is_blocked_ip(addr.ip()) {
+                if is_blocked_ip(addr.ip()) && !is_tun_fake_ip(addr.ip()) {
                     return Err(Box::new(MediaError::NotAllowed(format!(
                         "DNS resolved '{host}' to blocked IP {}",
                         addr.ip()
@@ -921,4 +926,35 @@ fn strip_bom_and_ascii_ws(mut slice: &[u8]) -> &[u8] {
         }
     }
     slice
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    #[tokio::test]
+    async fn image_dns_allows_tun_fake_ip_and_rejects_real_private_ip() {
+        let mut overrides = HashMap::new();
+        overrides.insert(
+            "i0.hdslb.com".into(),
+            SocketAddr::new("198.18.1.246".parse().unwrap(), 443),
+        );
+        let resolver = ImageDnsResolver { overrides };
+        let mut addrs = resolver
+            .resolve("i0.hdslb.com".parse().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(addrs.next().unwrap().ip(), "198.18.1.246".parse::<IpAddr>().unwrap());
+
+        for ip in ["127.0.0.1", "169.254.169.254"] {
+            let mut overrides = HashMap::new();
+            overrides.insert(
+                "i0.hdslb.com".into(),
+                SocketAddr::new(ip.parse().unwrap(), 443),
+            );
+            let resolver = ImageDnsResolver { overrides };
+            assert!(resolver.resolve("i0.hdslb.com".parse().unwrap()).await.is_err());
+        }
+    }
 }

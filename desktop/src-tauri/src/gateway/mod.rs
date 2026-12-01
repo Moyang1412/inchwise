@@ -380,13 +380,13 @@ impl GatewayError {
             Self::RunTerminalFailure {
                 status, cost_usd, ..
             } => {
-                let zero_cost = cost_usd.unwrap_or(0.0) <= 0.0;
+                let zero_cost = cost_usd.is_some_and(|cost| cost.is_finite() && cost <= 0.0);
                 zero_cost && matches!(status.as_str(), "FAILED" | "TIMED_OUT")
             }
             Self::UpstreamHttpError {
                 status, cost_usd, ..
             } => {
-                let zero_cost = cost_usd.unwrap_or(0.0) <= 0.0;
+                let zero_cost = cost_usd.is_some_and(|cost| cost.is_finite() && cost <= 0.0);
                 zero_cost && (*status == 408 || (500..=599).contains(status))
             }
             Self::RunTimeoutNoRetry { .. }
@@ -515,7 +515,11 @@ impl GatewayRouter {
         }
     }
 
-    pub fn with_base_urls(mut self, monid_base_url: Option<String>, tikhub_base_url: Option<String>) -> Self {
+    pub fn with_base_urls(
+        mut self,
+        monid_base_url: Option<String>,
+        tikhub_base_url: Option<String>,
+    ) -> Self {
         self.monid_base_url = monid_base_url;
         self.tikhub_base_url = tikhub_base_url;
         self
@@ -740,5 +744,47 @@ impl GatewayRouter {
                 Err(err)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GatewayError, GatewaySource};
+
+    #[test]
+    fn unknown_terminal_failure_cost_is_not_safe_to_fallback() {
+        let error = GatewayError::RunTerminalFailure {
+            gateway: GatewaySource::Monid,
+            status: "FAILED".into(),
+            run_id: Some("run-1".into()),
+            cost_usd: None,
+            detail: "unknown".into(),
+        };
+        assert!(!error.is_safe_to_fallback());
+    }
+
+    #[test]
+    fn unknown_upstream_http_cost_is_not_safe_to_fallback() {
+        let error = GatewayError::UpstreamHttpError {
+            gateway: GatewaySource::Monid,
+            status: 502,
+            cost_usd: None,
+            detail: "unknown".into(),
+        };
+        assert!(!error.is_safe_to_fallback());
+    }
+
+    #[test]
+    fn only_finite_non_positive_cost_is_safe_to_fallback() {
+        let make_error = |cost_usd| GatewayError::UpstreamHttpError {
+            gateway: GatewaySource::Monid,
+            status: 502,
+            cost_usd,
+            detail: "test".into(),
+        };
+        assert!(make_error(Some(0.0)).is_safe_to_fallback());
+        assert!(make_error(Some(-0.1)).is_safe_to_fallback());
+        assert!(!make_error(Some(f64::NAN)).is_safe_to_fallback());
+        assert!(!make_error(Some(0.1)).is_safe_to_fallback());
     }
 }

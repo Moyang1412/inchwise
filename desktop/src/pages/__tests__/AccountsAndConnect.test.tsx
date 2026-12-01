@@ -335,8 +335,9 @@ describe('AccountsPage & AccountConnectModal (FI-12b) comprehensive behavior', (
     window.__INCHWISE_MOCK_BRIDGE__ = bridge;
     render(<App />);
 
-    // Pagination: 14 rows visible initially -> expand all 16
+    // Snapshot history is cleanly collapsed by default -> expand to inspect pagination
     const historySection = await screen.findByTestId('snapshot-history-section');
+    fireEvent.click(screen.getByTestId('snapshots-disclosure-toggle'));
     expect(within(historySection).getAllByRole('row')).toHaveLength(15); // 1 header + 14 rows
     fireEvent.click(screen.getByTestId('snapshots-toggle-all-btn'));
     expect(within(historySection).getAllByRole('row')).toHaveLength(17);
@@ -345,6 +346,10 @@ describe('AccountsPage & AccountConnectModal (FI-12b) comprehensive behavior', (
     const workImg = screen.getByAltText('账号作品裂图兜底');
     fireEvent.error(workImg);
     expect(screen.getByTestId('account-work-fallback-w-acc-1')).toBeInTheDocument();
+
+    // Manual form is cleanly collapsed by default on bound accounts -> expand via "+ 手工补录"
+    expect(screen.queryByTestId('manual-followers-input')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('account-toggle-manual-btn'));
 
     // Manual form: reject invalid plain decimal -> accept 1.2w + collapsible extra fields
     fireEvent.change(screen.getByTestId('manual-followers-input'), {

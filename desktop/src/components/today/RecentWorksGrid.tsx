@@ -9,7 +9,6 @@ import {
   LineArtEmptyState,
   PlatformLogo,
   SketchButton,
-  SketchCard,
   formatCompactNumber,
 } from '../sketchbook';
 
@@ -41,8 +40,8 @@ export function RecentWorksGrid({
   const topWorks = works.slice(0, 6);
 
   return (
-    <SketchCard variant="raised" data-testid="recent-works-section">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+    <section className="sketch-recent-works-section" data-testid="recent-works-section">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         <div
           style={{
             display: 'flex',
@@ -64,16 +63,6 @@ export function RecentWorksGrid({
           </div>
 
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            {hasBoundAccounts ? (
-              <SketchButton
-                variant="quiet"
-                size="sm"
-                onClick={onRefresh}
-                disabled={refreshing}
-              >
-                {refreshing ? '刷新中…' : '刷新数据'}
-              </SketchButton>
-            ) : null}
             <SketchButton
               variant="inline"
               size="sm"
@@ -133,6 +122,7 @@ export function RecentWorksGrid({
                       <img
                         src={work.coverUrl!}
                         alt={work.title}
+                        referrerPolicy="no-referrer"
                         onError={() =>
                           setFailedCovers((prev) => new Set(prev).add(coverKey))
                         }
@@ -209,6 +199,6 @@ export function RecentWorksGrid({
           </div>
         )}
       </div>
-    </SketchCard>
+    </section>
   );
 }

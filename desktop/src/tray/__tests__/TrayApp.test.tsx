@@ -310,4 +310,49 @@ describe('TrayCard (FI-13) TrayApp, TraySparkline & Cross-Window Integration', (
     });
     expect(document.documentElement.getAttribute('data-system-theme')).toBe('light');
   });
+
+  it('deduplicates paired focus and tray://opened events so one open triggers a single smooth presentation', async () => {
+    vi.mocked(tauriCore.isTauri).mockReturnValue(true);
+    const baseBridge = new InMemoryDesktopBridge();
+    const snap = baseBridge.buildWorkspaceSnapshot();
+    const listeners = new Map<string, (ev: { payload: unknown }) => void>();
+
+    vi.mocked(tauriCore.invoke).mockImplementation(async (cmd) => {
+      if (cmd === 'get_workspace_snapshot') return snap;
+      throw new Error(`Unexpected command: ${cmd}`);
+    });
+    vi.mocked(tauriEvent.listen).mockImplementation(async (event, cb) => {
+      listeners.set(event, cb as (ev: { payload: unknown }) => void);
+      return () => {
+        listeners.delete(event);
+      };
+    });
+
+    const { container } = render(
+      <WorkspaceProvider>
+        <TrayApp />
+      </WorkspaceProvider>,
+    );
+    await screen.findByTestId('tray-card-root');
+    await waitFor(() => expect(listeners.has('tray://opened')).toBe(true));
+
+    // Close tray -> shell transitions to pre-open hidden state
+    act(() => {
+      listeners.get('tray://closed')?.({ payload: undefined });
+    });
+    expect(container.querySelector('.tray-shell--closed')).toBeTruthy();
+
+    // Open emits both focus and tray://opened back-to-back -> shell mounts once without double animation
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    const shellAfterFocus = container.querySelector('.tray-shell--open');
+    expect(shellAfterFocus).toBeTruthy();
+
+    act(() => {
+      listeners.get('tray://opened')?.({ payload: undefined });
+    });
+    const shellAfterEvent = container.querySelector('.tray-shell--open');
+    expect(shellAfterEvent).toBe(shellAfterFocus);
+  });
 });

@@ -47,7 +47,7 @@ export function FollowerMilestoneBar({ milestone }: FollowerMilestoneBarProps) {
           aria-valuemax={100}
           aria-label="粉丝里程碑进度"
         >
-          <div className="sketch-progress-fill" style={{ width: fillWidth }} />
+          <div className="sketch-progress-fill sketch-progress-fill--accent" style={{ width: fillWidth }} />
         </div>
       </div>
     );

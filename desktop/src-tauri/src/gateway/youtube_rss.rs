@@ -40,7 +40,8 @@ impl YouTubeRss {
         let trimmed = channel_id.trim();
         if !is_youtube_channel_id(trimmed) {
             return Err(GatewayError::InvalidInput {
-                detail: "invalid YouTube channel_id (expected ^UC[A-Za-z0-9_-]{10,64}$)".to_string(),
+                detail: "invalid YouTube channel_id (expected ^UC[A-Za-z0-9_-]{10,64}$)"
+                    .to_string(),
             });
         }
         let mut url = Url::parse(base_url).map_err(|err| GatewayError::InvalidInput {
@@ -154,8 +155,7 @@ pub fn parse_youtube_rss_works(bytes: &[u8]) -> Result<Vec<GatewayWork>, Gateway
         match reader.read_event() {
             Ok(Event::DocType(_)) => {
                 return Err(GatewayError::InvalidInput {
-                    detail: "XML_EXTERNAL_ENTITY_BLOCKED: DOCTYPE declaration rejected"
-                        .to_string(),
+                    detail: "XML_EXTERNAL_ENTITY_BLOCKED: DOCTYPE declaration rejected".to_string(),
                 });
             }
             Ok(Event::Start(ref e)) => {
@@ -324,7 +324,11 @@ fn handle_entry_attributes(
             .unwrap_or("alternate")
             .to_ascii_lowercase();
         if rel == "alternate" {
-            if let Some(href) = attrs.get("href").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if let Some(href) = attrs
+                .get("href")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
                 if let Some(parsed) = validate_youtube_link(href) {
                     *link_url = Some(parsed.to_string());
                 }
@@ -339,13 +343,19 @@ fn handle_entry_attributes(
             }
         }
     } else if element_name == "media:statistics" || element_name == "statistics" {
-        if let Some(parsed) = attrs.get("views").and_then(|s| s.trim().parse::<i64>().ok()) {
+        if let Some(parsed) = attrs
+            .get("views")
+            .and_then(|s| s.trim().parse::<i64>().ok())
+        {
             if parsed >= 0 {
                 *views = Some(parsed);
             }
         }
     } else if element_name == "media:starrating" || element_name == "starrating" {
-        if let Some(parsed) = attrs.get("count").and_then(|s| s.trim().parse::<i64>().ok()) {
+        if let Some(parsed) = attrs
+            .get("count")
+            .and_then(|s| s.trim().parse::<i64>().ok())
+        {
             if parsed > 0 {
                 *likes = Some(parsed);
             }
@@ -382,11 +392,7 @@ pub fn merge_youtube_works(
 
     let mut insert = |work: GatewayWork, from_rss: bool| {
         if let Some(existing) = by_id.get_mut(&work.id) {
-            let preferred_url = if work
-                .url
-                .as_deref()
-                .is_some_and(|u| u.contains("/shorts/"))
-            {
+            let preferred_url = if work.url.as_deref().is_some_and(|u| u.contains("/shorts/")) {
                 work.url.clone()
             } else if existing
                 .url
@@ -456,14 +462,14 @@ pub fn merge_youtube_works(
         .enumerate()
         .collect();
 
-    indexed.sort_by(|(idx_a, a), (idx_b, b)| {
-        match (a.published_at, b.published_at) {
+    indexed.sort_by(
+        |(idx_a, a), (idx_b, b)| match (a.published_at, b.published_at) {
             (Some(da), Some(db)) if da != db => db.cmp(&da),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             _ => idx_a.cmp(idx_b),
-        }
-    });
+        },
+    );
 
     indexed.into_iter().map(|(_, w)| w).collect()
 }

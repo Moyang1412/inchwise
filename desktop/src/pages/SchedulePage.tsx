@@ -1,13 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
-import { deletePublishSchedule, type PublishScheduleDto } from '../api';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import {
+  deletePublishSchedule,
+  updatePublishSchedule,
+  type PublishScheduleDto,
+} from '../api';
 import { ScheduleCalendarGrid } from '../components/schedule/ScheduleCalendarGrid';
 import { ScheduleDayPanel } from '../components/schedule/ScheduleDayPanel';
 import { ScheduleModal } from '../components/schedule/ScheduleModal';
-import { SketchButton, SketchCard } from '../components/sketchbook';
-import { getLocalTodayDay } from '../domain/followerTrends';
+import {
+  PlatformLogo,
+  SketchButton,
+  SplitPaneResizer,
+  formatCompactNumber,
+  useResizablePaneWidth,
+} from '../components/sketchbook';
+import { addDaysToCivilDay, getLocalTodayDay } from '../domain/followerTrends';
 import {
   buildCalendarData,
   computeSelectedDaySummary,
+  formatSelectedDayHeading,
   formatYearMonthTitle,
   getYearMonth,
   shiftYearMonth,
@@ -19,6 +30,7 @@ import { useSchedulePrefill, type ScheduleDraftPrefill } from '../state/workbenc
 import { useWorkspace } from '../state/workspace';
 
 const SCHEDULE_BRAND_KEY = 'inchwise.ui.scheduleBrand';
+type ScheduleViewMode = 'month' | 'pipeline';
 
 function readScheduleBrandPref(): string | null {
   try {
@@ -45,12 +57,14 @@ export function SchedulePage() {
   const { snapshot } = useWorkspace();
   const { navigateTo } = useNavigation();
   const { schedulePrefill, clearSchedulePrefill } = useSchedulePrefill();
+  const rightPane = useResizablePaneWidth('scheduleDayPane', 308, 250, 440);
 
   const todayDay = getLocalTodayDay();
   const currentMonth = getYearMonth(todayDay);
 
   const [yearMonth, setYearMonth] = useState<string>(currentMonth);
   const [selectedDay, setSelectedDay] = useState<string>(todayDay);
+  const [viewMode, setViewMode] = useState<ScheduleViewMode>('month');
   const [brandFilter, setBrandFilter] = useState<string | null>(() =>
     readScheduleBrandPref(),
   );
@@ -60,6 +74,8 @@ export function SchedulePage() {
   const [modalInitialDay, setModalInitialDay] = useState<string>(todayDay);
   const [editingSchedule, setEditingSchedule] = useState<PublishScheduleDto | null>(null);
   const [activePrefill, setActivePrefill] = useState<ScheduleDraftPrefill | null>(null);
+  const [pipelineDropDay, setPipelineDropDay] = useState<string | null>(null);
+  const [pipelineDragId, setPipelineDragId] = useState<string | null>(null);
 
   // Consume cross-page "转为排期选题" prefill draft
   useEffect(() => {
@@ -90,13 +106,46 @@ export function SchedulePage() {
     [snapshot, calendarData, selectedDay, brandFilter],
   );
 
-  const handleSelectDay = (day: string) => {
-    setSelectedDay(day);
-    const ym = getYearMonth(day);
-    if (ym !== yearMonth) {
-      setYearMonth(ym);
-    }
-  };
+  const pipelineDays = useMemo(() => {
+    const start = addDaysToCivilDay(selectedDay, -3);
+    return Array.from({ length: 14 }, (_, idx) => {
+      const day = addDaysToCivilDay(start, idx);
+      const ym = getYearMonth(day);
+      const data =
+        ym === yearMonth
+          ? calendarData
+          : buildCalendarData(snapshot, ym, brandFilter, todayDay);
+      return {
+        day,
+        label: formatSelectedDayHeading(day, todayDay),
+        entries: data.dayMap.get(day) ?? [],
+      };
+    });
+  }, [selectedDay, yearMonth, calendarData, snapshot, brandFilter, todayDay]);
+
+  const handleSelectDay = useCallback(
+    (day: string) => {
+      setSelectedDay(day);
+      const ym = getYearMonth(day);
+      if (ym !== yearMonth) {
+        setYearMonth(ym);
+      }
+    },
+    [yearMonth],
+  );
+
+  const handleMoveScheduleDay = useCallback(
+    async (scheduleId: string, nextDay: string) => {
+      const existing = snapshot?.publishSchedules?.find((s) => s.id === scheduleId);
+      if (!existing || existing.scheduledDay === nextDay) return;
+      await updatePublishSchedule({
+        id: scheduleId,
+        scheduledDay: nextDay,
+      });
+      handleSelectDay(nextDay);
+    },
+    [snapshot?.publishSchedules, handleSelectDay],
+  );
 
   const handleJumpToday = () => {
     setYearMonth(currentMonth);
@@ -138,58 +187,27 @@ export function SchedulePage() {
   const showTodayBtn = yearMonth !== currentMonth || selectedDay !== todayDay;
 
   return (
-    <section className="wb-page" aria-labelledby="schedule-page-title" data-testid="schedule-page">
-      <header className="sketch-page-header">
-        <div>
-          <h1 id="schedule-page-title" className="sketch-page-title">
-            发布排期
-          </h1>
-          <p className="sketch-page-subtitle" data-testid="schedule-month-summary">
-            {calendarData.monthSummary.summaryText}
-          </p>
-        </div>
+    <section
+      className="wb-studio-page wb-schedule-studio"
+      style={{ '--wb-right-pane-width': `${rightPane.width}px` } as CSSProperties}
+      aria-labelledby="schedule-page-title"
+      data-testid="schedule-page"
+    >
+      <h1 id="schedule-page-title" className="visually-hidden">
+        发布排期
+      </h1>
 
-        <div className="wb-inline-actions">
-          {calendarData.availableBrands.length >= 2 ? (
-            <select
-              className="sketch-select"
-              aria-label="按品牌筛选排期"
-              value={brandFilter ?? ''}
-              onChange={(e) => {
-                const next = e.target.value || null;
-                setBrandFilter(next);
-                writeScheduleBrandPref(next);
-              }}
-              data-testid="schedule-brand-filter"
-            >
-              <option value="">全部账号</option>
-              {calendarData.availableBrands.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-          ) : null}
-
-          <SketchButton
-            variant="primaryInk"
-            size="sm"
-            onClick={() => openCreateModal(selectedDay)}
-            data-testid="schedule-new-btn"
-          >
-            + 新建排期
-          </SketchButton>
-        </div>
-      </header>
-
-      <div className="wb-schedule-layout">
-        <SketchCard variant="raised">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="wb-toolbar-row">
-              <div className="wb-inline-actions">
-                <SketchButton
-                  variant="quiet"
-                  size="sm"
+      <div className="wb-schedule-cal-pane">
+        <header className="wb-schedule-cal-header">
+          <div className="wb-toolbar-row">
+            <div className="wb-inline-actions" style={{ gap: 8 }}>
+              <strong className="wb-schedule-month-title" data-testid="schedule-month-title">
+                {formatYearMonthTitle(yearMonth, todayDay)}
+              </strong>
+              <div className="wb-cal-stepper" role="group" aria-label="月份切换">
+                <button
+                  type="button"
+                  className="wb-cal-stepper-btn"
                   aria-label="上个月"
                   onClick={() => {
                     const prev = shiftYearMonth(yearMonth, -1);
@@ -199,16 +217,20 @@ export function SchedulePage() {
                   data-testid="schedule-prev-month"
                 >
                   ‹
-                </SketchButton>
-                <strong
-                  style={{ fontSize: 'var(--text-page-title)', minWidth: 84, textAlign: 'center' }}
-                  data-testid="schedule-month-title"
-                >
-                  {formatYearMonthTitle(yearMonth, todayDay)}
-                </strong>
-                <SketchButton
-                  variant="quiet"
-                  size="sm"
+                </button>
+                {showTodayBtn ? (
+                  <button
+                    type="button"
+                    className="wb-cal-stepper-btn wb-cal-stepper-btn--text"
+                    onClick={handleJumpToday}
+                    data-testid="schedule-today-btn"
+                  >
+                    今天
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="wb-cal-stepper-btn"
                   aria-label="下个月"
                   onClick={() => {
                     const next = shiftYearMonth(yearMonth, 1);
@@ -218,21 +240,38 @@ export function SchedulePage() {
                   data-testid="schedule-next-month"
                 >
                   ›
-                </SketchButton>
-                {showTodayBtn ? (
-                  <SketchButton
-                    variant="inline"
-                    size="sm"
-                    onClick={handleJumpToday}
-                    data-testid="schedule-today-btn"
-                  >
-                    回到今天
-                  </SketchButton>
-                ) : null}
+                </button>
               </div>
 
+              <div className="sketch-segmented-group" role="group" aria-label="排期视图">
+                <button
+                  type="button"
+                  className="sketch-segmented-btn"
+                  aria-pressed={viewMode === 'month'}
+                  onClick={() => setViewMode('month')}
+                  data-testid="schedule-view-month"
+                >
+                  月历
+                </button>
+                <button
+                  type="button"
+                  className="sketch-segmented-btn"
+                  aria-pressed={viewMode === 'pipeline'}
+                  onClick={() => setViewMode('pipeline')}
+                  data-testid="schedule-view-pipeline"
+                >
+                  双周清单
+                </button>
+              </div>
+            </div>
+
+            <div className="wb-inline-actions" style={{ gap: 8 }}>
               {calendarData.hasAnyScheduledInGrid ? (
-                <div className="wb-meta-line" data-testid="schedule-legend">
+                <div
+                  className="wb-meta-line"
+                  style={{ fontSize: 11 }}
+                  data-testid="schedule-legend"
+                >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <span className="wb-legend-swatch" /> 已发布
                   </span>
@@ -241,34 +280,186 @@ export function SchedulePage() {
                   </span>
                 </div>
               ) : null}
+
+              {calendarData.availableBrands.length >= 2 ? (
+                <select
+                  className="sketch-select"
+                  aria-label="按品牌筛选排期"
+                  value={brandFilter ?? ''}
+                  onChange={(e) => {
+                    const next = e.target.value || null;
+                    setBrandFilter(next);
+                    writeScheduleBrandPref(next);
+                  }}
+                  data-testid="schedule-brand-filter"
+                >
+                  <option value="">全部账号</option>
+                  {calendarData.availableBrands.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+
+              <SketchButton
+                variant="primaryInk"
+                size="sm"
+                onClick={() => openCreateModal(selectedDay)}
+                data-testid="schedule-new-btn"
+              >
+                + 新建排期
+              </SketchButton>
             </div>
-
-            <ScheduleCalendarGrid
-              calendarData={calendarData}
-              selectedDay={selectedDay}
-              onSelectDay={handleSelectDay}
-              onQuickAddDay={openCreateModal}
-              onActivateEntry={handleActivateEntry}
-            />
           </div>
-        </SketchCard>
 
-        <ScheduleDayPanel
-          daySummary={daySummary}
-          todayDay={todayDay}
-          onSelectDay={handleSelectDay}
-          onCreateOnDay={openCreateModal}
-          onOpenPublishedInReview={(accountId, workId) =>
-            navigateTo({
-              tab: 'review',
-              selectedAccountId: accountId,
-              selectedWorkId: workId,
-            })
-          }
-          onEditSchedule={openEditModal}
-          onDeleteSchedule={handleDeleteSchedule}
-        />
+          <p className="wb-schedule-summary" data-testid="schedule-month-summary">
+            {calendarData.monthSummary.summaryText}
+          </p>
+        </header>
+
+        {viewMode === 'month' ? (
+          <ScheduleCalendarGrid
+            calendarData={calendarData}
+            selectedDay={selectedDay}
+            onSelectDay={handleSelectDay}
+            onQuickAddDay={openCreateModal}
+            onActivateEntry={handleActivateEntry}
+            onMoveScheduleDay={handleMoveScheduleDay}
+          />
+        ) : (
+          <div
+            className="wb-pipeline-scroll sketch-scrollable"
+            data-testid="schedule-pipeline-list"
+          >
+            {pipelineDays.map((row) => {
+              const isSel = row.day === selectedDay;
+              const isToday = row.day === todayDay;
+              return (
+                <div
+                  key={row.day}
+                  className="wb-pipeline-day-row"
+                  data-selected={isSel ? 'true' : 'false'}
+                  data-drop-target={pipelineDropDay === row.day ? 'true' : 'false'}
+                  onClick={() => handleSelectDay(row.day)}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (pipelineDropDay !== row.day) setPipelineDropDay(row.day);
+                  }}
+                  onDragLeave={() => {
+                    if (pipelineDropDay === row.day) setPipelineDropDay(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setPipelineDropDay(null);
+                    const id = e.dataTransfer?.getData('text/plain') || pipelineDragId;
+                    setPipelineDragId(null);
+                    if (id) void handleMoveScheduleDay(id, row.day);
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    <strong
+                      className="tabular-nums"
+                      style={{
+                        fontSize: 12,
+                        color: isToday ? 'var(--sketch-brand-blue)' : 'var(--sketch-ink)',
+                      }}
+                    >
+                      {row.label}
+                    </strong>
+                    <span className="tabular-nums" style={{ fontSize: 10.5, color: 'var(--sketch-ink-muted)' }}>
+                      {row.day}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
+                    {row.entries.length === 0 ? (
+                      <span style={{ fontSize: 11.5, color: 'var(--sketch-ink-muted)' }}>
+                        暂无安排
+                      </span>
+                    ) : (
+                      row.entries.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="wb-cell-chip"
+                          style={{ height: 23, padding: '0 7px', maxWidth: 260 }}
+                          data-kind={entry.kind}
+                          draggable={entry.kind === 'scheduled'}
+                          onDragStart={(e) => {
+                            if (entry.kind !== 'scheduled') return;
+                            setPipelineDragId(entry.scheduleId);
+                            try {
+                              e.dataTransfer.setData('text/plain', entry.scheduleId);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            handleActivateEntry(entry);
+                          }}
+                        >
+                          <PlatformLogo platform={entry.platform} size={12} />
+                          <span className="wb-cell-chip-title">{entry.title}</span>
+                          {entry.kind === 'published' && entry.views !== null ? (
+                            <span
+                              className="tabular-nums"
+                              style={{ color: 'var(--sketch-ink-muted)', flexShrink: 0 }}
+                            >
+                              {formatCompactNumber(entry.views)}
+                            </span>
+                          ) : null}
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <SketchButton
+                    variant="inline"
+                    size="sm"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSelectDay(row.day);
+                      openCreateModal(row.day);
+                    }}
+                  >
+                    + 排期
+                  </SketchButton>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
+
+      <ScheduleDayPanel
+        daySummary={daySummary}
+        todayDay={todayDay}
+        resizer={
+          <SplitPaneResizer
+            width={rightPane.width}
+            minWidth={rightPane.minWidth}
+            maxWidth={rightPane.maxWidth}
+            defaultWidth={rightPane.defaultWidth}
+            side="left"
+            invertDelta
+            ariaLabel="拖动调整单日排期侧栏宽度"
+            onChange={rightPane.updateWidth}
+            onReset={rightPane.resetWidth}
+          />
+        }
+        onSelectDay={handleSelectDay}
+        onCreateOnDay={openCreateModal}
+        onOpenPublishedInReview={(accountId, workId) =>
+          navigateTo({
+            tab: 'review',
+            selectedAccountId: accountId,
+            selectedWorkId: workId,
+          })
+        }
+        onEditSchedule={openEditModal}
+        onDeleteSchedule={handleDeleteSchedule}
+      />
 
       <ScheduleModal
         open={modalOpen}

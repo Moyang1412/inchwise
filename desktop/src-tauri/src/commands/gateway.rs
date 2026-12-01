@@ -24,10 +24,27 @@ use crate::{
     ManagedWorkspaceStore,
 };
 use chrono::{Local, Utc};
-use serde::Serialize;
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tauri::Emitter;
+
+static ACCOUNT_REFRESH_LOCKS: OnceLock<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>> =
+    OnceLock::new();
+
+pub(crate) fn account_refresh_lock(account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let locks = ACCOUNT_REFRESH_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = locks
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(lock) = guard.get(account_id).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    guard.insert(account_id.to_string(), Arc::downgrade(&lock));
+    lock
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,8 +52,19 @@ pub struct RefreshAccountResultDto {
     pub account_id: String,
     pub followers: Option<i64>,
     pub works_kept: usize,
+    pub works_fetched: bool,
+    pub skipped_works_today: bool,
     pub warning: Option<String>,
     pub source: Option<GatewaySource>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefreshMode {
+    #[default]
+    Smart,
+    FollowersOnly,
+    ForceWithWorks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -74,7 +102,9 @@ pub struct GatewayConnectivityDto {
 
 pub fn compute_tikhub_usage(config: &AppConfig) -> Result<TikHubBudgetUsageDto, String> {
     let ledger = BudgetLedger::from_app_paths(&config.paths).map_err(|e| e.to_string())?;
-    let (used, limit) = ledger.monthly_usage(Local::now()).map_err(|e| e.to_string())?;
+    let (used, limit) = ledger
+        .monthly_usage(Local::now())
+        .map_err(|e| e.to_string())?;
     Ok(TikHubBudgetUsageDto {
         used,
         limit,
@@ -187,7 +217,9 @@ pub async fn get_gateway_connectivity_inner(
     let tikhub_usage = compute_tikhub_usage(config).ok();
     let tikhub = match cred_store.resolve_tikhub_key() {
         Ok(key) => {
-            let ledger = BudgetLedger::from_app_paths(&config.paths).ok().map(Arc::new);
+            let ledger = BudgetLedger::from_app_paths(&config.paths)
+                .ok()
+                .map(Arc::new);
             let gw = TikHubGateway::new(key, ledger).map_err(|e| e.to_string())?;
             Some(
                 gw.check_connectivity_and_balance()
@@ -218,11 +250,77 @@ pub async fn get_gateway_connectivity_inner(
     })
 }
 
+#[derive(Clone)]
 struct AccountRefreshContext {
     platform: Platform,
     binding_id: String,
     videos_state: WorksListState,
     shorts_state: WorksListState,
+}
+
+fn ensure_account_refresh_identity(
+    store: &WorkspaceStore,
+    account_id: &str,
+    ctx: &AccountRefreshContext,
+) -> Result<(), String> {
+    let account = store
+        .state()
+        .find_account(account_id)
+        .ok_or_else(|| "刷新已中止：账号已删除。".to_string())?;
+    if normalize_platform_name(&account.platform) != ctx.platform.as_str() {
+        return Err("刷新已中止：账号平台已变更。".to_string());
+    }
+    let bindings = store.state().platform_bindings();
+    let binding = bindings
+        .get(account_id)
+        .ok_or_else(|| "刷新已中止：账号已解绑。".to_string())?;
+    if normalize_platform_name(&binding.platform) != ctx.platform.as_str()
+        || binding.id != ctx.binding_id
+    {
+        return Err("刷新已中止：账号绑定已变更。".to_string());
+    }
+    Ok(())
+}
+
+async fn cache_avatar_if_current(
+    store_mutex: &Mutex<Option<WorkspaceStore>>,
+    startup_error: Option<&str>,
+    image_cache: &RemoteImageCache,
+    account_id: &str,
+    ctx: &AccountRefreshContext,
+    avatar_url: &str,
+) -> Result<(), String> {
+    {
+        let guard = store_mutex
+            .lock()
+            .map_err(|_| "workspace store lock poisoned".to_string())?;
+        let store = guard.as_ref().ok_or_else(|| {
+            startup_error
+                .unwrap_or("workspace store is not initialized")
+                .to_string()
+        })?;
+        ensure_account_refresh_identity(store, account_id, ctx)?;
+    }
+    let key = RemoteImageCache::file_key(account_id);
+    let _ = image_cache
+        .ensure_cached(ImageFolder::Avatars, &key, avatar_url)
+        .await;
+    let identity = {
+        let guard = store_mutex
+            .lock()
+            .map_err(|_| "workspace store lock poisoned".to_string())?;
+        let store = guard.as_ref().ok_or_else(|| {
+            startup_error
+                .unwrap_or("workspace store is not initialized")
+                .to_string()
+        })?;
+        ensure_account_refresh_identity(store, account_id, ctx)
+    };
+    if let Err(err) = identity {
+        let _ = image_cache.remove(ImageFolder::Avatars, &key).await;
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn extract_account_refresh_context(
@@ -289,6 +387,11 @@ struct FetchedWorksBundle {
     stopped_note: Option<String>,
 }
 
+pub struct WorksSyncResult {
+    pub kept: usize,
+    pub stopped_note: Option<String>,
+}
+
 async fn fetch_works_and_cache_covers<F>(
     router: &GatewayRouter,
     image_cache: &RemoteImageCache,
@@ -351,16 +454,31 @@ where
     for w in works.iter().take(30) {
         if let Some(ref cover) = w.cover_url {
             let cover_key = RemoteImageCache::work_cover_file_key(platform.as_str(), &w.id);
-            let _ = image_cache
+            if let Err(err) = image_cache
                 .ensure_cached(ImageFolder::WorkCovers, &cover_key, cover)
-                .await;
+                .await
+            {
+                let safe_error = err
+                    .to_string()
+                    .split('?')
+                    .next()
+                    .unwrap_or("未知错误")
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(200)
+                    .collect::<String>();
+                eprintln!(
+                    "封面缓存失败 platform={} work_id={} error={}",
+                    platform.as_str(),
+                    w.id,
+                    safe_error
+                );
+            }
         }
     }
 
-    let follower_works: Vec<FollowerWork> = works
-        .into_iter()
-        .map(|w| w.into_follower_work())
-        .collect();
+    let follower_works: Vec<FollowerWork> =
+        works.into_iter().map(|w| w.into_follower_work()).collect();
 
     Ok((
         platform,
@@ -381,11 +499,14 @@ pub async fn refresh_account_works_with_store(
     router: &GatewayRouter,
     image_cache: &RemoteImageCache,
     account_id: &str,
-) -> Result<usize, String> {
+) -> Result<WorksSyncResult, String> {
+    let _account_guard = account_refresh_lock(account_id).lock_owned().await;
     let ctx = extract_account_refresh_context(store_mutex, startup_error, account_id)?;
     let now = Utc::now();
     let (platform, binding_id, bundle) =
-        fetch_works_and_cache_covers(router, image_cache, ctx, now, &|_, _, _, _| {}).await?;
+        fetch_works_and_cache_covers(router, image_cache, ctx.clone(), now, &|_, _, _, _| {})
+            .await?;
+    let stopped_note = bundle.stopped_note;
 
     let mut guard = store_mutex
         .lock()
@@ -395,6 +516,7 @@ pub async fn refresh_account_works_with_store(
             .unwrap_or("workspace store is not initialized")
             .to_string()
     })?;
+    ensure_account_refresh_identity(store, account_id, &ctx)?;
 
     let kept = store.state_mut().merge_follower_works(
         account_id,
@@ -418,10 +540,14 @@ pub async fn refresh_account_works_with_store(
         );
     }
 
+    let today = local_civil_day(now);
+    if stopped_note.is_none() {
+        store.state_mut().set_works_fetched_day(account_id, &today);
+    }
     store
         .persist("refresh_account_works")
         .map_err(|e| e.to_string())?;
-    Ok(kept)
+    Ok(WorksSyncResult { kept, stopped_note })
 }
 
 pub async fn refresh_account_data_with_store<F>(
@@ -430,12 +556,29 @@ pub async fn refresh_account_data_with_store<F>(
     router: &GatewayRouter,
     image_cache: &RemoteImageCache,
     account_id: &str,
+    mode: RefreshMode,
     on_progress: F,
 ) -> Result<RefreshAccountResultDto, String>
 where
     F: Fn(&str, &str, usize, usize),
 {
+    let _account_guard = account_refresh_lock(account_id).lock_owned().await;
     let ctx = extract_account_refresh_context(store_mutex, startup_error, account_id)?;
+    let now = Utc::now();
+    let today = local_civil_day(now);
+    let skipped_works_today = matches!(mode, RefreshMode::Smart)
+        && store_mutex
+            .lock()
+            .map_err(|_| "workspace store lock poisoned".to_string())?
+            .as_ref()
+            .is_some_and(|store| {
+                store
+                    .state()
+                    .works_fetched_days()
+                    .get(account_id)
+                    .is_some_and(|day| day == &today)
+            });
+    let fetch_works = !matches!(mode, RefreshMode::FollowersOnly) && !skipped_works_today;
 
     let mut warning: Option<String> = None;
     on_progress("profile", "正在读取账号资料与粉丝数…", 1, 4);
@@ -447,13 +590,24 @@ where
     let (followers, profile_source, avatar_url) = match profile_res {
         Ok(prof) => {
             if let Some(ref avatar) = prof.avatar_url {
-                let key = RemoteImageCache::file_key(account_id);
-                let _ = image_cache
-                    .ensure_cached(ImageFolder::Avatars, &key, avatar)
-                    .await;
+                cache_avatar_if_current(
+                    store_mutex,
+                    startup_error,
+                    image_cache,
+                    account_id,
+                    &ctx,
+                    avatar,
+                )
+                .await?;
             }
             if prof.followers_hidden {
-                warning = Some("视频号公开主页隐藏粉丝数，作品列表仍继续更新。".into());
+                warning = Some(if fetch_works {
+                    "视频号公开主页隐藏粉丝数，作品列表仍继续更新。".into()
+                } else if skipped_works_today {
+                    "视频号公开主页隐藏粉丝数，今日作品已同步，本次未新增粉丝快照；如需更新粉丝请点「用登录账号拉取」或手工补录。".into()
+                } else {
+                    "视频号公开主页隐藏粉丝数，本次未新增粉丝快照；请点「用登录账号拉取」或手工补录。".into()
+                });
             }
             (prof.followers, Some(prof.source), prof.avatar_url)
         }
@@ -464,27 +618,48 @@ where
         Err(err) => return Err(err.to_string()),
     };
 
-    let now = Utc::now();
-    let (platform, binding_id, bundle) =
-        fetch_works_and_cache_covers(router, image_cache, ctx, now, &on_progress).await?;
+    let fetched_bundle = if fetch_works {
+        match fetch_works_and_cache_covers(router, image_cache, ctx.clone(), now, &on_progress)
+            .await
+        {
+            Ok(bundle) => Some(bundle),
+            Err(works_err) if followers.is_some() => {
+                warning = Some(format!(
+                    "粉丝数已更新，但作品列表拉取失败（下次刷新将自动重试）：{works_err}"
+                ));
+                None
+            }
+            Err(works_err) => return Err(works_err),
+        }
+    } else {
+        None
+    };
 
-    if avatar_url.is_none() {
-        if let Some(ref av) = bundle.author_avatar {
-            let key = RemoteImageCache::file_key(account_id);
-            let _ = image_cache
-                .ensure_cached(ImageFolder::Avatars, &key, av)
-                .await;
+    if let Some((_, _, ref bundle)) = fetched_bundle {
+        if avatar_url.is_none() {
+            if let Some(ref av) = bundle.author_avatar {
+                cache_avatar_if_current(
+                    store_mutex,
+                    startup_error,
+                    image_cache,
+                    account_id,
+                    &ctx,
+                    av,
+                )
+                .await?;
+            }
+        }
+
+        if let Some(stop_msg) = bundle.stopped_note.clone() {
+            warning = Some(match warning {
+                Some(prev) => format!("{prev}；{stop_msg}"),
+                None => stop_msg,
+            });
         }
     }
-
-    if let Some(stop_msg) = bundle.stopped_note {
-        warning = Some(match warning {
-            Some(prev) => format!("{prev}；{stop_msg}"),
-            None => stop_msg,
-        });
-    }
-
-    let today = local_civil_day(now);
+    let works_fetched = fetched_bundle
+        .as_ref()
+        .is_some_and(|(_, _, bundle)| bundle.stopped_note.is_none());
     let source_label = profile_source
         .map(|s| format!("api:{}", s.display_name()))
         .unwrap_or_else(|| "api:Monid".to_string());
@@ -498,6 +673,7 @@ where
                 .unwrap_or("workspace store is not initialized")
                 .to_string()
         })?;
+        ensure_account_refresh_identity(store, account_id, &ctx)?;
 
         if let Some(f) = followers {
             store
@@ -520,29 +696,38 @@ where
                 .map_err(|e| e.to_string())?;
         }
 
-        let kept = store.state_mut().merge_follower_works(
-            account_id,
-            platform.as_str(),
-            &binding_id,
-            None,
-            bundle.follower_works,
-            bundle.videos_state,
-            now,
-        );
-
-        if let Some(shorts_state) = bundle.shorts_state {
-            store.state_mut().merge_follower_works(
+        let kept = if let Some((platform, binding_id, bundle)) = fetched_bundle {
+            let kept = store.state_mut().merge_follower_works(
                 account_id,
                 platform.as_str(),
                 &binding_id,
-                Some("#shorts"),
-                Vec::new(),
-                shorts_state,
+                None,
+                bundle.follower_works,
+                bundle.videos_state,
                 now,
             );
-        }
+            if let Some(shorts_state) = bundle.shorts_state {
+                store.state_mut().merge_follower_works(
+                    account_id,
+                    platform.as_str(),
+                    &binding_id,
+                    Some("#shorts"),
+                    Vec::new(),
+                    shorts_state,
+                    now,
+                );
+            }
+            if works_fetched {
+                store.state_mut().set_works_fetched_day(account_id, &today);
+            }
+            kept
+        } else {
+            store.state().follower_works(account_id).len()
+        };
 
-        store.state_mut().set_follower_attempt_day(account_id, &today);
+        store
+            .state_mut()
+            .set_follower_attempt_day(account_id, &today);
         store
             .persist("refresh_account_data")
             .map_err(|e| e.to_string())?;
@@ -555,6 +740,8 @@ where
         account_id: account_id.to_string(),
         followers,
         works_kept,
+        works_fetched,
+        skipped_works_today,
         warning,
         source: profile_source,
     })
@@ -567,8 +754,7 @@ pub async fn search_gateway_users(
     keyword: String,
     cursor: Option<BTreeMap<String, String>>,
 ) -> Result<Vec<GatewayCandidate>, String> {
-    let plat = Platform::from_name(&platform)
-        .ok_or_else(|| format!("不支持的平台：{platform}"))?;
+    let plat = Platform::from_name(&platform).ok_or_else(|| format!("不支持的平台：{platform}"))?;
     let cur = cursor.map(WorksCursor);
     gateway_router
         .router
@@ -583,8 +769,7 @@ pub async fn resolve_gateway_account(
     platform: String,
     input: String,
 ) -> Result<Vec<GatewayCandidate>, String> {
-    let plat = Platform::from_name(&platform)
-        .ok_or_else(|| format!("不支持的平台：{platform}"))?;
+    let plat = Platform::from_name(&platform).ok_or_else(|| format!("不支持的平台：{platform}"))?;
     gateway_router
         .router
         .resolve_account(plat, &input)
@@ -599,6 +784,7 @@ pub async fn refresh_account_data<R: tauri::Runtime>(
     gateway_router: tauri::State<'_, ManagedGatewayRouter>,
     image_cache: tauri::State<'_, ManagedImageCache>,
     account_id: String,
+    mode: Option<RefreshMode>,
 ) -> Result<RefreshAccountResultDto, String> {
     let app_prog = app.clone();
     let aid_prog = account_id.clone();
@@ -608,6 +794,7 @@ pub async fn refresh_account_data<R: tauri::Runtime>(
         &gateway_router.router,
         &image_cache.cache,
         &account_id,
+        mode.unwrap_or_default(),
         move |stage, msg, done, total| {
             let _ = app_prog.emit(
                 EVENT_REFRESH_PROGRESS,
@@ -634,6 +821,7 @@ pub async fn refresh_all_accounts<R: tauri::Runtime>(
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     gateway_router: tauri::State<'_, ManagedGatewayRouter>,
     image_cache: tauri::State<'_, ManagedImageCache>,
+    mode: Option<RefreshMode>,
 ) -> Result<RefreshAllAccountsResultDto, String> {
     let account_ids: Vec<String> = managed.with_store(|store| {
         let bindings = store.state().platform_bindings();
@@ -666,6 +854,7 @@ pub async fn refresh_all_accounts<R: tauri::Runtime>(
             &gateway_router.router,
             &image_cache.cache,
             &aid,
+            mode.unwrap_or_default(),
             move |stage, msg, _, _| {
                 let _ = app_prog.emit(
                     EVENT_REFRESH_PROGRESS,
@@ -703,6 +892,7 @@ pub async fn refresh_benchmarks<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     gateway_router: tauri::State<'_, ManagedGatewayRouter>,
+    image_cache: tauri::State<'_, ManagedImageCache>,
     benchmark_ids: Option<Vec<String>>,
 ) -> Result<RefreshBenchmarksResultDto, String> {
     let targets: Vec<(String, Platform, String)> = managed.with_store(|store| {
@@ -744,12 +934,44 @@ pub async fn refresh_benchmarks<R: tauri::Runtime>(
             .fetch_account_works(platform, &binding, WorksOperation::Videos, None)
             .await;
 
+        if let Ok(page) = &works_res {
+            for work in page.works.iter().take(12) {
+                if let Some(cover) = work.cover_url.as_deref() {
+                    let key = RemoteImageCache::work_cover_file_key(platform.as_str(), &work.id);
+                    if let Err(err) = image_cache
+                        .cache
+                        .ensure_cached(ImageFolder::WorkCovers, &key, cover)
+                        .await
+                    {
+                        let safe_error = err
+                            .to_string()
+                            .split('?')
+                            .next()
+                            .unwrap_or("未知错误")
+                            .chars()
+                            .filter(|ch| !ch.is_control())
+                            .take(200)
+                            .collect::<String>();
+                        eprintln!(
+                            "封面缓存失败 platform={} work_id={} error={}",
+                            platform.as_str(),
+                            work.id,
+                            safe_error
+                        );
+                    }
+                }
+            }
+        }
+
         let followers = prof_res.as_ref().ok().and_then(|p| p.followers);
         let name = prof_res.as_ref().ok().and_then(|p| p.name.clone());
-        let works = works_res
-            .as_ref()
-            .ok()
-            .map(|p| p.works.iter().cloned().map(|w| w.into_follower_work()).collect());
+        let works = works_res.as_ref().ok().map(|p| {
+            p.works
+                .iter()
+                .cloned()
+                .map(|w| w.into_follower_work())
+                .collect()
+        });
 
         if let (Err(pe), Err(_)) = (&prof_res, &works_res) {
             errors.insert(id, pe.to_string());

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   getWorkGrowthHistory,
   saveWorkReview,
@@ -11,6 +11,7 @@ import {
 } from '../components/review/ReviewInsightsModal';
 import { ReviewListPanel } from '../components/review/ReviewListPanel';
 import type { ReviewSaveStatus } from '../components/review/ReviewNoteEditors';
+import { SplitPaneResizer, useResizablePaneWidth } from '../components/sketchbook';
 import { getLocalTodayDay } from '../domain/followerTrends';
 import {
   buildReviewWorkItems,
@@ -47,6 +48,7 @@ export function ReviewPage() {
     isSetupWizardOpen,
     navigateTo,
   } = useNavigation();
+  const listPane = useResizablePaneWidth('reviewList', 292, 240, 420);
 
   const todayDay = getLocalTodayDay();
   const allWorks = useMemo(() => buildReviewWorkItems(snapshot), [snapshot]);
@@ -426,18 +428,20 @@ export function ReviewPage() {
     [selectedCompositeId, saveStatus, persistCurrentDraft],
   );
 
-  // ↑ / ↓ keyboard navigation in filtered list
+  // ↑ / ↓ (and J / K) keyboard navigation in filtered list
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (insightsOpen || isSetupWizardOpen || isEditableElement(e.target)) return;
-      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const isDown = e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J';
+      const isUp = e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K';
+      if (!isDown && !isUp) return;
       if (filteredWorks.length === 0) return;
       e.preventDefault();
       const idx = filteredWorks.findIndex((w) => w.id === selectedWork?.id);
-      const nextIdx =
-        e.key === 'ArrowDown'
-          ? Math.min(filteredWorks.length - 1, idx < 0 ? 0 : idx + 1)
-          : Math.max(0, idx < 0 ? 0 : idx - 1);
+      const nextIdx = isDown
+        ? Math.min(filteredWorks.length - 1, idx < 0 ? 0 : idx + 1)
+        : Math.max(0, idx < 0 ? 0 : idx - 1);
       const nextWork = filteredWorks[nextIdx];
       if (nextWork) {
         void handleSelectWork(nextWork);
@@ -446,6 +450,19 @@ export function ReviewPage() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [insightsOpen, isSetupWizardOpen, filteredWorks, selectedWork?.id, handleSelectWork]);
+
+  const nextPendingWork = useMemo(() => {
+    const pool = filteredWorks.length > 0 ? filteredWorks : brandWorks;
+    if (pool.length === 0) return null;
+    const curIdx = pool.findIndex((w) => w.id === selectedWork?.id);
+    for (let i = curIdx + 1; i < pool.length; i++) {
+      if (!pool[i].hasReview) return pool[i];
+    }
+    for (let i = 0; i < curIdx; i++) {
+      if (!pool[i].hasReview) return pool[i];
+    }
+    return null;
+  }, [filteredWorks, brandWorks, selectedWork?.id]);
 
   const handleToggleOnlyPending = (next: boolean) => {
     setOnlyPending(next);
@@ -471,54 +488,62 @@ export function ReviewPage() {
   }, [selectedWork, growthCache, snapshot?.workGrowthHistory]);
 
   return (
-    <section className="wb-page" aria-labelledby="review-page-title" data-testid="review-page">
-      <header className="sketch-page-header">
-        <div>
-          <h1 id="review-page-title" className="sketch-page-title">
-            作品复盘
-          </h1>
-          <p className="sketch-page-subtitle">
-            对照中位数基准、同龄增长曲线与观众反馈，沉淀下一条可执行改进
-          </p>
-        </div>
-      </header>
+    <section
+      className="wb-studio-page wb-split-studio"
+      style={{ '--wb-left-pane-width': `${listPane.width}px` } as CSSProperties}
+      aria-labelledby="review-page-title"
+      data-testid="review-page"
+    >
+      <h1 id="review-page-title" className="visually-hidden">
+        作品复盘
+      </h1>
 
-      <div className="wb-split-layout">
-        <ReviewListPanel
-          brandWorks={brandWorks}
-          filteredWorks={filteredWorks}
-          allWorks={allWorks}
-          selectedWorkId={selectedWork?.id ?? null}
-          todayDay={todayDay}
-          onlyPending={onlyPending}
-          onToggleOnlyPending={handleToggleOnlyPending}
-          availableBrands={availableBrands}
-          brandFilter={brandFilter}
-          onBrandFilterChange={(b) => {
-            setBrandFilter(b);
-            setPlatformFilter(null);
-          }}
-          availablePlatforms={availablePlatforms}
-          platformFilter={platformFilter}
-          onPlatformFilterChange={setPlatformFilter}
-          performanceFilter={performanceFilter}
-          onPerformanceFilterChange={setPerformanceFilter}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          onClearFilters={handleClearFilters}
-          onSelectWork={(w) => void handleSelectWork(w)}
-          onOpenPatterns={() => {
-            setInsightsTab('patterns');
-            setInsightsOpen(true);
-          }}
-          onOpenWeeklyReport={() => {
-            setInsightsTab('weekly');
-            setInsightsOpen(true);
-          }}
-          onGotoAccounts={() => navigateTo({ tab: 'accounts' })}
-          recentlyCompletedId={recentlyCompletedId}
-          allCompletedNow={allCompletedNow}
-        />
+      <ReviewListPanel
+        brandWorks={brandWorks}
+        filteredWorks={filteredWorks}
+        allWorks={allWorks}
+        selectedWorkId={selectedWork?.id ?? null}
+        todayDay={todayDay}
+        onlyPending={onlyPending}
+        onToggleOnlyPending={handleToggleOnlyPending}
+        availableBrands={availableBrands}
+        brandFilter={brandFilter}
+        onBrandFilterChange={(b) => {
+          setBrandFilter(b);
+          setPlatformFilter(null);
+        }}
+        availablePlatforms={availablePlatforms}
+        platformFilter={platformFilter}
+        onPlatformFilterChange={setPlatformFilter}
+        performanceFilter={performanceFilter}
+        onPerformanceFilterChange={setPerformanceFilter}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        onClearFilters={handleClearFilters}
+        onSelectWork={(w) => void handleSelectWork(w)}
+        onOpenPatterns={() => {
+          setInsightsTab('patterns');
+          setInsightsOpen(true);
+        }}
+        onOpenWeeklyReport={() => {
+          setInsightsTab('weekly');
+          setInsightsOpen(true);
+        }}
+        onGotoAccounts={() => navigateTo({ tab: 'accounts' })}
+        recentlyCompletedId={recentlyCompletedId}
+        allCompletedNow={allCompletedNow}
+        resizer={
+          <SplitPaneResizer
+            width={listPane.width}
+            minWidth={listPane.minWidth}
+            maxWidth={listPane.maxWidth}
+            defaultWidth={listPane.defaultWidth}
+            ariaLabel="拖动调整复盘列表宽度"
+            onChange={listPane.updateWidth}
+            onReset={listPane.resetWidth}
+          />
+        }
+      />
 
         <ReviewDetailPanel
           work={selectedWork}
@@ -561,10 +586,12 @@ export function ReviewPage() {
               void handleSelectWork(target);
             }
           }}
+          onNextPendingWork={
+            nextPendingWork ? () => void handleSelectWork(nextPendingWork) : undefined
+          }
           shortcomingsRef={shortcomingsRef}
           improvementsRef={improvementsRef}
         />
-      </div>
 
       <ReviewInsightsModal
         open={insightsOpen}

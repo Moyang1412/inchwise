@@ -2,7 +2,7 @@
   "name": "inchwise-desktop-e2e",
   "version": "1.0.0",
   "private": true,
-  "description": "Opaque-box E2E test suite and deterministic mock cluster for Inchwise 4.0 desktop",
+  "description": "Opaque-box E2E test suite and deterministic mock cluster for Inchwise 1.0 desktop",
   "type": "module",
   "engines": {
     "node": ">=22.5"

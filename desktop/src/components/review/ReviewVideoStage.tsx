@@ -98,41 +98,73 @@ export function ReviewVideoStage({
   const activeBlobUrl = localVideoPath ? blobByPath[localVideoPath] ?? null : null;
   const videoSrc = isControlledRelative ? controlledUrl : activeBlobUrl;
 
+  const fileInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept="video/*"
+      style={{ display: 'none' }}
+      data-testid="review-video-file-input"
+      onChange={(e) => {
+        attachFile(e.target.files?.[0]);
+        e.target.value = '';
+      }}
+    />
+  );
+
+  // Quiet single-line drop bar when no video is attached yet (zero bloated empty card!)
+  if (!localVideoPath && !videoSrc) {
+    return (
+      <div
+        className="wb-stage-compact-bar"
+        data-dragging={dragging ? 'true' : 'false'}
+        data-testid="review-video-stage"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+      >
+        {fileInput}
+        <span style={{ fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}>
+          回看成片（可选）：拖入或选择导出的本地视频对照复盘前 3 秒
+        </span>
+        <SketchButton
+          variant="quiet"
+          size="sm"
+          onClick={() => fileInputRef.current?.click()}
+          data-testid="review-video-select-btn"
+        >
+          选择本地视频…
+        </SketchButton>
+      </div>
+    );
+  }
+
   return (
     <SketchCard variant="raised" data-testid="review-video-stage">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="wb-toolbar-row">
           <strong style={{ fontSize: 'var(--text-section-title)' }}>回看成片</strong>
           <div className="wb-inline-actions">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="video/*"
-              style={{ display: 'none' }}
-              data-testid="review-video-file-input"
-              onChange={(e) => {
-                attachFile(e.target.files?.[0]);
-                e.target.value = '';
-              }}
-            />
+            {fileInput}
             <SketchButton
               variant="quiet"
               size="sm"
               onClick={() => fileInputRef.current?.click()}
               data-testid="review-video-select-btn"
             >
-              {localVideoPath ? '更换…' : '选择本地视频…'}
+              更换…
             </SketchButton>
-            {localVideoPath ? (
-              <SketchButton
-                variant="inline"
-                size="sm"
-                onClick={onUnlinkVideo}
-                data-testid="review-video-unlink-btn"
-              >
-                取消关联
-              </SketchButton>
-            ) : null}
+            <SketchButton
+              variant="inline"
+              size="sm"
+              onClick={onUnlinkVideo}
+              data-testid="review-video-unlink-btn"
+            >
+              取消关联
+            </SketchButton>
           </div>
         </div>
 
@@ -171,26 +203,23 @@ export function ReviewVideoStage({
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               <span style={{ fontSize: 'var(--text-secondary)', fontWeight: 600 }}>
-                {localVideoPath
-                  ? '找不到或受限：请重新选择或拖入视频文件'
-                  : '拖入或选择导出的成片，对照数据复盘前 3 秒'}
+                找不到或受限：请重新选择或拖入视频文件
               </span>
-              {localVideoPath ? (
-                <span
-                  className="sketch-mono"
-                  style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}
-                >
-                  已记录路径：{localVideoPath}
-                </span>
-              ) : null}
-              {playbackError ? (
-                <span style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-negative-red)' }}>
-                  {playbackError}
-                </span>
-              ) : null}
+              <span
+                className="sketch-mono"
+                style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}
+              >
+                {localVideoPath}
+              </span>
             </div>
           </div>
         )}
+
+        {playbackError ? (
+          <div className="sketch-feedback sketch-feedback--error" role="alert">
+            {playbackError}
+          </div>
+        ) : null}
       </div>
     </SketchCard>
   );

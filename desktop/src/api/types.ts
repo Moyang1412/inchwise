@@ -1,4 +1,4 @@
-// Complete Typed IPC Contract for Inchwise 4.0 (70 Tauri Commands + 5 Tauri Events)
+// Complete Typed IPC Contract for Inchwise 1.0 (70 Tauri Commands + 5 Tauri Events)
 
 export type CredentialProvider = 'monid' | 'tikHub' | 'deepSeek';
 
@@ -482,12 +482,16 @@ export interface GatewayConnectivityDto {
   tikhubUsage: TikHubBudgetUsageDto | null;
 }
 
+export type RefreshMode = 'smart' | 'followersOnly' | 'forceWithWorks';
+
 export interface RefreshAccountResultDto {
   accountId: string;
   followers: number | null;
   worksKept: number;
   warning: string | null;
   source: GatewaySource | null;
+  worksFetched?: boolean;
+  skippedWorksToday?: boolean;
 }
 
 export interface RefreshAllAccountsResultDto {
@@ -694,6 +698,7 @@ export interface WorkspaceSnapshotDto {
   accountCsvMappings: AccountCsvMappingDto[];
   followerWorks: Record<string, FollowerWorkDto[]>;
   followerWorksLists: Record<string, WorksListStateDto>;
+  worksFetchedDays?: Record<string, string>;
   workGrowthHistory: Record<string, Record<string, WorkGrowthSampleDto[]>>;
   workReviews: Record<string, WorkReviewNoteDto>;
   benchmarkAccounts: BenchmarkAccountDto[];

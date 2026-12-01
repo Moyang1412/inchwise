@@ -1,31 +1,48 @@
 import type { FollowerInsightItem } from '../../domain/followerTrends';
-import { SketchCard } from '../sketchbook';
 
 export interface FollowerInsightsCardProps {
   insights: FollowerInsightItem[];
 }
-
-const TONE_COLORS: Record<FollowerInsightItem['tone'], string> = {
-  green: 'var(--sketch-positive-green)',
-  amber: 'var(--sketch-warning-amber)',
-  blue: 'var(--sketch-link-blue)',
-  purple: 'var(--sketch-purple-text)',
-};
 
 export function FollowerInsightsCard({ insights }: FollowerInsightsCardProps) {
   if (insights.length === 0) {
     return null;
   }
 
+  const lead = insights[0];
+
   return (
-    <SketchCard variant="raised" data-testid="follower-insights-card">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600 }}>近 7 天数据解读</h2>
-          <span style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
-            本地实时计算 · 不消耗额度
+    <details
+      className="sketch-disclosure"
+      data-testid="follower-insights-card"
+    >
+      <summary className="sketch-disclosure-summary">
+        <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '8px', minWidth: 0, flex: 1 }}>
+          <strong style={{ fontSize: '12.5px', fontWeight: 600, flexShrink: 0 }}>
+            近 7 天数据解读
+          </strong>
+          <span
+            style={{
+              fontSize: '12px',
+              color: 'var(--sketch-ink-muted)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {lead.prefix}
+            <strong style={{ color: 'var(--sketch-ink)', fontWeight: 600 }}>
+              {lead.highlight}
+            </strong>
+            {lead.suffix}
           </span>
-        </div>
+        </span>
+        <span style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)', flexShrink: 0 }}>
+          共 {insights.length} 条
+        </span>
+      </summary>
+
+      <div className="sketch-disclosure-body">
         <ul
           style={{
             listStyle: 'none',
@@ -33,7 +50,7 @@ export function FollowerInsightsCard({ insights }: FollowerInsightsCardProps) {
             padding: 0,
             display: 'flex',
             flexDirection: 'column',
-            gap: '8px',
+            gap: '6px',
           }}
         >
           {insights.map((item) => (
@@ -43,17 +60,13 @@ export function FollowerInsightsCard({ insights }: FollowerInsightsCardProps) {
                 display: 'flex',
                 alignItems: 'baseline',
                 gap: '8px',
-                fontSize: '13px',
+                fontSize: '12.5px',
                 lineHeight: 1.5,
               }}
             >
               <span
-                className="sketch-badge"
-                style={{
-                  borderColor: TONE_COLORS[item.tone],
-                  color: TONE_COLORS[item.tone],
-                  flexShrink: 0,
-                }}
+                className="sketch-badge sketch-badge--muted"
+                style={{ flexShrink: 0 }}
               >
                 {item.tag}
               </span>
@@ -68,6 +81,6 @@ export function FollowerInsightsCard({ insights }: FollowerInsightsCardProps) {
           ))}
         </ul>
       </div>
-    </SketchCard>
+    </details>
   );
 }

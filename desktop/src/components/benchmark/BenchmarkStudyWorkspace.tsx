@@ -10,10 +10,81 @@ import { KeySetupPrompt, SketchButton, SketchCard } from '../sketchbook';
 import {
   BENCHMARK_NOTE_STARTERS,
   extractBenchmarkTimestamps,
+  formatClock,
 } from '../../domain/benchmark';
 
 export type StudyTab = 'notes' | 'transcript' | 'ai';
 export type StudySaveStatus = 'idle' | 'typing' | 'saving' | 'saved' | 'error';
+
+interface ParsedTranscriptLine {
+  raw: string;
+  seconds: number | null;
+  clockLabel: string | null;
+  body: string;
+}
+
+function parseTranscriptLines(transcript: string): ParsedTranscriptLine[] {
+  const lines = transcript
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const timePrefixRe =
+    /^[\[(【]?(\d{1,3}):(\d{2})(?::(\d{2}))?(?:\s*[-–~]\s*\d{1,3}:\d{2}(?::\d{2})?)?[\])】]?\s*(.*)$/;
+
+  return lines.map((raw) => {
+    const m = timePrefixRe.exec(raw);
+    if (!m) {
+      return { raw, seconds: null, clockLabel: null, body: raw };
+    }
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const c = m[3] !== undefined ? Number(m[3]) : null;
+    if ((c !== null && (b >= 60 || c >= 60)) || (c === null && b >= 60)) {
+      return { raw, seconds: null, clockLabel: null, body: raw };
+    }
+    const sec = c !== null ? a * 3600 + b * 60 + c : a * 60 + b;
+    return {
+      raw,
+      seconds: sec,
+      clockLabel: formatClock(sec),
+      body: m[4]?.trim() || raw,
+    };
+  });
+}
+
+interface ParsedAiModule {
+  indexLabel: string;
+  heading: string;
+  body: string;
+}
+
+function parseAiModules(aiBreakdown: string): ParsedAiModule[] {
+  const trimmed = aiBreakdown.trim();
+  if (!trimmed) return [];
+  const headerRe = /(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?([1-9][.、．]\s*[^\n*]+)(?:\*\*)?/g;
+  const matches: Array<{ start: number; end: number; heading: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = headerRe.exec(trimmed)) !== null) {
+    const cleanHeading = m[1].replace(/[:：]\s*$/, '').trim();
+    matches.push({
+      start: m.index,
+      end: m.index + m[0].length,
+      heading: cleanHeading,
+    });
+  }
+  if (matches.length < 2) return [];
+
+  return matches.map((cur, idx) => {
+    const nextStart = idx + 1 < matches.length ? matches[idx + 1].start : trimmed.length;
+    const rawBody = trimmed.slice(cur.end, nextStart).trim();
+    const numMatch = /^(\d+)/.exec(cur.heading);
+    return {
+      indexLabel: numMatch ? `0${numMatch[1]}` : `0${idx + 1}`,
+      heading: cur.heading,
+      body: rawBody,
+    };
+  });
+}
 
 export interface BenchmarkStudyWorkspaceProps {
   video: BenchmarkVideoDto;
@@ -62,6 +133,15 @@ export function BenchmarkStudyWorkspace({
   const analyzing = Boolean(analyzingById[video.id]);
 
   const timestamps = useMemo(() => extractBenchmarkTimestamps(notesDraft), [notesDraft]);
+  const transcriptLines = useMemo(
+    () => parseTranscriptLines(video.transcript),
+    [video.transcript],
+  );
+  const aiModules = useMemo(
+    () => parseAiModules(video.aiBreakdown),
+    [video.aiBreakdown],
+  );
+
   const hasLocalVideo =
     video.downloadState === 'ready' &&
     Boolean(video.localVideoFilename || video.playbackUrl);
@@ -92,6 +172,14 @@ export function BenchmarkStudyWorkspace({
     if (!clean) return;
     const prefix = notesDraft.trim() ? `${notesDraft.replace(/\s+$/, '')}\n\n` : '';
     onNotesChange(`${prefix}${heading}\n${clean}`);
+    onTabChange('notes');
+    requestAnimationFrame(() => notesTextareaRef.current?.focus());
+  };
+
+  const handleQuoteTranscriptLine = (line: ParsedTranscriptLine) => {
+    const prefix = notesDraft.trim() ? `${notesDraft.replace(/\s+$/, '')}\n` : '';
+    const quote = line.clockLabel ? `[${line.clockLabel}] 「${line.body}」` : `· 「${line.body}」`;
+    onNotesChange(`${prefix}${quote}`);
     onTabChange('notes');
     requestAnimationFrame(() => notesTextareaRef.current?.focus());
   };
@@ -189,7 +277,7 @@ export function BenchmarkStudyWorkspace({
               onClick={() => onTabChange('notes')}
               data-testid="study-tab-notes"
             >
-              拆解笔记
+              拆解笔记{timestamps.length > 0 ? ` (${timestamps.length})` : ''}
             </button>
             <button
               type="button"
@@ -235,7 +323,10 @@ export function BenchmarkStudyWorkspace({
         </div>
 
         {activeTab === 'notes' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="study-panel-notes">
+          <div
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            data-testid="study-panel-notes"
+          >
             {timestamps.length > 0 ? (
               <div className="sketch-chip-row" data-testid="benchmark-timestamp-pills">
                 {timestamps.map((ts) => (
@@ -275,8 +366,8 @@ export function BenchmarkStudyWorkspace({
             <textarea
               ref={notesTextareaRef}
               className="wb-textarea"
-              style={{ minHeight: 160 }}
-              placeholder="边看边记（⌘T / Ctrl+T 插入当前时间码，点击上方胶囊可跳播）…"
+              style={{ minHeight: 220 }}
+              placeholder="边看边记（⌘T / Ctrl+T 插入当前时间码，点击上方或时间轴上的打点可跳播）…"
               value={notesDraft}
               onChange={(e) => onNotesChange(e.target.value)}
               onBlur={onBlurFlush}
@@ -284,7 +375,10 @@ export function BenchmarkStudyWorkspace({
             />
           </div>
         ) : activeTab === 'transcript' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="study-panel-transcript">
+          <div
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            data-testid="study-panel-transcript"
+          >
             {!aiConfigured || needsAiKeyError ? (
               <KeySetupPrompt
                 kind="ai"
@@ -323,7 +417,7 @@ export function BenchmarkStudyWorkspace({
                       size="sm"
                       onClick={() => void handleCopyText('transcript', video.transcript)}
                     >
-                      {copiedKey === 'transcript' ? '已复制 ✓' : '复制'}
+                      {copiedKey === 'transcript' ? '已复制 ✓' : '复制全文'}
                     </SketchButton>
                     <SketchButton
                       variant="quiet"
@@ -333,7 +427,7 @@ export function BenchmarkStudyWorkspace({
                       }
                       data-testid="benchmark-transcript-to-notes-btn"
                     >
-                      写入笔记
+                      全文写入笔记
                     </SketchButton>
                   </>
                 ) : null}
@@ -361,29 +455,48 @@ export function BenchmarkStudyWorkspace({
             ) : null}
 
             {hasTranscript ? (
-              <pre
+              <div className="wb-transcript-list" data-testid="benchmark-transcript-text">
+                {transcriptLines.map((line, idx) => (
+                  <div key={`${idx}-${line.raw.slice(0, 12)}`} className="wb-transcript-line">
+                    {line.seconds !== null && line.clockLabel ? (
+                      <button
+                        type="button"
+                        className="wb-timestamp-pill tabular-nums"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => onSeekToSeconds(line.seconds!)}
+                      >
+                        ▶ {line.clockLabel}
+                      </button>
+                    ) : null}
+                    <span className="wb-transcript-line-body">{line.body}</span>
+                    <button
+                      type="button"
+                      className="wb-transcript-quote-btn"
+                      title="引用此句到拆解笔记"
+                      onClick={() => handleQuoteTranscriptLine(line)}
+                    >
+                      + 引用
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p
                 style={{
                   margin: 0,
-                  padding: 12,
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--sketch-ink-faint)',
-                  backgroundColor: 'var(--sketch-subtle-paper)',
-                  whiteSpace: 'pre-wrap',
                   fontSize: 'var(--text-secondary)',
-                  lineHeight: 1.6,
+                  color: 'var(--sketch-ink-muted)',
                 }}
-                data-testid="benchmark-transcript-text"
               >
-                {video.transcript}
-              </pre>
-            ) : (
-              <p style={{ margin: 0, fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}>
-                通过本地 ffmpeg 切片提取 16kHz 单声道音频并生成带时间段的口播逐字稿。
+                通过本地 ffmpeg 切片提取 16kHz 单声道音频并生成可点播跳帧的口播逐字稿。
               </p>
             )}
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="study-panel-ai">
+          <div
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            data-testid="study-panel-ai"
+          >
             {!aiConfigured || needsAiKeyError ? (
               <KeySetupPrompt
                 kind="ai"
@@ -415,7 +528,7 @@ export function BenchmarkStudyWorkspace({
                       size="sm"
                       onClick={() => void handleCopyText('ai', video.aiBreakdown)}
                     >
-                      {copiedKey === 'ai' ? '已复制 ✓' : '复制'}
+                      {copiedKey === 'ai' ? '已复制 ✓' : '复制全文'}
                     </SketchButton>
                     <SketchButton
                       variant="quiet"
@@ -425,14 +538,16 @@ export function BenchmarkStudyWorkspace({
                       }
                       data-testid="benchmark-ai-to-notes-btn"
                     >
-                      写入笔记
+                      全部写入笔记
                     </SketchButton>
                   </>
                 ) : null}
               </div>
 
               <span style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>
-                {hasTranscript ? '将结合口播逐字稿与作品信息拆解' : '未转写口播，将基于标题与简介拆解'}
+                {hasTranscript
+                  ? '将结合口播逐字稿与作品信息拆解'
+                  : '未转写口播，将基于标题与简介拆解'}
               </span>
             </div>
 
@@ -443,24 +558,52 @@ export function BenchmarkStudyWorkspace({
             ) : null}
 
             {hasAiBreakdown ? (
-              <pre
-                style={{
-                  margin: 0,
-                  padding: 12,
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--sketch-ink-faint)',
-                  backgroundColor: 'var(--sketch-subtle-paper)',
-                  whiteSpace: 'pre-wrap',
-                  fontSize: 'var(--text-secondary)',
-                  lineHeight: 1.6,
-                }}
-                data-testid="benchmark-ai-breakdown-text"
-              >
-                {video.aiBreakdown}
-              </pre>
+              aiModules.length >= 2 ? (
+                <div className="wb-ai-module-stack" data-testid="benchmark-ai-breakdown-text">
+                  {aiModules.map((mod) => (
+                    <div key={mod.heading} className="wb-ai-module-card">
+                      <div className="wb-ai-module-head">
+                        <strong className="wb-ai-module-title">{mod.heading}</strong>
+                        <SketchButton
+                          variant="quiet"
+                          size="sm"
+                          onClick={() =>
+                            handleAppendSectionToNotes(`【${mod.heading}】`, mod.body)
+                          }
+                        >
+                          + 采纳此模块
+                        </SketchButton>
+                      </div>
+                      <div className="wb-ai-module-body">{mod.body}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: 12,
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--sketch-ink-faint)',
+                    backgroundColor: 'var(--sketch-subtle-paper)',
+                    whiteSpace: 'pre-wrap',
+                    fontSize: 'var(--text-secondary)',
+                    lineHeight: 1.6,
+                  }}
+                  data-testid="benchmark-ai-breakdown-text"
+                >
+                  {video.aiBreakdown}
+                </pre>
+              )
             ) : (
               <SketchCard variant="subtle">
-                <div style={{ fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)', lineHeight: 1.6 }}>
+                <div
+                  style={{
+                    fontSize: 'var(--text-secondary)',
+                    color: 'var(--sketch-ink-muted)',
+                    lineHeight: 1.6,
+                  }}
+                >
                   <strong style={{ color: 'var(--sketch-ink)' }}>5 模块结构拆解涵盖：</strong>
                   <div>1. 前 3 秒钩子与留人机制</div>
                   <div>2. 内容结构与节奏脉络</div>

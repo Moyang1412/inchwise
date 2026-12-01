@@ -482,6 +482,13 @@ pub fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
+pub(crate) fn is_tun_fake_ip(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(v4) if {
+        let [b0, b1, _, _] = v4.octets();
+        b0 == 198 && (18..=19).contains(&b1)
+    })
+}
+
 fn parse_inet_aton_part(part: &str) -> Option<u32> {
     if part.is_empty() {
         return None;
@@ -624,11 +631,16 @@ impl SsrfSafeDnsResolver {
 
     pub async fn resolve_and_validate(&self, host: &str) -> Result<Vec<SocketAddr>, MediaError> {
         let clean = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if is_blocked_host(&clean) {
+            return Err(MediaError::NotAllowed(format!(
+                "SSRF blocked host '{clean}'"
+            )));
+        }
         if let Some(ref overrides) = self.test_overrides {
             if let Some(addrs) = overrides.get(&clean) {
                 if !self.allow_loopback_for_test {
                     for addr in addrs {
-                        if is_blocked_ip(addr.ip()) {
+                        if is_blocked_ip(addr.ip()) && !is_tun_fake_ip(addr.ip()) {
                             return Err(MediaError::NotAllowed(format!(
                                 "SSRF blocked resolved IP {} for '{}'",
                                 addr.ip(),
@@ -641,12 +653,6 @@ impl SsrfSafeDnsResolver {
             }
         }
 
-        if is_blocked_host(&clean) {
-            return Err(MediaError::NotAllowed(format!(
-                "SSRF blocked host '{clean}'"
-            )));
-        }
-
         let resolved: Vec<SocketAddr> = tokio::net::lookup_host((clean.as_str(), 0))
             .await
             .map_err(|err| MediaError::Network(format!("DNS lookup failed for '{clean}': {err}")))?
@@ -657,7 +663,7 @@ impl SsrfSafeDnsResolver {
             )));
         }
         for addr in &resolved {
-            if is_blocked_ip(addr.ip()) {
+            if is_blocked_ip(addr.ip()) && !is_tun_fake_ip(addr.ip()) {
                 return Err(MediaError::NotAllowed(format!(
                     "SSRF blocked resolved IP {} for '{}'",
                     addr.ip(),
@@ -2027,4 +2033,48 @@ async fn run_ytdlp_with_process_tree_kill(
 
 pub fn benchmark_videos_dir(workspace_root: &Path) -> PathBuf {
     workspace_root.join(BENCHMARK_VIDEOS_SUBDIR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tun_fake_ip_is_only_ipv4_benchmark_range() {
+        assert!(is_tun_fake_ip("198.18.1.246".parse().unwrap()));
+        assert!(is_tun_fake_ip("198.19.255.255".parse().unwrap()));
+        assert!(!is_tun_fake_ip("::ffff:198.18.1.246".parse().unwrap()));
+        assert!(!is_tun_fake_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_blocked_ip("198.18.1.1".parse().unwrap()));
+        assert!(is_blocked_host("198.18.1.1"));
+        assert!(is_blocked_ip("::ffff:198.18.1.1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn ssrf_dns_allows_tun_fake_ip_only_for_domain() {
+        let mut overrides = HashMap::new();
+        overrides.insert(
+            "cdn.example.com".into(),
+            vec![SocketAddr::new("198.18.1.246".parse().unwrap(), 443)],
+        );
+        let resolver = SsrfSafeDnsResolver::new_for_test(overrides, false);
+        assert!(resolver.resolve_and_validate("cdn.example.com").await.is_ok());
+
+        for ip in ["127.0.0.1", "169.254.169.254"] {
+            let mut blocked = HashMap::new();
+            blocked.insert(
+                "cdn.example.com".into(),
+                vec![SocketAddr::new(ip.parse().unwrap(), 443)],
+            );
+            let resolver = SsrfSafeDnsResolver::new_for_test(blocked, false);
+            assert!(matches!(
+                resolver.resolve_and_validate("cdn.example.com").await,
+                Err(MediaError::NotAllowed(_))
+            ));
+        }
+        assert!(matches!(
+            resolver.resolve_and_validate("198.18.1.1").await,
+            Err(MediaError::NotAllowed(_))
+        ));
+    }
 }

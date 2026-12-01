@@ -10,8 +10,8 @@ pub const MONTHLY_REQUEST_LIMIT: u32 = 5_000;
 pub const MONTHLY_BUDGET_TEXT: &str = "50 美元";
 pub const ESTIMATED_COST_PER_REQUEST_USD: f64 = 0.01;
 
-/// All 31 TikHub business endpoints + 1 diagnostics endpoint (`get_user_info`).
-pub const KNOWN_TIKHUB_PATHS: [&str; 32] = [
+/// All 32 TikHub business endpoints + 1 diagnostics endpoint (`get_user_info`).
+pub const KNOWN_TIKHUB_PATHS: [&str; 33] = [
     // B站 (5)
     "/api/v1/bilibili/app/fetch_search_by_type",
     "/api/v1/bilibili/web/fetch_user_relation_stat",
@@ -30,6 +30,7 @@ pub const KNOWN_TIKHUB_PATHS: [&str; 32] = [
     "/api/v1/douyin/web/handler_user_profile",
     "/api/v1/douyin/web/handler_user_profile_v2",
     "/api/v1/douyin/web/fetch_user_post_videos",
+    "/api/v1/douyin/app/v3/fetch_user_post_videos",
     "/api/v1/douyin/web/fetch_one_video_by_share_url",
     // 视频号 (5)
     "/api/v1/wechat_search/v2/fetch_search",
@@ -94,9 +95,7 @@ impl BudgetLedger {
                 return Ok((0, MONTHLY_REQUEST_LIMIT));
             }
             Err(err) => {
-                return Err(GatewayError::Message(format!(
-                    "无法读取预算目录：{err}"
-                )));
+                return Err(GatewayError::Message(format!("无法读取预算目录：{err}")));
             }
         }
 
@@ -160,9 +159,8 @@ impl BudgetLedger {
         }
 
         let next = used + 1;
-        let payload = serde_json::to_vec(&next).map_err(|err| {
-            GatewayError::Message(format!("无法编码本月额度记录：{err}"))
-        })?;
+        let payload = serde_json::to_vec(&next)
+            .map_err(|err| GatewayError::Message(format!("无法编码本月额度记录：{err}")))?;
         atomic_write_0600(&file_path, &payload)?;
         Ok(next)
     }
@@ -173,7 +171,10 @@ impl BudgetLedger {
     }
 }
 
-pub fn resolve_budget_root(app_root: &Path, is_isolated_root: bool) -> Result<PathBuf, GatewayError> {
+pub fn resolve_budget_root(
+    app_root: &Path,
+    is_isolated_root: bool,
+) -> Result<PathBuf, GatewayError> {
     let new_path = app_root.join("budget");
     if is_isolated_root {
         return Ok(new_path);
@@ -217,11 +218,13 @@ pub fn resolve_budget_root(app_root: &Path, is_isolated_root: bool) -> Result<Pa
                 new_path.display()
             )))
         }
-        (Some(old), Some(new)) if old.is_dir() && new.is_dir() => Err(GatewayError::Message(format!(
-            "发现两份额度记录，为了不超支已暂停查询：{} 和 {}。保留一份后再试。",
-            legacy_path.display(),
-            new_path.display()
-        ))),
+        (Some(old), Some(new)) if old.is_dir() && new.is_dir() => {
+            Err(GatewayError::Message(format!(
+                "发现两份额度记录，为了不超支已暂停查询：{} 和 {}。保留一份后再试。",
+                legacy_path.display(),
+                new_path.display()
+            )))
+        }
         (Some(old), None) if old.is_dir() => Ok(legacy_path),
         (Some(_), _) => Err(GatewayError::Message(
             "旧额度路径类型冲突，已暂停查询。".to_string(),
@@ -231,12 +234,10 @@ pub fn resolve_budget_root(app_root: &Path, is_isolated_root: bool) -> Result<Pa
 }
 
 fn read_month_count(path: &Path) -> Result<u32, GatewayError> {
-    let bytes = std::fs::read(path).map_err(|err| {
-        GatewayError::Message(format!("预算记录不可读，未发送请求：{err}"))
-    })?;
-    let parsed: i64 = serde_json::from_slice(&bytes).map_err(|_| {
-        GatewayError::Message("本月额度记录格式无效。".to_string())
-    })?;
+    let bytes = std::fs::read(path)
+        .map_err(|err| GatewayError::Message(format!("预算记录不可读，未发送请求：{err}")))?;
+    let parsed: i64 = serde_json::from_slice(&bytes)
+        .map_err(|_| GatewayError::Message("本月额度记录格式无效。".to_string()))?;
     if parsed < 0 || parsed > i64::from(u32::MAX) {
         return Err(GatewayError::Message("本月额度记录数值无效。".to_string()));
     }
@@ -251,23 +252,21 @@ fn ensure_budget_dir(dir: &Path) -> Result<(), GatewayError> {
             ));
         }
     }
-    std::fs::create_dir_all(dir).map_err(|err| {
-        GatewayError::Message(format!("无法创建预算目录：{err}"))
-    })?;
+    std::fs::create_dir_all(dir)
+        .map_err(|err| GatewayError::Message(format!("无法创建预算目录：{err}")))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|err| {
-            GatewayError::Message(format!("无法设置预算目录权限：{err}"))
-        })?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|err| GatewayError::Message(format!("无法设置预算目录权限：{err}")))?;
     }
     Ok(())
 }
 
 fn atomic_write_0600(target: &Path, bytes: &[u8]) -> Result<(), GatewayError> {
-    let parent = target.parent().ok_or_else(|| {
-        GatewayError::Message("预算文件缺少父目录。".to_string())
-    })?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| GatewayError::Message("预算文件缺少父目录。".to_string()))?;
     let tmp_name = format!(
         ".budget.{}-{}.tmp",
         std::process::id(),
@@ -311,9 +310,7 @@ fn atomic_write_0600(target: &Path, bytes: &[u8]) -> Result<(), GatewayError> {
                     ok = true;
                     break;
                 }
-                Err(err)
-                    if err.kind() == std::io::ErrorKind::PermissionDenied && attempt < 3 =>
-                {
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied && attempt < 3 => {
                     last_err = Some(err);
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
@@ -362,9 +359,8 @@ impl BudgetFileLock {
             use std::ffi::CString;
             use std::os::unix::ffi::OsStrExt;
 
-            let c_path = CString::new(lock_path.as_os_str().as_bytes()).map_err(|_| {
-                GatewayError::Message("预算锁路径包含空字符。".to_string())
-            })?;
+            let c_path = CString::new(lock_path.as_os_str().as_bytes())
+                .map_err(|_| GatewayError::Message("预算锁路径包含空字符。".to_string()))?;
             let fd = unsafe {
                 libc::open(
                     c_path.as_ptr(),
@@ -422,16 +418,8 @@ impl BudgetFileLock {
 
             let handle = file.as_raw_handle() as HANDLE;
             let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-            let ok = unsafe {
-                LockFileEx(
-                    handle,
-                    LOCKFILE_EXCLUSIVE_LOCK,
-                    0,
-                    1,
-                    0,
-                    &mut overlapped,
-                )
-            };
+            let ok =
+                unsafe { LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &mut overlapped) };
             if ok == 0 {
                 let err = std::io::Error::last_os_error();
                 return Err(GatewayError::Message(format!(

@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
 import {
@@ -16,7 +17,12 @@ import {
   type MediaDownloadProgressEvent,
 } from '../../api';
 import { SketchButton, SketchCard } from '../sketchbook';
-import { formatClock, formatFileSize } from '../../domain/benchmark';
+import {
+  formatClock,
+  formatFileSize,
+  type BenchmarkTimestamp,
+} from '../../domain/benchmark';
+import { isEditableElement } from '../../state/navigation';
 
 const SPEED_OPTIONS = [0.5, 1, 1.25, 1.5, 2] as const;
 
@@ -25,8 +31,10 @@ export interface BenchmarkVideoStageProps {
   downloadProgress: MediaDownloadProgressEvent | null;
   ytDlpReady: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
+  timestamps?: BenchmarkTimestamp[];
   isShortcutActive: boolean;
   onInsertTimestamp: (seconds: number) => void;
+  onSeekToSeconds?: (seconds: number) => void;
   onClearDownloadProgress?: (videoId: string) => void;
   onStageNotice?: (msg: string) => void;
 }
@@ -36,16 +44,21 @@ export function BenchmarkVideoStage({
   downloadProgress,
   ytDlpReady,
   videoRef,
+  timestamps = [],
   isShortcutActive,
   onInsertTimestamp,
+  onSeekToSeconds,
   onClearDownloadProgress,
   onStageNotice,
 }: BenchmarkVideoStageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scrubberRef = useRef<HTMLDivElement | null>(null);
   const localBlobUrlsRef = useRef<Record<string, string>>({});
   const currentTimeRef = useRef(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(video.durationSeconds ?? 0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [dragging, setDragging] = useState(false);
   const [showPathInput, setShowPathInput] = useState(false);
@@ -59,11 +72,18 @@ export function BenchmarkVideoStage({
     currentTimeRef.current = 0;
     setCurrentTime(0);
     setDuration(video.durationSeconds ?? 0);
+    setIsPlaying(false);
+    setIsPortrait(
+      video.platform === '抖音' ||
+        video.platform === 'TikTok' ||
+        video.platform === '小红书' ||
+        video.platform === '视频号',
+    );
     setPlaybackRate(1);
     setConfirmRemoveLocal(false);
     setShowPathInput(false);
     setErrorMsg(null);
-  }, [video.id, video.durationSeconds]);
+  }, [video.id, video.durationSeconds, video.platform]);
 
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -85,7 +105,6 @@ export function BenchmarkVideoStage({
     };
   }, []);
 
-  // Native Tauri drag-drop listener when running in desktop shell
   const attachPath = useCallback(
     async (sourcePath: string, file?: File) => {
       const trimmed = sourcePath.trim();
@@ -181,19 +200,107 @@ export function BenchmarkVideoStage({
       : (downloadProgress?.state ?? video.downloadState);
   const hasReadyVideo = effectiveState === 'ready' && Boolean(effectiveSrc);
 
-  // Global ⌘T / Ctrl+T shortcut to insert [mm:ss] into notes
+  const togglePlayPause = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } else {
+      el.pause();
+    }
+  }, [videoRef]);
+
+  const seekAbsolute = useCallback(
+    (seconds: number) => {
+      const el = videoRef.current;
+      const maxSec = duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
+      const clamped = Math.max(0, Math.min(maxSec, seconds));
+      setCurrentTime(clamped);
+      if (el) {
+        try {
+          el.currentTime = clamped;
+        } catch {
+          // ignore in jsdom
+        }
+      }
+    },
+    [duration, videoRef],
+  );
+
+  const handleSeekOffset = useCallback(
+    (deltaSec: number) => {
+      const el = videoRef.current;
+      const base =
+        el && Number.isFinite(el.currentTime) ? el.currentTime : currentTimeRef.current;
+      seekAbsolute(base + deltaSec);
+    },
+    [seekAbsolute, videoRef],
+  );
+
+  // Global ⌘T / Ctrl+T shortcut to insert [mm:ss], plus Space / K (play/pause), J/L & ←/→ (±5s), and ,/. (±1/30s frame step)
   useEffect(() => {
     if (!isShortcutActive || !hasReadyVideo) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      if (e.key.toLowerCase() !== 't') return;
-      e.preventDefault();
-      const sec = videoRef.current?.currentTime ?? currentTimeRef.current;
-      onInsertTimestamp(sec);
+      if (document.querySelector('dialog[open]')) return;
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 't'
+      ) {
+        const isNotesTextarea =
+          targetEl?.tagName === 'TEXTAREA' &&
+          targetEl.getAttribute('data-testid') === 'benchmark-notes-textarea';
+        if (isEditableElement(e.target) && !isNotesTextarea) return;
+        e.preventDefault();
+        const sec = videoRef.current?.currentTime ?? currentTimeRef.current;
+        onInsertTimestamp(sec);
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey || isEditableElement(e.target)) return;
+      if (
+        targetEl &&
+        targetEl.closest(
+          'button, a, input, select, textarea, [role="button"], [role="tab"], [role="slider"]',
+        )
+      ) {
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (e.key === ' ' || lower === 'k') {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.key === 'ArrowLeft' || lower === 'j') {
+        e.preventDefault();
+        handleSeekOffset(-5);
+      } else if (e.key === 'ArrowRight' || lower === 'l') {
+        e.preventDefault();
+        handleSeekOffset(5);
+      } else if (e.key === ',') {
+        e.preventDefault();
+        videoRef.current?.pause();
+        handleSeekOffset(-1 / 30);
+      } else if (e.key === '.') {
+        e.preventDefault();
+        videoRef.current?.pause();
+        handleSeekOffset(1 / 30);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isShortcutActive, hasReadyVideo, onInsertTimestamp, videoRef]);
+  }, [
+    isShortcutActive,
+    hasReadyVideo,
+    onInsertTimestamp,
+    videoRef,
+    togglePlayPause,
+    handleSeekOffset,
+  ]);
 
   const handleSpeedChange = (rate: number) => {
     setPlaybackRate(rate);
@@ -206,19 +313,27 @@ export function BenchmarkVideoStage({
     }
   };
 
-  const handleSeekOffset = (deltaSec: number) => {
-    const el = videoRef.current;
-    const base = el && Number.isFinite(el.currentTime) ? el.currentTime : currentTime;
-    const maxSec = duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
-    const next = Math.max(0, Math.min(maxSec, base + deltaSec));
-    setCurrentTime(next);
-    if (el) {
-      try {
-        el.currentTime = next;
-      } catch {
-        // ignore in jsdom
-      }
-    }
+  const scrubFromClientX = (clientX: number) => {
+    const bar = scrubberRef.current;
+    if (!bar || duration <= 0) return;
+    const rect = bar.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    seekAbsolute(ratio * duration);
+  };
+
+  const handleScrubberPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (duration <= 0) return;
+    if ((e.target as HTMLElement | null)?.closest('.wb-scrubber-pin')) return;
+    e.preventDefault();
+    scrubFromClientX(e.clientX);
+    const onMove = (ev: PointerEvent) => scrubFromClientX(ev.clientX);
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
   const handleTriggerDownload = async () => {
@@ -296,9 +411,12 @@ export function BenchmarkVideoStage({
       ? Math.max(0.06, Math.min(1, downloadProgress.fraction))
       : 0.12;
 
+  const playRatio =
+    duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
+
   return (
-    <SketchCard variant="raised" data-testid="benchmark-video-stage">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <SketchCard variant="raised" className="wb-stage-card" data-testid="benchmark-video-stage">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
         <input
           ref={fileInputRef}
           type="file"
@@ -315,6 +433,7 @@ export function BenchmarkVideoStage({
           <>
             <div
               className="wb-stage-surface"
+              data-aspect={isPortrait ? 'portrait' : 'landscape'}
               data-dragging={dragging ? 'true' : 'false'}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -327,13 +446,22 @@ export function BenchmarkVideoStage({
                 ref={videoRef}
                 className="wb-stage-video"
                 src={effectiveSrc ?? undefined}
-                controls
                 preload="metadata"
+                playsInline
+                onClick={togglePlayPause}
                 data-testid="benchmark-video-player"
                 onLoadedMetadata={(e) => {
                   const d = e.currentTarget.duration;
                   if (Number.isFinite(d) && d > 0) setDuration(d);
+                  const vw = e.currentTarget.videoWidth;
+                  const vh = e.currentTarget.videoHeight;
+                  if (vw > 0 && vh > 0) {
+                    setIsPortrait(vh > vw);
+                  }
                 }}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onEnded={() => setIsPlaying(false)}
                 onTimeUpdate={(e) => {
                   if (Number.isFinite(e.currentTarget.currentTime)) {
                     setCurrentTime(e.currentTarget.currentTime);
@@ -347,23 +475,78 @@ export function BenchmarkVideoStage({
               />
             </div>
 
-            <div className="wb-player-controls" data-testid="benchmark-player-controls">
-              <div className="wb-inline-actions" role="group" aria-label="播放倍速">
-                {SPEED_OPTIONS.map((rate) => (
-                  <button
-                    key={rate}
-                    type="button"
-                    className="sketch-chip tabular-nums"
-                    aria-pressed={Math.abs(playbackRate - rate) < 0.01}
-                    onClick={() => handleSpeedChange(rate)}
-                    data-testid={`benchmark-speed-${rate}`}
-                  >
-                    {rate}×
-                  </button>
-                ))}
+            {/* Custom Sketchbook Timeline Scrubber with Note Timestamp Pins */}
+            <div
+              ref={scrubberRef}
+              className="wb-scrubber-wrap"
+              role="slider"
+              tabIndex={0}
+              aria-label="视频拉片时间轴"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(duration)}
+              aria-valuenow={Math.round(currentTime)}
+              onPointerDown={handleScrubberPointerDown}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  handleSeekOffset(-3);
+                } else if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  handleSeekOffset(3);
+                }
+              }}
+              data-testid="benchmark-timeline-scrubber"
+            >
+              <div className="wb-scrubber-track">
+                <div
+                  className="wb-scrubber-fill"
+                  style={{ width: `${(playRatio * 100).toFixed(2)}%` }}
+                />
+                <div
+                  className="wb-scrubber-thumb"
+                  style={{ left: `${(playRatio * 100).toFixed(2)}%` }}
+                />
               </div>
+              {duration > 0 && timestamps.length > 0
+                ? timestamps
+                    .filter((ts) => ts.seconds <= duration + 1)
+                    .map((ts) => {
+                      const pct = Math.max(
+                        0,
+                        Math.min(100, (ts.seconds / duration) * 100),
+                      );
+                      return (
+                        <button
+                          key={ts.token}
+                          type="button"
+                          className="wb-scrubber-pin"
+                          style={{ left: `${pct.toFixed(2)}%` }}
+                          title={`${ts.clock}${ts.snippet ? ` · ${ts.snippet}` : ''}`}
+                          aria-label={`跳至笔记打点 ${ts.clock}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onSeekToSeconds) onSeekToSeconds(ts.seconds);
+                            else seekAbsolute(ts.seconds);
+                          }}
+                          data-testid={`timeline-pin-${ts.clock}`}
+                        />
+                      );
+                    })
+                : null}
+            </div>
 
+            <div className="wb-player-controls" data-testid="benchmark-player-controls">
               <div className="wb-inline-actions">
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  aria-label={isPlaying ? '暂停播放' : '播放视频'}
+                  title="播放 / 暂停 (Space / K)"
+                  onClick={togglePlayPause}
+                  data-testid="benchmark-play-toggle"
+                >
+                  {isPlaying ? '⏸' : '▶'}
+                </SketchButton>
                 <SketchButton
                   variant="quiet"
                   size="sm"
@@ -382,11 +565,34 @@ export function BenchmarkVideoStage({
                 </SketchButton>
                 <span
                   className="sketch-mono tabular-nums"
-                  style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)', padding: '0 4px' }}
+                  style={{
+                    fontSize: 'var(--text-caption)',
+                    color: 'var(--sketch-ink)',
+                    fontWeight: 600,
+                    padding: '0 4px',
+                  }}
                   data-testid="benchmark-clock"
                 >
                   {formatClock(currentTime)} / {formatClock(duration)}
                 </span>
+              </div>
+
+              <div className="wb-inline-actions">
+                <div className="wb-inline-actions" role="group" aria-label="播放倍速">
+                  {SPEED_OPTIONS.map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      className="sketch-chip tabular-nums"
+                      style={{ padding: '2px 7px', minHeight: 24, fontSize: 11 }}
+                      aria-pressed={Math.abs(playbackRate - rate) < 0.01}
+                      onClick={() => handleSpeedChange(rate)}
+                      data-testid={`benchmark-speed-${rate}`}
+                    >
+                      {rate}×
+                    </button>
+                  ))}
+                </div>
                 <SketchButton
                   variant="primaryInk"
                   size="sm"
@@ -397,15 +603,23 @@ export function BenchmarkVideoStage({
                   }}
                   data-testid="benchmark-insert-timestamp-btn"
                 >
-                  插时间码
+                  插时间码 ⌘T
                 </SketchButton>
               </div>
             </div>
 
-            <div className="wb-toolbar-row" style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>
+            <div
+              className="wb-toolbar-row"
+              style={{
+                fontSize: '11px',
+                color: 'var(--sketch-ink-muted)',
+              }}
+            >
               <span className="tabular-nums">
-                本地文件：{video.localVideoFilename || '已导入视频'}
+                {video.localVideoFilename || '已缓存本地视频'}
                 {video.fileSizeBytes ? ` · ${formatFileSize(video.fileSizeBytes)}` : ''}
+                {' · '}
+                <span>快捷键：J/K/L 控速 · ,/. 逐帧 · ⌘T 打点</span>
               </span>
               <div className="wb-inline-actions">
                 <SketchButton
@@ -414,7 +628,7 @@ export function BenchmarkVideoStage({
                   onClick={() => fileInputRef.current?.click()}
                   data-testid="benchmark-replace-local-btn"
                 >
-                  替换本地视频…
+                  替换视频…
                 </SketchButton>
                 <SketchButton
                   variant="inline"
@@ -428,7 +642,10 @@ export function BenchmarkVideoStage({
             </div>
 
             {confirmRemoveLocal ? (
-              <div className="sketch-feedback sketch-feedback--error" data-testid="benchmark-remove-local-confirm">
+              <div
+                className="sketch-feedback sketch-feedback--error"
+                data-testid="benchmark-remove-local-confirm"
+              >
                 <div className="wb-toolbar-row">
                   <span>
                     仅删除本地视频释放空间，完整保留拆解笔记、口播逐字稿和 AI 拆解。
@@ -497,7 +714,12 @@ export function BenchmarkVideoStage({
             data-testid="benchmark-failed-strip"
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 220px' }}>
-              <strong style={{ fontSize: 'var(--text-secondary)', color: 'var(--sketch-negative-red)' }}>
+              <strong
+                style={{
+                  fontSize: 'var(--text-secondary)',
+                  color: 'var(--sketch-negative-red)',
+                }}
+              >
                 ⚠ 本地视频暂未下载成功
               </strong>
               <span style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>

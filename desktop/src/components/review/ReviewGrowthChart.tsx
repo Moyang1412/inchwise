@@ -4,11 +4,18 @@ import type { WorkGrowthComparisonResult } from '../../domain/workReview';
 
 export interface ReviewGrowthChartProps {
   growth: WorkGrowthComparisonResult;
+  verdictTone?: -1 | 0 | 1;
 }
 
-export function ReviewGrowthChart({ growth }: ReviewGrowthChartProps) {
+export function ReviewGrowthChart({ growth, verdictTone = 0 }: ReviewGrowthChartProps) {
   const titleId = useId();
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const lineColor =
+    verdictTone === 1
+      ? 'var(--sketch-positive-green)'
+      : verdictTone === -1
+        ? 'var(--sketch-warning-amber)'
+        : 'var(--sketch-brand-blue)';
 
   if (growth.hiddenOlderNoSamples) {
     return null;
@@ -157,7 +164,7 @@ export function ReviewGrowthChart({ growth }: ReviewGrowthChartProps) {
 
             <polyline
               fill="none"
-              stroke="var(--sketch-ink)"
+              stroke={lineColor}
               strokeWidth="2.2"
               strokeLinejoin="round"
               strokeLinecap="round"
@@ -165,19 +172,56 @@ export function ReviewGrowthChart({ growth }: ReviewGrowthChartProps) {
               data-testid="review-growth-own-line"
             />
 
-            {growth.points.map((pt, idx) => (
-              <circle
-                key={`${pt.ageHours}-${idx}`}
-                cx={toX(pt.ageHours)}
-                cy={toY(pt.value)}
-                r={hoverIndex === idx ? 5 : 3.5}
-                fill="var(--sketch-paper)"
-                stroke="var(--sketch-ink)"
-                strokeWidth="2"
-                onMouseEnter={() => setHoverIndex(idx)}
-                onMouseLeave={() => setHoverIndex(null)}
+            {hoveredPoint ? (
+              <line
+                x1={toX(hoveredPoint.ageHours)}
+                y1={padT}
+                x2={toX(hoveredPoint.ageHours)}
+                y2={padT + innerH}
+                stroke={lineColor}
+                strokeOpacity="0.4"
+                strokeDasharray="3 3"
+                strokeWidth="1.2"
               />
-            ))}
+            ) : null}
+
+            {growth.points.map((pt, idx) => {
+              const cx = toX(pt.ageHours);
+              const cy = toY(pt.value);
+              const isHovered = hoverIndex === idx;
+              const isTerminal = hoverIndex === null && idx === growth.points.length - 1;
+              return (
+                <g
+                  key={`${pt.ageHours}-${idx}`}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${Math.round(pt.ageHours)} 小时，${growth.basis} ${formatCompactNumber(pt.value)}`}
+                  onMouseEnter={() => setHoverIndex(idx)}
+                  onMouseLeave={() => setHoverIndex(null)}
+                  onFocus={() => setHoverIndex(idx)}
+                  onBlur={() => setHoverIndex(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setHoverIndex((cur) => (cur === idx ? null : idx));
+                    }
+                  }}
+                  style={{ cursor: 'pointer', outline: 'none' }}
+                >
+                  <circle cx={cx} cy={cy} r="18" fill="transparent" />
+                  {isHovered || isTerminal ? (
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={isHovered ? 4.5 : 3.5}
+                      fill={lineColor}
+                      stroke="var(--sketch-paper)"
+                      strokeWidth="2"
+                    />
+                  ) : null}
+                </g>
+              );
+            })}
           </svg>
         ) : null}
       </div>

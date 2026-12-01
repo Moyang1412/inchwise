@@ -124,15 +124,47 @@ export function ManualSnapshotForm({
   };
 
   return (
-    <SketchCard variant="raised" data-testid="manual-snapshot-form-card">
+    <SketchCard variant="subtle" className="sketch-compact-manual-card" data-testid="manual-snapshot-form-card">
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+        style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 600 }}>
-            {editTarget ? `编辑快照（原 ${editTarget.snapshot.date}）` : '手工录入快照'}
-          </h3>
+        <div className="sketch-manual-inline-row">
+          <span className="sketch-manual-inline-title">
+            {editTarget ? `编辑 ${editTarget.snapshot.date}` : '手动录入'}
+          </span>
+          <input
+            id={dateInputId}
+            type="text"
+            aria-label="统计日期"
+            className="sketch-input sketch-mono sketch-input--compact"
+            style={{ width: '112px' }}
+            value={dateRaw}
+            onChange={(e) => setDateRaw(e.target.value)}
+            placeholder="YYYY-MM-DD"
+            required
+            data-testid="manual-date-input"
+          />
+          <input
+            id={followersInputId}
+            type="text"
+            aria-label="粉丝数（支持 万/w/千/k）"
+            className="sketch-input sketch-input--compact"
+            style={{ flex: '1 1 160px', minWidth: '130px' }}
+            value={followersRaw}
+            onChange={(e) => setFollowersRaw(e.target.value)}
+            placeholder="粉丝数（如 1.2万 / 1.5w）"
+            required
+            data-testid="manual-followers-input"
+          />
+          <SketchButton
+            variant="inline"
+            size="sm"
+            onClick={() => setShowMoreFields((prev) => !prev)}
+            data-testid="manual-toggle-more-btn"
+          >
+            {showMoreFields ? '收起' : '更多字段'}
+          </SketchButton>
           {editTarget ? (
             <SketchButton
               variant="inline"
@@ -140,54 +172,23 @@ export function ManualSnapshotForm({
               onClick={onCancelEdit}
               data-testid="manual-cancel-edit-btn"
             >
-              取消编辑
+              取消
             </SketchButton>
           ) : null}
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: '10px',
-          }}
-        >
-          <div className="sketch-field">
-            <label htmlFor={dateInputId} className="sketch-field-label">
-              统计日期
-            </label>
-            <input
-              id={dateInputId}
-              type="text"
-              className="sketch-input sketch-mono"
-              value={dateRaw}
-              onChange={(e) => setDateRaw(e.target.value)}
-              placeholder="YYYY-MM-DD"
-              required
-              data-testid="manual-date-input"
-            />
-          </div>
-
-          <div className="sketch-field">
-            <label htmlFor={followersInputId} className="sketch-field-label">
-              粉丝数（支持 万/w/千/k）
-            </label>
-            <input
-              id={followersInputId}
-              type="text"
-              className="sketch-input"
-              value={followersRaw}
-              onChange={(e) => setFollowersRaw(e.target.value)}
-              placeholder="如 1.2万 / 12,345 / 1.2w / 2.5千"
-              required
-              data-testid="manual-followers-input"
-            />
-          </div>
+          <SketchButton
+            type="submit"
+            variant="primaryInk"
+            size="sm"
+            disabled={saving}
+            data-testid="manual-submit-btn"
+          >
+            {saving ? '保存中…' : editTarget ? '更新' : '保存'}
+          </SketchButton>
         </div>
 
         {existingSameDay ? (
           <div
-            style={{ fontSize: '12px', color: 'var(--sketch-warning-amber)' }}
+            style={{ fontSize: '11px', color: 'var(--sketch-warning-amber)' }}
             data-testid="manual-overwrite-hint"
           >
             该日已有记录（<TabularNumber value={existingSameDay.followers} format="integer" />{' '}
@@ -195,23 +196,12 @@ export function ManualSnapshotForm({
           </div>
         ) : null}
 
-        <div>
-          <SketchButton
-            variant="inline"
-            size="sm"
-            onClick={() => setShowMoreFields((prev) => !prev)}
-            data-testid="manual-toggle-more-btn"
-          >
-            {showMoreFields ? '收起更多字段' : '更多字段（播放 / 获赞 / 作品数）'}
-          </SketchButton>
-        </div>
-
         {showMoreFields ? (
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: '10px',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+              gap: '8px',
             }}
             data-testid="manual-extra-fields"
           >
@@ -222,7 +212,7 @@ export function ManualSnapshotForm({
               <input
                 id={viewsInputId}
                 type="text"
-                className="sketch-input"
+                className="sketch-input sketch-input--compact"
                 value={viewsRaw}
                 onChange={(e) => setViewsRaw(e.target.value)}
                 placeholder="可选，如 8.5万"
@@ -236,7 +226,7 @@ export function ManualSnapshotForm({
               <input
                 id={likesInputId}
                 type="text"
-                className="sketch-input"
+                className="sketch-input sketch-input--compact"
                 value={likesRaw}
                 onChange={(e) => setLikesRaw(e.target.value)}
                 placeholder="可选，如 3.2千"
@@ -250,7 +240,7 @@ export function ManualSnapshotForm({
               <input
                 id={worksInputId}
                 type="text"
-                className="sketch-input"
+                className="sketch-input sketch-input--compact"
                 value={worksRaw}
                 onChange={(e) => setWorksRaw(e.target.value)}
                 placeholder="可选整数"
@@ -275,18 +265,6 @@ export function ManualSnapshotForm({
             {okMsg}
           </div>
         ) : null}
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <SketchButton
-            type="submit"
-            variant="primaryInk"
-            size="sm"
-            disabled={saving}
-            data-testid="manual-submit-btn"
-          >
-            {saving ? '保存中…' : editTarget ? '更新快照' : '保存快照'}
-          </SketchButton>
-        </div>
       </form>
     </SketchCard>
   );

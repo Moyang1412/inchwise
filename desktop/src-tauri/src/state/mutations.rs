@@ -557,6 +557,35 @@ impl WorkspaceState {
             .insert("followerAttemptDays".into(), Value::Object(map));
     }
 
+    pub fn set_works_fetched_day(&mut self, account_id: &str, day: &str) {
+        let mut map = self
+            .raw
+            .get("worksFetchedDays")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        map.insert(account_id.to_string(), Value::String(day.to_string()));
+        self.raw
+            .insert("worksFetchedDays".into(), Value::Object(map));
+    }
+
+    fn clear_works_fetched_day(&mut self, account_id: &str) -> bool {
+        let Some(mut map) = self
+            .raw
+            .get("worksFetchedDays")
+            .and_then(|v| v.as_object())
+            .cloned()
+        else {
+            return false;
+        };
+        let removed = map.remove(account_id).is_some();
+        if removed {
+            self.raw
+                .insert("worksFetchedDays".into(), Value::Object(map));
+        }
+        removed
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn merge_follower_works(
         &mut self,
@@ -1170,6 +1199,7 @@ impl WorkspaceStore {
         let Some(mut acct) = self.state.find_account(id) else {
             return Err(StateError::Io("找不到这个账号。".into()));
         };
+        let original_platform = acct.platform.clone();
         if let Some(b) = brand {
             let clean = b.trim();
             if clean.is_empty() {
@@ -1203,6 +1233,9 @@ impl WorkspaceStore {
 
         let before = self.state.clone();
         self.state.upsert_account(&acct);
+        if acct.platform != original_platform {
+            self.state_mut().clear_works_fetched_day(id);
+        }
         if let Err(err) = self.persist("update_account") {
             *self.state_mut() = before;
             return Err(err);
@@ -1318,6 +1351,7 @@ impl WorkspaceStore {
             "followerWorksOwners",
             "followerWorksLists",
             "followerAttemptDays",
+            "worksFetchedDays",
             "platformBindings",
             "followerWorkHistory",
         ] {
@@ -1519,6 +1553,7 @@ impl WorkspaceStore {
         self.state
             .raw
             .insert("platformBindings".into(), Value::Object(bindings));
+        self.state_mut().clear_works_fetched_day(id);
 
         if let Err(err) = self.persist("bind_account") {
             *self.state_mut() = before;
@@ -1538,18 +1573,22 @@ impl WorkspaceStore {
             .and_then(|v| v.as_object())
             .cloned()
             .unwrap_or_default();
-        if bindings.remove(id).is_none() {
+        let before = self.state.clone();
+        let removed_binding = bindings.remove(id).is_some();
+        let removed_works = self.state_mut().clear_works_fetched_day(id);
+        if !removed_binding && !removed_works {
             return Ok(false);
         }
-        let before = self.state.clone();
-        self.state
-            .raw
-            .insert("platformBindings".into(), Value::Object(bindings));
+        if removed_binding {
+            self.state
+                .raw
+                .insert("platformBindings".into(), Value::Object(bindings));
+        }
         if let Err(err) = self.persist("unbind_account") {
             *self.state_mut() = before;
             return Err(err);
         }
-        Ok(true)
+        Ok(removed_binding)
     }
 
     pub fn prune_wechat_placeholder_zero_snapshots(&mut self) -> Result<usize, StateError> {

@@ -47,9 +47,6 @@ export function SettingsPage() {
           <h1 id="settings-page-title" className="sketch-page-title">
             设置
           </h1>
-          <p className="sketch-page-subtitle">
-            管理定时刷新、双主题外观（localStorage 隔离存储）、BYOK 数据网关、本地依赖环境及备份恢复。
-          </p>
         </div>
       </header>
 

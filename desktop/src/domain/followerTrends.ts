@@ -62,6 +62,12 @@ export interface PlatformTrendSeries {
   todayDelta: number | null;
 }
 
+export interface ContinuousDayMeta {
+  exact: boolean;
+  carriedPlatforms: string[];
+  anchoredPlatforms: string[];
+}
+
 export interface FollowerTrendResult {
   days: 7 | 30 | 90;
   today: string;
@@ -74,6 +80,12 @@ export interface FollowerTrendResult {
   baselineTotal: number | null;
   allTotals: Array<number | null>;
   allDailyDeltas: Array<number | null>;
+  continuousTotals: Array<number | null>;
+  continuousDailyDeltas: Array<number | null>;
+  continuousDayMeta: ContinuousDayMeta[];
+  continuousPeriodDelta: number | null;
+  continuousRangeGain: { value: number; fromDay: string } | null;
+  continuousTodayDelta: number | null;
   periodDelta: number | null;
   rangeGain: { value: number; fromDay: string } | null;
   todayDelta: number | null;
@@ -536,6 +548,122 @@ export function computeFollowerTrend(
     periodDelta === null ? computeRangeGain(allTotals, displayedDates) : null;
   const todayDelta = allDailyDeltas[allDailyDeltas.length - 1] ?? null;
 
+  // Continuous all-platforms total series:
+  // 1) Carry-forward last known snapshot when an account hasn't refreshed on day d yet
+  // 2) Baseline-anchor newly-bound accounts before their first snapshot to avoid fake vertical jumps
+  // Only populates days within [earliestSnapshotDate .. maxLatestDate] where at least one account has history <= d.
+  const sortedHistoryByAccount = new Map<string, Array<{ date: string; followers: number }>>();
+  for (const acc of filteredAccounts) {
+    const byDay = snapshotsByAccount.get(acc.id);
+    if (!byDay || byDay.size === 0) continue;
+    const entries = Array.from(byDay.values())
+      .map((s) => ({ date: s.date, followers: s.followers }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    sortedHistoryByAccount.set(acc.id, entries);
+  }
+
+  const accountsWithHistory = filteredAccounts.filter(
+    (acc) => (sortedHistoryByAccount.get(acc.id)?.length ?? 0) > 0,
+  );
+
+  const fullContinuousEntries = fullDates.map((d): {
+    total: number | null;
+    hasAnyExactOnDay: boolean;
+    meta: ContinuousDayMeta;
+  } => {
+    if (accountsWithHistory.length === 0 || !maxLatestDate || d > maxLatestDate) {
+      return {
+        total: null,
+        hasAnyExactOnDay: false,
+        meta: { exact: false, carriedPlatforms: [], anchoredPlatforms: [] },
+      };
+    }
+
+    let anyAccountExistedByDay = false;
+    for (const acc of accountsWithHistory) {
+      const hist = sortedHistoryByAccount.get(acc.id)!;
+      if (hist[0].date <= d) {
+        anyAccountExistedByDay = true;
+        break;
+      }
+    }
+    if (!anyAccountExistedByDay) {
+      return {
+        total: null,
+        hasAnyExactOnDay: false,
+        meta: { exact: false, carriedPlatforms: [], anchoredPlatforms: [] },
+      };
+    }
+
+    let sum = 0;
+    let hasAnyExactOnDay = false;
+    const carriedSet = new Set<string>();
+    const anchoredSet = new Set<string>();
+
+    for (const acc of accountsWithHistory) {
+      const plat = normalizePlatformName(acc.platform);
+      const exactSnap = snapshotsByAccount.get(acc.id)?.get(d);
+      if (exactSnap) {
+        sum += exactSnap.followers;
+        hasAnyExactOnDay = true;
+        continue;
+      }
+      const hist = sortedHistoryByAccount.get(acc.id)!;
+      if (hist[0].date > d) {
+        // Newly-bound account: anchor pre-history to first known count so delta = 0 (no fake cliff)
+        sum += hist[0].followers;
+        anchoredSet.add(plat);
+      } else {
+        // Carry forward the most recent snapshot <= d
+        let latestBefore = hist[0];
+        for (let i = hist.length - 1; i >= 0; i--) {
+          if (hist[i].date <= d) {
+            latestBefore = hist[i];
+            break;
+          }
+        }
+        sum += latestBefore.followers;
+        carriedSet.add(plat);
+      }
+    }
+
+    const carriedPlatforms = orderPlatforms(Array.from(carriedSet));
+    const anchoredPlatforms = orderPlatforms(Array.from(anchoredSet));
+    return {
+      total: sum,
+      hasAnyExactOnDay,
+      meta: {
+        exact: carriedPlatforms.length === 0 && anchoredPlatforms.length === 0,
+        carriedPlatforms,
+        anchoredPlatforms,
+      },
+    };
+  });
+
+  const fullContinuousTotals = fullContinuousEntries.map((e) => e.total);
+  const continuousTotals = fullContinuousTotals.slice(1);
+  const continuousBaseline = fullContinuousTotals[0];
+  const continuousDayMeta = fullContinuousEntries.slice(1).map((e) => e.meta);
+  const continuousDailyDeltas = continuousTotals.map((val, idx) => {
+    const prev = fullContinuousTotals[idx];
+    const hasExactToday = fullContinuousEntries[idx + 1].hasAnyExactOnDay;
+    if (val === null || prev === null) return null;
+    if (!hasExactToday && val === prev) return null;
+    return val - prev;
+  });
+
+  const lastContinuousTotal = continuousTotals[continuousTotals.length - 1] ?? null;
+  const continuousPeriodDelta =
+    lastContinuousTotal !== null && continuousBaseline !== null
+      ? lastContinuousTotal - continuousBaseline
+      : null;
+  const continuousRangeGain =
+    continuousPeriodDelta === null
+      ? computeRangeGain(continuousTotals, displayedDates)
+      : null;
+  const continuousTodayDelta =
+    continuousDailyDeltas[continuousDailyDeltas.length - 1] ?? null;
+
   // Late start note
   let lateStartNote: string | null = null;
   const firstNonNullIdx = allTotals.findIndex((v) => v !== null);
@@ -564,6 +692,12 @@ export function computeFollowerTrend(
     baselineTotal,
     allTotals,
     allDailyDeltas,
+    continuousTotals,
+    continuousDailyDeltas,
+    continuousDayMeta,
+    continuousPeriodDelta,
+    continuousRangeGain,
+    continuousTodayDelta,
     periodDelta,
     rangeGain,
     todayDelta,
@@ -596,8 +730,18 @@ export function computeFollowerMilestone(
   const remaining = Math.max(0, target - current);
   const progress = Math.max(0, Math.min(1, (current - previous) / step));
 
+  // Use a single consistent series across ETA, streak, and crossedOn:
+  // prefer strict allTotals/allDailyDeltas when recent 7 days have >= 2 strict deltas;
+  // otherwise use continuousTotals/continuousDailyDeltas so partial lagging accounts stay consistent.
+  const strictRecent7 = trend90.allDailyDeltas
+    .slice(-7)
+    .filter((d): d is number => d !== null);
+  const useStrict = strictRecent7.length >= 2;
+  const totals = useStrict ? trend90.allTotals : trend90.continuousTotals;
+  const deltas = useStrict ? trend90.allDailyDeltas : trend90.continuousDailyDeltas;
+
   // ETA based on last 7 days' non-null dailyDeltas
-  const recent7 = trend90.allDailyDeltas
+  const recent7 = deltas
     .slice(-7)
     .filter((d): d is number => d !== null);
   let etaDays: number | null = null;
@@ -613,8 +757,6 @@ export function computeFollowerMilestone(
 
   // Consecutive positive-gain streak walking backward (skip only trailing days without a total count)
   let streak = 0;
-  const totals = trend90.allTotals;
-  const deltas = trend90.allDailyDeltas;
   let idx = deltas.length - 1;
   if (totals.length === deltas.length) {
     while (idx >= 0 && totals[idx] === null) {
@@ -632,10 +774,9 @@ export function computeFollowerMilestone(
     idx -= 1;
   }
 
-  // Check if previous milestone was crossed within the last 3 displayed days
+  // Check if previous milestone was crossed within the last 3 displayed days (same series as ETA/streak)
   let crossedOn: string | null = null;
   if (previous > 0) {
-    const totals = trend90.allTotals;
     const startCheck = Math.max(1, totals.length - 3);
     for (let i = totals.length - 1; i >= startCheck; i--) {
       const nowVal = totals[i];

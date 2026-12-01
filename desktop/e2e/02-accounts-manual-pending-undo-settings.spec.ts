@@ -84,7 +84,9 @@ test.describe('E2E 02: Accounts, connect modal, manual snapshots, pending confli
     await page.getByTestId('connect-confirm-btn').click();
     await expect(page.getByTestId('account-detail-header')).toContainText('积微测试创作者');
 
-    // 3. Manual snapshot with Chinese unit "1.2万" -> 12,000
+    // 3. Bound account keeps manual form collapsed by default; expand and record "1.2万" -> 12,000
+    await expect(page.getByTestId('manual-followers-input')).toHaveCount(0);
+    await page.getByTestId('account-toggle-manual-btn').click();
     await page.getByTestId('manual-followers-input').fill('1.2万');
     await page.getByTestId('manual-submit-btn').click();
     await expect(page.getByTestId(`snapshot-row-${today}`)).toContainText('12,000');

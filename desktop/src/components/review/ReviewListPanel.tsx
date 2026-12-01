@@ -1,10 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   formatCompactNumber,
   LineArtEmptyState,
   PlatformLogo,
   SketchButton,
-  SketchCard,
 } from '../sketchbook';
 import {
   computeReviewPace,
@@ -39,6 +38,7 @@ export interface ReviewListPanelProps {
   onGotoAccounts: () => void;
   recentlyCompletedId: string | null;
   allCompletedNow: boolean;
+  resizer?: ReactNode;
 }
 
 export function ReviewListPanel({
@@ -66,7 +66,9 @@ export function ReviewListPanel({
   onGotoAccounts,
   recentlyCompletedId,
   allCompletedNow,
+  resizer,
 }: ReviewListPanelProps) {
+  const [failedCovers, setFailedCovers] = useState<Set<string>>(() => new Set());
   const reviewedCount = useMemo(
     () => brandWorks.filter((w) => w.hasReview).length,
     [brandWorks],
@@ -101,13 +103,27 @@ export function ReviewListPanel({
     Boolean(searchQuery.trim());
 
   return (
-    <aside className="wb-sidebar-panel" aria-label="作品复盘列表">
-      <SketchCard variant="raised" className="wb-sidebar-panel">
+    <aside className="wb-studio-list-pane" aria-label="作品复盘列表">
+      <div className="wb-studio-list-head" style={{ gap: 6 }}>
         <div className="wb-toolbar-row">
-          <strong className="tabular-nums" data-testid="review-progress-title">
-            {totalCount > 0 ? `已复盘 ${reviewedCount} / ${totalCount}` : '复盘'}
-          </strong>
-          <div className="wb-inline-actions">
+          <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6 }}>
+            <strong
+              className="tabular-nums"
+              style={{ fontSize: '14.5px', fontWeight: 650 }}
+              data-testid="review-progress-title"
+            >
+              {totalCount > 0 ? `已复盘 ${reviewedCount} / ${totalCount}` : '复盘'}
+            </strong>
+            {totalCount > 0 ? (
+              <span
+                className="tabular-nums"
+                style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}
+              >
+                {Math.round(fraction * 100)}%
+              </span>
+            ) : null}
+          </div>
+          <div className="wb-inline-actions" style={{ gap: 2 }}>
             <SketchButton
               variant="inline"
               size="sm"
@@ -129,22 +145,16 @@ export function ReviewListPanel({
 
         {totalCount > 0 ? (
           <>
-            <div className="wb-toolbar-row" style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>
-              <span className="tabular-nums">
-                {remainingCount > 0 ? `还剩 ${remainingCount} 条` : '全部写完了 🎉'}
-              </span>
-              <span className="tabular-nums">{Math.round(fraction * 100)}%</span>
-            </div>
             <div
               className="sketch-progress-track"
-              style={{ height: 6 }}
+              style={{ height: 4 }}
               role="progressbar"
               aria-valuenow={reviewedCount}
               aria-valuemin={0}
               aria-valuemax={totalCount}
             >
               <div
-                className="sketch-progress-fill"
+                className="sketch-progress-fill sketch-progress-fill--review"
                 style={{ width: `${Math.round(fraction * 100)}%` }}
               />
             </div>
@@ -156,113 +166,128 @@ export function ReviewListPanel({
           </>
         ) : null}
 
-        <div className="sketch-segmented-group" role="group" aria-label="复盘状态筛选">
-          <button
-            type="button"
-            className="sketch-segmented-btn"
-            aria-pressed={!onlyPending}
-            onClick={() => onToggleOnlyPending(false)}
-            data-testid="review-tab-all"
-          >
-            全部
-          </button>
-          <button
-            type="button"
-            className="sketch-segmented-btn tabular-nums"
-            aria-pressed={onlyPending}
-            onClick={() => onToggleOnlyPending(true)}
-            data-testid="review-tab-pending"
-          >
-            待复盘 {remainingCount}
-          </button>
-        </div>
+        <input
+          type="search"
+          className="sketch-input sketch-input--compact"
+          placeholder="搜索标题、作者或平台…"
+          value={searchQuery}
+          onChange={(e) => onSearchQueryChange(e.target.value)}
+          aria-label="搜索作品"
+          data-testid="review-search-input"
+        />
 
-        <div className="wb-filter-stack">
-          <div className="wb-filter-row">
-            {availableBrands.length >= 2 ? (
-              <select
-                className="sketch-select"
-                aria-label="按品牌筛选"
-                value={brandFilter ?? ''}
-                onChange={(e) => onBrandFilterChange(e.target.value || null)}
-                data-testid="review-filter-brand"
-              >
-                <option value="">全部账号</option>
-                {availableBrands.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
-            ) : null}
+        <div className="wb-toolbar-row" style={{ gap: 5 }}>
+          <div className="sketch-segmented-group" role="group" aria-label="复盘状态筛选">
+            <button
+              type="button"
+              className="sketch-segmented-btn"
+              aria-pressed={!onlyPending}
+              onClick={() => onToggleOnlyPending(false)}
+              data-testid="review-tab-all"
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              className="sketch-segmented-btn tabular-nums"
+              aria-pressed={onlyPending}
+              onClick={() => onToggleOnlyPending(true)}
+              data-testid="review-tab-pending"
+            >
+              待复盘 {remainingCount}
+            </button>
+          </div>
+
+          {availableBrands.length >= 2 ? (
             <select
               className="sketch-select"
-              aria-label="按平台筛选"
-              value={platformFilter ?? ''}
-              onChange={(e) => onPlatformFilterChange(e.target.value || null)}
-              data-testid="review-filter-platform"
+              style={{ minWidth: 0, flex: '1 1 78px', fontSize: 11.5 }}
+              aria-label="按品牌筛选"
+              value={brandFilter ?? ''}
+              onChange={(e) => onBrandFilterChange(e.target.value || null)}
+              data-testid="review-filter-brand"
             >
-              <option value="">全部平台</option>
-              {availablePlatforms.map((p) => (
-                <option key={p} value={p}>
-                  {p}
+              <option value="">全部账号</option>
+              {availableBrands.map((b) => (
+                <option key={b} value={b}>
+                  {b}
                 </option>
               ))}
             </select>
-            <select
-              className="sketch-select"
-              aria-label="按表现档位筛选"
-              value={performanceFilter}
-              onChange={(e) =>
-                onPerformanceFilterChange(e.target.value as ReviewPerformanceFilter)
-              }
-              data-testid="review-filter-performance"
-            >
-              <option value="all">全部表现</option>
-              <option value="outperform">跑赢平常 ↑</option>
-              <option value="underperform">低迷待诊 ↓</option>
-            </select>
-          </div>
-          <input
-            type="search"
-            className="sketch-input"
-            placeholder="搜索标题、作者或平台…"
-            value={searchQuery}
-            onChange={(e) => onSearchQueryChange(e.target.value)}
-            aria-label="搜索作品"
-            data-testid="review-search-input"
-          />
+          ) : null}
         </div>
-      </SketchCard>
 
-      {allWorks.length === 0 ? (
-        <SketchCard variant="raised">
-          <LineArtEmptyState
-            art="works"
-            title="还没有可复盘的作品"
-            subtitle="连接账号、取一次作品后，发过的视频会列在这里。"
-            action={{
-              label: '去账号连接平台',
-              onClick: onGotoAccounts,
-              prominent: true,
-            }}
-          />
-        </SketchCard>
-      ) : filteredWorks.length === 0 ? (
-        onlyPending && remainingCount === 0 && !hasActiveFilters ? (
-          <SketchCard variant="raised">
+        <div className="wb-filter-row" style={{ gap: 5 }}>
+          <select
+            className="sketch-select"
+            style={{ fontSize: 11.5, height: 26, minHeight: 26 }}
+            aria-label="按平台筛选"
+            value={platformFilter ?? ''}
+            onChange={(e) => onPlatformFilterChange(e.target.value || null)}
+            data-testid="review-filter-platform"
+          >
+            <option value="">全部平台</option>
+            {availablePlatforms.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+          <select
+            className="sketch-select"
+            style={{ fontSize: 11.5, height: 26, minHeight: 26 }}
+            aria-label="按表现档位筛选"
+            value={performanceFilter}
+            onChange={(e) =>
+              onPerformanceFilterChange(e.target.value as ReviewPerformanceFilter)
+            }
+            data-testid="review-filter-performance"
+          >
+            <option value="all">全部表现</option>
+            <option value="outperform">跑赢平常 ↑</option>
+            <option value="underperform">低迷待诊 ↓</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="wb-studio-list-scroll sketch-scrollable" data-testid="review-work-list">
+        {allWorks.length === 0 ? (
+          <div style={{ padding: '16px 8px' }}>
             <LineArtEmptyState
-              art="allDone"
-              title="全部复盘完成"
-              subtitle="这些视频都复盘过了。下一条发出来，记得回来写两句。"
+              art="works"
+              title="还没有可复盘的作品"
+              subtitle="连接账号、取一次作品后，发过的视频会列在这里。"
+              action={{
+                label: '去账号连接平台',
+                onClick: onGotoAccounts,
+                prominent: true,
+              }}
             />
-          </SketchCard>
-        ) : (
-          <SketchCard variant="raised">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
-              <p style={{ margin: 0, fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}>
-                当前筛选下没有匹配的视频。
-              </p>
+          </div>
+        ) : filteredWorks.length === 0 ? (
+          onlyPending && remainingCount === 0 && !hasActiveFilters ? (
+            <div style={{ padding: '16px 8px' }}>
+              <LineArtEmptyState
+                art="allDone"
+                title="全部复盘完成"
+                subtitle="这些视频都复盘过了。下一条发出来，记得回来写两句。"
+              />
+            </div>
+          ) : (
+            <div
+              style={{
+                padding: '16px 8px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                alignItems: 'center',
+              }}
+            >
+              <LineArtEmptyState
+                art="review"
+                title="没有符合筛选的作品"
+                subtitle="换个关键词或清空筛选试试。"
+              />
               <SketchButton
                 variant="quiet"
                 size="sm"
@@ -272,23 +297,20 @@ export function ReviewListPanel({
                 清除筛选
               </SketchButton>
             </div>
-          </SketchCard>
-        )
-      ) : (
-        <div className="wb-list-scroll sketch-scrollable" data-testid="review-work-list">
-          {groupedByDay.map((group) => (
-            <div key={group.dayKey} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          )
+        ) : (
+          groupedByDay.map((group) => (
+            <div key={group.dayKey} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div className="wb-day-group-label">{group.label}</div>
               {group.items.map((work) => {
                 const isSelected = work.id === selectedWorkId;
-                const timeText = formatWorkTimeHHmm(work.publishedAt);
                 const pace = computeReviewPace(work, allWorks);
-                const rightMetric =
+                const hhmm = formatWorkTimeHHmm(work.publishedAt);
+                const isCelebrating = recentlyCompletedId === work.id;
+                const metricText =
                   work.basisValue !== null
-                    ? work.basis === '赞'
-                      ? `${formatCompactNumber(work.basisValue)} 赞`
-                      : formatCompactNumber(work.basisValue)
-                    : '—';
+                    ? `${work.basis === '播放' ? '▶' : '♥'} ${formatCompactNumber(work.basisValue)}`
+                    : '';
 
                 return (
                   <button
@@ -302,40 +324,60 @@ export function ReviewListPanel({
                     <span
                       className="wb-review-mark"
                       data-done={work.hasReview ? 'true' : 'false'}
-                      data-celebrate={recentlyCompletedId === work.id ? 'true' : 'false'}
-                      aria-label={work.hasReview ? '已复盘' : '未复盘'}
+                      data-celebrate={isCelebrating ? 'true' : 'false'}
+                      aria-label={work.hasReview ? '已复盘' : '待复盘'}
                     >
                       {work.hasReview ? '✓' : ''}
                     </span>
+
+                    {work.coverUrl && !failedCovers.has(work.id) ? (
+                      <span className="wb-list-thumb" aria-hidden="true">
+                        <img
+                          src={work.coverUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedCovers((prev) => new Set(prev).add(work.id))
+                          }
+                        />
+                      </span>
+                    ) : null}
+
                     <div className="wb-list-row-body">
                       <span className="wb-list-row-title">{work.title}</span>
                       <div className="wb-list-row-sub">
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                          {timeText ? <span className="tabular-nums">{timeText}</span> : null}
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            minWidth: 0,
+                          }}
+                        >
                           <PlatformLogo platform={work.platform} size={13} />
-                          <span>{work.platform}</span>
-                          <span>· {work.brand}</span>
+                          <span className="tabular-nums">
+                            {metricText || work.platform}
+                            {hhmm ? ` · ${hhmm}` : ''}
+                          </span>
                         </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                          <span className="tabular-nums">{rightMetric}</span>
-                          {pace ? (
-                            <span
-                              className="wb-pace-pill tabular-nums"
-                              data-tone={pace.tone > 0 ? 'up' : 'down'}
-                            >
-                              {pace.label}
-                            </span>
-                          ) : null}
-                        </span>
+                        {pace ? (
+                          <span
+                            className="wb-pace-pill tabular-nums"
+                            data-tone={pace.tone > 0 ? 'up' : 'down'}
+                          >
+                            {pace.label}
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                   </button>
                 );
               })}
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
+      {resizer}
     </aside>
   );
 }

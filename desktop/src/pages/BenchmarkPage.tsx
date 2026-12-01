@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   addBenchmarkVideo,
   checkLocalEnvironment,
@@ -30,13 +30,13 @@ import {
   normalizePlatformName,
   PlatformLogo,
   SketchButton,
-  SketchCard,
+  SplitPaneResizer,
+  useResizablePaneWidth,
 } from '../components/sketchbook';
 import {
-  BENCHMARK_ACCOUNT_LIMIT,
-  BENCHMARK_VIDEO_LIMIT,
   BENCHMARK_VIDEO_PLATFORMS,
   computeBenchmarkAccountSummary,
+  extractBenchmarkTimestamps,
   fallbackBenchmarkTitle,
   formatClock,
   formatTimestampToken,
@@ -70,8 +70,14 @@ function writeSidebarTabPref(tab: SidebarTab): void {
 
 export function BenchmarkPage() {
   const { snapshot } = useWorkspace();
-  const { activeTab, isSetupWizardOpen, navigateTo } = useNavigation();
+  const {
+    activeTab,
+    isSetupWizardOpen,
+    selectedBenchmarkVideoId,
+    navigateTo,
+  } = useNavigation();
   const { setSchedulePrefill } = useSchedulePrefill();
+  const listPane = useResizablePaneWidth('benchmarkList', 292, 240, 420);
 
   const todayDay = getLocalTodayDay();
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => readSidebarTabPref());
@@ -83,7 +89,9 @@ export function BenchmarkPage() {
   const [quickStatusLabel, setQuickStatusLabel] = useState<string | null>(null);
   const [quickStatusError, setQuickStatusError] = useState(false);
 
-  const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
+  const [selectedVideoId, setSelectedVideoId] = useState<string | null>(
+    () => selectedBenchmarkVideoId ?? null,
+  );
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [studyTab, setStudyTab] = useState<StudyTab>('notes');
 
@@ -91,6 +99,7 @@ export function BenchmarkPage() {
   const [saveStatus, setSaveStatus] = useState<StudySaveStatus>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDeleteVideo, setConfirmDeleteVideo] = useState(false);
+  const [failedThumbIds, setFailedThumbIds] = useState<Set<string>>(() => new Set());
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -122,6 +131,17 @@ export function BenchmarkPage() {
 
   const allVideos = snapshot?.benchmarkVideos ?? [];
   const allAccounts = snapshot?.benchmarkAccounts ?? [];
+
+  // Honor external jump from Command Palette (⌘K) or cross-tab navigation
+  useEffect(() => {
+    if (!selectedBenchmarkVideoId) return;
+    if (allVideos.some((v) => v.id === selectedBenchmarkVideoId)) {
+      setPlatformFilter('全部平台');
+      setSidebarTab('videos');
+      writeSidebarTabPref('videos');
+      setSelectedVideoId(selectedBenchmarkVideoId);
+    }
+  }, [selectedBenchmarkVideoId, allVideos]);
 
   const filteredVideos = useMemo(() => {
     if (platformFilter === '全部平台') return allVideos;
@@ -232,6 +252,11 @@ export function BenchmarkPage() {
     [allAccounts, filteredAccounts, selectedAccountId],
   );
 
+  const noteTimestamps = useMemo(
+    () => extractBenchmarkTimestamps(notesDraft),
+    [notesDraft],
+  );
+
   // Sync draft when selectedVideo changes
   const loadedVideoIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -339,7 +364,11 @@ export function BenchmarkPage() {
   const handleSidebarTabChange = useCallback(
     async (next: SidebarTab) => {
       if (next === sidebarTab) return;
-      if (sidebarTab === 'videos' && next !== 'videos' && (dirtyRef.current || saveStatus === 'error')) {
+      if (
+        sidebarTab === 'videos' &&
+        next !== 'videos' &&
+        (dirtyRef.current || saveStatus === 'error')
+      ) {
         const ok = await flushNotesSave();
         if (!ok) return;
       }
@@ -551,7 +580,9 @@ export function BenchmarkPage() {
       return { dot: 'downloading', text: pct };
     }
     if (state === 'ready' && (v.localVideoFilename || v.playbackUrl)) {
-      const studied = Boolean(v.notes.trim() || v.transcript.trim() || v.aiBreakdown.trim());
+      const studied = Boolean(
+        v.notes.trim() || v.transcript.trim() || v.aiBreakdown.trim(),
+      );
       return { dot: 'ready', text: studied ? '已拆解' : '可拉片' };
     }
     if (state === 'failed') {
@@ -570,100 +601,42 @@ export function BenchmarkPage() {
     ].filter((x): x is { label: string; val: number } => x.val !== null);
     if (items.length === 0) return null;
     return (
-      <div className="wb-metric-grid">
+      <div className="wb-meta-line tabular-nums" style={{ gap: '10px', fontSize: '11.5px' }}>
         {items.map((item) => (
-          <div key={item.label} className="wb-metric-tile">
-            <span className="wb-metric-label">{item.label}</span>
-            <span className="wb-metric-value tabular-nums">
+          <span key={item.label}>
+            {item.label}{' '}
+            <strong style={{ color: 'var(--sketch-ink)', fontWeight: 600 }}>
               {formatCompactNumber(item.val)}
-            </span>
-          </div>
+            </strong>
+          </span>
         ))}
       </div>
     );
   };
 
   return (
-    <section className="wb-page" aria-labelledby="benchmark-page-title" data-testid="benchmark-page">
-      <header className="sketch-page-header">
-        <div>
-          <h1 id="benchmark-page-title" className="sketch-page-title">
-            对标拆解
-          </h1>
-          <p className="sketch-page-subtitle">
-            贴入链接下载无水印视频，倍速打点记笔记、转写口播并一键转为排期选题
-          </p>
-        </div>
-      </header>
+    <section
+      className="wb-studio-page wb-split-studio"
+      style={{ '--wb-left-pane-width': `${listPane.width}px` } as CSSProperties}
+      aria-labelledby="benchmark-page-title"
+      data-testid="benchmark-page"
+    >
+      <h1 id="benchmark-page-title" className="visually-hidden">
+        对标拆解
+      </h1>
 
-      <SketchCard variant="raised">
-        <form
-          onSubmit={(e) => void handleQuickAddLink(e)}
-          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
-          data-testid="benchmark-quick-link-form"
-        >
-          <div className="wb-toolbar-row">
-            <input
-              type="text"
-              className="sketch-input"
-              style={{ flex: '1 1 320px' }}
-              placeholder="粘贴抖音、TikTok、B站、小红书、YouTube 或视频号链接…"
-              value={quickLinkInput}
-              onChange={(e) => setQuickLinkInput(e.target.value)}
-              data-testid="benchmark-quick-link-input"
-            />
-            <SketchButton
-              type="submit"
-              variant="primaryInk"
-              size="sm"
-              disabled={quickAdding || !quickLinkInput.trim()}
-              data-testid="benchmark-quick-add-btn"
-            >
-              {quickAdding ? '解析中…' : '添加'}
-            </SketchButton>
-          </div>
-          {quickStatusLabel ? (
-            <div
-              className={
-                quickStatusError
-                  ? 'sketch-feedback sketch-feedback--error'
-                  : 'sketch-feedback sketch-feedback--ok'
-              }
-              data-testid="benchmark-quick-status"
-            >
-              {quickStatusLabel}
-            </div>
-          ) : null}
-        </form>
-      </SketchCard>
-
-      <div className="wb-split-layout">
-        <aside className="wb-sidebar-panel" aria-label="对标列表">
-          <SketchCard variant="raised" className="wb-sidebar-panel">
-            <div className="wb-toolbar-row">
-              <strong className="tabular-nums">
-                {sidebarTab === 'videos'
-                  ? `拉片库 · ${allVideos.length} 条视频`
-                  : `对标博主 · ${allAccounts.length} 位博主`}
-              </strong>
-              <span
-                className="tabular-nums"
-                style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}
-              >
-                {sidebarTab === 'videos'
-                  ? `上限 ${BENCHMARK_VIDEO_LIMIT}`
-                  : `上限 ${BENCHMARK_ACCOUNT_LIMIT}`}
-              </span>
-            </div>
-
-            <div className="sketch-segmented-group" role="tablist">
+      <aside className="wb-studio-list-pane" aria-label="对标列表">
+        <div className="wb-studio-list-head">
+          <div className="wb-toolbar-row" style={{ gap: 6 }}>
+            <div className="sketch-segmented-group" role="tablist" style={{ flex: '1 1 auto' }}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={sidebarTab === 'videos'}
                 aria-pressed={sidebarTab === 'videos'}
                 className="sketch-segmented-btn tabular-nums"
-                onClick={() => handleSidebarTabChange('videos')}
+                style={{ flex: 1 }}
+                onClick={() => void handleSidebarTabChange('videos')}
                 data-testid="benchmark-tab-videos"
               >
                 拉片库 ({allVideos.length})
@@ -674,103 +647,163 @@ export function BenchmarkPage() {
                 aria-selected={sidebarTab === 'bloggers'}
                 aria-pressed={sidebarTab === 'bloggers'}
                 className="sketch-segmented-btn tabular-nums"
-                onClick={() => handleSidebarTabChange('bloggers')}
+                style={{ flex: 1 }}
+                onClick={() => void handleSidebarTabChange('bloggers')}
                 data-testid="benchmark-tab-bloggers"
               >
                 对标博主 ({allAccounts.length})
               </button>
             </div>
+          </div>
 
-            <select
-              className="sketch-select"
-              aria-label="按平台筛选对标内容"
-              value={platformFilter}
-              onChange={(e) => setPlatformFilter(e.target.value)}
-              data-testid="benchmark-platform-filter"
-            >
-              <option value="全部平台">全部平台</option>
-              {BENCHMARK_VIDEO_PLATFORMS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-
-            {sidebarTab === 'bloggers' ? (
-              <div className="wb-toolbar-row">
-                <SketchButton
-                  variant="primaryInk"
-                  size="sm"
-                  onClick={() => setAccountModalOpen(true)}
-                  data-testid="benchmark-add-blogger-btn"
-                >
-                  + 添加博主…
-                </SketchButton>
-                {allAccounts.length > 0 ? (
-                  <SketchButton
-                    variant="quiet"
-                    size="sm"
-                    disabled={refreshingAll || !gatewayConfigured}
-                    onClick={() => void handleRefreshAllBloggers()}
-                    data-testid="benchmark-refresh-all-btn"
-                  >
-                    {refreshingAll
-                      ? refreshProgress
-                        ? `刷新 ${refreshProgress.done}/${refreshProgress.total}`
-                        : '刷新中…'
-                      : '全部刷新'}
-                  </SketchButton>
-                ) : null}
+          <form
+            onSubmit={(e) => void handleQuickAddLink(e)}
+            style={{ display: 'flex', flexDirection: 'column', gap: 5 }}
+            data-testid="benchmark-quick-link-form"
+          >
+            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+              <input
+                type="text"
+                className="sketch-input sketch-input--compact"
+                style={{ flex: '1 1 0', minWidth: 0, fontSize: 12 }}
+                placeholder="粘贴抖音、B站、小红书、YouTube、TikTok 链接…"
+                value={quickLinkInput}
+                onChange={(e) => setQuickLinkInput(e.target.value)}
+                data-testid="benchmark-quick-link-input"
+              />
+              <SketchButton
+                type="submit"
+                variant="primaryInk"
+                size="sm"
+                disabled={quickAdding || !quickLinkInput.trim()}
+                data-testid="benchmark-quick-add-btn"
+              >
+                {quickAdding ? '解析…' : '添加'}
+              </SketchButton>
+            </div>
+            {quickStatusLabel ? (
+              <div
+                className={
+                  quickStatusError
+                    ? 'sketch-feedback sketch-feedback--error'
+                    : 'sketch-feedback sketch-feedback--ok'
+                }
+                style={{ padding: '4px 8px', fontSize: '11px' }}
+                data-testid="benchmark-quick-status"
+              >
+                {quickStatusLabel}
               </div>
             ) : null}
-          </SketchCard>
+          </form>
 
+          <select
+            className="sketch-select"
+            style={{ fontSize: 11.5 }}
+            aria-label="按平台筛选对标内容"
+            value={platformFilter}
+            onChange={(e) => setPlatformFilter(e.target.value)}
+            data-testid="benchmark-platform-filter"
+          >
+            <option value="全部平台">全部平台</option>
+            {BENCHMARK_VIDEO_PLATFORMS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+
+          {sidebarTab === 'bloggers' ? (
+            <div className="wb-toolbar-row">
+              <SketchButton
+                variant="primaryInk"
+                size="sm"
+                onClick={() => setAccountModalOpen(true)}
+                data-testid="benchmark-add-blogger-btn"
+              >
+                + 添加博主…
+              </SketchButton>
+              {allAccounts.length > 0 ? (
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  disabled={refreshingAll || !gatewayConfigured}
+                  onClick={() => void handleRefreshAllBloggers()}
+                  data-testid="benchmark-refresh-all-btn"
+                >
+                  {refreshingAll
+                    ? refreshProgress
+                      ? `刷新 ${refreshProgress.done}/${refreshProgress.total}`
+                      : '刷新中…'
+                    : '全部刷新'}
+                </SketchButton>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div
+          className="wb-studio-list-scroll sketch-scrollable"
+          data-testid={
+            sidebarTab === 'videos' ? 'benchmark-video-list' : 'benchmark-blogger-list'
+          }
+        >
           {sidebarTab === 'videos' ? (
             filteredVideos.length === 0 ? (
-              <SketchCard variant="raised">
+              <div style={{ padding: '16px 8px' }}>
                 <LineArtEmptyState
                   art="works"
                   title="拉片库还是空的"
-                  subtitle="在顶部粘贴视频链接，或先添加对标博主抓取代表作。"
+                  subtitle="在上方粘贴视频链接，或先添加对标博主抓取代表作。"
                 />
-              </SketchCard>
-            ) : (
-              <div className="wb-list-scroll sketch-scrollable" data-testid="benchmark-video-list">
-                {filteredVideos.map((v) => {
-                  const status = renderVideoRowStatus(v);
-                  const isSel = v.id === selectedVideo?.id;
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      className="wb-list-row"
-                      data-selected={isSel ? 'true' : 'false'}
-                      data-testid={`benchmark-video-row-${v.id}`}
-                      onClick={() => void handleSelectVideo(v.id)}
-                    >
-                      <PlatformLogo platform={v.platform} size={18} />
-                      <div className="wb-list-row-body">
-                        <span className="wb-list-row-title">
-                          {fallbackBenchmarkTitle(v)}
-                        </span>
-                        <div className="wb-list-row-sub">
-                          <span className="tabular-nums">
-                            {v.author || normalizePlatformName(v.platform)}
-                            {v.durationSeconds ? ` · ${formatClock(v.durationSeconds)}` : ''}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <span className="wb-status-dot" data-state={status.dot} />
-                            <span>{status.text}</span>
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
               </div>
+            ) : (
+              filteredVideos.map((v) => {
+                const status = renderVideoRowStatus(v);
+                const isSel = v.id === selectedVideo?.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    className="wb-list-row"
+                    data-selected={isSel ? 'true' : 'false'}
+                    data-testid={`benchmark-video-row-${v.id}`}
+                    onClick={() => void handleSelectVideo(v.id)}
+                  >
+                    {v.coverUrl && !failedThumbIds.has(v.id) ? (
+                      <span className="wb-list-thumb" aria-hidden="true">
+                        <img
+                          src={v.coverUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedThumbIds((prev) => new Set(prev).add(v.id))
+                          }
+                        />
+                      </span>
+                    ) : (
+                      <PlatformLogo platform={v.platform} size={18} />
+                    )}
+                    <div className="wb-list-row-body">
+                      <span className="wb-list-row-title">
+                        {fallbackBenchmarkTitle(v)}
+                      </span>
+                      <div className="wb-list-row-sub">
+                        <span className="tabular-nums">
+                          {v.author || normalizePlatformName(v.platform)}
+                          {v.durationSeconds ? ` · ${formatClock(v.durationSeconds)}` : ''}
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span className="wb-status-dot" data-state={status.dot} />
+                          <span>{status.text}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
             )
           ) : filteredAccounts.length === 0 ? (
-            <SketchCard variant="raised">
+            <div style={{ padding: '16px 8px' }}>
               <LineArtEmptyState
                 art="works"
                 title="还没有对标博主"
@@ -781,146 +814,165 @@ export function BenchmarkPage() {
                   prominent: true,
                 }}
               />
-            </SketchCard>
-          ) : (
-            <div className="wb-list-scroll sketch-scrollable" data-testid="benchmark-blogger-list">
-              {filteredAccounts.map((acc) => {
-                const isSel = acc.id === selectedAccount?.id;
-                const summary = computeBenchmarkAccountSummary(
-                  acc,
-                  snapshot?.benchmarkSnapshots?.[acc.id] ?? [],
-                  snapshot?.benchmarkWorks?.[acc.id],
-                  snapshot?.accounts ?? [],
-                  snapshot?.followerWorks ?? {},
-                  todayDay,
-                );
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    className="wb-list-row"
-                    data-selected={isSel ? 'true' : 'false'}
-                    data-testid={`benchmark-blogger-row-${acc.id}`}
-                    onClick={() => setSelectedAccountId(acc.id)}
-                  >
-                    <PlatformLogo platform={acc.platform} size={18} />
-                    <div className="wb-list-row-body">
-                      <span className="wb-list-row-title">{acc.name}</span>
-                      <div className="wb-list-row-sub tabular-nums">
-                        {summary.latestFollowers !== null ? (
-                          <span>
-                            粉丝 {formatCompactNumber(summary.latestFollowers)}
-                            {summary.sevenDayDelta !== null
-                              ? ` · 7 天 ${summary.sevenDayDelta >= 0 ? '+' : ''}${formatCompactNumber(summary.sevenDayDelta)}`
-                              : ''}
-                            {` · ${summary.worksCount} 条作品`}
-                          </span>
-                        ) : (
-                          <span>等待刷新</span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
             </div>
+          ) : (
+            filteredAccounts.map((acc) => {
+              const isSel = acc.id === selectedAccount?.id;
+              const summary = computeBenchmarkAccountSummary(
+                acc,
+                snapshot?.benchmarkSnapshots?.[acc.id] ?? [],
+                snapshot?.benchmarkWorks?.[acc.id],
+                snapshot?.accounts ?? [],
+                snapshot?.followerWorks ?? {},
+                todayDay,
+              );
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  className="wb-list-row"
+                  data-selected={isSel ? 'true' : 'false'}
+                  data-testid={`benchmark-blogger-row-${acc.id}`}
+                  onClick={() => setSelectedAccountId(acc.id)}
+                >
+                  <PlatformLogo platform={acc.platform} size={18} />
+                  <div className="wb-list-row-body">
+                    <span className="wb-list-row-title">{acc.name}</span>
+                    <div className="wb-list-row-sub tabular-nums">
+                      {summary.latestFollowers !== null ? (
+                        <span>
+                          粉丝 {formatCompactNumber(summary.latestFollowers)}
+                          {summary.sevenDayDelta !== null
+                            ? ` · 7 天 ${summary.sevenDayDelta >= 0 ? '+' : ''}${formatCompactNumber(summary.sevenDayDelta)}`
+                            : ''}
+                          {` · ${summary.worksCount} 条作品`}
+                        </span>
+                      ) : (
+                        <span>等待刷新</span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })
           )}
-        </aside>
+        </div>
 
-        {sidebarTab === 'videos' ? (
-          selectedVideo ? (
-            <section className="wb-detail-panel" aria-label="对标视频拆解台" data-testid="benchmark-video-detail">
-              <SketchCard variant="raised">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div className="wb-toolbar-row" style={{ alignItems: 'flex-start' }}>
-                    <h2
-                      className="wb-line-clamp-2"
-                      style={{ margin: 0, fontSize: 'var(--text-page-title)', fontWeight: 700, flex: '1 1 260px' }}
-                      data-testid="benchmark-video-title"
+        <SplitPaneResizer
+          width={listPane.width}
+          minWidth={listPane.minWidth}
+          maxWidth={listPane.maxWidth}
+          defaultWidth={listPane.defaultWidth}
+          ariaLabel="拖动调整对标列表宽度"
+          onChange={listPane.updateWidth}
+          onReset={listPane.resetWidth}
+        />
+      </aside>
+
+      {sidebarTab === 'videos' ? (
+        selectedVideo ? (
+          <section
+            className="wb-benchmark-studio-right"
+            aria-label="对标视频拆解台"
+            data-testid="benchmark-video-detail"
+          >
+            {/* Theater Screening Stage (side-by-side left column on wide desktop, top stage on compact viewports) */}
+            <div className="wb-benchmark-pinned-stage sketch-scrollable">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="wb-toolbar-row" style={{ alignItems: 'flex-start', gap: 8 }}>
+                  <h2
+                    className="wb-line-clamp-2"
+                    style={{
+                      margin: 0,
+                      fontSize: '15.5px',
+                      fontWeight: 700,
+                      lineHeight: 1.35,
+                      flex: '1 1 200px',
+                    }}
+                    data-testid="benchmark-video-title"
+                  >
+                    {fallbackBenchmarkTitle(selectedVideo)}
+                  </h2>
+                  <div className="wb-inline-actions">
+                    <SketchButton
+                      variant="primaryInk"
+                      size="sm"
+                      onClick={() => void handleConvertToSchedule()}
+                      data-testid="benchmark-convert-schedule-btn"
                     >
-                      {fallbackBenchmarkTitle(selectedVideo)}
-                    </h2>
-                    <div className="wb-inline-actions">
+                      转为排期选题
+                    </SketchButton>
+                    {selectedVideo.sourceUrl && /^https?:\/\//i.test(selectedVideo.sourceUrl) ? (
                       <SketchButton
-                        variant="primaryInk"
+                        variant="quiet"
                         size="sm"
-                        onClick={() => void handleConvertToSchedule()}
-                        data-testid="benchmark-convert-schedule-btn"
+                        onClick={() =>
+                          void openExternalUrl(selectedVideo.sourceUrl).catch(() => {})
+                        }
                       >
-                        转为排期选题
+                        原片 ↗
                       </SketchButton>
-                      {selectedVideo.sourceUrl && /^https?:\/\//i.test(selectedVideo.sourceUrl) ? (
+                    ) : null}
+                    <SketchButton
+                      variant="inline"
+                      size="sm"
+                      onClick={() => setConfirmDeleteVideo(true)}
+                      data-testid="benchmark-delete-video-btn"
+                    >
+                      删除…
+                    </SketchButton>
+                  </div>
+                </div>
+
+                {confirmDeleteVideo ? (
+                  <div
+                    className="sketch-feedback sketch-feedback--error"
+                    data-testid="benchmark-delete-video-confirm"
+                  >
+                    <div className="wb-toolbar-row">
+                      <span>删除该对标视频记录（同时清理本地缓存视频与笔记）？</span>
+                      <div className="wb-inline-actions">
+                        <SketchButton
+                          variant="primaryInk"
+                          size="sm"
+                          onClick={() => void handleDeleteVideo()}
+                          data-testid="benchmark-confirm-delete-video-btn"
+                        >
+                          确认删除
+                        </SketchButton>
                         <SketchButton
                           variant="quiet"
                           size="sm"
-                          onClick={() => void openExternalUrl(selectedVideo.sourceUrl).catch(() => {})}
+                          onClick={() => setConfirmDeleteVideo(false)}
                         >
-                          在平台打开 ↗
+                          取消
                         </SketchButton>
-                      ) : null}
-                      <SketchButton
-                        variant="inline"
-                        size="sm"
-                        onClick={() => setConfirmDeleteVideo(true)}
-                        data-testid="benchmark-delete-video-btn"
-                      >
-                        删除…
-                      </SketchButton>
-                    </div>
-                  </div>
-
-                  {confirmDeleteVideo ? (
-                    <div className="sketch-feedback sketch-feedback--error" data-testid="benchmark-delete-video-confirm">
-                      <div className="wb-toolbar-row">
-                        <span>删除该对标视频记录（同时清理本地缓存视频与笔记）？</span>
-                        <div className="wb-inline-actions">
-                          <SketchButton
-                            variant="primaryInk"
-                            size="sm"
-                            onClick={() => void handleDeleteVideo()}
-                            data-testid="benchmark-confirm-delete-video-btn"
-                          >
-                            确认删除
-                          </SketchButton>
-                          <SketchButton
-                            variant="quiet"
-                            size="sm"
-                            onClick={() => setConfirmDeleteVideo(false)}
-                          >
-                            取消
-                          </SketchButton>
-                        </div>
                       </div>
                     </div>
-                  ) : null}
+                  </div>
+                ) : null}
 
-                  <div className="wb-meta-line">
-                    <PlatformLogo platform={selectedVideo.platform} size={15} />
+                <div className="wb-toolbar-row" style={{ gap: 8 }}>
+                  <div className="wb-meta-line" style={{ fontSize: 12 }}>
+                    <PlatformLogo platform={selectedVideo.platform} size={14} />
                     <span>{normalizePlatformName(selectedVideo.platform)}</span>
                     {selectedVideo.author ? <span>· {selectedVideo.author}</span> : null}
                     {selectedVideo.publishedAt ? (
-                      <span className="tabular-nums">· {selectedVideo.publishedAt.slice(0, 10)}</span>
+                      <span className="tabular-nums">
+                        · {selectedVideo.publishedAt.slice(0, 10)}
+                      </span>
                     ) : null}
                   </div>
-
-                  {selectedVideo.summaryText ? (
-                    <p
-                      className="wb-line-clamp-3"
-                      style={{ margin: 0, fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}
-                    >
-                      {selectedVideo.summaryText}
-                    </p>
-                  ) : null}
-
                   {renderMetricBadges(selectedVideo)}
                 </div>
-              </SketchCard>
+              </div>
 
               <BenchmarkVideoStage
                 video={selectedVideo}
                 downloadProgress={downloadProgressMap[selectedVideo.id] ?? null}
                 ytDlpReady={ytDlpReady}
                 videoRef={videoRef}
+                timestamps={noteTimestamps}
                 isShortcutActive={
                   activeTab === 'benchmarks' &&
                   sidebarTab === 'videos' &&
@@ -928,6 +980,7 @@ export function BenchmarkPage() {
                   !isSetupWizardOpen
                 }
                 onInsertTimestamp={handleInsertTimestamp}
+                onSeekToSeconds={handleSeekToSeconds}
                 onClearDownloadProgress={(videoId) => {
                   setDownloadProgressMap((prev) => {
                     if (!(videoId in prev)) return prev;
@@ -942,58 +995,81 @@ export function BenchmarkPage() {
                 }}
               />
 
-              <BenchmarkStudyWorkspace
-                video={selectedVideo}
-                activeTab={studyTab}
-                onTabChange={setStudyTab}
-                notesDraft={notesDraft}
-                onNotesChange={handleNotesChange}
-                onBlurFlush={() => void flushNotesSave()}
-                saveStatus={saveStatus}
-                saveError={saveError}
-                notesTextareaRef={notesTextareaRef}
-                onSeekToSeconds={handleSeekToSeconds}
-                aiConfigured={aiConfigured}
-                transcribeProgress={transcribeProgressMap[selectedVideo.id] ?? null}
-              />
-            </section>
-          ) : (
-            <section className="wb-detail-panel">
-              <SketchCard variant="raised">
-                <LineArtEmptyState
-                  art="review"
-                  title="选一条对标视频开始拉片"
-                  subtitle="支持倍速播放、快捷键插时间码、本地视频导入、口播转写与 AI 5 模块拆解。"
+              {selectedVideo.summaryText ? (
+                <p
+                  className="wb-line-clamp-3"
+                  style={{
+                    margin: 0,
+                    fontSize: 'var(--text-caption)',
+                    color: 'var(--sketch-ink-muted)',
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {selectedVideo.summaryText}
+                </p>
+              ) : null}
+            </div>
+
+            {/* Full-Height Study Workspace */}
+            <div className="wb-benchmark-study-scroll sketch-scrollable">
+              <div className="wb-benchmark-study-inner">
+                <BenchmarkStudyWorkspace
+                  video={selectedVideo}
+                  activeTab={studyTab}
+                  onTabChange={setStudyTab}
+                  notesDraft={notesDraft}
+                  onNotesChange={handleNotesChange}
+                  onBlurFlush={() => void flushNotesSave()}
+                  saveStatus={saveStatus}
+                  saveError={saveError}
+                  notesTextareaRef={notesTextareaRef}
+                  onSeekToSeconds={handleSeekToSeconds}
+                  aiConfigured={aiConfigured}
+                  transcribeProgress={transcribeProgressMap[selectedVideo.id] ?? null}
                 />
-              </SketchCard>
-            </section>
-          )
-        ) : selectedAccount ? (
-          <BenchmarkBloggerDetail
-            account={selectedAccount}
-            snapshots={snapshot?.benchmarkSnapshots?.[selectedAccount.id] ?? []}
-            worksCache={snapshot?.benchmarkWorks?.[selectedAccount.id]}
-            ownAccounts={snapshot?.accounts ?? []}
-            ownWorksMap={snapshot?.followerWorks ?? {}}
-            benchmarkVideos={allVideos}
-            gatewayConfigured={gatewayConfigured}
-            onOpenVideo={(videoId) => {
-              handleSidebarTabChange('videos');
-              setSelectedVideoId(videoId);
-            }}
-          />
+              </div>
+            </div>
+          </section>
         ) : (
-          <section className="wb-detail-panel">
-            <SketchCard variant="raised">
+          <section className="wb-studio-detail-pane sketch-scrollable">
+            <div className="wb-studio-detail-inner">
               <LineArtEmptyState
                 art="review"
-                title="选一位对标博主查看详情"
-                subtitle="对比同平台己方作品中位数，并把爆款作品一键收入拉片库。"
+                title="选一条对标视频开始拉片"
+                subtitle="支持倍速播放、快捷键插时间码、本地视频导入、口播转写与 AI 5 模块拆解。"
               />
-            </SketchCard>
+            </div>
           </section>
-        )}
-      </div>
+        )
+      ) : selectedAccount ? (
+        <section className="wb-studio-detail-pane sketch-scrollable">
+          <div className="wb-studio-detail-inner">
+            <BenchmarkBloggerDetail
+              account={selectedAccount}
+              snapshots={snapshot?.benchmarkSnapshots?.[selectedAccount.id] ?? []}
+              worksCache={snapshot?.benchmarkWorks?.[selectedAccount.id]}
+              ownAccounts={snapshot?.accounts ?? []}
+              ownWorksMap={snapshot?.followerWorks ?? {}}
+              benchmarkVideos={allVideos}
+              gatewayConfigured={gatewayConfigured}
+              onOpenVideo={(videoId) => {
+                void handleSidebarTabChange('videos');
+                setSelectedVideoId(videoId);
+              }}
+            />
+          </div>
+        </section>
+      ) : (
+        <section className="wb-studio-detail-pane sketch-scrollable">
+          <div className="wb-studio-detail-inner">
+            <LineArtEmptyState
+              art="review"
+              title="选一位对标博主查看详情"
+              subtitle="对比同平台己方作品中位数，并把爆款作品一键收入拉片库。"
+            />
+          </div>
+        </section>
+      )}
 
       <BenchmarkAccountModal
         open={accountModalOpen}
@@ -1003,7 +1079,7 @@ export function BenchmarkPage() {
         ownBindings={snapshot?.platformBindings ?? {}}
         gatewayConfigured={gatewayConfigured}
         onAdded={(acc) => {
-          handleSidebarTabChange('bloggers');
+          void handleSidebarTabChange('bloggers');
           setSelectedAccountId(acc.id);
         }}
       />

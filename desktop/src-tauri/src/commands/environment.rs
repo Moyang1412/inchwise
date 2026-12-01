@@ -473,6 +473,39 @@ pub(crate) fn discover_node_candidates() -> Vec<PathBuf> {
             ] {
                 candidates.push(h.join(rel));
             }
+            // Custom ~/.local/node* directories (e.g. ~/.local/node22/bin/node), newest first
+            let local_dir = h.join(".local");
+            if let Ok(entries) = std::fs::read_dir(&local_dir) {
+                let mut dirs: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_dir()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.starts_with("node"))
+                    })
+                    .collect();
+                dirs.sort();
+                dirs.reverse();
+                for d in dirs {
+                    candidates.push(d.join("bin").join("node"));
+                }
+            }
+            // mise & asdf direct installs (newest first)
+            for tool_base in [
+                h.join(".local/share/mise/installs/node"),
+                h.join(".asdf/installs/nodejs"),
+            ] {
+                if let Ok(entries) = std::fs::read_dir(&tool_base) {
+                    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+                    dirs.sort();
+                    dirs.reverse();
+                    for d in dirs {
+                        candidates.push(d.join("bin").join("node"));
+                    }
+                }
+            }
             // nvm versions (newest first)
             let nvm_dir = h.join(".nvm").join("versions").join("node");
             if let Ok(entries) = std::fs::read_dir(&nvm_dir) {

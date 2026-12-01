@@ -620,11 +620,16 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Inchwise desktop application")
-        .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app_handle, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                let _ = tray::wake_and_focus_main_window(app_handle);
+            }
+            tauri::RunEvent::Exit => {
                 let sidecar_state = app_handle.state::<sidecar::ManagedSidecarState>();
                 sidecar_state.stop_widget_server_blocking();
             }
+            _ => {}
         });
 }
 
@@ -903,7 +908,7 @@ mod tests {
 
         let info = build_app_info(&config);
         assert_eq!(info.name, "Inchwise");
-        assert_eq!(info.version, "4.0.0");
+        assert_eq!(info.version, "1.0.0");
         assert_eq!(info.root_dir, isolated_root.to_string_lossy());
         assert!(info.is_isolated_root);
         assert_eq!(info.state_schema_version, 2);

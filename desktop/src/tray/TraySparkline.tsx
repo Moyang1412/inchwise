@@ -27,7 +27,10 @@ export function TraySparkline({
       const idx = points.findIndex((v) => v !== null && Number.isFinite(v));
       if (idx !== -1) {
         const denom = Math.max(1, points.length - 1);
-        const x = points.length === 1 ? (left + right) / 2 : left + (idx / denom) * (right - left);
+        const x =
+          points.length === 1
+            ? (left + right) / 2
+            : left + (idx / denom) * (right - left);
         singlePoint = { x, y: midY };
       }
     }
@@ -82,7 +85,10 @@ export function TraySparkline({
       }
       return;
     }
-    const x = points.length === 1 ? (left + right) / 2 : left + (idx / denom) * (right - left);
+    const x =
+      points.length === 1
+        ? (left + right) / 2
+        : left + (idx / denom) * (right - left);
     const y =
       spread > 0 ? bottom - ((val - minVal) / spread) * (bottom - top) : midY;
     const coord = { x, y };
@@ -103,6 +109,28 @@ export function TraySparkline({
       data-testid="tray-sparkline-svg"
       style={{ display: 'block', flexShrink: 0 }}
     >
+      {/* Subtle dashed trend bridges across unrecorded days so intermittent snapshots never look like broken scatter dots */}
+      {segments.length >= 2
+        ? segments.slice(0, -1).map((seg, idx) => {
+            const fromPt = seg[seg.length - 1];
+            const toPt = segments[idx + 1][0];
+            return (
+              <line
+                key={`bridge-${idx}`}
+                x1={fromPt.x.toFixed(2)}
+                y1={fromPt.y.toFixed(2)}
+                x2={toPt.x.toFixed(2)}
+                y2={toPt.y.toFixed(2)}
+                stroke={color}
+                strokeOpacity={0.45}
+                strokeWidth="1.25"
+                strokeDasharray="1.8 2"
+                strokeLinecap="round"
+              />
+            );
+          })
+        : null}
+
       {segments.map((seg, idx) => {
         if (seg.length === 1) {
           const pt = seg[0];

@@ -182,7 +182,18 @@ describe('TodayPage (FI-12a) comprehensive behavior', () => {
     fireEvent.error(brokenImg);
     expect(screen.getByTestId('work-cover-placeholder-w-today-1')).toBeInTheDocument();
 
-    // Platform card click opens Peek popover -> jump to accounts with selectedAccountId
+    // 2 platforms in seedRichWorkspace -> balanced 2-column grid
+    expect(screen.getByTestId('today-platform-grid')).toHaveAttribute('data-cols', '2');
+
+    // Platform card click opens Peek popover, clicking sibling platform switches directly in 1 click without closing
+    fireEvent.click(screen.getByTestId('platform-card-B站'));
+    expect(screen.getByTestId('platform-peek-B站')).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByTestId('platform-card-小红书'));
+    fireEvent.click(screen.getByTestId('platform-card-小红书'));
+    expect(screen.queryByTestId('platform-peek-B站')).not.toBeInTheDocument();
+    expect(screen.getByTestId('platform-peek-小红书')).toBeInTheDocument();
+    // Switch back to B站 and jump to accounts with selectedAccountId
+    fireEvent.pointerDown(screen.getByTestId('platform-card-B站'));
     fireEvent.click(screen.getByTestId('platform-card-B站'));
     expect(screen.getByTestId('platform-peek-B站')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId(`peek-goto-account-${accB.id}`));
@@ -244,6 +255,58 @@ describe('TodayPage (FI-12a) comprehensive behavior', () => {
         '已更新 1 个账号，1 个账号刷新异常',
       );
     });
+    expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent('测试矩阵 · 小红书');
     expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent('小红书限流重试超时');
+  });
+
+  it('supports Scheme A1 brand roster filtering, 1-click browser collect, and smart same-day refresh skipping works on repeat runs', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    await seedRichWorkspace(bridge);
+    await bridge.invoke('save_credentials', {
+      input: { monidApiKey: { action: 'set', value: 'monid_sample_key_1234' } },
+    });
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+
+    // Scheme A1 Brand Identity Cards toggle brand filter directly
+    const brandCard = await screen.findByTestId('today-brand-card-积微主号');
+    fireEvent.click(brandCard);
+    expect(readUiPreferences().todayChartBrand).toBe('积微主号');
+    expect(screen.getByTestId('today-hero-total')).toHaveTextContent('1.26 万');
+    fireEvent.click(screen.getByTestId('today-brand-card-积微主号'));
+    expect(readUiPreferences().todayChartBrand).toBeNull();
+    expect(screen.getByTestId('today-hero-total')).toHaveTextContent('2.08 万');
+
+    // First smart refresh fetches works + followers; second same-day refresh skips works automatically
+    fireEvent.click(screen.getByTestId('today-refresh-all-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent(
+        '已同步 2 个账号的最新粉丝与作品',
+      );
+    });
+    expect(screen.getByTestId('today-refresh-all-btn')).toHaveTextContent('仅刷粉丝');
+
+    fireEvent.click(screen.getByTestId('today-refresh-all-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent(
+        '今日作品已最新，已自动跳过作品拉取',
+      );
+    });
+
+    // Split dropdown lets user force re-fetching works & covers
+    fireEvent.click(screen.getByTestId('today-refresh-menu-btn'));
+    fireEvent.click(screen.getByTestId('refresh-mode-works'));
+    await waitFor(() => {
+      expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent(
+        '已同步 2 个账号的最新粉丝与作品',
+      );
+    });
+
+    // 1-click "用登录账号拉取" triggers sidecar collect right from Today header
+    fireEvent.click(screen.getByTestId('today-browser-collect-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('today-refresh-summary')).toHaveTextContent('采集完成');
+    });
   });
 });

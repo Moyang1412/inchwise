@@ -35,6 +35,7 @@ export interface CalendarPublishedItem {
   publishedAt: string | null;
   views: number | null;
   likes: number | null;
+  coverUrl: string | null;
 }
 
 export interface CalendarScheduledItem {
@@ -160,6 +161,60 @@ export function buildMonthGridDays(yearMonth: string): string[] {
   return days;
 }
 
+const CALENDAR_PLATFORM_ORDER = [
+  'B站',
+  '小红书',
+  '抖音',
+  '视频号',
+  'YouTube',
+  'TikTok',
+  'Instagram',
+  'X',
+] as const;
+
+function platformRank(platform: string): number {
+  const idx = CALENDAR_PLATFORM_ORDER.indexOf(
+    platform as (typeof CALENDAR_PLATFORM_ORDER)[number],
+  );
+  return idx === -1 ? CALENDAR_PLATFORM_ORDER.length : idx;
+}
+
+function normalizeNonNegativeMetric(value: number | null | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : -1;
+}
+
+/**
+ * Sort a single day's entries with highest-views published videos strictly at the top,
+ * falling back to likes desc -> canonical platform order -> newest publishedAt -> scheduled entries.
+ */
+export function sortCalendarDayEntries(entries: CalendarDayEntry[]): CalendarDayEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.kind !== b.kind) {
+      return a.kind === 'published' ? -1 : 1;
+    }
+    if (a.kind === 'published' && b.kind === 'published') {
+      const aViews = normalizeNonNegativeMetric(a.views);
+      const bViews = normalizeNonNegativeMetric(b.views);
+      if (aViews !== bViews) return bViews - aViews;
+
+      const aLikes = normalizeNonNegativeMetric(a.likes);
+      const bLikes = normalizeNonNegativeMetric(b.likes);
+      if (aLikes !== bLikes) return bLikes - aLikes;
+
+      const pDiff = platformRank(a.platform) - platformRank(b.platform);
+      if (pDiff !== 0) return pDiff;
+
+      const timeCmp = (b.publishedAt ?? '').localeCompare(a.publishedAt ?? '');
+      if (timeCmp !== 0) return timeCmp;
+      return a.id.localeCompare(b.id);
+    }
+
+    const pDiff = platformRank(a.platform) - platformRank(b.platform);
+    if (pDiff !== 0) return pDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export function buildCalendarData(
   snapshot: WorkspaceSnapshotDto | null,
   yearMonth: string,
@@ -218,8 +273,9 @@ export function buildCalendarData(
         publishedAt: w.publishedAt,
         views: w.views,
         likes: w.likes,
+        coverUrl: w.coverUrl ?? null,
       });
-      if (typeof w.views === 'number' && w.views > 0) {
+      if (typeof w.views === 'number' && Number.isFinite(w.views) && w.views > 0) {
         dayPlaysMap.set(day, (dayPlaysMap.get(day) ?? 0) + w.views);
       }
     }
@@ -266,6 +322,12 @@ export function buildCalendarData(
         });
       }
     }
+  }
+
+  // Sort every day's entries so highest-views published works appear strictly at the top
+  // in both the month grid cells and the right-hand day detail panel.
+  for (const [day, list] of dayMap.entries()) {
+    dayMap.set(day, sortCalendarDayEntries(list));
   }
 
   let hasAnyScheduledInGrid = false;

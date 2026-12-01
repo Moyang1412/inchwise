@@ -4,8 +4,7 @@ use super::parser::{
     text, work_count,
 };
 use super::{
-    BoxFuture, GatewayCandidate, GatewayError, GatewayProfile, GatewaySource, Platform,
-    WorksCursor,
+    BoxFuture, GatewayCandidate, GatewayError, GatewayProfile, GatewaySource, Platform, WorksCursor,
 };
 use chrono::Utc;
 use regex::Regex;
@@ -67,15 +66,15 @@ pub trait EndpointInvoker: Send + Sync {
 pub fn bilibili_uid(value: &str) -> Option<String> {
     let trimmed = value.trim();
     static SPACE_RE: OnceLock<Regex> = OnceLock::new();
-    let space_re =
-        SPACE_RE.get_or_init(|| Regex::new(r"space\.bilibili\.com/(\d{1,20})").unwrap());
+    let space_re = SPACE_RE.get_or_init(|| Regex::new(r"space\.bilibili\.com/(\d{1,20})").unwrap());
     if let Some(caps) = space_re.captures(trimmed) {
         return caps.get(1).map(|m| m.as_str().to_string());
     }
     static UID_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
     let prefix_re = UID_PREFIX_RE.get_or_init(|| Regex::new(r"(?i)^uid[\s:：]*").unwrap());
     let stripped = prefix_re.replace(trimmed, "");
-    if !stripped.is_empty() && stripped.len() <= 20 && stripped.bytes().all(|b| b.is_ascii_digit()) {
+    if !stripped.is_empty() && stripped.len() <= 20 && stripped.bytes().all(|b| b.is_ascii_digit())
+    {
         Some(stripped.into_owned())
     } else {
         None
@@ -102,8 +101,10 @@ pub fn is_tiktok_handle(value: &str) -> bool {
 pub fn first_url_in_text(value: &str) -> Option<Url> {
     static URL_RE: OnceLock<Regex> = OnceLock::new();
     let re = URL_RE.get_or_init(|| {
-        Regex::new(r#"(?i)https?://[^\s<>\u{3000}-\u{303F}，。！？；：“”‘’「」『』【】《》()（）\[\]]+"#)
-            .unwrap()
+        Regex::new(
+            r#"(?i)https?://[^\s<>\u{3000}-\u{303F}，。！？；：“”‘’「」『』【】《》()（）\[\]]+"#,
+        )
+        .unwrap()
     });
     let m = re.find(value)?;
     let cleaned = m
@@ -287,8 +288,10 @@ pub fn detect_share_link(text_input: &str) -> Result<DetectedShareLink, GatewayE
     }
     static URL_RE: OnceLock<Regex> = OnceLock::new();
     let re = URL_RE.get_or_init(|| {
-        Regex::new(r#"(?i)https?://[^\s<>\u{3000}-\u{303F}，。！？；：“”‘’「」『』【】《》()（）\[\]]+"#)
-            .unwrap()
+        Regex::new(
+            r#"(?i)https?://[^\s<>\u{3000}-\u{303F}，。！？；：“”‘’「」『』【】《》()（）\[\]]+"#,
+        )
+        .unwrap()
     });
 
     let mut matched = Vec::new();
@@ -365,9 +368,13 @@ pub fn detect_share_link(text_input: &str) -> Result<DetectedShareLink, GatewayE
         });
     }
 
-    let first = matched.first().cloned().ok_or_else(|| GatewayError::InvalidInput {
-        detail: "未识别到受支持的 HTTPS 作品链接（小红书、抖音、B站、视频号或 TikTok）。".to_string(),
-    })?;
+    let first = matched
+        .first()
+        .cloned()
+        .ok_or_else(|| GatewayError::InvalidInput {
+            detail: "未识别到受支持的 HTTPS 作品链接（小红书、抖音、B站、视频号或 TikTok）。"
+                .to_string(),
+        })?;
     if !matched.iter().all(|l| l.url == first.url) {
         return Err(GatewayError::InvalidInput {
             detail: "一次只查询一个作品，请保留要查询的那条链接。".to_string(),
@@ -381,8 +388,9 @@ pub fn ranked_exact_first(
     keyword: &str,
 ) -> Vec<GatewayCandidate> {
     let key = keyword.trim().to_ascii_lowercase();
-    let is_exact =
-        |c: &GatewayCandidate| c.handle.to_ascii_lowercase() == key || c.name.to_ascii_lowercase() == key;
+    let is_exact = |c: &GatewayCandidate| {
+        c.handle.to_ascii_lowercase() == key || c.name.to_ascii_lowercase() == key
+    };
     let mut exact = Vec::new();
     let mut rest = Vec::new();
     for c in candidates {
@@ -486,9 +494,7 @@ where
 
     let is_profile_unique_route = path == "/api/v1/douyin/web/handler_user_profile_v2"
         || path == "/api/v1/tiktok/web/fetch_user_profile";
-    let upstream_error = resp
-        .upstream_code
-        .is_some_and(|c| c != 0 && c != 200);
+    let upstream_error = resp.upstream_code.is_some_and(|c| c != 0 && c != 200);
     let msgs: Vec<&str> = [resp.outer_message.as_deref(), resp.inner_message.as_deref()]
         .into_iter()
         .flatten()
@@ -496,8 +502,7 @@ where
 
     if is_profile_unique_route
         && ((200..=299).contains(&resp.http_status) || resp.http_status == 404)
-        && (resp.upstream_code == Some(10202)
-            || msgs.iter().any(|m| explains_missing_unique_id(m)))
+        && (resp.upstream_code == Some(10202) || msgs.iter().any(|m| explains_missing_unique_id(m)))
     {
         return Err(GatewayError::NotFound {
             gateway: source,
@@ -514,13 +519,22 @@ where
             .map(|m| redact_sensitive(m, &secret_refs))
             .unwrap_or_else(|| format!("HTTP {}", resp.http_status));
         return Err(match resp.http_status {
-            401 | 403 => GatewayError::AuthFailed { gateway: source, detail },
-            402 => GatewayError::InsufficientBalance { gateway: source, detail },
+            401 | 403 => GatewayError::AuthFailed {
+                gateway: source,
+                detail,
+            },
+            402 => GatewayError::InsufficientBalance {
+                gateway: source,
+                detail,
+            },
             404 => GatewayError::EndpointNotFound {
                 gateway: source,
                 endpoint: path.to_string(),
             },
-            429 => GatewayError::RateLimited { gateway: source, detail },
+            429 => GatewayError::RateLimited {
+                gateway: source,
+                detail,
+            },
             502..=504 => GatewayError::GatewayServerBeforeRun {
                 gateway: source,
                 status: resp.http_status,
@@ -552,12 +566,7 @@ where
         let detail = msgs
             .first()
             .map(|m| redact_sensitive(m, &secret_refs))
-            .unwrap_or_else(|| {
-                format!(
-                    "upstream code {}",
-                    resp.upstream_code.unwrap_or(-1)
-                )
-            });
+            .unwrap_or_else(|| format!("upstream code {}", resp.upstream_code.unwrap_or(-1)));
         return Err(GatewayError::HttpStatus {
             gateway: source,
             status: 502,
@@ -642,10 +651,12 @@ async fn invoke_data_payload(
         }
     }
 
-    let payload = resp.payload.ok_or_else(|| GatewayError::MalformedResponse {
-        gateway: source,
-        detail: "missing payload".to_string(),
-    })?;
+    let payload = resp
+        .payload
+        .ok_or_else(|| GatewayError::MalformedResponse {
+            gateway: source,
+            detail: "missing payload".to_string(),
+        })?;
 
     if let Some(obj) = payload.as_object() {
         if has_tikhub_inner_error(platform, obj) {
@@ -934,10 +945,7 @@ async fn reverse_lookup_candidate(
                 .to_string(),
         ));
     }
-    let name = detail
-        .author
-        .clone()
-        .unwrap_or_else(|| author_id.clone());
+    let name = detail.author.clone().unwrap_or_else(|| author_id.clone());
     let handle = detail
         .author_handle
         .clone()
@@ -972,45 +980,48 @@ pub async fn resolve_account_via_invoker(
         Platform::WeChatChannels => find_wechat(invoker, value).await,
         Platform::Bilibili => {
             if let Some(uid) = bilibili_uid(value) {
-                return invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/bilibili/web/fetch_user_profile",
-            method: EndpointMethod::Get,
-            query: vec![("uid".to_string(), uid.clone())],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                        let found: Vec<GatewayCandidate> =
-                            parse_account_candidates(Platform::Bilibili, payload)
-                                .into_iter()
-                                .filter(|c| c.id == uid)
-                                .take(1)
-                                .collect();
-                        if !found.is_empty() {
-                            return found;
-                        }
-                        let rows = rows_recursive(payload);
-                        let name = rows.iter().find_map(|r| text(r, &["name", "uname"]));
-                        let avatar_url = rows
-                            .iter()
-                            .find_map(extract_avatar)
-                            .map(|u| u.to_string());
-                        name.map(|n| {
-                            vec![GatewayCandidate {
-                                id: uid.clone(),
-                                name: n,
-                                handle: uid.clone(),
-                                avatar_url,
-                                followers: None,
-                                profile_url: canonical_profile_url(Platform::Bilibili, &uid, &uid),
-                            }]
-                        })
-                        .unwrap_or_default()
+                return invoke_checked(
+                    invoker,
+                    CheckedInvokeSpec {
+                        platform,
+                        input: value,
+                        path: "/api/v1/bilibili/web/fetch_user_profile",
+                        method: EndpointMethod::Get,
+                        query: vec![("uid".to_string(), uid.clone())],
+                        body: None,
+                        is_homepage_resolve: false,
+                        select: |payload: &Value| {
+                            let found: Vec<GatewayCandidate> =
+                                parse_account_candidates(Platform::Bilibili, payload)
+                                    .into_iter()
+                                    .filter(|c| c.id == uid)
+                                    .take(1)
+                                    .collect();
+                            if !found.is_empty() {
+                                return found;
+                            }
+                            let rows = rows_recursive(payload);
+                            let name = rows.iter().find_map(|r| text(r, &["name", "uname"]));
+                            let avatar_url =
+                                rows.iter().find_map(extract_avatar).map(|u| u.to_string());
+                            name.map(|n| {
+                                vec![GatewayCandidate {
+                                    id: uid.clone(),
+                                    name: n,
+                                    handle: uid.clone(),
+                                    avatar_url,
+                                    followers: None,
+                                    profile_url: canonical_profile_url(
+                                        Platform::Bilibili,
+                                        &uid,
+                                        &uid,
+                                    ),
+                                }]
+                            })
+                            .unwrap_or_default()
+                        },
                     },
-        },
-    )
+                )
                 .await;
             }
             if let Ok(link) = detect_share_link(value) {
@@ -1018,21 +1029,22 @@ pub async fn resolve_account_via_invoker(
                     return reverse_lookup_candidate(invoker, &link).await;
                 }
             }
-            invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/bilibili/app/fetch_search_by_type",
-            method: EndpointMethod::Get,
-            query: vec![
-                    ("keyword".to_string(), value.to_string()),
-                    ("search_type".to_string(), "user".to_string()),
-                ],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| parse_account_candidates(Platform::Bilibili, payload),
-        },
-    )
+            invoke_checked(
+                invoker,
+                CheckedInvokeSpec {
+                    platform,
+                    input: value,
+                    path: "/api/v1/bilibili/app/fetch_search_by_type",
+                    method: EndpointMethod::Get,
+                    query: vec![
+                        ("keyword".to_string(), value.to_string()),
+                        ("search_type".to_string(), "user".to_string()),
+                    ],
+                    body: None,
+                    is_homepage_resolve: false,
+                    select: |payload: &Value| parse_account_candidates(Platform::Bilibili, payload),
+                },
+            )
             .await
         }
         Platform::Douyin => {
@@ -1041,7 +1053,11 @@ pub async fn resolve_account_via_invoker(
             }
             if let Ok(link) = detect_share_link(value) {
                 if link.platform == Platform::Douyin {
-                    if link.url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("v.douyin.com")) {
+                    if link
+                        .url
+                        .host_str()
+                        .is_some_and(|h| h.eq_ignore_ascii_case("v.douyin.com"))
+                    {
                         match find_douyin(invoker, value).await {
                             Ok(direct) if !direct.is_empty() => return Ok(direct),
                             Err(e) if e.is_ambiguous_charge() => return Err(e),
@@ -1055,44 +1071,43 @@ pub async fn resolve_account_via_invoker(
         }
         Platform::Xiaohongshu => {
             if let Some(uid) = xiaohongshu_homepage_user_id(value) {
-                return invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/xiaohongshu/app_v2/get_user_info",
-            method: EndpointMethod::Get,
-            query: vec![("user_id".to_string(), uid.clone())],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                        let found = parse_account_candidates(Platform::Xiaohongshu, payload);
-                        if !found.is_empty() {
-                            return found;
-                        }
-                        let rows = rows_recursive(payload);
-                        let name = rows.iter().find_map(|r| text(r, &["nickname", "name"]));
-                        let avatar_url = rows
-                            .iter()
-                            .find_map(extract_avatar)
-                            .map(|u| u.to_string());
-                        name.map(|n| {
-                            vec![GatewayCandidate {
-                                id: uid.clone(),
-                                name: n,
-                                handle: uid.clone(),
-                                avatar_url,
-                                followers: None,
-                                profile_url: canonical_profile_url(
-                                    Platform::Xiaohongshu,
-                                    &uid,
-                                    &uid,
-                                ),
-                            }]
-                        })
-                        .unwrap_or_default()
+                return invoke_checked(
+                    invoker,
+                    CheckedInvokeSpec {
+                        platform,
+                        input: value,
+                        path: "/api/v1/xiaohongshu/app_v2/get_user_info",
+                        method: EndpointMethod::Get,
+                        query: vec![("user_id".to_string(), uid.clone())],
+                        body: None,
+                        is_homepage_resolve: false,
+                        select: |payload: &Value| {
+                            let found = parse_account_candidates(Platform::Xiaohongshu, payload);
+                            if !found.is_empty() {
+                                return found;
+                            }
+                            let rows = rows_recursive(payload);
+                            let name = rows.iter().find_map(|r| text(r, &["nickname", "name"]));
+                            let avatar_url =
+                                rows.iter().find_map(extract_avatar).map(|u| u.to_string());
+                            name.map(|n| {
+                                vec![GatewayCandidate {
+                                    id: uid.clone(),
+                                    name: n,
+                                    handle: uid.clone(),
+                                    avatar_url,
+                                    followers: None,
+                                    profile_url: canonical_profile_url(
+                                        Platform::Xiaohongshu,
+                                        &uid,
+                                        &uid,
+                                    ),
+                                }]
+                            })
+                            .unwrap_or_default()
+                        },
                     },
-        },
-    )
+                )
                 .await;
             }
             if let Ok(link) = detect_share_link(value) {
@@ -1123,110 +1138,125 @@ pub async fn resolve_account_via_invoker(
                     return resolve_xhs_share_link(invoker, &url, value).await;
                 }
             }
-            invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/xiaohongshu/app_v2/search_users",
-            method: EndpointMethod::Get,
-            query: vec![
-                    ("keyword".to_string(), value.to_string()),
-                    ("page".to_string(), "1".to_string()),
-                ],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| parse_account_candidates(Platform::Xiaohongshu, payload),
-        },
-    )
+            invoke_checked(
+                invoker,
+                CheckedInvokeSpec {
+                    platform,
+                    input: value,
+                    path: "/api/v1/xiaohongshu/app_v2/search_users",
+                    method: EndpointMethod::Get,
+                    query: vec![
+                        ("keyword".to_string(), value.to_string()),
+                        ("page".to_string(), "1".to_string()),
+                    ],
+                    body: None,
+                    is_homepage_resolve: false,
+                    select: |payload: &Value| {
+                        parse_account_candidates(Platform::Xiaohongshu, payload)
+                    },
+                },
+            )
             .await
         }
         Platform::YouTube => {
             if let Some(video_url) = youtube_video_url(value) {
-                return invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/youtube/web_v2/get_video_info_v2",
-            method: EndpointMethod::Get,
-            query: vec![
-                        ("video_url".to_string(), video_url),
-                        ("need_format".to_string(), "true".to_string()),
-                    ],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                        for row in rows_recursive(payload) {
-                            let Some(cid) =
-                                text(&row, &["channel_id", "channelId"]).filter(|s| !s.is_empty())
-                            else {
-                                continue;
-                            };
-                            let name = text(&row, &["channel_name", "author", "channel_title", "name"])
+                return invoke_checked(
+                    invoker,
+                    CheckedInvokeSpec {
+                        platform,
+                        input: value,
+                        path: "/api/v1/youtube/web_v2/get_video_info_v2",
+                        method: EndpointMethod::Get,
+                        query: vec![
+                            ("video_url".to_string(), video_url),
+                            ("need_format".to_string(), "true".to_string()),
+                        ],
+                        body: None,
+                        is_homepage_resolve: false,
+                        select: |payload: &Value| {
+                            for row in rows_recursive(payload) {
+                                let Some(cid) = text(&row, &["channel_id", "channelId"])
+                                    .filter(|s| !s.is_empty())
+                                else {
+                                    continue;
+                                };
+                                let name = text(
+                                    &row,
+                                    &["channel_name", "author", "channel_title", "name"],
+                                )
                                 .unwrap_or_else(|| cid.clone());
-                            let handle = text(&row, &["channel_handle", "handle"])
-                                .unwrap_or_else(|| cid.clone());
-                            let fans = ["channel_follower_count", "subscriber_count", "follower_count"]
+                                let handle = text(&row, &["channel_handle", "handle"])
+                                    .unwrap_or_else(|| cid.clone());
+                                let fans = [
+                                    "channel_follower_count",
+                                    "subscriber_count",
+                                    "follower_count",
+                                ]
                                 .iter()
                                 .find_map(|k| work_count(row.get(*k)));
-                            let profile_url = text(&row, &["channel_url"])
-                                .and_then(|s| parse_web_url(&s).map(|u| u.to_string()))
-                                .or_else(|| canonical_profile_url(Platform::YouTube, &cid, &handle));
-                            return vec![GatewayCandidate {
-                                id: cid,
-                                name,
-                                handle,
-                                avatar_url: extract_avatar(&row).map(|u| u.to_string()),
-                                followers: fans,
-                                profile_url,
-                            }];
-                        }
-                        Vec::new()
+                                let profile_url = text(&row, &["channel_url"])
+                                    .and_then(|s| parse_web_url(&s).map(|u| u.to_string()))
+                                    .or_else(|| {
+                                        canonical_profile_url(Platform::YouTube, &cid, &handle)
+                                    });
+                                return vec![GatewayCandidate {
+                                    id: cid,
+                                    name,
+                                    handle,
+                                    avatar_url: extract_avatar(&row).map(|u| u.to_string()),
+                                    followers: fans,
+                                    profile_url,
+                                }];
+                            }
+                            Vec::new()
+                        },
                     },
-        },
-    )
+                )
                 .await;
             }
             if let Some(cid) = youtube_channel_id_from_input(value) {
-                let res = invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/youtube/web_v2/get_channel_description",
-            method: EndpointMethod::Get,
-            query: vec![
-                        ("channel_id".to_string(), cid.clone()),
-                        ("need_format".to_string(), "true".to_string()),
-                    ],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                        let found = parse_account_candidates(Platform::YouTube, payload);
-                        if !found.is_empty() {
-                            return found;
-                        }
-                        for row in rows_recursive(payload) {
-                            let title = text(&row, &["title", "name", "channel_name", "author"]);
-                            let row_val = Value::Object(row.clone());
-                            let fans = parse_followers(Platform::YouTube, &row_val).ok();
-                            if title.is_some() || fans.is_some() {
-                                return vec![GatewayCandidate {
-                                    id: cid.clone(),
-                                    name: title.unwrap_or_else(|| cid.clone()),
-                                    handle: cid.clone(),
-                                    avatar_url: extract_avatar(&row).map(|u| u.to_string()),
-                                    followers: fans,
-                                    profile_url: canonical_profile_url(
-                                        Platform::YouTube,
-                                        &cid,
-                                        &cid,
-                                    ),
-                                }];
+                let res = invoke_checked(
+                    invoker,
+                    CheckedInvokeSpec {
+                        platform,
+                        input: value,
+                        path: "/api/v1/youtube/web_v2/get_channel_description",
+                        method: EndpointMethod::Get,
+                        query: vec![
+                            ("channel_id".to_string(), cid.clone()),
+                            ("need_format".to_string(), "true".to_string()),
+                        ],
+                        body: None,
+                        is_homepage_resolve: false,
+                        select: |payload: &Value| {
+                            let found = parse_account_candidates(Platform::YouTube, payload);
+                            if !found.is_empty() {
+                                return found;
                             }
-                        }
-                        Vec::new()
+                            for row in rows_recursive(payload) {
+                                let title =
+                                    text(&row, &["title", "name", "channel_name", "author"]);
+                                let row_val = Value::Object(row.clone());
+                                let fans = parse_followers(Platform::YouTube, &row_val).ok();
+                                if title.is_some() || fans.is_some() {
+                                    return vec![GatewayCandidate {
+                                        id: cid.clone(),
+                                        name: title.unwrap_or_else(|| cid.clone()),
+                                        handle: cid.clone(),
+                                        avatar_url: extract_avatar(&row).map(|u| u.to_string()),
+                                        followers: fans,
+                                        profile_url: canonical_profile_url(
+                                            Platform::YouTube,
+                                            &cid,
+                                            &cid,
+                                        ),
+                                    }];
+                                }
+                            }
+                            Vec::new()
+                        },
                     },
-        },
-    )
+                )
                 .await;
                 return match res {
                     Err(GatewayError::NotFound { .. }) => Ok(vec![GatewayCandidate {
@@ -1241,59 +1271,61 @@ pub async fn resolve_account_via_invoker(
                 };
             }
             if let Some(channel_url) = youtube_handle_homepage_url(value) {
-                return invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/youtube/web_v2/get_channel_id",
-            method: EndpointMethod::Get,
-            query: vec![("channel_url".to_string(), channel_url)],
-            body: None,
-            is_homepage_resolve: true,
-            select: |payload: &Value| {
-                        let found = parse_account_candidates(Platform::YouTube, payload);
-                        if !found.is_empty() {
-                            return found;
-                        }
-                        for row in rows_recursive(payload) {
-                            if let Some(cid) = text(&row, &["channel_id", "channelId"]) {
-                                let title = text(&row, &["title", "name", "channel_name"])
-                                    .unwrap_or_else(|| cid.clone());
-                                return vec![GatewayCandidate {
-                                    id: cid.clone(),
-                                    name: title,
-                                    handle: cid.clone(),
-                                    avatar_url: extract_avatar(&row).map(|u| u.to_string()),
-                                    followers: None,
-                                    profile_url: canonical_profile_url(
-                                        Platform::YouTube,
-                                        &cid,
-                                        &cid,
-                                    ),
-                                }];
+                return invoke_checked(
+                    invoker,
+                    CheckedInvokeSpec {
+                        platform,
+                        input: value,
+                        path: "/api/v1/youtube/web_v2/get_channel_id",
+                        method: EndpointMethod::Get,
+                        query: vec![("channel_url".to_string(), channel_url)],
+                        body: None,
+                        is_homepage_resolve: true,
+                        select: |payload: &Value| {
+                            let found = parse_account_candidates(Platform::YouTube, payload);
+                            if !found.is_empty() {
+                                return found;
                             }
-                        }
-                        Vec::new()
+                            for row in rows_recursive(payload) {
+                                if let Some(cid) = text(&row, &["channel_id", "channelId"]) {
+                                    let title = text(&row, &["title", "name", "channel_name"])
+                                        .unwrap_or_else(|| cid.clone());
+                                    return vec![GatewayCandidate {
+                                        id: cid.clone(),
+                                        name: title,
+                                        handle: cid.clone(),
+                                        avatar_url: extract_avatar(&row).map(|u| u.to_string()),
+                                        followers: None,
+                                        profile_url: canonical_profile_url(
+                                            Platform::YouTube,
+                                            &cid,
+                                            &cid,
+                                        ),
+                                    }];
+                                }
+                            }
+                            Vec::new()
+                        },
                     },
-        },
-    )
+                )
                 .await;
             }
-            invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform,
-            input: value,
-            path: "/api/v1/youtube/web_v2/search_channels",
-            method: EndpointMethod::Get,
-            query: vec![
-                    ("keyword".to_string(), value.to_string()),
-                    ("need_format".to_string(), "true".to_string()),
-                ],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| parse_account_candidates(Platform::YouTube, payload),
-        },
-    )
+            invoke_checked(
+                invoker,
+                CheckedInvokeSpec {
+                    platform,
+                    input: value,
+                    path: "/api/v1/youtube/web_v2/search_channels",
+                    method: EndpointMethod::Get,
+                    query: vec![
+                        ("keyword".to_string(), value.to_string()),
+                        ("need_format".to_string(), "true".to_string()),
+                    ],
+                    body: None,
+                    is_homepage_resolve: false,
+                    select: |payload: &Value| parse_account_candidates(Platform::YouTube, payload),
+                },
+            )
             .await
         }
         Platform::TikTok => find_tiktok(invoker, value).await,
@@ -1306,7 +1338,8 @@ async fn resolve_xhs_share_link(
     url: &Url,
     input: &str,
 ) -> Result<Vec<GatewayCandidate>, GatewayError> {
-    invoke_checked(invoker,
+    invoke_checked(
+        invoker,
         CheckedInvokeSpec {
             platform: Platform::Xiaohongshu,
             input,
@@ -1316,25 +1349,25 @@ async fn resolve_xhs_share_link(
             body: None,
             is_homepage_resolve: true,
             select: |payload: &Value| {
-            let found = parse_account_candidates(Platform::Xiaohongshu, payload);
-            if !found.is_empty() {
-                return found;
-            }
-            for row in rows_recursive(payload) {
-                if let Some(uid) = text(&row, &["user_id", "userid"]) {
-                    let name = text(&row, &["nickname", "name"]).unwrap_or_else(|| uid.clone());
-                    return vec![GatewayCandidate {
-                        id: uid.clone(),
-                        name,
-                        handle: uid.clone(),
-                        avatar_url: extract_avatar(&row).map(|u| u.to_string()),
-                        followers: None,
-                        profile_url: canonical_profile_url(Platform::Xiaohongshu, &uid, &uid),
-                    }];
+                let found = parse_account_candidates(Platform::Xiaohongshu, payload);
+                if !found.is_empty() {
+                    return found;
                 }
-            }
-            Vec::new()
-        },
+                for row in rows_recursive(payload) {
+                    if let Some(uid) = text(&row, &["user_id", "userid"]) {
+                        let name = text(&row, &["nickname", "name"]).unwrap_or_else(|| uid.clone());
+                        return vec![GatewayCandidate {
+                            id: uid.clone(),
+                            name,
+                            handle: uid.clone(),
+                            avatar_url: extract_avatar(&row).map(|u| u.to_string()),
+                            followers: None,
+                            profile_url: canonical_profile_url(Platform::Xiaohongshu, &uid, &uid),
+                        }];
+                    }
+                }
+                Vec::new()
+            },
         },
     )
     .await
@@ -1361,45 +1394,46 @@ async fn find_douyin(
             });
         }
         let clean_url = format!("https://v.douyin.com/{}/", segments[0]);
-        return invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform: Platform::Douyin,
-            input: value,
-            path: "/api/v1/douyin/web/get_sec_user_id",
-            method: EndpointMethod::Get,
-            query: vec![("url".to_string(), clean_url)],
-            body: None,
-            is_homepage_resolve: true,
-            select: |payload: &Value| {
-                let candidates = parse_account_candidates(Platform::Douyin, payload);
-                if !candidates.is_empty() {
-                    return candidates;
-                }
-                let mut ids = Vec::new();
-                if let Some(s) = payload.as_str() {
-                    ids.push(s.to_string());
-                } else {
-                    for r in rows_recursive(payload) {
-                        if let Some(id) = text(&r, &["sec_uid", "sec_user_id"]) {
-                            ids.push(id);
+        return invoke_checked(
+            invoker,
+            CheckedInvokeSpec {
+                platform: Platform::Douyin,
+                input: value,
+                path: "/api/v1/douyin/web/get_sec_user_id",
+                method: EndpointMethod::Get,
+                query: vec![("url".to_string(), clean_url)],
+                body: None,
+                is_homepage_resolve: true,
+                select: |payload: &Value| {
+                    let candidates = parse_account_candidates(Platform::Douyin, payload);
+                    if !candidates.is_empty() {
+                        return candidates;
+                    }
+                    let mut ids = Vec::new();
+                    if let Some(s) = payload.as_str() {
+                        ids.push(s.to_string());
+                    } else {
+                        for r in rows_recursive(payload) {
+                            if let Some(id) = text(&r, &["sec_uid", "sec_user_id"]) {
+                                ids.push(id);
+                            }
                         }
                     }
-                }
-                if let Some(id) = ids.into_iter().find(|i| is_sec_id(i)) {
-                    vec![GatewayCandidate {
-                        id: id.clone(),
-                        name: id.clone(),
-                        handle: id,
-                        avatar_url: None,
-                        followers: None,
-                        profile_url: None,
-                    }]
-                } else {
-                    Vec::new()
-                }
+                    if let Some(id) = ids.into_iter().find(|i| is_sec_id(i)) {
+                        vec![GatewayCandidate {
+                            id: id.clone(),
+                            name: id.clone(),
+                            handle: id,
+                            avatar_url: None,
+                            followers: None,
+                            profile_url: None,
+                        }]
+                    } else {
+                        Vec::new()
+                    }
+                },
             },
-        },
-    )
+        )
         .await;
     }
 
@@ -1411,29 +1445,30 @@ async fn find_douyin(
 
     let unique_id = value.strip_prefix('@').unwrap_or(value);
     static DY_UNIQUE_RE: OnceLock<Regex> = OnceLock::new();
-    let dy_unique_re =
-        DY_UNIQUE_RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9_.]*[A-Za-z0-9][A-Za-z0-9_.]*$").unwrap());
+    let dy_unique_re = DY_UNIQUE_RE
+        .get_or_init(|| Regex::new(r"^[A-Za-z0-9_.]*[A-Za-z0-9][A-Za-z0-9_.]*$").unwrap());
     let is_unique_id = dy_unique_re.is_match(unique_id);
 
     if is_unique_id {
-        match invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform: Platform::Douyin,
-            input: value,
-            path: "/api/v1/douyin/web/handler_user_profile_v2",
-            method: EndpointMethod::Get,
-            query: vec![("unique_id".to_string(), unique_id.to_string())],
-            body: None,
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                parse_account_candidates(Platform::Douyin, payload)
-                    .into_iter()
-                    .filter(|c| c.handle == c.id || c.handle.eq_ignore_ascii_case(unique_id))
-                    .take(1)
-                    .collect()
+        match invoke_checked(
+            invoker,
+            CheckedInvokeSpec {
+                platform: Platform::Douyin,
+                input: value,
+                path: "/api/v1/douyin/web/handler_user_profile_v2",
+                method: EndpointMethod::Get,
+                query: vec![("unique_id".to_string(), unique_id.to_string())],
+                body: None,
+                is_homepage_resolve: false,
+                select: |payload: &Value| {
+                    parse_account_candidates(Platform::Douyin, payload)
+                        .into_iter()
+                        .filter(|c| c.handle == c.id || c.handle.eq_ignore_ascii_case(unique_id))
+                        .take(1)
+                        .collect()
+                },
             },
-        },
-    )
+        )
         .await
         {
             Ok(res) => return Ok(res),
@@ -1446,7 +1481,8 @@ async fn find_douyin(
     }
 
     let keyword = if is_unique_id { unique_id } else { value };
-    match invoke_checked(invoker,
+    match invoke_checked(
+        invoker,
         CheckedInvokeSpec {
             platform: Platform::Douyin,
             input: value,
@@ -1456,11 +1492,8 @@ async fn find_douyin(
             body: Some(json!({ "keyword": keyword, "cursor": 0 })),
             is_homepage_resolve: false,
             select: |payload: &Value| {
-            ranked_exact_first(
-                parse_account_candidates(Platform::Douyin, payload),
-                keyword,
-            )
-        },
+                ranked_exact_first(parse_account_candidates(Platform::Douyin, payload), keyword)
+            },
         },
     )
     .await
@@ -1472,55 +1505,57 @@ async fn find_douyin(
         }
         Err(GatewayError::NotConfigured(src)) => Err(GatewayError::NotConfigured(src)),
         Err(GatewayError::NotFound { .. }) => {
-            invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform: Platform::Douyin,
-            input: value,
-            path: "/api/v1/douyin/search/fetch_user_search",
-            method: EndpointMethod::Post,
-            query: Vec::new(),
-            body: Some(json!({
-                    "keyword": keyword,
-                    "cursor": 0,
-                    "search_id": "",
-                    "douyin_user_fans": "",
-                    "douyin_user_type": ""
-                })),
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                    ranked_exact_first(
-                        parse_account_candidates(Platform::Douyin, payload),
-                        keyword,
-                    )
+            invoke_checked(
+                invoker,
+                CheckedInvokeSpec {
+                    platform: Platform::Douyin,
+                    input: value,
+                    path: "/api/v1/douyin/search/fetch_user_search",
+                    method: EndpointMethod::Post,
+                    query: Vec::new(),
+                    body: Some(json!({
+                        "keyword": keyword,
+                        "cursor": 0,
+                        "search_id": "",
+                        "douyin_user_fans": "",
+                        "douyin_user_type": ""
+                    })),
+                    is_homepage_resolve: false,
+                    select: |payload: &Value| {
+                        ranked_exact_first(
+                            parse_account_candidates(Platform::Douyin, payload),
+                            keyword,
+                        )
+                    },
                 },
-        },
-    )
+            )
             .await
         }
         Err(_) => {
-            invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform: Platform::Douyin,
-            input: value,
-            path: "/api/v1/douyin/search/fetch_user_search",
-            method: EndpointMethod::Post,
-            query: Vec::new(),
-            body: Some(json!({
-                    "keyword": keyword,
-                    "cursor": 0,
-                    "search_id": "",
-                    "douyin_user_fans": "",
-                    "douyin_user_type": ""
-                })),
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                    ranked_exact_first(
-                        parse_account_candidates(Platform::Douyin, payload),
-                        keyword,
-                    )
+            invoke_checked(
+                invoker,
+                CheckedInvokeSpec {
+                    platform: Platform::Douyin,
+                    input: value,
+                    path: "/api/v1/douyin/search/fetch_user_search",
+                    method: EndpointMethod::Post,
+                    query: Vec::new(),
+                    body: Some(json!({
+                        "keyword": keyword,
+                        "cursor": 0,
+                        "search_id": "",
+                        "douyin_user_fans": "",
+                        "douyin_user_type": ""
+                    })),
+                    is_homepage_resolve: false,
+                    select: |payload: &Value| {
+                        ranked_exact_first(
+                            parse_account_candidates(Platform::Douyin, payload),
+                            keyword,
+                        )
+                    },
                 },
-        },
-    )
+            )
             .await
         }
     }
@@ -1531,36 +1566,37 @@ async fn find_wechat(
     value: &str,
 ) -> Result<Vec<GatewayCandidate>, GatewayError> {
     if is_wechat_finder_username(value) {
-        return invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform: Platform::WeChatChannels,
-            input: value,
-            path: "/api/v1/wechat_channels/v2/fetch_user_profile",
-            method: EndpointMethod::Post,
-            query: Vec::new(),
-            body: Some(json!({ "username": value, "raw": false })),
-            is_homepage_resolve: false,
-            select: |payload: &Value| {
-                let found = parse_account_candidates(Platform::WeChatChannels, payload);
-                if !found.is_empty() {
-                    return found;
-                }
-                let empty_map = serde_json::Map::new();
-                let row = payload.as_object().unwrap_or(&empty_map);
-                let name = text(row, &["nickname", "nickName", "name"])
-                    .unwrap_or_else(|| value.to_string());
-                let fans = parse_followers(Platform::WeChatChannels, payload).ok();
-                vec![GatewayCandidate {
-                    id: value.to_string(),
-                    name,
-                    handle: value.to_string(),
-                    avatar_url: extract_avatar(row).map(|u| u.to_string()),
-                    followers: fans,
-                    profile_url: None,
-                }]
+        return invoke_checked(
+            invoker,
+            CheckedInvokeSpec {
+                platform: Platform::WeChatChannels,
+                input: value,
+                path: "/api/v1/wechat_channels/v2/fetch_user_profile",
+                method: EndpointMethod::Post,
+                query: Vec::new(),
+                body: Some(json!({ "username": value, "raw": false })),
+                is_homepage_resolve: false,
+                select: |payload: &Value| {
+                    let found = parse_account_candidates(Platform::WeChatChannels, payload);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                    let empty_map = serde_json::Map::new();
+                    let row = payload.as_object().unwrap_or(&empty_map);
+                    let name = text(row, &["nickname", "nickName", "name"])
+                        .unwrap_or_else(|| value.to_string());
+                    let fans = parse_followers(Platform::WeChatChannels, payload).ok();
+                    vec![GatewayCandidate {
+                        id: value.to_string(),
+                        name,
+                        handle: value.to_string(),
+                        avatar_url: extract_avatar(row).map(|u| u.to_string()),
+                        followers: fans,
+                        profile_url: None,
+                    }]
+                },
             },
-        },
-    )
+        )
         .await;
     }
 
@@ -1571,40 +1607,41 @@ async fn find_wechat(
     }
 
     if let Some(channel_id) = wechat_channel_id(value) {
-        return invoke_checked(invoker,
-        CheckedInvokeSpec {
-            platform: Platform::WeChatChannels,
-            input: value,
-            path: "/api/v1/wechat_channels/v2/fetch_channel_id_to_username",
-            method: EndpointMethod::Post,
-            query: Vec::new(),
-            body: Some(json!({ "channel_id": channel_id, "raw": false })),
-            is_homepage_resolve: true,
-            select: |payload: &Value| {
-                let found = parse_account_candidates(Platform::WeChatChannels, payload);
-                if !found.is_empty() {
-                    return found;
-                }
-                for row in rows_recursive(payload) {
-                    if let Some(username) = text(&row, &["username", "userName"]) {
-                        if is_wechat_finder_username(&username) {
-                            let name = text(&row, &["nickname", "nickName", "name"])
-                                .unwrap_or_else(|| username.clone());
-                            return vec![GatewayCandidate {
-                                id: username.clone(),
-                                name,
-                                handle: username,
-                                avatar_url: extract_avatar(&row).map(|u| u.to_string()),
-                                followers: None,
-                                profile_url: None,
-                            }];
+        return invoke_checked(
+            invoker,
+            CheckedInvokeSpec {
+                platform: Platform::WeChatChannels,
+                input: value,
+                path: "/api/v1/wechat_channels/v2/fetch_channel_id_to_username",
+                method: EndpointMethod::Post,
+                query: Vec::new(),
+                body: Some(json!({ "channel_id": channel_id, "raw": false })),
+                is_homepage_resolve: true,
+                select: |payload: &Value| {
+                    let found = parse_account_candidates(Platform::WeChatChannels, payload);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                    for row in rows_recursive(payload) {
+                        if let Some(username) = text(&row, &["username", "userName"]) {
+                            if is_wechat_finder_username(&username) {
+                                let name = text(&row, &["nickname", "nickName", "name"])
+                                    .unwrap_or_else(|| username.clone());
+                                return vec![GatewayCandidate {
+                                    id: username.clone(),
+                                    name,
+                                    handle: username,
+                                    avatar_url: extract_avatar(&row).map(|u| u.to_string()),
+                                    followers: None,
+                                    profile_url: None,
+                                }];
+                            }
                         }
                     }
-                }
-                Vec::new()
+                    Vec::new()
+                },
             },
-        },
-    )
+        )
         .await;
     }
 
@@ -1615,7 +1652,8 @@ async fn find_wechat(
         });
     }
 
-    invoke_checked(invoker,
+    invoke_checked(
+        invoker,
         CheckedInvokeSpec {
             platform: Platform::WeChatChannels,
             input: value,
@@ -1625,11 +1663,11 @@ async fn find_wechat(
             body: Some(json!({ "keyword": value, "business_type": "account", "raw": false })),
             is_homepage_resolve: false,
             select: |payload: &Value| {
-            ranked_exact_first(
-                parse_account_candidates(Platform::WeChatChannels, payload),
-                value,
-            )
-        },
+                ranked_exact_first(
+                    parse_account_candidates(Platform::WeChatChannels, payload),
+                    value,
+                )
+            },
         },
     )
     .await
@@ -1715,32 +1753,33 @@ async fn find_tiktok(
     }
 
     let keyword = if is_handle { trimmed_handle } else { value };
-    invoke_checked(invoker,
+    invoke_checked(
+        invoker,
         CheckedInvokeSpec {
             platform: Platform::TikTok,
             input: value,
             path: "/api/v1/tiktok/app/v3/fetch_user_search_result",
             method: EndpointMethod::Get,
             query: vec![
-            ("keyword".to_string(), keyword.to_string()),
-            ("offset".to_string(), "0".to_string()),
-            ("count".to_string(), "20".to_string()),
-        ],
+                ("keyword".to_string(), keyword.to_string()),
+                ("offset".to_string(), "0".to_string()),
+                ("count".to_string(), "20".to_string()),
+            ],
             body: None,
             is_homepage_resolve: false,
             select: |payload: &Value| {
-            let mapped = parse_account_candidates(Platform::TikTok, payload)
-                .into_iter()
-                .map(|mut c| {
-                    if c.profile_url.is_none() {
-                        c.profile_url =
-                            canonical_profile_url(Platform::TikTok, &c.id, &c.handle);
-                    }
-                    c
-                })
-                .collect();
-            ranked_exact_first(mapped, keyword)
-        },
+                let mapped = parse_account_candidates(Platform::TikTok, payload)
+                    .into_iter()
+                    .map(|mut c| {
+                        if c.profile_url.is_none() {
+                            c.profile_url =
+                                canonical_profile_url(Platform::TikTok, &c.id, &c.handle);
+                        }
+                        c
+                    })
+                    .collect();
+                ranked_exact_first(mapped, keyword)
+            },
         },
     )
     .await
@@ -1752,7 +1791,8 @@ async fn fetch_tiktok_profile_candidate(
     query: Vec<(String, String)>,
     fallback_handle: Option<&str>,
 ) -> Result<Vec<GatewayCandidate>, GatewayError> {
-    invoke_checked(invoker,
+    invoke_checked(
+        invoker,
         CheckedInvokeSpec {
             platform: Platform::TikTok,
             input,
@@ -1762,49 +1802,50 @@ async fn fetch_tiktok_profile_candidate(
             body: None,
             is_homepage_resolve: false,
             select: |payload: &Value| {
-            let found: Vec<GatewayCandidate> = parse_account_candidates(Platform::TikTok, payload)
-                .into_iter()
-                .map(|mut c| {
-                    if c.profile_url.is_none() {
-                        c.profile_url =
-                            canonical_profile_url(Platform::TikTok, &c.id, &c.handle);
-                    }
-                    c
-                })
-                .take(1)
-                .collect();
-            if !found.is_empty() {
-                return found;
-            }
-            for row in rows_recursive(payload) {
-                if let Some(sec_uid) = text(&row, &["secUid", "sec_uid", "sec_user_id"]) {
-                    if !sec_uid.is_empty() {
-                        let handle = text(&row, &["uniqueId", "unique_id"])
-                            .or_else(|| fallback_handle.map(str::to_string))
-                            .unwrap_or_else(|| sec_uid.clone());
-                        let name =
-                            text(&row, &["nickname", "name"]).unwrap_or_else(|| handle.clone());
-                        let row_val = Value::Object(row.clone());
-                        let fans = parse_followers(Platform::TikTok, payload)
-                            .ok()
-                            .or_else(|| parse_followers(Platform::TikTok, &row_val).ok());
-                        return vec![GatewayCandidate {
-                            id: sec_uid.clone(),
-                            name,
-                            handle: handle.clone(),
-                            avatar_url: extract_avatar(&row).map(|u| u.to_string()),
-                            followers: fans,
-                            profile_url: canonical_profile_url(
-                                Platform::TikTok,
-                                &sec_uid,
-                                &handle,
-                            ),
-                        }];
+                let found: Vec<GatewayCandidate> =
+                    parse_account_candidates(Platform::TikTok, payload)
+                        .into_iter()
+                        .map(|mut c| {
+                            if c.profile_url.is_none() {
+                                c.profile_url =
+                                    canonical_profile_url(Platform::TikTok, &c.id, &c.handle);
+                            }
+                            c
+                        })
+                        .take(1)
+                        .collect();
+                if !found.is_empty() {
+                    return found;
+                }
+                for row in rows_recursive(payload) {
+                    if let Some(sec_uid) = text(&row, &["secUid", "sec_uid", "sec_user_id"]) {
+                        if !sec_uid.is_empty() {
+                            let handle = text(&row, &["uniqueId", "unique_id"])
+                                .or_else(|| fallback_handle.map(str::to_string))
+                                .unwrap_or_else(|| sec_uid.clone());
+                            let name =
+                                text(&row, &["nickname", "name"]).unwrap_or_else(|| handle.clone());
+                            let row_val = Value::Object(row.clone());
+                            let fans = parse_followers(Platform::TikTok, payload)
+                                .ok()
+                                .or_else(|| parse_followers(Platform::TikTok, &row_val).ok());
+                            return vec![GatewayCandidate {
+                                id: sec_uid.clone(),
+                                name,
+                                handle: handle.clone(),
+                                avatar_url: extract_avatar(&row).map(|u| u.to_string()),
+                                followers: fans,
+                                profile_url: canonical_profile_url(
+                                    Platform::TikTok,
+                                    &sec_uid,
+                                    &handle,
+                                ),
+                            }];
+                        }
                     }
                 }
-            }
-            Vec::new()
-        },
+                Vec::new()
+            },
         },
     )
     .await
@@ -1960,10 +2001,7 @@ pub type EnvelopeFields = (
     Option<Value>,
 );
 
-pub fn extract_envelope_fields(
-    envelope: &Value,
-    is_homepage_resolve: bool,
-) -> EnvelopeFields {
+pub fn extract_envelope_fields(envelope: &Value, is_homepage_resolve: bool) -> EnvelopeFields {
     let Some(obj) = envelope.as_object() else {
         return (None, None, None, None, None);
     };
@@ -1971,21 +2009,20 @@ pub fn extract_envelope_fields(
         .get("detail")
         .or_else(|| obj.get("error"))
         .and_then(|v| v.as_object());
-    let envelope_code = non_bool_i64(obj.get("code"))
-        .or_else(|| detail.and_then(|d| non_bool_i64(d.get("code"))));
+    let envelope_code =
+        non_bool_i64(obj.get("code")).or_else(|| detail.and_then(|d| non_bool_i64(d.get("code"))));
     let payload = obj.get("data").cloned();
     let upstream_obj = payload.as_ref().and_then(|v| v.as_object());
-    let upstream_code = upstream_obj
-        .and_then(|u| {
-            non_bool_i64(u.get("status_code"))
-                .or_else(|| non_bool_i64(u.get("statusCode")))
-                .or_else(|| non_bool_i64(u.get("code")))
-                .or_else(|| {
-                    u.get("baseResponse")
-                        .and_then(|b| b.as_object())
-                        .and_then(|b| non_bool_i64(b.get("ret")))
-                })
-        });
+    let upstream_code = upstream_obj.and_then(|u| {
+        non_bool_i64(u.get("status_code"))
+            .or_else(|| non_bool_i64(u.get("statusCode")))
+            .or_else(|| non_bool_i64(u.get("code")))
+            .or_else(|| {
+                u.get("baseResponse")
+                    .and_then(|b| b.as_object())
+                    .and_then(|b| non_bool_i64(b.get("ret")))
+            })
+    });
     let msg_keys = [
         "message_zh",
         "message",
@@ -1994,8 +2031,7 @@ pub fn extract_envelope_fields(
         "status_message",
         "detail",
     ];
-    let outer_message =
-        text(obj, &msg_keys).or_else(|| detail.and_then(|d| text(d, &msg_keys)));
+    let outer_message = text(obj, &msg_keys).or_else(|| detail.and_then(|d| text(d, &msg_keys)));
     let inner_message = upstream_obj.and_then(|u| text(u, &msg_keys));
     let _ = is_homepage_resolve;
     (

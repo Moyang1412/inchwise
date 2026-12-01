@@ -153,9 +153,14 @@ pub fn referer_for_cdn_host(host: &str) -> Option<&'static str> {
     if host_matches_domain(host, "hdslb.com") {
         return Some("https://www.bilibili.com/");
     }
-    if ["xhscdn.com", "xhscdn.net", "xiaohongshu.com", "rednotecdn.com"]
-        .iter()
-        .any(|d| host_matches_domain(host, d))
+    if [
+        "xhscdn.com",
+        "xhscdn.net",
+        "xiaohongshu.com",
+        "rednotecdn.com",
+    ]
+    .iter()
+    .any(|d| host_matches_domain(host, d))
     {
         return Some("https://www.xiaohongshu.com/");
     }
@@ -279,7 +284,8 @@ pub fn extract_video_stream_urls(platform: Platform, root_data: &Value) -> Vec<U
                         .and_then(|v| v.as_array())
                     {
                         for entry in list {
-                            if let Some(s) = entry.as_str().and_then(|s| https_upgrade_url(s.trim()))
+                            if let Some(s) =
+                                entry.as_str().and_then(|s| https_upgrade_url(s.trim()))
                             {
                                 urls.push(s);
                             }
@@ -324,7 +330,9 @@ pub fn extract_video_stream_urls(platform: Platform, root_data: &Value) -> Vec<U
                 .or_else(|| payload.get("note"))
                 .unwrap_or(payload);
             let video = item.get("video");
-            if let Some(stream) = video.and_then(|v| v.get("media")).and_then(|m| m.get("stream"))
+            if let Some(stream) = video
+                .and_then(|v| v.get("media"))
+                .and_then(|m| m.get("stream"))
             {
                 for codec in ["h264", "h265"] {
                     if let Some(val) = stream.get(codec) {

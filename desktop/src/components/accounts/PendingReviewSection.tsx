@@ -191,12 +191,22 @@ export function PendingReviewSection({
   };
 
   const nonConflictCount = items.filter((i) => i.newerActiveConflict === null).length;
+  const isQuietEmpty =
+    items.length === 0 &&
+    !feedback &&
+    !errorMsg &&
+    !(scanReport && scanReport.rejectedFiles.length > 0);
 
   return (
     <SketchCard
-      variant="raised"
+      variant={isQuietEmpty ? 'plain' : 'raised'}
       selected={highlightPending && items.length > 0}
-      style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+      className={isQuietEmpty ? 'wb-pending-quiet-bar' : undefined}
+      style={
+        isQuietEmpty
+          ? undefined
+          : { display: 'flex', flexDirection: 'column', gap: '10px' }
+      }
       data-testid="pending-review-section"
     >
       <div
@@ -206,10 +216,24 @@ export function PendingReviewSection({
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '8px',
+          width: isQuietEmpty ? '100%' : undefined,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600 }}>待审快照队列</h2>
+          <h2
+            style={
+              isQuietEmpty
+                ? {
+                    margin: 0,
+                    fontSize: '12px',
+                    fontWeight: 500,
+                    color: 'var(--sketch-ink-muted)',
+                  }
+                : { margin: 0, fontSize: '14px', fontWeight: 600 }
+            }
+          >
+            {isQuietEmpty ? '外部 Agent 投递箱' : '待审快照队列'}
+          </h2>
           <span
             className={`sketch-badge ${items.length > 0 ? 'sketch-badge--warn' : 'sketch-badge--muted'}`}
             data-testid="pending-count-badge"
@@ -220,7 +244,7 @@ export function PendingReviewSection({
 
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           <SketchButton
-            variant="quiet"
+            variant={isQuietEmpty ? 'inline' : 'quiet'}
             size="sm"
             onClick={() => void handleScanInbox()}
             disabled={scanning}

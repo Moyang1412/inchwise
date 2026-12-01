@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addBenchmarkVideo,
   downloadBenchmarkVideo,
@@ -51,11 +51,25 @@ export function BenchmarkBloggerDetail({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busyWorkId, setBusyWorkId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failedCoverIds, setFailedCoverIds] = useState<Set<string>>(() => new Set());
+  const mountedRef = useRef(true);
+  const actionGenRef = useRef(0);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionGenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    actionGenRef.current += 1;
+    setRefreshing(false);
     setConfirmRemove(false);
     setErrorMsg(null);
     setBusyWorkId(null);
+    setFailedCoverIds(new Set());
   }, [account.id]);
 
   const summary = useMemo(
@@ -72,26 +86,40 @@ export function BenchmarkBloggerDetail({
   );
 
   const handleRefresh = async () => {
+    const gen = ++actionGenRef.current;
+    const targetId = account.id;
     setRefreshing(true);
     setErrorMsg(null);
     try {
-      await refreshBenchmarks([account.id]);
+      await refreshBenchmarks([targetId]);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setRefreshing(false);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setRefreshing(false);
+      }
     }
   };
 
   const handleRemove = async () => {
+    const gen = ++actionGenRef.current;
+    const targetId = account.id;
     setRefreshing(true);
     try {
-      await removeBenchmarkAccount(account.id);
-      setConfirmRemove(false);
+      await removeBenchmarkAccount(targetId);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setConfirmRemove(false);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setRefreshing(false);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setRefreshing(false);
+      }
     }
   };
 
@@ -101,6 +129,7 @@ export function BenchmarkBloggerDetail({
       onOpenVideo(existing.id);
       return;
     }
+    const gen = ++actionGenRef.current;
     const resolvedUrl =
       resolveBenchmarkWorkUrl(work, account.platform) ??
       `https://example.com/${encodeURIComponent(account.platform)}/${encodeURIComponent(work.id)}`;
@@ -120,12 +149,18 @@ export function BenchmarkBloggerDetail({
         collects: work.collects,
         sourceBenchmarkAccountId: account.id,
       });
-      onOpenVideo(created.id);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        onOpenVideo(created.id);
+      }
       void downloadBenchmarkVideo(created.id).catch(() => {});
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setBusyWorkId(null);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setBusyWorkId(null);
+      }
     }
   };
 
@@ -265,10 +300,24 @@ export function BenchmarkBloggerDetail({
                     className="wb-schedule-entry-card"
                     data-testid={`blogger-work-${w.id}`}
                   >
-                    <div className="wb-toolbar-row">
-                      <strong style={{ fontSize: 'var(--text-body)', flex: '1 1 200px' }}>
-                        {w.title}
-                      </strong>
+                    <div className="wb-toolbar-row" style={{ alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 200px' }}>
+                        {w.coverUrl && !failedCoverIds.has(w.id) ? (
+                          <span className="wb-entry-thumb wb-entry-thumb--lg" aria-hidden="true">
+                            <img
+                              src={w.coverUrl}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedCoverIds((prev) => new Set(prev).add(w.id))
+                              }
+                            />
+                          </span>
+                        ) : null}
+                        <strong className="wb-line-clamp-2" style={{ fontSize: 'var(--text-body)' }}>
+                          {w.title}
+                        </strong>
+                      </div>
                       <div className="wb-inline-actions">
                         {workUrl ? (
                           <SketchButton

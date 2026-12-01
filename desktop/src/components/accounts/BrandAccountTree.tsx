@@ -1,40 +1,67 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   renameBrand,
   type AccountDto,
   type AccountSnapshotDto,
+  type PlatformBindingDto,
 } from '../../api';
 import {
   addDaysToCivilDay,
   getLocalTodayDay,
 } from '../../domain/followerTrends';
 import {
+  CreatorAvatar,
   DeltaBadge,
   PlatformLogo,
   SketchButton,
-  SketchCard,
   TabularNumber,
+  normalizePlatformName,
+  resolveBrandAvatarUrl,
 } from '../sketchbook';
+
+const API_SUPPORTED_PLATFORMS = new Set([
+  'B站',
+  '小红书',
+  '抖音',
+  '视频号',
+  'YouTube',
+  'TikTok',
+]);
 
 export interface BrandAccountTreeProps {
   accounts: AccountDto[];
   snapshots: AccountSnapshotDto[];
+  bindings: Record<string, PlatformBindingDto>;
   selectedBrand: string | null;
   selectedAccountId: string | null;
+  showSidecarGuide: boolean;
   onSelectBrand: (brand: string) => void;
+  onSelectAccount: (account: AccountDto) => void;
+  onConnectAccount: (account: AccountDto) => void;
+  onOpenSidecarForAccount: (account: AccountDto) => void;
   onBrandRenamed: (oldBrand: string, newBrand: string) => Promise<void>;
   onOpenCreate: (brand?: string | null) => void;
+  onToggleSidecar: () => void;
   onOpenCsvImport: () => void;
+  resizer?: ReactNode;
 }
 
 export function BrandAccountTree({
   accounts,
   snapshots,
+  bindings,
   selectedBrand,
+  selectedAccountId,
+  showSidecarGuide,
   onSelectBrand,
+  onSelectAccount,
+  onConnectAccount,
+  onOpenSidecarForAccount,
   onBrandRenamed,
   onOpenCreate,
+  onToggleSidecar,
   onOpenCsvImport,
+  resizer,
 }: BrandAccountTreeProps) {
   const [renamingBrand, setRenamingBrand] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -44,7 +71,6 @@ export function BrandAccountTree({
   const today = getLocalTodayDay();
   const yesterday = addDaysToCivilDay(today, -1);
 
-  // Preserve first-appearance brand order
   const brandOrder: string[] = [];
   const seen = new Set<string>();
   for (const acc of accounts) {
@@ -55,7 +81,6 @@ export function BrandAccountTree({
     }
   }
 
-  // Latest active snapshot per account + yesterday snapshot
   const latestMap = new Map<string, AccountSnapshotDto>();
   const yesterdayMap = new Map<string, AccountSnapshotDto>();
   for (const snap of snapshots) {
@@ -107,210 +132,281 @@ export function BrandAccountTree({
   };
 
   return (
-    <aside className="sketch-brand-sidebar" aria-label="品牌账号树" data-testid="brand-account-tree">
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        <SketchButton
-          variant="primaryInk"
-          size="sm"
-          onClick={() => onOpenCreate(selectedBrand)}
-          data-testid="accounts-create-btn"
-        >
-          + 新增账号…
-        </SketchButton>
-        <SketchButton
-          variant="quiet"
-          size="sm"
-          onClick={onOpenCsvImport}
-          disabled={accounts.length === 0}
-          data-testid="accounts-open-csv-btn"
-        >
-          导入 CSV…
-        </SketchButton>
+    <aside
+      className="wb-studio-list-pane wb-accounts-list-pane"
+      aria-label="品牌账号树"
+      data-testid="brand-account-tree"
+    >
+      <div className="wb-studio-list-head">
+        <div className="wb-toolbar-row">
+          <strong style={{ fontSize: '15px', fontWeight: 600 }}>
+            账号 · {accounts.length}
+          </strong>
+          <SketchButton
+            variant="primaryInk"
+            size="sm"
+            onClick={() => onOpenCreate(selectedBrand)}
+            data-testid="accounts-header-create-btn"
+          >
+            + 新增账号…
+          </SketchButton>
+        </div>
+
+        <div className="wb-inline-actions" style={{ gap: 6 }}>
+          <SketchButton
+            variant="quiet"
+            size="sm"
+            onClick={onToggleSidecar}
+            data-testid="accounts-toggle-sidecar-btn"
+          >
+            {showSidecarGuide ? '收起助手' : '浏览器助手'}
+          </SketchButton>
+          <SketchButton
+            variant="quiet"
+            size="sm"
+            onClick={onOpenCsvImport}
+            disabled={accounts.length === 0}
+            data-testid="accounts-open-csv-btn"
+          >
+            导入 CSV…
+          </SketchButton>
+        </div>
       </div>
 
-      {brandOrder.map((brand) => {
-        const brandAccs = accounts.filter((a) => a.brand.trim() === brand);
-        const enabledAccs = brandAccs.filter((a) => a.enabled);
-        let totalFollowers = 0;
-        let hasFollowers = false;
-        let todayDeltaSum = 0;
-        let hasTodayDelta = false;
+      <div className="wb-studio-list-scroll sketch-scrollable">
+        {brandOrder.map((brand) => {
+          const brandAccs = accounts.filter((a) => a.brand.trim() === brand);
+          const enabledAccs = brandAccs.filter((a) => a.enabled);
+          let totalFollowers = 0;
+          let hasFollowers = false;
+          let todayDeltaSum = 0;
+          let hasTodayDelta = false;
 
-        for (const acc of enabledAccs) {
-          const latest = latestMap.get(acc.id);
-          if (latest) {
-            hasFollowers = true;
-            totalFollowers += latest.followers;
-            if (latest.date === today) {
-              const ySnap = yesterdayMap.get(acc.id);
-              if (ySnap) {
-                todayDeltaSum += latest.followers - ySnap.followers;
-                hasTodayDelta = true;
+          for (const acc of enabledAccs) {
+            const latest = latestMap.get(acc.id);
+            if (latest) {
+              hasFollowers = true;
+              totalFollowers += latest.followers;
+              if (latest.date === today) {
+                const ySnap = yesterdayMap.get(acc.id);
+                if (ySnap) {
+                  todayDeltaSum += latest.followers - ySnap.followers;
+                  hasTodayDelta = true;
+                }
               }
             }
           }
-        }
 
-        const isSelected = selectedBrand === brand;
-        const isEditing = renamingBrand === brand;
+          const isBrandSelected = selectedBrand === brand;
+          const isEditing = renamingBrand === brand;
 
-        return (
-          <SketchCard
-            key={brand}
-            variant="raised"
-            selected={isSelected}
-            interactive={!isEditing}
-            style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}
-          >
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '6px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                <div className="sketch-avatar-badge" style={{ width: '26px', height: '26px', fontSize: '12px' }}>
-                  {brand.slice(0, 1).toUpperCase()}
-                </div>
-                {isEditing ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
-                    <input
-                      type="text"
-                      className="sketch-input"
-                      style={{ minHeight: '28px', padding: '2px 6px' }}
-                      value={renameDraft}
-                      onChange={(e) => setRenameDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void commitRename(brand);
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setRenamingBrand(null);
-                          setRenameErr(null);
-                        }
-                      }}
-                      aria-label={`重命名品牌 ${brand}`}
-                      autoFocus
-                      data-testid="rename-brand-input"
-                    />
-                    <div style={{ display: 'flex', gap: '4px' }}>
-                      <SketchButton
-                        variant="primaryInk"
-                        size="sm"
-                        onClick={() => void commitRename(brand)}
-                        disabled={savingRename}
-                        data-testid="rename-brand-save-btn"
-                      >
-                        保存
-                      </SketchButton>
-                      <SketchButton
-                        variant="quiet"
-                        size="sm"
-                        onClick={() => {
-                          setRenamingBrand(null);
-                          setRenameErr(null);
+          return (
+            <div
+              key={brand}
+              className="wb-brand-group"
+              data-selected={isBrandSelected ? 'true' : 'false'}
+            >
+              <div className="wb-brand-group-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                  <CreatorAvatar
+                    avatarUrl={resolveBrandAvatarUrl(accounts, brand)}
+                    label={brand}
+                    size={28}
+                  />
+                  {isEditing ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1 }}>
+                      <input
+                        type="text"
+                        className="sketch-input sketch-input--compact"
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void commitRename(brand);
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setRenamingBrand(null);
+                            setRenameErr(null);
+                          }
+                        }}
+                        aria-label={`重命名品牌 ${brand}`}
+                        autoFocus
+                        data-testid="rename-brand-input"
+                      />
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <SketchButton
+                          variant="primaryInk"
+                          size="sm"
+                          onClick={() => void commitRename(brand)}
+                          disabled={savingRename}
+                          data-testid="rename-brand-save-btn"
+                        >
+                          保存
+                        </SketchButton>
+                        <SketchButton
+                          variant="quiet"
+                          size="sm"
+                          onClick={() => {
+                            setRenamingBrand(null);
+                            setRenameErr(null);
+                          }}
+                        >
+                          取消
+                        </SketchButton>
+                      </div>
+                      {renameErr ? (
+                        <div
+                          style={{ fontSize: '11px', color: 'var(--sketch-negative-red)' }}
+                          role="alert"
+                          data-testid="rename-brand-error"
+                        >
+                          {renameErr}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="wb-brand-title-btn"
+                      onClick={() => onSelectBrand(brand)}
+                      data-testid={`brand-tree-item-${brand}`}
+                    >
+                      <strong
+                        style={{
+                          display: 'block',
+                          fontSize: '13px',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                         }}
                       >
-                        取消
-                      </SketchButton>
-                    </div>
-                    {renameErr ? (
-                      <div
-                        style={{ fontSize: '11px', color: 'var(--sketch-negative-red)' }}
-                        role="alert"
-                        data-testid="rename-brand-error"
-                      >
-                        {renameErr}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    style={{
-                      border: 0,
-                      background: 'transparent',
-                      padding: 0,
-                      textAlign: 'left',
-                      minWidth: 0,
-                      minHeight: '26px',
-                      flex: 1,
-                    }}
-                    onClick={() => onSelectBrand(brand)}
-                    data-testid={`brand-tree-item-${brand}`}
-                  >
-                    <strong
-                      style={{
-                        display: 'block',
-                        fontSize: '13px',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
+                        {brand}
+                      </strong>
+                      <span className="tabular-nums" style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
+                        <TabularNumber value={hasFollowers ? totalFollowers : null} format="compact" />
+                        {hasTodayDelta ? (
+                          <span style={{ marginLeft: 5 }}>
+                            <DeltaBadge delta={todayDeltaSum} prefix="今天 " variant="inline" />
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {!isEditing ? (
+                  <div className="wb-brand-head-actions">
+                    <button
+                      type="button"
+                      className="sketch-btn sketch-btn--inline sketch-btn--sm"
+                      style={{ fontSize: '11px', padding: '0 4px', minHeight: '24px' }}
+                      onClick={() => startRename(brand)}
+                      data-testid={`rename-brand-btn-${brand}`}
                     >
-                      {brand}
-                    </strong>
-                  </button>
-                )}
-              </div>
-
-              {!isEditing ? (
-                <button
-                  type="button"
-                  className="sketch-btn sketch-btn--inline sketch-btn--sm"
-                  style={{ fontSize: '11px', padding: '0 4px', minHeight: '26px', minWidth: '24px' }}
-                  onClick={() => startRename(brand)}
-                  data-testid={`rename-brand-btn-${brand}`}
-                >
-                  重命名
-                </button>
-              ) : null}
-            </div>
-
-            <button
-              type="button"
-              style={{
-                border: 0,
-                background: 'transparent',
-                padding: 0,
-                textAlign: 'left',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px',
-                width: '100%',
-              }}
-              onClick={() => {
-                if (!isEditing) onSelectBrand(brand);
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', width: '100%' }}>
-                <span style={{ fontSize: '15px', fontWeight: 700 }}>
-                  <TabularNumber value={hasFollowers ? totalFollowers : null} format="compact" />
-                </span>
-                {hasTodayDelta ? (
-                  <DeltaBadge delta={todayDeltaSum} prefix="今 " variant="pill" />
+                      改名
+                    </button>
+                    <button
+                      type="button"
+                      className="sketch-btn sketch-btn--inline sketch-btn--sm"
+                      style={{ fontSize: '12px', padding: '0 4px', minHeight: '24px' }}
+                      title={`给 ${brand} 添加平台`}
+                      aria-label={`给 ${brand} 添加平台`}
+                      onClick={() => onOpenCreate(brand)}
+                      data-testid={`brand-add-platform-${brand}`}
+                    >
+                      +
+                    </button>
+                  </div>
                 ) : null}
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                {brandAccs.map((acc) => (
-                  <span
-                    key={acc.id}
-                    title={
-                      acc.enabled
-                        ? `${acc.platform} · ${acc.displayName}`
-                        : `${acc.platform} · ${acc.displayName} (已停用)`
-                    }
-                    style={{
-                      display: 'inline-flex',
-                      opacity: acc.enabled ? 1 : 0.35,
-                    }}
-                    data-disabled={acc.enabled ? 'false' : 'true'}
-                  >
-                    <PlatformLogo platform={acc.platform} size={15} />
-                  </span>
-                ))}
+              {/* Direct clickable platform rows inside the left tree with quick connect / WeChat QR entry */}
+              <div className="wb-brand-platform-list">
+                {brandAccs.map((acc) => {
+                  const plat = normalizePlatformName(acc.platform);
+                  const latest = latestMap.get(acc.id);
+                  const isSel = selectedAccountId === acc.id;
+                  const isBound = Boolean(bindings[acc.id]);
+                  const isApi = API_SUPPORTED_PLATFORMS.has(plat);
+                  const showQuickConnect = acc.enabled && !isBound && isApi;
+                  const showQuickWechatScan = acc.enabled && isBound && plat === '视频号';
+
+                  return (
+                    <div
+                      key={acc.id}
+                      className="wb-brand-platform-row-wrap"
+                      data-selected={isSel ? 'true' : 'false'}
+                      data-disabled={acc.enabled ? 'false' : 'true'}
+                    >
+                      <button
+                        type="button"
+                        className="wb-brand-platform-row"
+                        data-selected={isSel ? 'true' : 'false'}
+                        data-disabled={acc.enabled ? 'false' : 'true'}
+                        data-testid={`brand-platform-row-${acc.id}`}
+                        onClick={() => onSelectAccount(acc)}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+                          <PlatformLogo platform={plat} size={15} />
+                          <span className="wb-brand-platform-name">
+                            {plat}
+                            {acc.displayName &&
+                            acc.displayName.trim() !== plat &&
+                            acc.displayName.trim() !== brand ? (
+                              <span style={{ color: 'var(--sketch-ink-muted)', fontWeight: 400, marginLeft: 4 }}>
+                                {acc.displayName}
+                              </span>
+                            ) : null}
+                          </span>
+                        </span>
+                        <span className="tabular-nums" style={{ fontSize: '11.5px', color: 'var(--sketch-ink-muted)', flexShrink: 0 }}>
+                          {!acc.enabled ? (
+                            '停用'
+                          ) : latest ? (
+                            <TabularNumber value={latest.followers} format="compact" />
+                          ) : isBound ? (
+                            '待刷新'
+                          ) : (
+                            '未连接'
+                          )}
+                        </span>
+                      </button>
+
+                      {showQuickConnect ? (
+                        <button
+                          type="button"
+                          className="sketch-btn sketch-btn--inline sketch-btn--sm wb-tree-inline-action"
+                          onClick={() => {
+                            onSelectAccount(acc);
+                            onConnectAccount(acc);
+                          }}
+                          data-testid={`row-connect-${acc.id}`}
+                        >
+                          {plat === '视频号' ? '绑定…' : '连接…'}
+                        </button>
+                      ) : showQuickWechatScan ? (
+                        <button
+                          type="button"
+                          className="sketch-btn sketch-btn--inline sketch-btn--sm wb-tree-inline-action"
+                          onClick={() => {
+                            onSelectAccount(acc);
+                            onOpenSidecarForAccount(acc);
+                          }}
+                          data-testid={`row-wechat-scan-${acc.id}`}
+                        >
+                          扫码…
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
-            </button>
-          </SketchCard>
-        );
-      })}
+            </div>
+          );
+        })}
+      </div>
+      {resizer}
     </aside>
   );
 }

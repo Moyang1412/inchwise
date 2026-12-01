@@ -262,15 +262,16 @@ export function ByokWizardModal() {
               2. AI 模型
             </span>
           </div>
-          <SketchButton
-            variant="quiet"
-            size="sm"
+          <button
+            type="button"
+            className="sketch-dialog-close-btn"
             onClick={handleClose}
             aria-label="关闭引导向导"
+            title="关闭引导向导"
             disabled={saving}
           >
-            关闭
-          </SketchButton>
+            ×
+          </button>
         </div>
       </div>
 

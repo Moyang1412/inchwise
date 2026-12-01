@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { AccountDto, AccountSnapshotDto } from '../api';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import type { AccountDto } from '../api';
+import { getLocalTodayDay } from '../domain/followerTrends';
 import {
   AccountConnectModal,
   AccountDetailHeader,
@@ -18,27 +19,12 @@ import {
 import {
   KeySetupPrompt,
   LineArtEmptyState,
-  PlatformLogo,
-  SketchButton,
   SketchCard,
-  TabularNumber,
-  normalizePlatformName,
+  SplitPaneResizer,
+  useResizablePaneWidth,
 } from '../components/sketchbook';
-import {
-  formatMonthDay,
-  getLocalTodayDay,
-} from '../domain/followerTrends';
 import { useNavigation } from '../state/navigation';
 import { useWorkspace } from '../state/workspace';
-
-const API_SUPPORTED_PLATFORMS = new Set([
-  'B站',
-  '小红书',
-  '抖音',
-  '视频号',
-  'YouTube',
-  'TikTok',
-]);
 
 export function AccountsPage() {
   const { snapshot, refreshSnapshot } = useWorkspace();
@@ -48,6 +34,7 @@ export function AccountsPage() {
     accountsFocus,
     navigateTo,
   } = useNavigation();
+  const treePane = useResizablePaneWidth('accountsTree', 276, 228, 400);
 
   const accounts = snapshot?.accounts ?? [];
   const bindings = snapshot?.platformBindings ?? {};
@@ -62,6 +49,7 @@ export function AccountsPage() {
 
   const [showCsvImport, setShowCsvImport] = useState(false);
   const [showSidecarGuide, setShowSidecarGuide] = useState(false);
+  const [showManualEntry, setShowManualEntry] = useState(false);
   const [sidecarFeedback, setSidecarFeedback] = useState<SidecarFeedback | null>(null);
   const [manualEditTarget, setManualEditTarget] =
     useState<ManualSnapshotEditTarget | null>(null);
@@ -72,7 +60,6 @@ export function AccountsPage() {
     }
   }, [accountsFocus]);
 
-  // Resolve active account + brand synchronously from navigation state & workspace
   const resolved = useMemo(() => {
     if (accounts.length === 0) {
       return { activeBrand: null as string | null, activeAccount: null as AccountDto | null };
@@ -99,12 +86,8 @@ export function AccountsPage() {
 
   useEffect(() => {
     setManualEditTarget(null);
+    setShowManualEntry(false);
   }, [activeAccount?.id]);
-
-  const brandAccounts = useMemo(
-    () => (activeBrand ? accounts.filter((a) => a.brand === activeBrand) : []),
-    [accounts, activeBrand],
-  );
 
   const activeAccountSnapshots = useMemo(
     () =>
@@ -119,25 +102,6 @@ export function AccountsPage() {
       activeAccount ? snapshot?.followerWorks[activeAccount.id] ?? [] : [],
     [snapshot?.followerWorks, activeAccount],
   );
-
-  // Latest active snapshot per account for platform summary table
-  const latestByAccount = useMemo(() => {
-    const map = new Map<string, AccountSnapshotDto>();
-    for (const s of snapshots) {
-      if (s.status !== 'active') continue;
-      const prev = map.get(s.accountId);
-      if (
-        !prev ||
-        s.date > prev.date ||
-        (s.date === prev.date && s.capturedAt > prev.capturedAt)
-      ) {
-        map.set(s.accountId, s);
-      }
-    }
-    return map;
-  }, [snapshots]);
-
-  const todayDay = getLocalTodayDay();
 
   const openCreateModal = (brand?: string | null) => {
     setModalMode('create');
@@ -170,6 +134,14 @@ export function AccountsPage() {
     });
   };
 
+  const handleSelectAccount = (acc: AccountDto) => {
+    navigateTo({
+      tab: 'accounts',
+      selectedBrand: acc.brand,
+      selectedAccountId: acc.id,
+    });
+  };
+
   const handleBrandRenamed = async (oldBrand: string, newBrand: string) => {
     await refreshSnapshot();
     if (selectedBrand === oldBrand || activeBrand === oldBrand) {
@@ -183,313 +155,193 @@ export function AccountsPage() {
 
   return (
     <section
+      className="wb-studio-page wb-split-studio"
+      style={{ '--wb-left-pane-width': `${treePane.width}px` } as CSSProperties}
       aria-labelledby="accounts-page-title"
-      style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
+      data-testid="accounts-page"
     >
-      <header className="sketch-page-header">
-        <div>
-          <h1 id="accounts-page-title" className="sketch-page-title">
-            账号与绑定管理
-          </h1>
-          <p className="sketch-page-subtitle">
-            支持 8 平台统一绑定、待审冲突快照审核、手工录入（万/w/千/k）与 CSV 批量导入。
-          </p>
-        </div>
+      <h1 id="accounts-page-title" className="visually-hidden">
+        账号与绑定管理
+      </h1>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <SketchButton
-            variant="primaryInk"
-            size="sm"
-            onClick={() => openCreateModal(activeBrand)}
-            data-testid="accounts-header-create-btn"
-          >
-            + 新增账号…
-          </SketchButton>
-          <SketchButton
-            variant="quiet"
-            size="sm"
-            onClick={() => {
-              setSidecarFeedback(null);
-              setShowSidecarGuide((prev) => !prev);
-            }}
-            data-testid="accounts-toggle-sidecar-btn"
-          >
-            {showSidecarGuide ? '收起浏览器助手' : '浏览器助手'}
-          </SketchButton>
-          <SketchButton
-            variant="quiet"
-            size="sm"
-            onClick={() => navigateTo({ tab: 'today' })}
-          >
-            返回今天
-          </SketchButton>
-        </div>
-      </header>
+      <BrandAccountTree
+        accounts={accounts}
+        snapshots={snapshots}
+        bindings={bindings}
+        selectedBrand={activeBrand}
+        selectedAccountId={activeAccount?.id ?? null}
+        showSidecarGuide={showSidecarGuide}
+        onSelectBrand={handleSelectBrand}
+        onSelectAccount={handleSelectAccount}
+        onConnectAccount={openConnectModal}
+        onOpenSidecarForAccount={(acc) => {
+          handleSelectAccount(acc);
+          setSidecarFeedback(null);
+          setShowSidecarGuide(true);
+        }}
+        onBrandRenamed={handleBrandRenamed}
+        onOpenCreate={openCreateModal}
+        onToggleSidecar={() => {
+          setSidecarFeedback(null);
+          setShowSidecarGuide((prev) => !prev);
+        }}
+        onOpenCsvImport={() => setShowCsvImport((prev) => !prev)}
+        resizer={
+          <SplitPaneResizer
+            width={treePane.width}
+            minWidth={treePane.minWidth}
+            maxWidth={treePane.maxWidth}
+            defaultWidth={treePane.defaultWidth}
+            ariaLabel="拖动调整品牌账号树宽度"
+            onChange={treePane.updateWidth}
+            onReset={treePane.resetWidth}
+          />
+        }
+      />
 
-      {!gatewayConfigured ? <KeySetupPrompt kind="gateway" variant="banner" /> : null}
+      <div className="wb-studio-detail-pane sketch-scrollable">
+        <div className="wb-studio-detail-inner">
+          {!gatewayConfigured ? <KeySetupPrompt kind="gateway" variant="banner" /> : null}
 
-      {accounts.length > 0 ? (
-        <PendingReviewSection
-          accounts={accounts}
-          revision={snapshot?.revision ?? 0}
-          highlightPending={accountsFocus === 'pending'}
-          onChanged={refreshSnapshot}
-        />
-      ) : null}
-
-      {accounts.length === 0 ? (
-        <>
-          {showSidecarGuide ? (
-            <SidecarGuideCard
+          {accounts.length > 0 ? (
+            <PendingReviewSection
               accounts={accounts}
-              initialFeedback={sidecarFeedback}
-              onStateChanged={refreshSnapshot}
-              onDismiss={() => {
-                setSidecarFeedback(null);
-                setShowSidecarGuide(false);
-              }}
+              revision={snapshot?.revision ?? 0}
+              highlightPending={accountsFocus === 'pending'}
+              onChanged={refreshSnapshot}
             />
           ) : null}
-          <SketchCard variant="raised" data-testid="accounts-empty-slot">
-          <LineArtEmptyState
-            art="works"
-            title="暂无账号，从添加第一个账号开始"
-            subtitle="支持 B站、小红书、抖音、视频号、YouTube、X、Instagram、TikTok，可反查绑定主页或使用本地录入。"
-            action={{
-              label: '添加第一个账号',
-              onClick: () => openCreateModal(null),
-              prominent: true,
-            }}
-          />
-        </SketchCard>
-        </>
-      ) : (
-        <div className="sketch-accounts-layout">
-          <BrandAccountTree
-            accounts={accounts}
-            snapshots={snapshots}
-            selectedBrand={activeBrand}
-            selectedAccountId={activeAccount?.id ?? null}
-            onSelectBrand={handleSelectBrand}
-            onBrandRenamed={handleBrandRenamed}
-            onOpenCreate={openCreateModal}
-            onOpenCsvImport={() => setShowCsvImport((prev) => !prev)}
-          />
 
-          <div className="sketch-account-detail-col">
-            {/* Brand platform matrix */}
-            {activeBrand ? (
-              <SketchCard
-                variant="raised"
-                style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
-                data-testid="brand-platforms-card"
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  <strong style={{ fontSize: '14px' }}>
-                    {activeBrand} · 平台矩阵 ({brandAccounts.length})
-                  </strong>
-                  <SketchButton
-                    variant="quiet"
-                    size="sm"
-                    onClick={() => openCreateModal(activeBrand)}
-                    data-testid="brand-add-platform-btn"
-                  >
-                    + 添加平台…
-                  </SketchButton>
-                </div>
-
-                <div className="sketch-table-wrapper">
-                  <table className="sketch-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">平台</th>
-                        <th scope="col">账号名称</th>
-                        <th scope="col">粉丝</th>
-                        <th scope="col">状态 / 连接</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {brandAccounts.map((acc) => {
-                        const plat = normalizePlatformName(acc.platform);
-                        const isBound = Boolean(bindings[acc.id]);
-                        const isApi = API_SUPPORTED_PLATFORMS.has(plat);
-                        const latest = latestByAccount.get(acc.id);
-                        const isSelected = activeAccount?.id === acc.id;
-
-                        return (
-                          <tr
-                            key={acc.id}
-                            data-selected={isSelected ? 'true' : 'false'}
-                            style={{ cursor: 'pointer' }}
-                            data-testid={`brand-platform-row-${acc.id}`}
-                            onClick={() =>
-                              navigateTo({
-                                tab: 'accounts',
-                                selectedBrand: acc.brand,
-                                selectedAccountId: acc.id,
-                              })
-                            }
-                          >
-                            <td>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                                <PlatformLogo platform={plat} size={16} />
-                                <span>{plat}</span>
-                              </span>
-                            </td>
-                            <td style={{ fontWeight: isSelected ? 700 : 500 }}>
-                              {acc.displayName}
-                            </td>
-                            <td className="tabular-nums">
-                              <TabularNumber
-                                value={latest?.followers ?? null}
-                                format="integer"
-                              />
-                            </td>
-                            <td>
-                              {!acc.enabled ? (
-                                <span style={{ color: 'var(--sketch-ink-muted)' }}>已停用</span>
-                              ) : isBound ? (
-                                plat === '视频号' && (!latest || latest.followers === 0) ? (
-                                  <SketchButton
-                                    variant="inline"
-                                    size="sm"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setSidecarFeedback(null);
-                                      setShowSidecarGuide(true);
-                                    }}
-                                  >
-                                    扫码采粉丝…
-                                  </SketchButton>
-                                ) : (
-                                  <span style={{ color: 'var(--sketch-positive-green)' }}>
-                                    {latest?.date === todayDay
-                                      ? `今天 · 已连接`
-                                      : latest
-                                        ? `${formatMonthDay(latest.date)} · 已连接`
-                                        : '已连接'}
-                                  </span>
-                                )
-                              ) : isApi ? (
-                                <SketchButton
-                                  variant="inline"
-                                  size="sm"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openConnectModal(acc);
-                                  }}
-                                  data-testid={`row-connect-${acc.id}`}
-                                >
-                                  {plat === '视频号' ? '绑定 / 扫码…' : '连接…'}
-                                </SketchButton>
-                              ) : (
-                                <span style={{ color: 'var(--sketch-ink-muted)' }}>
-                                  {latest
-                                    ? `手动 · ${formatMonthDay(latest.date)}`
-                                    : '手动 / 助手'}
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </SketchCard>
-            ) : null}
-
-            {activeAccount ? (
-              <>
-                <AccountDetailHeader
-                  account={activeAccount}
-                  binding={bindings[activeAccount.id]}
-                  gatewayConfigured={gatewayConfigured}
-                  onEdit={() => openEditModal(activeAccount)}
-                  onConnect={() => openConnectModal(activeAccount)}
-                  onUpdated={refreshSnapshot}
-                  onDeleted={async () => {
-                    await refreshSnapshot();
-                    navigateTo({
-                      tab: 'accounts',
-                      selectedAccountId: null,
-                    });
-                  }}
-                />
-
-                {showSidecarGuide ? (
-                  <SidecarGuideCard
-                    brand={activeAccount.brand}
-                    platform={activeAccount.platform}
-                    accounts={accounts}
-                    initialFeedback={sidecarFeedback}
-                    onStateChanged={refreshSnapshot}
-                    onDismiss={() => {
-                      setSidecarFeedback(null);
-                      setShowSidecarGuide(false);
-                    }}
-                  />
-                ) : null}
-
-                <AccountFollowerChart
-                  platform={activeAccount.platform}
-                  snapshots={activeAccountSnapshots}
-                />
-
-                <AccountWorksCard
-                  account={activeAccount}
-                  works={activeAccountWorks}
-                  binding={bindings[activeAccount.id]}
-                  onSelectWork={(workId) =>
-                    navigateTo({
-                      tab: 'review',
-                      selectedAccountId: activeAccount.id,
-                      selectedWorkId: workId,
-                    })
-                  }
-                  onConnect={() => openConnectModal(activeAccount)}
-                  onShowSidecarGuide={() => {
+          {accounts.length === 0 ? (
+            <>
+              {showSidecarGuide ? (
+                <SidecarGuideCard
+                  accounts={accounts}
+                  initialFeedback={sidecarFeedback}
+                  onStateChanged={refreshSnapshot}
+                  onDismiss={() => {
                     setSidecarFeedback(null);
-                    setShowSidecarGuide(true);
+                    setShowSidecarGuide(false);
                   }}
                 />
+              ) : null}
+              <SketchCard variant="raised" data-testid="accounts-empty-slot">
+                <LineArtEmptyState
+                  art="works"
+                  title="暂无账号，从添加第一个账号开始"
+                  subtitle="支持 B站、小红书、抖音、视频号、YouTube、X、Instagram、TikTok，可反查绑定主页或使用本地录入。"
+                  action={{
+                    label: '添加第一个账号',
+                    onClick: () => openCreateModal(null),
+                    prominent: true,
+                  }}
+                />
+              </SketchCard>
+            </>
+          ) : activeAccount ? (
+            <>
+              <AccountDetailHeader
+                account={activeAccount}
+                binding={bindings[activeAccount.id]}
+                gatewayConfigured={gatewayConfigured}
+                worksFetchedToday={
+                  snapshot?.worksFetchedDays?.[activeAccount.id] === getLocalTodayDay()
+                }
+                showManualEntry={showManualEntry || manualEditTarget !== null || !bindings[activeAccount.id]}
+                onToggleManualEntry={() => {
+                  if (manualEditTarget) {
+                    setManualEditTarget(null);
+                    setShowManualEntry(false);
+                  } else {
+                    setShowManualEntry((prev) => !prev);
+                  }
+                }}
+                onEdit={() => openEditModal(activeAccount)}
+                onConnect={() => openConnectModal(activeAccount)}
+                onOpenSidecar={() => {
+                  setSidecarFeedback(null);
+                  setShowSidecarGuide(true);
+                }}
+                onUpdated={refreshSnapshot}
+                onDeleted={async () => {
+                  await refreshSnapshot();
+                  navigateTo({
+                    tab: 'accounts',
+                    selectedAccountId: null,
+                  });
+                }}
+              />
 
+              {showSidecarGuide ? (
+                <SidecarGuideCard
+                  brand={activeAccount.brand}
+                  platform={activeAccount.platform}
+                  accounts={accounts}
+                  initialFeedback={sidecarFeedback}
+                  onStateChanged={refreshSnapshot}
+                  onDismiss={() => {
+                    setSidecarFeedback(null);
+                    setShowSidecarGuide(false);
+                  }}
+                />
+              ) : null}
+
+              {showManualEntry || manualEditTarget !== null || !bindings[activeAccount.id] ? (
                 <ManualSnapshotForm
                   accountId={activeAccount.id}
                   activeSnapshots={activeAccountSnapshots.filter(
                     (s) => s.status === 'active',
                   )}
                   editTarget={manualEditTarget}
-                  onCancelEdit={() => setManualEditTarget(null)}
+                  onCancelEdit={() => {
+                    setManualEditTarget(null);
+                    setShowManualEntry(false);
+                  }}
                   onSaved={refreshSnapshot}
                 />
+              ) : null}
 
-                <CsvImportPanel
-                  account={activeAccount}
-                  savedMappings={snapshot?.accountCsvMappings ?? []}
-                  open={showCsvImport}
-                  onClose={() => setShowCsvImport(false)}
-                  onImported={refreshSnapshot}
-                />
+              <AccountFollowerChart
+                platform={activeAccount.platform}
+                snapshots={activeAccountSnapshots}
+              />
 
-                <SnapshotHistoryTable
-                  accountId={activeAccount.id}
-                  snapshots={activeAccountSnapshots}
-                  onEditSnapshot={(snap) => setManualEditTarget({ snapshot: snap })}
-                  onDeleted={refreshSnapshot}
-                />
-              </>
-            ) : null}
-          </div>
+              <AccountWorksCard
+                account={activeAccount}
+                works={activeAccountWorks}
+                binding={bindings[activeAccount.id]}
+                onSelectWork={(workId) =>
+                  navigateTo({
+                    tab: 'review',
+                    selectedAccountId: activeAccount.id,
+                    selectedWorkId: workId,
+                  })
+                }
+                onConnect={() => openConnectModal(activeAccount)}
+                onShowSidecarGuide={() => {
+                  setSidecarFeedback(null);
+                  setShowSidecarGuide(true);
+                }}
+              />
+
+              <CsvImportPanel
+                account={activeAccount}
+                savedMappings={snapshot?.accountCsvMappings ?? []}
+                open={showCsvImport}
+                onClose={() => setShowCsvImport(false)}
+                onImported={refreshSnapshot}
+              />
+
+              <SnapshotHistoryTable
+                accountId={activeAccount.id}
+                snapshots={activeAccountSnapshots}
+                onEditSnapshot={(snap) => setManualEditTarget({ snapshot: snap })}
+                onDeleted={refreshSnapshot}
+              />
+            </>
+          ) : null}
         </div>
-      )}
+      </div>
 
       <AccountConnectModal
         open={modalOpen}

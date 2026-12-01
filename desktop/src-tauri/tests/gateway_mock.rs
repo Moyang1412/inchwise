@@ -25,10 +25,12 @@ use inchwise_desktop_lib::gateway::youtube_rss::{
     is_youtube_channel_id, merge_youtube_works, parse_youtube_rss_works, YouTubeRss,
 };
 use inchwise_desktop_lib::gateway::{
-    DataGateway, GatewayCandidate, GatewayError, GatewayRouter, GatewaySource, GatewayWork,
-    Platform, WorksOperation,
+    BoxFuture, ConnectivityStatus, DataGateway, GatewayCandidate, GatewayError, GatewayProfile,
+    GatewayRouter, GatewaySource, GatewayWork, GatewayWorkDetail, Platform, WorksOperation,
+    WorksPage,
 };
-use inchwise_desktop_lib::state::WorksListState;
+use inchwise_desktop_lib::media::RemoteImageCache;
+use inchwise_desktop_lib::state::{WorksListState, WorkspaceStore};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -37,6 +39,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -268,8 +271,379 @@ impl Drop for TempDirGuard {
     }
 }
 
+struct FailingWorksGateway {
+    followers: Option<i64>,
+    followers_hidden: bool,
+    profile_started: Option<Arc<Notify>>,
+    profile_release: Option<Arc<Notify>>,
+}
+
+impl DataGateway for FailingWorksGateway {
+    fn source(&self) -> GatewaySource {
+        GatewaySource::Monid
+    }
+
+    fn search_users<'a>(
+        &'a self,
+        _platform: Platform,
+        _keyword: &'a str,
+        _cursor: Option<&'a inchwise_desktop_lib::gateway::WorksCursor>,
+    ) -> BoxFuture<'a, Result<Vec<GatewayCandidate>, GatewayError>> {
+        Box::pin(async { Err(GatewayError::Message("unused".into())) })
+    }
+
+    fn resolve_account<'a>(
+        &'a self,
+        _platform: Platform,
+        _input: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<GatewayCandidate>, GatewayError>> {
+        Box::pin(async { Err(GatewayError::Message("unused".into())) })
+    }
+
+    fn fetch_account_profile<'a>(
+        &'a self,
+        _platform: Platform,
+        account_id: &'a str,
+        _include_avatar_backfill: bool,
+    ) -> BoxFuture<'a, Result<GatewayProfile, GatewayError>> {
+        let account_id = account_id.to_string();
+        let followers = self.followers;
+        let profile_started = self.profile_started.clone();
+        let profile_release = self.profile_release.clone();
+        Box::pin(async move {
+            if let Some(started) = profile_started {
+                started.notify_one();
+            }
+            if let Some(release) = profile_release {
+                release.notified().await;
+            }
+            Ok(GatewayProfile {
+                account_id,
+                name: Some("测试账号".into()),
+                handle: None,
+                avatar_url: None,
+                followers,
+                followers_hidden: self.followers_hidden,
+                source: GatewaySource::Monid,
+            })
+        })
+    }
+
+    fn fetch_account_works<'a>(
+        &'a self,
+        _platform: Platform,
+        _account_id: &'a str,
+        _operation: WorksOperation,
+        _cursor: Option<&'a inchwise_desktop_lib::gateway::WorksCursor>,
+    ) -> BoxFuture<'a, Result<WorksPage, GatewayError>> {
+        Box::pin(async { Err(GatewayError::Message("作品列表拉取失败".into())) })
+    }
+
+    fn fetch_work_detail<'a>(
+        &'a self,
+        _platform: Platform,
+        _share_url_or_id: &'a str,
+    ) -> BoxFuture<'a, Result<GatewayWorkDetail, GatewayError>> {
+        Box::pin(async { Err(GatewayError::Message("unused".into())) })
+    }
+
+    fn check_connectivity_and_balance<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<ConnectivityStatus, GatewayError>> {
+        Box::pin(async { Err(GatewayError::Message("unused".into())) })
+    }
+}
+
 #[tokio::test]
-async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
+async fn refresh_keeps_follower_snapshot_when_works_fail_but_rejects_missing_followers() {
+    use inchwise_desktop_lib::commands::gateway::{refresh_account_data_with_store, RefreshMode};
+
+    let tmp = TempDirGuard::new("refresh_decoupled");
+    let mut store = WorkspaceStore::open(&tmp.0, true).unwrap();
+    let account = store
+        .create_account("品牌", "抖音", "测试账号", None, None, Some("dy-id"))
+        .unwrap();
+    let account_id = account.id.clone();
+    let store_mutex = Mutex::new(Some(store));
+    let router = GatewayRouter::new(
+        DataSourcePreference::Monid,
+        Some(Arc::new(FailingWorksGateway {
+            followers: Some(1234),
+            followers_hidden: false,
+            profile_started: None,
+            profile_release: None,
+        })),
+        None,
+    );
+    let image_cache = RemoteImageCache::new(&tmp.0);
+    let result = refresh_account_data_with_store(
+        &store_mutex,
+        None,
+        &router,
+        &image_cache,
+        &account_id,
+        RefreshMode::ForceWithWorks,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.followers, Some(1234));
+    assert!(!result.works_fetched);
+    assert!(result
+        .warning
+        .as_deref()
+        .unwrap()
+        .contains("粉丝数已更新，但作品列表拉取失败（下次刷新将自动重试）"));
+    {
+        let guard = store_mutex.lock().unwrap();
+        let state = guard.as_ref().unwrap().state();
+        assert!(!state.works_fetched_days().contains_key(&account_id));
+        assert!(state
+            .account_snapshots()
+            .iter()
+            .any(|snapshot| snapshot.account_id == account_id && snapshot.followers == 1234));
+    }
+
+    let tmp_none = TempDirGuard::new("refresh_decoupled_none");
+    let mut store_none = WorkspaceStore::open(&tmp_none.0, true).unwrap();
+    let account_none = store_none
+        .create_account("品牌", "抖音", "无粉丝账号", None, None, Some("dy-id"))
+        .unwrap();
+    let store_none_mutex = Mutex::new(Some(store_none));
+    let router_none = GatewayRouter::new(
+        DataSourcePreference::Monid,
+        Some(Arc::new(FailingWorksGateway {
+            followers: None,
+            followers_hidden: false,
+            profile_started: None,
+            profile_release: None,
+        })),
+        None,
+    );
+    let error = refresh_account_data_with_store(
+        &store_none_mutex,
+        None,
+        &router_none,
+        &RemoteImageCache::new(&tmp_none.0),
+        &account_none.id,
+        RefreshMode::ForceWithWorks,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("作品列表拉取失败"));
+}
+
+#[tokio::test]
+async fn hidden_followers_skip_works_warning_says_no_new_snapshot() {
+    use inchwise_desktop_lib::commands::gateway::{refresh_account_data_with_store, RefreshMode};
+
+    let tmp = TempDirGuard::new("refresh_hidden_skip");
+    let mut store = WorkspaceStore::open(&tmp.0, true).unwrap();
+    let account = store
+        .create_account("品牌", "视频号", "隐藏粉丝账号", None, None, Some("wx-id"))
+        .unwrap();
+    let account_id = account.id.clone();
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    store.state_mut().set_works_fetched_day(&account_id, &today);
+    let store_mutex = Mutex::new(Some(store));
+    let router = GatewayRouter::new(
+        DataSourcePreference::Monid,
+        Some(Arc::new(FailingWorksGateway {
+            followers: None,
+            followers_hidden: true,
+            profile_started: None,
+            profile_release: None,
+        })),
+        None,
+    );
+    let smart = refresh_account_data_with_store(
+        &store_mutex,
+        None,
+        &router,
+        &RemoteImageCache::new(&tmp.0),
+        &account_id,
+        RefreshMode::Smart,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(smart.followers.is_none());
+    assert!(smart.skipped_works_today);
+    assert!(smart
+        .warning
+        .as_deref()
+        .is_some_and(|warning| warning.contains("今日作品已同步")
+            && warning.contains("未新增粉丝快照")
+            && !warning.contains("仅刷新粉丝快照")));
+    assert!(store_mutex
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .state()
+        .account_snapshots()
+        .iter()
+        .all(|snapshot| snapshot.account_id != account_id));
+
+    let followers_only = refresh_account_data_with_store(
+        &store_mutex,
+        None,
+        &router,
+        &RemoteImageCache::new(&tmp.0),
+        &account_id,
+        RefreshMode::FollowersOnly,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(followers_only.followers.is_none());
+    assert!(!followers_only.skipped_works_today);
+    assert!(followers_only
+        .warning
+        .as_deref()
+        .is_some_and(
+            |warning| warning.contains("未新增粉丝快照") && !warning.contains("仅刷新粉丝快照")
+        ));
+}
+
+#[tokio::test]
+async fn refresh_does_not_commit_after_account_is_deleted_in_flight() {
+    use inchwise_desktop_lib::commands::gateway::{refresh_account_data_with_store, RefreshMode};
+
+    let tmp = TempDirGuard::new("refresh_deleted_in_flight");
+    let mut store = WorkspaceStore::open(&tmp.0, true).unwrap();
+    let account = store
+        .create_account("品牌", "抖音", "待删除账号", None, None, Some("dy-id"))
+        .unwrap();
+    let account_id = account.id.clone();
+    let store_mutex = Arc::new(Mutex::new(Some(store)));
+    let profile_started = Arc::new(Notify::new());
+    let profile_release = Arc::new(Notify::new());
+    let router = Arc::new(GatewayRouter::new(
+        DataSourcePreference::Monid,
+        Some(Arc::new(FailingWorksGateway {
+            followers: Some(4321),
+            followers_hidden: false,
+            profile_started: Some(Arc::clone(&profile_started)),
+            profile_release: Some(Arc::clone(&profile_release)),
+        })),
+        None,
+    ));
+    let image_cache = Arc::new(RemoteImageCache::new(&tmp.0));
+    let task_store = Arc::clone(&store_mutex);
+    let task_router = Arc::clone(&router);
+    let task_cache = Arc::clone(&image_cache);
+    let task_account_id = account_id.clone();
+    let refresh = tokio::spawn(async move {
+        refresh_account_data_with_store(
+            &task_store,
+            None,
+            &task_router,
+            &task_cache,
+            &task_account_id,
+            RefreshMode::FollowersOnly,
+            |_, _, _, _| {},
+        )
+        .await
+    });
+
+    profile_started.notified().await;
+    {
+        let mut guard = store_mutex.lock().unwrap();
+        guard
+            .as_mut()
+            .unwrap()
+            .delete_account_for_undo(&account_id)
+            .unwrap();
+    }
+    profile_release.notify_one();
+
+    let error = refresh.await.unwrap().unwrap_err();
+    assert!(error.contains("账号已删除"), "unexpected error: {error}");
+    let guard = store_mutex.lock().unwrap();
+    let state = guard.as_ref().unwrap().state();
+    assert!(state.find_account(&account_id).is_none());
+    assert!(state
+        .account_snapshots()
+        .iter()
+        .all(|snapshot| snapshot.account_id != account_id));
+    assert!(state.follower_works(&account_id).is_empty());
+    assert!(!state.works_fetched_days().contains_key(&account_id));
+    assert!(!state.follower_attempt_days().contains_key(&account_id));
+}
+
+#[tokio::test]
+async fn refresh_does_not_commit_after_account_is_rebound_in_flight() {
+    use inchwise_desktop_lib::commands::gateway::{refresh_account_data_with_store, RefreshMode};
+
+    let tmp = TempDirGuard::new("refresh_rebound_in_flight");
+    let mut store = WorkspaceStore::open(&tmp.0, true).unwrap();
+    let account = store
+        .create_account("品牌", "抖音", "改绑账号", None, None, Some("old-id"))
+        .unwrap();
+    let account_id = account.id.clone();
+    let store_mutex = Arc::new(Mutex::new(Some(store)));
+    let profile_started = Arc::new(Notify::new());
+    let profile_release = Arc::new(Notify::new());
+    let router = Arc::new(GatewayRouter::new(
+        DataSourcePreference::Monid,
+        Some(Arc::new(FailingWorksGateway {
+            followers: Some(9876),
+            followers_hidden: false,
+            profile_started: Some(Arc::clone(&profile_started)),
+            profile_release: Some(Arc::clone(&profile_release)),
+        })),
+        None,
+    ));
+    let image_cache = Arc::new(RemoteImageCache::new(&tmp.0));
+    let task_store = Arc::clone(&store_mutex);
+    let task_router = Arc::clone(&router);
+    let task_cache = Arc::clone(&image_cache);
+    let task_account_id = account_id.clone();
+    let refresh = tokio::spawn(async move {
+        refresh_account_data_with_store(
+            &task_store,
+            None,
+            &task_router,
+            &task_cache,
+            &task_account_id,
+            RefreshMode::FollowersOnly,
+            |_, _, _, _| {},
+        )
+        .await
+    });
+
+    profile_started.notified().await;
+    {
+        let mut guard = store_mutex.lock().unwrap();
+        guard
+            .as_mut()
+            .unwrap()
+            .bind_account(&account_id, "小红书", "new-id", None, None)
+            .unwrap();
+    }
+    profile_release.notify_one();
+
+    let error = refresh.await.unwrap().unwrap_err();
+    assert!(error.contains("平台已变更"), "unexpected error: {error}");
+    let guard = store_mutex.lock().unwrap();
+    let state = guard.as_ref().unwrap().state();
+    assert!(state
+        .account_snapshots()
+        .iter()
+        .all(|snapshot| snapshot.account_id != account_id));
+    assert!(state.follower_works(&account_id).is_empty());
+    assert!(!state.works_fetched_days().contains_key(&account_id));
+    assert!(!state.follower_attempt_days().contains_key(&account_id));
+    let bindings = state.platform_bindings();
+    let binding = bindings.get(&account_id).unwrap();
+    assert_eq!(binding.id, "new-id");
+    assert_eq!(binding.platform, "小红书");
+}
+
+#[tokio::test]
+async fn tikhub_all_32_business_routes_plus_diagnostics_and_query_encoding() {
     let platforms = read_fixture_json("tikhub_platforms.json");
     let platforms_clone = platforms.clone();
     let expected_key = "tikhub_mock_test_key_001";
@@ -301,7 +675,7 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
                     MockReply::json(200, &routes[&req.path]["page1"])
                 }
             }
-            "/api/v1/douyin/web/fetch_user_post_videos" => {
+            "/api/v1/douyin/app/v3/fetch_user_post_videos" => {
                 if req.query.contains("max_cursor=1763900000000") {
                     MockReply::json(200, &routes[&req.path]["page2"])
                 } else {
@@ -317,7 +691,9 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
             }
             "/api/v1/wechat_channels/v2/fetch_user_profile" => {
                 let body: Value = serde_json::from_str(&req.body).unwrap_or(Value::Null);
-                if body.get("username").and_then(|v| v.as_str()) == Some("v2_zero_placeholder@finder") {
+                if body.get("username").and_then(|v| v.as_str())
+                    == Some("v2_zero_placeholder@finder")
+                {
                     MockReply::json(200, &routes[&req.path]["zeroPlaceholder"])
                 } else {
                     MockReply::json(200, &routes[&req.path]["valid"])
@@ -366,8 +742,8 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
     })
     .await;
 
-    assert_eq!(KNOWN_TIKHUB_PATHS.len(), 32);
-    let tmp = TempDirGuard::new("tikhub_32");
+    assert_eq!(KNOWN_TIKHUB_PATHS.len(), 33);
+    let tmp = TempDirGuard::new("tikhub_33");
     let ledger = Arc::new(BudgetLedger::new(tmp.0.join("budget")));
     let gw = TikHubGateway::with_base_url(
         SecretString::new(expected_key.to_string()),
@@ -385,101 +761,299 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
     assert_eq!(conn.monthly_quota_limit, Some(MONTHLY_REQUEST_LIMIT));
 
     // 2. Bilibili: search, profile + avatar backfill, works p1+p2, work detail, UID resolve
-    let bili_search = gw.search_users(Platform::Bilibili, "墨点", None).await.unwrap();
+    let bili_search = gw
+        .search_users(Platform::Bilibili, "墨点", None)
+        .await
+        .unwrap();
     assert_eq!(bili_search[0].id, "10000001");
     assert_eq!(
         bili_search[0].avatar_url.as_deref(),
         Some("https://i0.hdslb.com/bfs/face/mock_bili_avatar.jpg")
     );
-    let bili_prof = gw.fetch_account_profile(Platform::Bilibili, "10000001", true).await.unwrap();
+    let bili_prof = gw
+        .fetch_account_profile(Platform::Bilibili, "10000001", true)
+        .await
+        .unwrap();
     assert_eq!(bili_prof.followers, Some(12450));
     assert_eq!(
         bili_prof.avatar_url.as_deref(),
         Some("https://i0.hdslb.com/bfs/face/mock_bili_avatar.jpg")
     );
-    let bili_p1 = gw.fetch_account_works(Platform::Bilibili, "10000001", WorksOperation::Videos, None).await.unwrap();
+    let bili_p1 = gw
+        .fetch_account_works(Platform::Bilibili, "10000001", WorksOperation::Videos, None)
+        .await
+        .unwrap();
     assert!(bili_p1.next_cursor.is_some());
-    let bili_p2 = gw.fetch_account_works(Platform::Bilibili, "10000001", WorksOperation::Videos, bili_p1.next_cursor.as_ref()).await.unwrap();
+    let bili_p2 = gw
+        .fetch_account_works(
+            Platform::Bilibili,
+            "10000001",
+            WorksOperation::Videos,
+            bili_p1.next_cursor.as_ref(),
+        )
+        .await
+        .unwrap();
     assert_ne!(bili_p1.works[0].id, bili_p2.works[0].id);
-    let bili_det = gw.fetch_work_detail(Platform::Bilibili, "https://www.bilibili.com/video/BV1mock000001").await.unwrap();
+    let bili_det = gw
+        .fetch_work_detail(
+            Platform::Bilibili,
+            "https://www.bilibili.com/video/BV1mock000001",
+        )
+        .await
+        .unwrap();
     assert_eq!(bili_det.metrics.coins, Some(140));
     assert_eq!(bili_det.metrics.danmaku, Some(45));
 
     // 3. Xiaohongshu: search, profile, works, detail + `+` -> `%2B` query encoding check
-    let _ = gw.search_users(Platform::Xiaohongshu, "测试", None).await.unwrap();
-    let xhs_prof = gw.fetch_account_profile(Platform::Xiaohongshu, "640000000000000001000001", false).await.unwrap();
+    let _ = gw
+        .search_users(Platform::Xiaohongshu, "测试", None)
+        .await
+        .unwrap();
+    let xhs_prof = gw
+        .fetch_account_profile(Platform::Xiaohongshu, "640000000000000001000001", false)
+        .await
+        .unwrap();
     assert_eq!(xhs_prof.followers, Some(6800));
-    let xhs_p1 = gw.fetch_account_works(Platform::Xiaohongshu, "640000000000000001000001", WorksOperation::Videos, None).await.unwrap();
-    let xhs_p2 = gw.fetch_account_works(Platform::Xiaohongshu, "640000000000000001000001", WorksOperation::Videos, xhs_p1.next_cursor.as_ref()).await.unwrap();
+    let xhs_p1 = gw
+        .fetch_account_works(
+            Platform::Xiaohongshu,
+            "640000000000000001000001",
+            WorksOperation::Videos,
+            None,
+        )
+        .await
+        .unwrap();
+    let xhs_p2 = gw
+        .fetch_account_works(
+            Platform::Xiaohongshu,
+            "640000000000000001000001",
+            WorksOperation::Videos,
+            xhs_p1.next_cursor.as_ref(),
+        )
+        .await
+        .unwrap();
     assert_ne!(xhs_p1.works[0].id, xhs_p2.works[0].id);
-    let xhs_det = gw.fetch_work_detail(Platform::Xiaohongshu, "https://www.xiaohongshu.com/explore/670000000000000001000001?xsec_token=ab+cd").await.unwrap();
+    let xhs_det = gw
+        .fetch_work_detail(
+            Platform::Xiaohongshu,
+            "https://www.xiaohongshu.com/explore/670000000000000001000001?xsec_token=ab+cd",
+        )
+        .await
+        .unwrap();
     assert_eq!(
         xhs_det.no_watermark_video_url.as_deref(),
         Some("https://sns-video-bd.xhscdn.com/stream/mock_h264.mp4")
     );
 
     // 4. Douyin: search v2, missing unique_id (10202) fallback to search v2, v.douyin.com resolve, profile, works, detail
-    let _ = gw.search_users(Platform::Douyin, "测试", None).await.unwrap();
-    let dy_missing_fb = gw.resolve_account(Platform::Douyin, "missing_user").await.unwrap();
+    let _ = gw
+        .search_users(Platform::Douyin, "测试", None)
+        .await
+        .unwrap();
+    let dy_missing_fb = gw
+        .resolve_account(Platform::Douyin, "missing_user")
+        .await
+        .unwrap();
     assert_eq!(dy_missing_fb[0].id, "MS4wLjABAAAAmockDouyinSecUid0001");
-    let dy_short = gw.resolve_account(Platform::Douyin, "https://v.douyin.com/mockSlug123/").await.unwrap();
+    let dy_short = gw
+        .resolve_account(Platform::Douyin, "https://v.douyin.com/mockSlug123/")
+        .await
+        .unwrap();
     assert_eq!(dy_short[0].id, "MS4wLjABAAAAmockDouyinSecUid0001");
-    let dy_prof = gw.fetch_account_profile(Platform::Douyin, "MS4wLjABAAAAmockDouyinSecUid0001", false).await.unwrap();
+    let dy_prof = gw
+        .fetch_account_profile(Platform::Douyin, "MS4wLjABAAAAmockDouyinSecUid0001", false)
+        .await
+        .unwrap();
     assert_eq!(dy_prof.followers, Some(45200));
-    let dy_works = gw.fetch_account_works(Platform::Douyin, "MS4wLjABAAAAmockDouyinSecUid0001", WorksOperation::Videos, None).await.unwrap();
+    let dy_works = gw
+        .fetch_account_works(
+            Platform::Douyin,
+            "MS4wLjABAAAAmockDouyinSecUid0001",
+            WorksOperation::Videos,
+            None,
+        )
+        .await
+        .unwrap();
     assert_eq!(dy_works.works[0].id, "7440000000000000001");
-    let dy_det = gw.fetch_work_detail(Platform::Douyin, "https://v.douyin.com/mock").await.unwrap();
-    assert_eq!(dy_det.no_watermark_video_url.as_deref(), Some("https://v26.douyincdn.com/mock/video_1.mp4"));
+    let dy_works_p2 = gw
+        .fetch_account_works(
+            Platform::Douyin,
+            "MS4wLjABAAAAmockDouyinSecUid0001",
+            WorksOperation::Videos,
+            dy_works.next_cursor.as_ref(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dy_works_p2.works[0].id, "7440000000000000002");
+    let dy_det = gw
+        .fetch_work_detail(Platform::Douyin, "https://v.douyin.com/mock")
+        .await
+        .unwrap();
+    assert_eq!(
+        dy_det.no_watermark_video_url.as_deref(),
+        Some("https://v26.douyincdn.com/mock/video_1.mp4")
+    );
 
     // 5. WeChat Channels: all 5 POST + raw:false, gh_ filtered, 0-follower rejected, tokenized cover + stream rejected
-    let wx_search = gw.search_users(Platform::WeChatChannels, "测试", None).await.unwrap();
+    let wx_search = gw
+        .search_users(Platform::WeChatChannels, "测试", None)
+        .await
+        .unwrap();
     assert_eq!(wx_search.len(), 1);
     assert!(is_wechat_finder_username(&wx_search[0].id));
-    let wx_sph = gw.resolve_account(Platform::WeChatChannels, "sph12345678").await.unwrap();
-    assert_eq!(wx_sph[0].id, "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder");
-    let wx_zero = gw.fetch_account_profile(Platform::WeChatChannels, "v2_zero_placeholder@finder", false).await.unwrap();
+    let wx_sph = gw
+        .resolve_account(Platform::WeChatChannels, "sph12345678")
+        .await
+        .unwrap();
+    assert_eq!(
+        wx_sph[0].id,
+        "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder"
+    );
+    let wx_zero = gw
+        .fetch_account_profile(
+            Platform::WeChatChannels,
+            "v2_zero_placeholder@finder",
+            false,
+        )
+        .await
+        .unwrap();
     assert_eq!(wx_zero.followers, None);
     assert!(wx_zero.followers_hidden);
     assert!(matches!(
-        parse_followers(Platform::WeChatChannels, &platforms["routes"]["/api/v1/wechat_channels/v2/fetch_user_profile"]["zeroPlaceholder"]["data"]),
+        parse_followers(
+            Platform::WeChatChannels,
+            &platforms["routes"]["/api/v1/wechat_channels/v2/fetch_user_profile"]
+                ["zeroPlaceholder"]["data"]
+        ),
         Err(GatewayError::WeChatFollowersHidden)
     ));
-    let wx_p1 = gw.fetch_account_works(Platform::WeChatChannels, "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder", WorksOperation::Videos, None).await.unwrap();
+    let wx_p1 = gw
+        .fetch_account_works(
+            Platform::WeChatChannels,
+            "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+            WorksOperation::Videos,
+            None,
+        )
+        .await
+        .unwrap();
     assert_eq!(
         wx_p1.works[0].cover_url.as_deref(),
-        Some("https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123")
+        Some(
+            "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123"
+        )
     );
-    let wx_p2 = gw.fetch_account_works(Platform::WeChatChannels, "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder", WorksOperation::Videos, wx_p1.next_cursor.as_ref()).await.unwrap();
+    let wx_p2 = gw
+        .fetch_account_works(
+            Platform::WeChatChannels,
+            "v2_060000231003b20faec8c0ec8c1dc6d4cc053230b077@finder",
+            WorksOperation::Videos,
+            wx_p1.next_cursor.as_ref(),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         wx_p2.works[0].cover_url.as_deref(),
-        Some("https://finder.video.qq.com/251/20304/stodownload?m=mockthumb2&token=mockTokenXYZ789")
+        Some(
+            "https://finder.video.qq.com/251/20304/stodownload?m=mockthumb2&token=mockTokenXYZ789"
+        )
     );
-    let _ = gw.fetch_work_detail(Platform::WeChatChannels, "https://weixin.qq.com/sph/mock123").await.unwrap();
+    let _ = gw
+        .fetch_work_detail(
+            Platform::WeChatChannels,
+            "https://weixin.qq.com/sph/mock123",
+        )
+        .await
+        .unwrap();
 
     // 6. YouTube: search, @handle -> get_channel_id, video -> get_video_info_v2, profile (9.84万位订阅者), videos, shorts (number_of_views)
-    let _ = gw.search_users(Platform::YouTube, "MockCreator", None).await.unwrap();
-    let yt_handle = gw.resolve_account(Platform::YouTube, "@mockcreatoryt").await.unwrap();
+    let _ = gw
+        .search_users(Platform::YouTube, "MockCreator", None)
+        .await
+        .unwrap();
+    let yt_handle = gw
+        .resolve_account(Platform::YouTube, "@mockcreatoryt")
+        .await
+        .unwrap();
     assert_eq!(yt_handle[0].id, "UCmockChannel0000000001");
-    let yt_vid_res = gw.resolve_account(Platform::YouTube, "https://www.youtube.com/watch?v=TKOg6RiC96g").await.unwrap();
+    let yt_vid_res = gw
+        .resolve_account(
+            Platform::YouTube,
+            "https://www.youtube.com/watch?v=TKOg6RiC96g",
+        )
+        .await
+        .unwrap();
     assert_eq!(yt_vid_res[0].id, "UCmockChannel0000000001");
-    let yt_prof = gw.fetch_account_profile(Platform::YouTube, "UCmockChannel0000000001", false).await.unwrap();
+    let yt_prof = gw
+        .fetch_account_profile(Platform::YouTube, "UCmockChannel0000000001", false)
+        .await
+        .unwrap();
     assert_eq!(yt_prof.followers, Some(98_400));
-    let yt_shorts = gw.fetch_account_works(Platform::YouTube, "UCmockChannel0000000001", WorksOperation::Shorts, None).await.unwrap();
+    let yt_shorts = gw
+        .fetch_account_works(
+            Platform::YouTube,
+            "UCmockChannel0000000001",
+            WorksOperation::Shorts,
+            None,
+        )
+        .await
+        .unwrap();
     assert_eq!(yt_shorts.works[0].views, Some(48_000));
-    assert_eq!(yt_shorts.works[0].url.as_deref(), Some("https://www.youtube.com/shorts/ShtMock0001"));
-    let yt_long = gw.fetch_account_works(Platform::YouTube, "UCmockChannel0000000001", WorksOperation::Videos, None).await.unwrap();
+    assert_eq!(
+        yt_shorts.works[0].url.as_deref(),
+        Some("https://www.youtube.com/shorts/ShtMock0001")
+    );
+    let yt_long = gw
+        .fetch_account_works(
+            Platform::YouTube,
+            "UCmockChannel0000000001",
+            WorksOperation::Videos,
+            None,
+        )
+        .await
+        .unwrap();
     assert!(yt_long.next_cursor.is_some());
 
     // 7. TikTok: search, 10202 fallback, profile, works (EU CDN + photo post), detail
-    let tt_missing = gw.resolve_account(Platform::TikTok, "missing_user").await.unwrap();
+    let tt_missing = gw
+        .resolve_account(Platform::TikTok, "missing_user")
+        .await
+        .unwrap();
     assert_eq!(tt_missing[0].id, "MS4wLjABAAAAmockTikTokSecUid0001");
-    let tt_prof = gw.fetch_account_profile(Platform::TikTok, "tiktok_mock_01", false).await.unwrap();
+    let tt_prof = gw
+        .fetch_account_profile(Platform::TikTok, "tiktok_mock_01", false)
+        .await
+        .unwrap();
     assert_eq!(tt_prof.followers, Some(76500));
-    let tt_p1 = gw.fetch_account_works(Platform::TikTok, "MS4wLjABAAAAmockTikTokSecUid0001", WorksOperation::Videos, None).await.unwrap();
-    assert_eq!(tt_p1.works[0].cover_url.as_deref(), Some("https://p16-pu-sign-no.tiktokcdn-eu.com/mock_tt_cover_1.jpeg"));
-    let tt_p2 = gw.fetch_account_works(Platform::TikTok, "MS4wLjABAAAAmockTikTokSecUid0001", WorksOperation::Videos, tt_p1.next_cursor.as_ref()).await.unwrap();
-    assert_eq!(tt_p2.works[0].cover_url.as_deref(), Some("https://p16-sign.ibyteimg.com/mock_tt_img_cover.jpeg"));
-    let _ = gw.fetch_work_detail(Platform::TikTok, "https://vm.tiktok.com/mock").await.unwrap();
+    let tt_p1 = gw
+        .fetch_account_works(
+            Platform::TikTok,
+            "MS4wLjABAAAAmockTikTokSecUid0001",
+            WorksOperation::Videos,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        tt_p1.works[0].cover_url.as_deref(),
+        Some("https://p16-pu-sign-no.tiktokcdn-eu.com/mock_tt_cover_1.jpeg")
+    );
+    let tt_p2 = gw
+        .fetch_account_works(
+            Platform::TikTok,
+            "MS4wLjABAAAAmockTikTokSecUid0001",
+            WorksOperation::Videos,
+            tt_p1.next_cursor.as_ref(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        tt_p2.works[0].cover_url.as_deref(),
+        Some("https://p16-sign.ibyteimg.com/mock_tt_img_cover.jpeg")
+    );
+    let _ = gw
+        .fetch_work_detail(Platform::TikTok, "https://vm.tiktok.com/mock")
+        .await
+        .unwrap();
 
     // Verify exact URL encoding (`+` -> `%2B`), WeChat POST + raw:false, and YouTube Shorts without need_format
     {
@@ -494,7 +1068,10 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
             xhs_req.query
         );
 
-        for wx_req in recorded.iter().filter(|r| r.path.starts_with("/api/v1/wechat_")) {
+        for wx_req in recorded
+            .iter()
+            .filter(|r| r.path.starts_with("/api/v1/wechat_"))
+        {
             assert_eq!(wx_req.method, "POST");
             let v: Value = serde_json::from_str(&wx_req.body).unwrap();
             assert_eq!(v.get("raw"), Some(&Value::Bool(false)));
@@ -505,9 +1082,17 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
             .find(|r| r.path == "/api/v1/youtube/web/get_channel_short_videos")
             .unwrap();
         assert!(!yt_shorts_req.query.contains("need_format"));
+
+        let dy_requests: Vec<_> = recorded
+            .iter()
+            .filter(|r| r.path == "/api/v1/douyin/app/v3/fetch_user_post_videos")
+            .collect();
+        assert_eq!(dy_requests.len(), 2);
+        assert!(dy_requests[0].query.contains("sort_type=0"));
+        assert!(dy_requests[0].query.contains("channel=normal"));
     }
 
-    // Verify 31 of 32 paths were exercised above (only Douyin v1 search fallback remains; test it directly via parse_account_candidates!)
+    // Verify 32 of 33 paths were exercised above (only Douyin v1 search fallback remains; test it directly via parse_account_candidates!)
     let dy_v1_payload = &platforms["routes"]["/api/v1/douyin/search/fetch_user_search"]["data"];
     let dy_v1_cands = parse_account_candidates(Platform::Douyin, dy_v1_payload);
     assert_eq!(dy_v1_cands[0].id, "MS4wLjABAAAAmockDouyinSecUid0001");
@@ -519,7 +1104,8 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
         Err(GatewayError::UnsupportedPlatform(Platform::X))
     ));
     assert!(matches!(
-        gw.fetch_account_profile(Platform::Instagram, "123", false).await,
+        gw.fetch_account_profile(Platform::Instagram, "123", false)
+            .await,
         Err(GatewayError::UnsupportedPlatform(Platform::Instagram))
     ));
 }
@@ -527,10 +1113,22 @@ async fn tikhub_all_31_business_routes_plus_diagnostics_and_query_encoding() {
 #[tokio::test]
 async fn tikhub_rejects_redirects_and_upstream_base_response_errors_and_redacts_secrets() {
     let server = start_mock_server(|req, _| match req.path.as_str() {
+        "/api/v1/douyin/web/fetch_one_video_by_share_url" => MockReply::json(
+            400,
+            &json!({
+                "detail": {
+                    "message": "request failed. PLEASE RETRY",
+                    "request_id": "tikhub-req-1"
+                }
+            }),
+        ),
         "/api/v1/bilibili/web/fetch_user_relation_stat" => MockReply {
             status: 302,
             content_type: "text/plain".to_string(),
-            headers: vec![("Location".to_string(), "https://evil.example.com/steal".to_string())],
+            headers: vec![(
+                "Location".to_string(),
+                "https://evil.example.com/steal".to_string(),
+            )],
             body: Vec::new(),
             delay: Duration::ZERO,
         },
@@ -557,6 +1155,18 @@ async fn tikhub_rejects_redirects_and_upstream_base_response_errors_and_redacts_
     assert_eq!(redir_err.http_status_code(), Some(302));
     assert_eq!(server.requests.lock().unwrap().len(), 1);
 
+    let friendly_err = gw
+        .fetch_work_detail(Platform::Douyin, "https://v.douyin.com/mock")
+        .await
+        .unwrap_err();
+    assert_eq!(friendly_err.http_status_code(), Some(400));
+    assert!(friendly_err
+        .to_string()
+        .contains("上游抓取节点临时失败（上游建议重试）"));
+    assert!(friendly_err
+        .to_string()
+        .contains("request_id: tikhub-req-1"));
+
     // baseResponse.ret == "-1" must fail
     let ret_err = gw
         .fetch_account_profile(Platform::WeChatChannels, "v2_test_finder@finder", false)
@@ -581,7 +1191,7 @@ async fn tikhub_budget_ledger_readonly_atomic_reserve_and_5000_ceiling() {
     let tmp = TempDirGuard::new("budget_5000");
     let budget_root = tmp.0.join("budget");
     let ledger = Arc::new(BudgetLedger::new(&budget_root));
-    let now = Local.with_ymd_and_hms(2026, 11, 26, 12, 0, 0).unwrap();
+    let now = Local::now();
 
     // Read-only monthly_usage before directory exists must create zero files or lockfiles
     let (used, limit) = ledger.monthly_usage(now).unwrap();
@@ -592,9 +1202,9 @@ async fn tikhub_budget_ledger_readonly_atomic_reserve_and_5000_ceiling() {
     assert!(ledger.reserve("/api/v1/unknown/path", now).is_err());
     assert!(is_known_tikhub_path("/api/v1/tikhub/user/get_user_info"));
 
-    // Write 4999 plain integer (Swift-compatible format)
+    // Write 4999 plain integer (Swift-compatible format) for the active local calendar month
     std::fs::create_dir_all(&budget_root).unwrap();
-    let month_file = budget_root.join("2026-11.json");
+    let month_file = budget_root.join(format!("{}.json", now.format("%Y-%m")));
     std::fs::write(&month_file, b"4999").unwrap();
     assert_eq!(ledger.monthly_usage(now).unwrap(), (4999, 5_000));
 
@@ -647,55 +1257,57 @@ async fn monid_protocol_async_polling_unwrap_422_timeout_no_retry_and_64bit_fide
     let run_hits_srv = Arc::clone(&run_hits);
     let poll_hits_srv = Arc::clone(&poll_hits);
 
-    let server = start_mock_server(move |req, _| match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/v1/auth/whoami") => MockReply::json_str(200, &whoami),
-        ("GET", "/v1/wallet/balance") => MockReply::json_str(200, &balance),
-        ("POST", "/v1/discover") => MockReply::json_str(200, &discover),
-        ("POST", "/v1/inspect") => MockReply::json_str(200, &inspect),
-        ("GET", "/v1/discover") | ("GET", "/v1/inspect") => {
-            MockReply::json(404, &json!({"error": {"message": "POST required"}}))
-        }
-        ("POST", "/v1/run") => {
-            run_hits_srv.fetch_add(1, Ordering::SeqCst);
-            let body: Value = serde_json::from_str(&req.body).unwrap_or(Value::Null);
-            let ep = body.get("endpoint").and_then(|v| v.as_str()).unwrap_or("");
-            match ep {
-                "/api/v1/douyin/web/handler_user_profile" => {
-                    let q = body
-                        .pointer("/input/queryParams/sec_user_id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if q == "stall_timeout" {
-                        let mut r = MockReply::json_str(202, &run_202);
-                        r.delay = Duration::from_millis(300);
-                        r
-                    } else if q == "wrapped" {
-                        MockReply::json_str(200, &run_wrapped)
-                    } else {
-                        MockReply::json_str(202, &run_202)
+    let server = start_mock_server(
+        move |req, _| match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/v1/auth/whoami") => MockReply::json_str(200, &whoami),
+            ("GET", "/v1/wallet/balance") => MockReply::json_str(200, &balance),
+            ("POST", "/v1/discover") => MockReply::json_str(200, &discover),
+            ("POST", "/v1/inspect") => MockReply::json_str(200, &inspect),
+            ("GET", "/v1/discover") | ("GET", "/v1/inspect") => {
+                MockReply::json(404, &json!({"error": {"message": "POST required"}}))
+            }
+            ("POST", "/v1/run") => {
+                run_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let body: Value = serde_json::from_str(&req.body).unwrap_or(Value::Null);
+                let ep = body.get("endpoint").and_then(|v| v.as_str()).unwrap_or("");
+                match ep {
+                    "/api/v1/douyin/web/handler_user_profile" => {
+                        let q = body
+                            .pointer("/input/queryParams/sec_user_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if q == "stall_timeout" {
+                            let mut r = MockReply::json_str(202, &run_202);
+                            r.delay = Duration::from_millis(300);
+                            r
+                        } else if q == "wrapped" {
+                            MockReply::json_str(200, &run_wrapped)
+                        } else {
+                            MockReply::json_str(202, &run_202)
+                        }
                     }
+                    "/api/v1/bilibili/web/fetch_user_profile" => MockReply::json_str(200, &run_422),
+                    "/api/v1/bilibili/web/fetch_user_relation_stat" => {
+                        MockReply::json_str(200, &run_failed)
+                    }
+                    "/api/v1/wechat_search/v2/fetch_search" => MockReply::json_str(200, &run_wx_64),
+                    "/api/v1/wechat_channels/v2/fetch_user_videos" => {
+                        MockReply::json_str(200, &run_wx_works)
+                    }
+                    _ => MockReply::json(404, &json!({"error": {"code": "NOT_FOUND"}})),
                 }
-                "/api/v1/bilibili/web/fetch_user_profile" => MockReply::json_str(200, &run_422),
-                "/api/v1/bilibili/web/fetch_user_relation_stat" => {
-                    MockReply::json_str(200, &run_failed)
-                }
-                "/api/v1/wechat_search/v2/fetch_search" => MockReply::json_str(200, &run_wx_64),
-                "/api/v1/wechat_channels/v2/fetch_user_videos" => {
-                    MockReply::json_str(200, &run_wx_works)
-                }
-                _ => MockReply::json(404, &json!({"error": {"code": "NOT_FOUND"}})),
             }
-        }
-        ("GET", "/v1/runs/run_mock_async_001") => {
-            let n = poll_hits_srv.fetch_add(1, Ordering::SeqCst);
-            if n == 0 {
-                MockReply::json_str(200, &run_202)
-            } else {
-                MockReply::json_str(200, &run_unwrapped)
+            ("GET", "/v1/runs/run_mock_async_001") => {
+                let n = poll_hits_srv.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    MockReply::json_str(200, &run_202)
+                } else {
+                    MockReply::json_str(200, &run_unwrapped)
+                }
             }
-        }
-        _ => MockReply::json(404, &json!({})),
-    })
+            _ => MockReply::json(404, &json!({})),
+        },
+    )
     .await;
 
     let gw = MonidGateway::with_base_url(
@@ -715,7 +1327,10 @@ async fn monid_protocol_async_polling_unwrap_422_timeout_no_retry_and_64bit_fide
     assert_eq!(status.balance_usd, Some(18.75));
     assert_eq!(status.held_usd, Some(0.25));
     assert_eq!(status.currency, "USD");
-    assert_eq!(status.account_label.as_deref(), Some("InchwiseMockMonidKey"));
+    assert_eq!(
+        status.account_label.as_deref(),
+        Some("InchwiseMockMonidKey")
+    );
 
     // 2. Discover & Inspect (strictly POST)
     let disc = gw.discover("bilibili", Some(2)).await.unwrap();
@@ -778,8 +1393,14 @@ async fn monid_protocol_async_polling_unwrap_422_timeout_no_retry_and_64bit_fide
         r#"{"docID": 18446744073709551615, "feedNonceId": 9007199254740993, "small": 42}"#,
     )
     .unwrap();
-    assert_eq!(raw_64["docID"], Value::String("18446744073709551615".to_string()));
-    assert_eq!(raw_64["feedNonceId"], Value::String("9007199254740993".to_string()));
+    assert_eq!(
+        raw_64["docID"],
+        Value::String("18446744073709551615".to_string())
+    );
+    assert_eq!(
+        raw_64["feedNonceId"],
+        Value::String("9007199254740993".to_string())
+    );
     assert_eq!(raw_64["small"], json!(42));
 
     let wx_raw = gw
@@ -820,11 +1441,15 @@ async fn monid_protocol_async_polling_unwrap_422_timeout_no_retry_and_64bit_fide
     assert_eq!(wx_works.works.len(), 3);
     assert_eq!(
         wx_works.works[0].cover_url.as_deref(),
-        Some("https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123")
+        Some(
+            "https://finder.video.qq.com/251/20304/stodownload?m=mockcover1&token=mockTokenABC123"
+        )
     );
     assert_eq!(
         wx_works.works[1].cover_url.as_deref(),
-        Some("https://finder.video.qq.com/251/20304/stodownload?m=mockthumb2&token=mockTokenXYZ789")
+        Some(
+            "https://finder.video.qq.com/251/20304/stodownload?m=mockthumb2&token=mockTokenXYZ789"
+        )
     );
     assert_eq!(wx_works.works[2].cover_url, None);
 
@@ -836,7 +1461,10 @@ async fn monid_protocol_async_polling_unwrap_422_timeout_no_retry_and_64bit_fide
         .unwrap_err();
     tokio::time::sleep(Duration::from_millis(350)).await;
     assert!(timeout_err.is_ambiguous_charge());
-    assert!(matches!(timeout_err, GatewayError::RunTimeoutNoRetry { .. }));
+    assert!(matches!(
+        timeout_err,
+        GatewayError::RunTimeoutNoRetry { .. }
+    ));
     assert_eq!(
         run_hits.load(Ordering::SeqCst),
         before_timeout_hits + 1,
@@ -845,19 +1473,239 @@ async fn monid_protocol_async_polling_unwrap_422_timeout_no_retry_and_64bit_fide
 }
 
 #[tokio::test]
+async fn monid_zero_cost_retry_and_douyin_v3_integer_input_are_strictly_scoped() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_server = Arc::clone(&hits);
+    let server = start_mock_server(move |req, _| {
+        if req.path != "/v1/run" {
+            return MockReply::json(404, &json!({}));
+        }
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        let endpoint = body["endpoint"].as_str().unwrap_or_default();
+        let attempt = hits_server.fetch_add(1, Ordering::SeqCst);
+        match endpoint {
+            "retry_zero" if attempt == 0 => MockReply::json(
+                200,
+                &json!({
+                    "runId": "retry_zero_1",
+                    "status": "COMPLETED",
+                    "cost": {"value": 0.0},
+                    "providerResponse": {
+                        "httpStatus": 400,
+                        "error": {"message": "Request failed. PLEASE RETRY", "request_id": "req-zero-1"}
+                    }
+                }),
+            ),
+            "retry_zero" => MockReply::json(
+                200,
+                &json!({
+                    "runId": "retry_zero_2",
+                    "status": "COMPLETED",
+                    "cost": {"value": 0.0},
+                    "providerResponse": {"httpStatus": 200, "data": {"ok": true}}
+                }),
+            ),
+            "retry_paid" | "retry_none" => MockReply::json(
+                200,
+                &json!({
+                    "runId": "retry_rejected",
+                    "status": "COMPLETED",
+                    "cost": if endpoint == "retry_paid" { json!({"value": 0.001}) } else { Value::Null },
+                    "providerResponse": {
+                        "httpStatus": 400,
+                        "error": {"message": "request failed. please retry", "request_id": "req-rejected"}
+                    }
+                }),
+            ),
+            "/api/v1/douyin/app/v3/fetch_user_post_videos" => {
+                let query = body.pointer("/input/queryParams").unwrap();
+                assert!(query["max_cursor"].is_i64());
+                assert!(query["sort_type"].is_i64());
+                assert!(query["count"].is_i64());
+                MockReply::json(
+                    200,
+                    &json!({
+                        "runId": "dy_works_1",
+                        "status": "COMPLETED",
+                        "cost": {"value": 0.0},
+                        "providerResponse": {
+                            "httpStatus": 200,
+                            "data": {"code": 200, "data": {"has_more": false, "max_cursor": "0", "aweme_list": [{"aweme_id": "dy-1", "desc": "mock", "create_time": 1}]}}
+                        }
+                    }),
+                )
+            }
+            _ => MockReply::json(404, &json!({})),
+        }
+    })
+    .await;
+
+    let gw = MonidGateway::with_base_url(
+        SecretString::new("monid_retry_test_key".to_string()),
+        &server.base_url,
+    )
+    .unwrap()
+    .with_zero_cost_retry_delay(Duration::ZERO);
+
+    let retried = gw
+        .run_endpoint(
+            "retry_zero",
+            MonidRunInput::default(),
+            Duration::from_secs(1),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(retried.payload["ok"], true);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    hits.store(0, Ordering::SeqCst);
+    for endpoint in ["retry_paid", "retry_none"] {
+        let err = gw
+            .run_endpoint(
+                endpoint,
+                MonidRunInput::default(),
+                Duration::from_secs(1),
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.http_status_code(), Some(400));
+        assert!(err.to_string().contains("上游抓取节点临时失败"));
+        assert!(!err.to_string().contains("monid_retry_test_key"));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        hits.store(0, Ordering::SeqCst);
+    }
+
+    let works = gw
+        .fetch_account_works(
+            Platform::Douyin,
+            "MS4wLjABAAAAmockDouyinSecUid0001",
+            WorksOperation::Videos,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(works.works[0].id, "dy-1");
+}
+
+#[tokio::test]
+async fn monid_allowed_http_error_body_retries_only_zero_cost_and_formats_friendly_error() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_server = Arc::clone(&hits);
+    let server = start_mock_server(move |req, _| {
+        if req.path != "/v1/run" {
+            return MockReply::json(404, &json!({}));
+        }
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        let endpoint = body["endpoint"].as_str().unwrap_or_default();
+        let attempt = hits_server.fetch_add(1, Ordering::SeqCst);
+        let cost = if endpoint == "allowed_paid" {
+            json!({"value": 0.001})
+        } else if endpoint == "allowed_none" {
+            Value::Null
+        } else {
+            json!({"value": 0.0})
+        };
+        if endpoint == "allowed_zero" && attempt > 0 {
+            return MockReply::json(
+                200,
+                &json!({
+                    "runId": "allowed_success",
+                    "status": "COMPLETED",
+                    "cost": {"value": 0.0},
+                    "providerResponse": {"httpStatus": 200, "data": {"ok": true}}
+                }),
+            );
+        }
+        MockReply::json(
+            200,
+            &json!({
+                "runId": "allowed_error",
+                "status": "COMPLETED",
+                "cost": cost,
+                "providerResponse": {
+                    "httpStatus": 400,
+                    "error": {
+                        "detail": {"message": "Request failed. Please retry", "request_id": "allowed-req-1"}
+                    }
+                }
+            }),
+        )
+    })
+    .await;
+    let gw = MonidGateway::with_base_url(
+        SecretString::new("monid_allowed_key".to_string()),
+        &server.base_url,
+    )
+    .unwrap()
+    .with_zero_cost_retry_delay(Duration::ZERO);
+
+    let success = gw
+        .run_endpoint(
+            "allowed_zero",
+            MonidRunInput::default(),
+            Duration::from_secs(1),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(success.payload["ok"], true);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    for endpoint in ["allowed_paid", "allowed_none"] {
+        hits.store(0, Ordering::SeqCst);
+        let outcome = gw
+            .run_endpoint(
+                endpoint,
+                MonidRunInput::default(),
+                Duration::from_secs(1),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(outcome
+            .outer_message
+            .as_deref()
+            .is_some_and(|message| message.contains("上游抓取节点临时失败")
+                && message.contains("request_id: allowed-req-1")));
+    }
+}
+
+#[tokio::test]
 async fn router_auto_fallback_vs_run_timeout_no_fallback_and_explicit_modes() {
-    let monid_mode = Arc::new(AtomicUsize::new(0)); // 0=429, 1=402, 2=timeout
+    let monid_mode = Arc::new(AtomicUsize::new(0)); // 0=429, 1=402, 2=timeout, 3/4=unknown cost
     let mm = Arc::clone(&monid_mode);
     let monid_srv = start_mock_server(move |req, _| {
         if req.path == "/v1/run" {
             match mm.load(Ordering::SeqCst) {
                 0 => MockReply::json(429, &json!({"error": {"code": "RATE_LIMITED"}})),
                 1 => MockReply::json(402, &json!({"error": {"code": "INSUFFICIENT_BALANCE"}})),
+                3 => MockReply::json(
+                    200,
+                    &json!({
+                        "runId": "run_failed_unknown_cost",
+                        "status": "FAILED",
+                        "cost": null,
+                        "error": {"message": "failed"}
+                    }),
+                ),
+                4 => MockReply::json(
+                    200,
+                    &json!({
+                        "runId": "run_upstream_unknown_cost",
+                        "status": "COMPLETED",
+                        "cost": null,
+                        "providerResponse": {
+                            "httpStatus": 500,
+                            "error": {"message": "upstream failed"}
+                        }
+                    }),
+                ),
                 _ => {
-                    let mut r = MockReply::json(
-                        202,
-                        &json!({"runId": "run_slow", "status": "RUNNING"}),
-                    );
+                    let mut r =
+                        MockReply::json(202, &json!({"runId": "run_slow", "status": "RUNNING"}));
                     r.delay = Duration::from_millis(250);
                     r
                 }
@@ -929,12 +1777,26 @@ async fn router_auto_fallback_vs_run_timeout_no_fallback_and_explicit_modes() {
         .fetch_account_profile(Platform::Bilibili, "1", false)
         .await
         .unwrap_err();
-    assert!(matches!(timeout_res, GatewayError::RunTimeoutNoRetry { .. }));
+    assert!(matches!(
+        timeout_res,
+        GatewayError::RunTimeoutNoRetry { .. }
+    ));
     assert_eq!(
         tikhub_hits.load(Ordering::SeqCst),
         2,
         "RunTimeoutNoRetry must NOT fall back to TikHub"
     );
+
+    // Unknown cost must never fall back to TikHub after a terminal or upstream failure.
+    for mode in [3, 4] {
+        monid_mode.store(mode, Ordering::SeqCst);
+        let unknown_cost_err = auto_router
+            .fetch_account_profile(Platform::Bilibili, "1", false)
+            .await
+            .unwrap_err();
+        assert!(!unknown_cost_err.is_safe_to_fallback());
+        assert_eq!(tikhub_hits.load(Ordering::SeqCst), 2);
+    }
 
     // Explicit Monid mode NEVER falls back to TikHub even on 429
     monid_mode.store(0, Ordering::SeqCst);
@@ -953,8 +1815,14 @@ async fn router_auto_fallback_vs_run_timeout_no_fallback_and_explicit_modes() {
     // CredentialStore integration check (no SecretString leakage)
     let tmp = TempDirGuard::new("router_creds");
     let mut env = BTreeMap::new();
-    env.insert("MONID_API_KEY".to_string(), "monid_env_secret_123".to_string());
-    env.insert("TIKHUB_API_KEY".to_string(), "tikhub_env_secret_456".to_string());
+    env.insert(
+        "MONID_API_KEY".to_string(),
+        "monid_env_secret_123".to_string(),
+    );
+    env.insert(
+        "TIKHUB_API_KEY".to_string(),
+        "tikhub_env_secret_456".to_string(),
+    );
     let store = Arc::new(CredentialStore::new(CredentialStoreOptions {
         root_dir: Some(tmp.0.clone()),
         is_isolated_root: true,
@@ -962,7 +1830,10 @@ async fn router_auto_fallback_vs_run_timeout_no_fallback_and_explicit_modes() {
         env,
     }));
     let cred_router = GatewayRouter::from_credential_store(store, Some(tmp.0.join("budget")))
-        .with_base_urls(Some(monid_srv.base_url.clone()), Some(tikhub_srv.base_url.clone()));
+        .with_base_urls(
+            Some(monid_srv.base_url.clone()),
+            Some(tikhub_srv.base_url.clone()),
+        );
     let router_dbg = format!("{cred_router:?}");
     assert!(!router_dbg.contains("monid_env_secret_123"));
     assert!(!router_dbg.contains("tikhub_env_secret_456"));
@@ -1016,7 +1887,11 @@ async fn youtube_rss_xxe_oversize_ssrf_and_merge_semantics() {
         if req.query.contains("UCxxeChannel00000001") {
             MockReply::bytes(200, "application/atom+xml", xxe_clone.as_bytes().to_vec())
         } else {
-            MockReply::bytes(200, "application/atom+xml", sample_clone.as_bytes().to_vec())
+            MockReply::bytes(
+                200,
+                "application/atom+xml",
+                sample_clone.as_bytes().to_vec(),
+            )
         }
     })
     .await;
@@ -1126,7 +2001,8 @@ fn cdn_allowlist_31_domains_wechat_rules_and_stream_extraction() {
 
     // WeChat video stream rejection
     assert!(is_likely_wechat_video_stream_url(
-        &url::Url::parse("https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=vid999").unwrap()
+        &url::Url::parse("https://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=vid999")
+            .unwrap()
     ));
     assert!(is_likely_wechat_video_stream_url(
         &url::Url::parse("https://finder.video.qq.com/251/20302/mock.mp4").unwrap()
@@ -1255,7 +2131,11 @@ async fn works_paging_engine_cap_30_expired_cursor_empty_cooldown_and_youtube_sh
     assert_eq!(res.works.len(), 30);
     assert!(!res.state.complete);
     assert_eq!(
-        res.state.resume.as_ref().and_then(|m| m.get("pn")).map(String::as_str),
+        res.state
+            .resume
+            .as_ref()
+            .and_then(|m| m.get("pn"))
+            .map(String::as_str),
         Some("31")
     );
 
@@ -1538,12 +2418,16 @@ async fn upstream_error_echoes_secrets_are_redacted_across_monid_and_tikhub() {
     })
     .await;
 
-    let monid_gw = MonidGateway::with_base_url(
-        SecretString::new(monid_secret.clone()),
-        &monid_srv.base_url,
-    )
-    .unwrap();
-    for uid in ["http_401", "http_422", "provider_422", "run_failed", "http_500"] {
+    let monid_gw =
+        MonidGateway::with_base_url(SecretString::new(monid_secret.clone()), &monid_srv.base_url)
+            .unwrap();
+    for uid in [
+        "http_401",
+        "http_422",
+        "provider_422",
+        "run_failed",
+        "http_500",
+    ] {
         let err = monid_gw
             .fetch_account_profile(Platform::Bilibili, uid, false)
             .await
@@ -1687,7 +2571,7 @@ async fn monid_async_poll_respects_poll_deadline_and_preserves_over_u64_max() {
 
 #[tokio::test]
 async fn full_6_platform_refresh_covers_shorts_rss_and_media_protocol_e2e() {
-    use inchwise_desktop_lib::commands::gateway::refresh_account_data_with_store;
+    use inchwise_desktop_lib::commands::gateway::{refresh_account_data_with_store, RefreshMode};
     use inchwise_desktop_lib::commands::workspace::build_workspace_snapshot_from_store;
     use inchwise_desktop_lib::media::image_cache::TestImageTransportOverrides;
     use inchwise_desktop_lib::media::protocol::handle_media_request;
@@ -1731,7 +2615,7 @@ async fn full_6_platform_refresh_covers_shorts_rss_and_media_protocol_e2e() {
                     MockReply::json(200, &routes[&req.path]["page1"])
                 }
             }
-            "/api/v1/douyin/web/fetch_user_post_videos" => {
+            "/api/v1/douyin/app/v3/fetch_user_post_videos" => {
                 if req.query.contains("max_cursor=1763900000000") {
                     MockReply::json(200, &routes[&req.path]["page2"])
                 } else {
@@ -1743,7 +2627,8 @@ async fn full_6_platform_refresh_covers_shorts_rss_and_media_protocol_e2e() {
             }
             "/api/v1/wechat_channels/v2/fetch_user_profile" => {
                 let body: Value = serde_json::from_str(&req.body).unwrap_or(Value::Null);
-                if body.get("username").and_then(|v| v.as_str()) == Some("v2_zero_placeholder@finder")
+                if body.get("username").and_then(|v| v.as_str())
+                    == Some("v2_zero_placeholder@finder")
                 {
                     MockReply::json(200, &routes[&req.path]["zeroPlaceholder"])
                 } else {
@@ -1863,7 +2748,14 @@ async fn full_6_platform_refresh_covers_shorts_rss_and_media_protocol_e2e() {
     let mut created_ids = Vec::new();
     for (plat, binding_id) in specs {
         let acct = store
-            .create_account("墨点实验室", plat, &format!("{plat}主号"), None, None, Some(binding_id))
+            .create_account(
+                "墨点实验室",
+                plat,
+                &format!("{plat}主号"),
+                None,
+                None,
+                Some(binding_id),
+            )
             .unwrap();
         created_ids.push((plat.to_string(), acct.id));
     }
@@ -1890,8 +2782,8 @@ async fn full_6_platform_refresh_covers_shorts_rss_and_media_protocol_e2e() {
     }));
     let router =
         GatewayRouter::from_credential_store(Arc::clone(&cred_store), Some(tmp.0.join("budget")))
-        .with_base_urls(None, Some(api_srv.base_url.clone()))
-        .with_youtube_rss_base_url(Some(format!("{}/feeds/videos.xml", api_srv.base_url)));
+            .with_base_urls(None, Some(api_srv.base_url.clone()))
+            .with_youtube_rss_base_url(Some(format!("{}/feeds/videos.xml", api_srv.base_url)));
 
     let image_cache = RemoteImageCache::with_test_overrides(
         &tmp.0,
@@ -1910,6 +2802,7 @@ async fn full_6_platform_refresh_covers_shorts_rss_and_media_protocol_e2e() {
             &router,
             &image_cache,
             acct_id,
+            RefreshMode::Smart,
             |_, _, _, _| {},
         )
         .await
@@ -1925,12 +2818,17 @@ async fn full_6_platform_refresh_covers_shorts_rss_and_media_protocol_e2e() {
         &router,
         &image_cache,
         &wx_zero_acct.id,
+        RefreshMode::Smart,
         |_, _, _, _| {},
     )
     .await
     .unwrap();
     assert!(wx_zero_res.followers.is_none());
-    assert!(wx_zero_res.warning.as_deref().unwrap_or("").contains("视频号"));
+    assert!(wx_zero_res
+        .warning
+        .as_deref()
+        .unwrap_or("")
+        .contains("视频号"));
 
     // Verify 403 -> Referer retry happened on CDN for WeChat & TikTok, and wxapp video stream was NEVER requested
     {

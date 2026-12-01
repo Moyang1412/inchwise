@@ -23,6 +23,7 @@ pub const DEFAULT_MONID_BASE_URL: &str = "https://api.monid.ai";
 const DEFAULT_RUN_HTTP_TIMEOUT: Duration = Duration::from_secs(45);
 const DEFAULT_POLL_DEADLINE: Duration = Duration::from_secs(120);
 const DEFAULT_INITIAL_POLL_DELAY: Duration = Duration::from_millis(1000);
+const DEFAULT_ZERO_COST_RETRY_DELAY: Duration = Duration::from_millis(1200);
 const MAX_POLL_DELAY: Duration = Duration::from_secs(10);
 const FREE_GET_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -116,6 +117,7 @@ pub struct MonidGateway {
     run_http_timeout: Option<Duration>,
     poll_deadline: Duration,
     initial_poll_delay: Duration,
+    zero_cost_retry_delay: Duration,
 }
 
 impl fmt::Debug for MonidGateway {
@@ -124,6 +126,7 @@ impl fmt::Debug for MonidGateway {
             .field("base_url", &self.base_url.as_str())
             .field("api_key", &self.api_key)
             .field("poll_deadline", &self.poll_deadline)
+            .field("zero_cost_retry_delay", &self.zero_cost_retry_delay)
             .finish()
     }
 }
@@ -137,12 +140,11 @@ impl MonidGateway {
         api_key: SecretString,
         base_url: impl AsRef<str>,
     ) -> Result<Self, GatewayError> {
-        let normalized = normalize_key(api_key.expose_secret()).ok_or_else(|| {
-            GatewayError::AuthFailed {
+        let normalized =
+            normalize_key(api_key.expose_secret()).ok_or_else(|| GatewayError::AuthFailed {
                 gateway: GatewaySource::Monid,
                 detail: "invalid Monid API key format".to_string(),
-            }
-        })?;
+            })?;
         let parsed_base =
             Url::parse(base_url.as_ref().trim()).map_err(|err| GatewayError::InvalidInput {
                 detail: format!("invalid Monid base URL: {err}"),
@@ -161,6 +163,7 @@ impl MonidGateway {
             run_http_timeout: None,
             poll_deadline: DEFAULT_POLL_DEADLINE,
             initial_poll_delay: DEFAULT_INITIAL_POLL_DELAY,
+            zero_cost_retry_delay: DEFAULT_ZERO_COST_RETRY_DELAY,
         })
     }
 
@@ -173,6 +176,11 @@ impl MonidGateway {
         self.run_http_timeout = run_http_timeout;
         self.poll_deadline = poll_deadline;
         self.initial_poll_delay = initial_poll_delay;
+        self
+    }
+
+    pub fn with_zero_cost_retry_delay(mut self, delay: Duration) -> Self {
+        self.zero_cost_retry_delay = delay;
         self
     }
 
@@ -236,15 +244,9 @@ impl MonidGateway {
                     })?;
                     if !(200..=299).contains(&status) {
                         let raw_str = std::str::from_utf8(&bytes).ok();
-                        let parsed =
-                            raw_str.and_then(|s| serde_json::from_str::<Value>(s).ok());
-                        let err = map_monid_http_error(
-                            status,
-                            path,
-                            raw_str,
-                            parsed.as_ref(),
-                            &secrets,
-                        );
+                        let parsed = raw_str.and_then(|s| serde_json::from_str::<Value>(s).ok());
+                        let err =
+                            map_monid_http_error(status, path, raw_str, parsed.as_ref(), &secrets);
                         if matches!(status, 502..=504) && attempt < 2 {
                             let backoff = Duration::from_millis(250 * (1 << attempt));
                             if let Some(dl) = deadline {
@@ -338,10 +340,12 @@ impl MonidGateway {
 
     pub async fn wallet_balance(&self) -> Result<MonidWalletBalance, GatewayError> {
         let val = self.get_idempotent_json("/v1/wallet/balance").await?;
-        let obj = val.as_object().ok_or_else(|| GatewayError::MalformedResponse {
-            gateway: GatewaySource::Monid,
-            detail: "wallet balance payload is not an object".to_string(),
-        })?;
+        let obj = val
+            .as_object()
+            .ok_or_else(|| GatewayError::MalformedResponse {
+                gateway: GatewaySource::Monid,
+                detail: "wallet balance payload is not an object".to_string(),
+            })?;
 
         let balance_usd = obj
             .get("balance")
@@ -382,11 +386,7 @@ impl MonidGateway {
         })
     }
 
-    pub async fn discover(
-        &self,
-        query: &str,
-        limit: Option<u32>,
-    ) -> Result<Value, GatewayError> {
+    pub async fn discover(&self, query: &str, limit: Option<u32>) -> Result<Value, GatewayError> {
         let url = self.build_url("/v1/discover")?;
         let mut body = Map::new();
         if !query.trim().is_empty() {
@@ -444,11 +444,7 @@ impl MonidGateway {
         })
     }
 
-    pub async fn inspect(
-        &self,
-        provider: &str,
-        endpoint: &str,
-    ) -> Result<Value, GatewayError> {
+    pub async fn inspect(&self, provider: &str, endpoint: &str) -> Result<Value, GatewayError> {
         let url = self.build_url("/v1/inspect")?;
         let secrets = [self.api_key.expose_secret()];
         let body = json!({
@@ -542,8 +538,40 @@ impl MonidGateway {
     }
 
     /// Executes a non-idempotent `POST /v1/run` and polls `GET /v1/runs/{runId}` if needed.
-    /// NEVER retries `POST /v1/run` on timeout or post-send disconnect (`RunTimeoutNoRetry`).
+    /// Timeout and post-send disconnect errors remain non-retryable. Only a zero-cost upstream
+    /// HTTP 400 that explicitly asks for a retry gets one additional attempt.
     pub async fn run_endpoint(
+        &self,
+        endpoint: &str,
+        input: MonidRunInput,
+        requested_timeout: Duration,
+        allow_http_error_body: bool,
+    ) -> Result<MonidRunOutcome, GatewayError> {
+        let mut retried = false;
+        loop {
+            match self
+                .run_endpoint_once(
+                    endpoint,
+                    input.clone(),
+                    requested_timeout,
+                    allow_http_error_body,
+                )
+                .await
+            {
+                Err(err) if !retried && is_zero_cost_retryable_error(&err) => {
+                    retried = true;
+                    tokio::time::sleep(self.zero_cost_retry_delay).await;
+                }
+                Ok(outcome) if !retried && should_retry_zero_cost_outcome(&outcome) => {
+                    retried = true;
+                    tokio::time::sleep(self.zero_cost_retry_delay).await;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn run_endpoint_once(
         &self,
         endpoint: &str,
         input: MonidRunInput,
@@ -570,7 +598,8 @@ impl MonidGateway {
         let started = Instant::now();
         let poll_deadline_at = started + self.poll_deadline;
 
-        // Single non-idempotent POST /v1/run — zero auto-retry!
+        // Each attempt contains one non-idempotent POST /v1/run. The caller only retries
+        // the narrowly defined zero-cost upstream 400 transient failure.
         let resp = self
             .client
             .post(url)
@@ -609,14 +638,17 @@ impl MonidGateway {
             });
         }
 
-        let bytes = resp.bytes().await.map_err(|err| GatewayError::RunTimeoutNoRetry {
-            gateway: GatewaySource::Monid,
-            run_id: None,
-            detail: redact_sensitive(
-                &format!("failed reading /v1/run response body: {err}"),
-                &secrets,
-            ),
-        })?;
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|err| GatewayError::RunTimeoutNoRetry {
+                gateway: GatewaySource::Monid,
+                run_id: None,
+                detail: redact_sensitive(
+                    &format!("failed reading /v1/run response body: {err}"),
+                    &secrets,
+                ),
+            })?;
 
         let raw_str = std::str::from_utf8(&bytes).map_err(|_| GatewayError::MalformedResponse {
             gateway: GatewaySource::Monid,
@@ -625,9 +657,9 @@ impl MonidGateway {
 
         // Check `acceptRunBody`: object with both `runId` and `status` is parsed even on non-2xx.
         let run_env_opt = serde_json::from_str::<MonidRunEnvelopeRaw>(raw_str).ok();
-        let is_run_body = run_env_opt
-            .as_ref()
-            .is_some_and(|r| r.run_id.as_deref().is_some_and(|s| !s.is_empty()) && r.status.is_some());
+        let is_run_body = run_env_opt.as_ref().is_some_and(|r| {
+            r.run_id.as_deref().is_some_and(|s| !s.is_empty()) && r.status.is_some()
+        });
 
         if !(200..=299).contains(&http_status) && !is_run_body {
             let parsed_val = serde_json::from_str::<Value>(raw_str).ok();
@@ -656,11 +688,7 @@ impl MonidGateway {
 
         let mut delay = self.initial_poll_delay;
         loop {
-            let status_str = run_env
-                .status
-                .as_deref()
-                .unwrap_or("")
-                .to_ascii_uppercase();
+            let status_str = run_env.status.as_deref().unwrap_or("").to_ascii_uppercase();
             if is_terminal_run_status(&status_str) {
                 return decode_terminal_run(run_env, &run_id, allow_http_error_body, &secrets);
             }
@@ -695,7 +723,10 @@ impl MonidGateway {
             delay = Duration::from_millis(next_ms).min(MAX_POLL_DELAY);
 
             let poll_path = format!("/v1/runs/{run_id}");
-            let poll_bytes = match self.get_idempotent_raw(&poll_path, Some(poll_deadline_at)).await {
+            let poll_bytes = match self
+                .get_idempotent_raw(&poll_path, Some(poll_deadline_at))
+                .await
+            {
                 Ok(b) => b,
                 Err(err) => {
                     return Err(GatewayError::RunTimeoutNoRetry {
@@ -708,12 +739,11 @@ impl MonidGateway {
                     });
                 }
             };
-            let poll_raw = std::str::from_utf8(&poll_bytes).map_err(|_| {
-                GatewayError::MalformedResponse {
+            let poll_raw =
+                std::str::from_utf8(&poll_bytes).map_err(|_| GatewayError::MalformedResponse {
                     gateway: GatewaySource::Monid,
                     detail: "Monid run poll response is not valid UTF-8".to_string(),
-                }
-            })?;
+                })?;
             run_env = serde_json::from_str::<MonidRunEnvelopeRaw>(poll_raw).map_err(|err| {
                 GatewayError::MalformedResponse {
                     gateway: GatewaySource::Monid,
@@ -732,6 +762,126 @@ fn is_terminal_run_status(status: &str) -> bool {
         status,
         "COMPLETED" | "FAILED" | "BLOCKED" | "STOPPED" | "TIMED_OUT"
     )
+}
+
+fn is_zero_cost_retryable_error(error: &GatewayError) -> bool {
+    match error {
+        GatewayError::UpstreamHttpError {
+            status: 400,
+            cost_usd: Some(cost),
+            detail,
+            ..
+        } if *cost <= 0.0 => {
+            let lowered = detail.to_ascii_lowercase();
+            lowered.contains("please retry")
+                || detail.starts_with("上游抓取节点临时失败（上游建议重试）")
+        }
+        _ => false,
+    }
+}
+
+fn outcome_contains_retry_text(outcome: &MonidRunOutcome) -> bool {
+    let contains = |text: &str| text.to_ascii_lowercase().contains("please retry");
+    outcome.outer_message.as_deref().is_some_and(contains)
+        || outcome.inner_message.as_deref().is_some_and(contains)
+        || value_contains_retry_text(&outcome.payload)
+        || outcome
+            .outer_message
+            .as_deref()
+            .is_some_and(|text| text.starts_with("上游抓取节点临时失败（上游建议重试）"))
+}
+
+fn value_contains_retry_text(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.to_ascii_lowercase().contains("please retry"),
+        Value::Array(items) => items.iter().any(value_contains_retry_text),
+        Value::Object(object) => object.values().any(value_contains_retry_text),
+        _ => false,
+    }
+}
+
+fn should_retry_zero_cost_outcome(outcome: &MonidRunOutcome) -> bool {
+    outcome.provider_http_status == 400
+        && outcome
+            .cost_usd
+            .is_some_and(|cost| cost.is_finite() && cost <= 0.0)
+        && outcome_contains_retry_text(outcome)
+}
+
+fn readable_error_detail(value: &Value) -> Option<String> {
+    let object = value.as_object()?;
+    for key in [
+        "message_zh",
+        "message",
+        "status_msg",
+        "statusMsg",
+        "status_message",
+    ] {
+        if let Some(text) = object
+            .get(key)
+            .and_then(|value| super::parser::text_val(Some(value)))
+        {
+            return Some(text);
+        }
+    }
+    for key in ["detail", "error"] {
+        if let Some(text) = object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            return Some(text.to_string());
+        }
+    }
+    for key in ["detail", "error"] {
+        if let Some(nested) = object.get(key).and_then(readable_error_detail) {
+            return Some(nested);
+        }
+    }
+    object
+        .get("code")
+        .and_then(|value| super::parser::text_val(Some(value)))
+}
+
+fn find_request_id(value: &Value) -> Option<String> {
+    let object = value.as_object()?;
+    for key in ["request_id", "requestId"] {
+        if let Some(id) = object
+            .get(key)
+            .and_then(|value| super::parser::text_val(Some(value)))
+        {
+            if !id.trim().is_empty() {
+                return Some(id);
+            }
+        }
+    }
+    for key in ["detail", "error"] {
+        if let Some(id) = object.get(key).and_then(find_request_id) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn format_upstream_http_detail(status: u16, raw_detail: &str) -> String {
+    let parsed = serde_json::from_str::<Value>(raw_detail).ok();
+    if status == 400
+        && raw_detail
+            .to_ascii_lowercase()
+            .contains("request failed. please retry")
+    {
+        let base = "上游抓取节点临时失败（上游建议重试），请稍后单独重试该账号，或点顶部「用登录账号拉取」通过本地浏览器采集";
+        return parsed
+            .as_ref()
+            .and_then(find_request_id)
+            .map(|id| format!("{base}（request_id: {id}）"))
+            .unwrap_or_else(|| base.to_string());
+    }
+    parsed
+        .as_ref()
+        .and_then(readable_error_detail)
+        .unwrap_or_else(|| raw_detail.trim().to_string())
 }
 
 fn decode_terminal_run(
@@ -795,8 +945,30 @@ fn decode_terminal_run(
         if allow_http_error_body {
             if let Some(raw_err_or_data) = raw_data.or(raw_error) {
                 if let Ok(parsed) = preserve_large_json_integers(raw_err_or_data.get()) {
+                    let friendly_detail = if provider_http_status == 400
+                        && raw_err_or_data
+                            .get()
+                            .to_ascii_lowercase()
+                            .contains("request failed. please retry")
+                    {
+                        Some(redact_sensitive(
+                            &format_upstream_http_detail(
+                                provider_http_status,
+                                raw_err_or_data.get(),
+                            ),
+                            secrets,
+                        ))
+                    } else {
+                        None
+                    };
                     let (envelope_code, upstream_code, outer_msg, inner_msg, unwrapped) =
                         unwrap_monid_payload(parsed);
+                    let outer_msg = friendly_detail.or(outer_msg);
+                    let inner_msg = if outer_msg.is_none() && inner_msg.is_none() {
+                        readable_error_detail(&unwrapped).or(inner_msg)
+                    } else {
+                        inner_msg
+                    };
                     return Ok(MonidRunOutcome {
                         run_id: run_id.to_string(),
                         status,
@@ -814,7 +986,10 @@ fn decode_terminal_run(
         let raw_detail = raw_error
             .map(|r| r.get().to_string())
             .unwrap_or_else(|| format!("providerResponse.httpStatus={provider_http_status}"));
-        let detail = redact_sensitive(&raw_detail, secrets);
+        let detail = redact_sensitive(
+            &format_upstream_http_detail(provider_http_status, &raw_detail),
+            secrets,
+        );
         return Err(GatewayError::UpstreamHttpError {
             gateway: GatewaySource::Monid,
             status: provider_http_status,
@@ -997,7 +1172,10 @@ impl EndpointInvoker for MonidGateway {
         Box::pin(async move {
             let mut query_map = Map::new();
             for (k, v) in req.query {
-                let json_val = if matches!(k.as_str(), "count" | "page" | "offset" | "pn" | "ps") {
+                let json_val = if matches!(k.as_str(), "count" | "page" | "offset" | "pn" | "ps")
+                    || (req.path == "/api/v1/douyin/app/v3/fetch_user_post_videos"
+                        && matches!(k.as_str(), "max_cursor" | "sort_type"))
+                {
                     if let Ok(n) = v.parse::<i64>() {
                         Value::Number(n.into())
                     } else {
@@ -1116,5 +1294,23 @@ impl DataGateway for MonidGateway {
                 summary,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readable_error_detail;
+    use serde_json::json;
+
+    #[test]
+    fn readable_error_detail_prefers_nested_message_over_code() {
+        let value = json!({
+            "code": 400,
+            "detail": {"message": "invalid sec_user_id"}
+        });
+        assert_eq!(
+            readable_error_detail(&value).as_deref(),
+            Some("invalid sec_user_id")
+        );
     }
 }

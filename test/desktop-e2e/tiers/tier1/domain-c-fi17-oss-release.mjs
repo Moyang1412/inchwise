@@ -520,14 +520,14 @@ jobs:
       fs.mkdirSync(path.join(macBundle, 'Resources'), { recursive: true });
       fs.writeFileSync(path.join(macBundle, 'Info.plist'), '<key>CFBundleIconName</key><string>AppIcon</string>');
       fs.writeFileSync(path.join(macBundle, 'Resources', 'Assets.car'), 'car-stub');
-      fs.writeFileSync(path.join(bundleSb, 'Inchwise_4.0.0_universal.dmg'), 'dmg-stub');
-      fs.writeFileSync(path.join(bundleSb, 'Inchwise_4.0.0_x64-setup.exe'), 'exe-stub');
-      fs.writeFileSync(path.join(bundleSb, 'Inchwise_4.0.0_x64_en-US.msi'), 'msi-stub');
+      fs.writeFileSync(path.join(bundleSb, 'Inchwise_1.0.0_universal.dmg'), 'dmg-stub');
+      fs.writeFileSync(path.join(bundleSb, 'Inchwise_1.0.0_x64-setup.exe'), 'exe-stub');
+      fs.writeFileSync(path.join(bundleSb, 'Inchwise_1.0.0_x64_en-US.msi'), 'msi-stub');
 
       assert.equal(fs.existsSync(path.join(macBundle, 'Resources', 'Assets.car')), true);
-      assert.ok(fs.statSync(path.join(bundleSb, 'Inchwise_4.0.0_universal.dmg')).size > 0);
-      assert.ok(fs.statSync(path.join(bundleSb, 'Inchwise_4.0.0_x64-setup.exe')).size > 0);
-      assert.ok(fs.statSync(path.join(bundleSb, 'Inchwise_4.0.0_x64_en-US.msi')).size > 0);
+      assert.ok(fs.statSync(path.join(bundleSb, 'Inchwise_1.0.0_universal.dmg')).size > 0);
+      assert.ok(fs.statSync(path.join(bundleSb, 'Inchwise_1.0.0_x64-setup.exe')).size > 0);
+      assert.ok(fs.statSync(path.join(bundleSb, 'Inchwise_1.0.0_x64_en-US.msi')).size > 0);
 
       if (ctx.mode === 'app') {
         await ctx.appDriver.verifyBinaryLaunchContract();

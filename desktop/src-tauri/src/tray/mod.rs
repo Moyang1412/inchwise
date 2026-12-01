@@ -13,6 +13,8 @@ pub use win_theme::{tray_icon_for_theme, SystemThemeChangedEvent, WindowsTrayThe
 pub const TRAY_ID: &str = "main-tray";
 pub const TRAY_WINDOW_LABEL: &str = "tray-card";
 pub const MAIN_WINDOW_LABEL: &str = "main";
+pub const EVENT_TRAY_OPENED: &str = "tray://opened";
+pub const EVENT_TRAY_CLOSED: &str = "tray://closed";
 pub const TRAY_DEBOUNCE_WINDOW: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -49,6 +51,17 @@ impl TrayDebounceGuard {
         self.last_focus_lost_at = Some(now);
     }
 
+    /// Only arm the anti-reopen debounce when focus was lost while the pointer was
+    /// actually over the tray icon (matching native macOS FollowerStatusItemController:202).
+    /// Dismissing by clicking elsewhere must NOT swallow a quick subsequent click to reopen.
+    pub fn on_focus_lost_with_origin(&mut self, now: Instant, pointer_over_tray: bool) {
+        if pointer_over_tray {
+            self.last_focus_lost_at = Some(now);
+        } else {
+            self.last_focus_lost_at = None;
+        }
+    }
+
     pub fn on_tray_event(
         &mut self,
         is_left_click_up: bool,
@@ -77,6 +90,25 @@ impl TrayDebounceGuard {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainCloseAction {
+    Hide,
+    ExitFullscreen,
+    KeepOpen,
+}
+
+/// Conservative macOS main-window close policy:
+/// - `Ok(false)` (normal desktop window): hide immediately so Dock Reopen / tray brings it back.
+/// - `Ok(true)` (native macOS fullscreen): exit fullscreen only — never call `hide()` mid-transition.
+/// - `Err(_)` (unknown): stay conservative and avoid hiding during an unverified state.
+pub fn decide_main_close_action(is_fullscreen: Result<bool, ()>) -> MainCloseAction {
+    match is_fullscreen {
+        Ok(false) => MainCloseAction::Hide,
+        Ok(true) => MainCloseAction::ExitFullscreen,
+        Err(()) => MainCloseAction::KeepOpen,
+    }
+}
+
 pub struct ManagedTrayState {
     pub debounce: Mutex<TrayDebounceGuard>,
     pub visible: AtomicBool,
@@ -97,10 +129,7 @@ impl ManagedTrayState {
     }
 }
 
-fn wake_and_focus_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    if let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) {
-        let _ = tray_win.hide();
-    }
+pub fn wake_and_focus_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let main_win = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window is not available".to_string())?;
@@ -109,6 +138,10 @@ fn wake_and_focus_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), Stri
     }
     main_win.show().map_err(|e| e.to_string())?;
     main_win.set_focus().map_err(|e| e.to_string())?;
+    if let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) {
+        let _ = app.emit_to(TRAY_WINDOW_LABEL, EVENT_TRAY_CLOSED, ());
+        let _ = tray_win.hide();
+    }
     Ok(())
 }
 
@@ -135,12 +168,26 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             let app = tray.app_handle();
             tauri_plugin_positioner::on_tray_event(app, &event);
 
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
+            #[cfg(target_os = "macos")]
+            let is_trigger = matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Down,
+                    ..
+                }
+            );
+            #[cfg(not(target_os = "macos"))]
+            let is_trigger = matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            );
+
+            if is_trigger {
                 let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) else {
                     return;
                 };
@@ -161,6 +208,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
                 match action {
                     TrayClickAction::Hide => {
+                        let _ = app.emit_to(TRAY_WINDOW_LABEL, EVENT_TRAY_CLOSED, ());
                         let _ = tray_win.hide();
                     }
                     TrayClickAction::Show => {
@@ -169,6 +217,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                             .or_else(|_| tray_win.move_window(Position::TrayCenter));
                         let _ = tray_win.show();
                         let _ = tray_win.set_focus();
+                        let _ = app.emit_to(TRAY_WINDOW_LABEL, EVENT_TRAY_OPENED, ());
                     }
                     TrayClickAction::IgnoreDebounced | TrayClickAction::Noop => {}
                 }
@@ -182,17 +231,60 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+fn point_in_rect(px: f64, py: f64, rx: f64, ry: f64, rw: f64, rh: f64) -> bool {
+    rw > 0.0 && rh > 0.0 && px >= rx && px <= rx + rw && py >= ry && py <= ry + rh
+}
+
+fn is_cursor_over_tray_icon<R: Runtime>(window: &Window<R>) -> Option<bool> {
+    let cursor = window.cursor_position().ok()?;
+    let tray = window.app_handle().tray_by_id(TRAY_ID)?;
+    let rect = tray.rect().ok()??;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let pos = rect.position.to_physical::<f64>(scale);
+    let size = rect.size.to_physical::<f64>(scale);
+    Some(point_in_rect(
+        cursor.x,
+        cursor.y,
+        pos.x,
+        pos.y,
+        size.width,
+        size.height,
+    ))
+}
+
 pub fn handle_tray_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    // On macOS, clicking the red close button (×) or pressing ⌘W hides a normal main window
+    // instead of destroying it so clicking the Dock icon or menu-bar "打开积微 ↗" brings it back instantly.
+    // If the window is in native fullscreen, exit fullscreen only (never hide mid-transition).
+    #[cfg(target_os = "macos")]
+    if window.label() == MAIN_WINDOW_LABEL {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            match decide_main_close_action(window.is_fullscreen().map_err(|_| ())) {
+                MainCloseAction::Hide => {
+                    let _ = window.hide();
+                }
+                MainCloseAction::ExitFullscreen => {
+                    let _ = window.set_fullscreen(false);
+                }
+                MainCloseAction::KeepOpen => {}
+            }
+        }
+        return;
+    }
+
     if window.label() != TRAY_WINDOW_LABEL {
         return;
     }
     if let WindowEvent::Focused(false) = event {
         if window.is_visible().unwrap_or(false) {
+            let over_tray = is_cursor_over_tray_icon(window).unwrap_or(true);
             if let Some(state) = window.app_handle().try_state::<ManagedTrayState>() {
                 if let Ok(mut guard) = state.debounce.lock() {
-                    guard.on_focus_lost(Instant::now());
+                    guard.on_focus_lost_with_origin(Instant::now(), over_tray);
                 }
             }
+            let _ = window.app_handle().emit_to(TRAY_WINDOW_LABEL, EVENT_TRAY_CLOSED, ());
             let _ = window.hide();
         }
     }
@@ -245,6 +337,7 @@ pub fn open_account_from_tray<R: Runtime>(
 #[tauri::command]
 pub fn hide_tray_card<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     if let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) {
+        let _ = app.emit_to(TRAY_WINDOW_LABEL, EVENT_TRAY_CLOSED, ());
         tray_win.hide().map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -307,6 +400,40 @@ mod tests {
             guard.on_left_click_up(false, t2 + Duration::from_millis(250)),
             TrayClickAction::Show
         );
+
+        // Dismissed by clicking OUTSIDE the tray icon -> quick reopen within 80ms MUST Show (never swallowed)
+        let t3 = t2 + Duration::from_millis(500);
+        guard.on_focus_lost_with_origin(t3, false);
+        assert_eq!(
+            guard.on_left_click_up(false, t3 + Duration::from_millis(80)),
+            TrayClickAction::Show
+        );
+
+        // Dismissed by clicking ON the tray icon -> immediate trailing click within 20ms is debounced,
+        // and the very next click reopens cleanly
+        let t4 = t3 + Duration::from_millis(400);
+        guard.on_focus_lost_with_origin(t4, true);
+        assert_eq!(
+            guard.on_left_click_up(false, t4 + Duration::from_millis(20)),
+            TrayClickAction::IgnoreDebounced
+        );
+        assert_eq!(
+            guard.on_left_click_up(false, t4 + Duration::from_millis(120)),
+            TrayClickAction::Show
+        );
+
+        assert!(point_in_rect(110.0, 12.0, 100.0, 0.0, 28.0, 24.0));
+        assert!(!point_in_rect(500.0, 400.0, 100.0, 0.0, 28.0, 24.0));
+    }
+
+    #[test]
+    fn main_close_action_is_conservative_for_fullscreen_and_errors() {
+        assert_eq!(decide_main_close_action(Ok(false)), MainCloseAction::Hide);
+        assert_eq!(
+            decide_main_close_action(Ok(true)),
+            MainCloseAction::ExitFullscreen
+        );
+        assert_eq!(decide_main_close_action(Err(())), MainCloseAction::KeepOpen);
     }
 
     #[test]

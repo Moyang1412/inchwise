@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   deleteAccount,
   openExternalUrl,
@@ -8,11 +8,13 @@ import {
   type AccountDto,
   type GatewayRefreshProgressEvent,
   type PlatformBindingDto,
+  type RefreshMode,
 } from '../../api';
+import { sidecarCollect } from '../../api/sidecar';
 import { useAccountUndo } from '../../state/accountUndo';
 import {
+  CreatorAvatar,
   KeySetupPrompt,
-  PlatformLogo,
   SketchButton,
   SketchCard,
   normalizePlatformName,
@@ -31,8 +33,12 @@ export interface AccountDetailHeaderProps {
   account: AccountDto;
   binding?: PlatformBindingDto;
   gatewayConfigured: boolean;
+  worksFetchedToday?: boolean;
+  showManualEntry?: boolean;
+  onToggleManualEntry?: () => void;
   onEdit: () => void;
   onConnect: () => void;
+  onOpenSidecar?: () => void;
   onUpdated: () => Promise<void>;
   onDeleted: () => Promise<void>;
 }
@@ -41,97 +47,204 @@ export function AccountDetailHeader({
   account,
   binding,
   gatewayConfigured,
+  worksFetchedToday = false,
+  showManualEntry = false,
+  onToggleManualEntry,
   onEdit,
   onConnect,
+  onOpenSidecar,
   onUpdated,
   onDeleted,
 }: AccountDetailHeaderProps) {
   const { registerDeletedAccount } = useAccountUndo();
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [browserCollecting, setBrowserCollecting] = useState(false);
+  const [refreshMenuOpen, setRefreshMenuOpen] = useState(false);
   const [progress, setProgress] = useState<GatewayRefreshProgressEvent | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [warningNote, setWarningNote] = useState<string | null>(null);
   const [errorNote, setErrorNote] = useState<string | null>(null);
+  const [showSidecarHintBtn, setShowSidecarHintBtn] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busyToggle, setBusyToggle] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const actionGenRef = useRef(0);
 
   useEffect(() => {
-    setAvatarFailed(false);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionGenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    actionGenRef.current += 1;
+    setRefreshing(false);
+    setBrowserCollecting(false);
+    setBusyToggle(false);
     setStatusNote(null);
     setWarningNote(null);
     setErrorNote(null);
+    setShowSidecarHintBtn(false);
     setConfirmDelete(false);
     setProgress(null);
+    setRefreshMenuOpen(false);
   }, [account.id]);
+
+  useEffect(() => {
+    if (!refreshMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        menuWrapRef.current &&
+        e.target instanceof Node &&
+        !menuWrapRef.current.contains(e.target)
+      ) {
+        setRefreshMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRefreshMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [refreshMenuOpen]);
 
   const normalizedPlatform = normalizePlatformName(account.platform);
   const isApiPlatform = API_SUPPORTED_PLATFORMS.has(normalizedPlatform);
   const isBound = Boolean(binding);
-  const showAvatar = Boolean(account.avatarUrl) && !avatarFailed;
 
-  const handleRefreshSingle = async () => {
-    if (refreshing || !isApiPlatform || !isBound) return;
+  const handleRefreshSingle = async (mode: RefreshMode = 'smart') => {
+    if (refreshing || browserCollecting || !isApiPlatform || !isBound) return;
+    const gen = ++actionGenRef.current;
+    const targetId = account.id;
+    setRefreshMenuOpen(false);
     setRefreshing(true);
     setStatusNote(null);
     setWarningNote(null);
     setErrorNote(null);
+    setShowSidecarHintBtn(false);
     setProgress(null);
 
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await subscribeRefreshProgress((ev) => {
-        if (ev.accountId === account.id) {
+        if (mountedRef.current && actionGenRef.current === gen && ev.accountId === targetId) {
           setProgress(ev);
         }
       });
-      const res = await refreshAccountData(account.id);
+      const res = await refreshAccountData(targetId, mode);
+      if (!mountedRef.current || actionGenRef.current !== gen) return;
       if (res.warning) {
         setWarningNote(res.warning);
       }
-      setStatusNote(
-        `同步完成：保留 ${res.worksKept} 条作品${res.followers !== null ? ` · 当前粉丝 ${res.followers}` : ''}`,
-      );
+      if (mode === 'followersOnly' || res.skippedWorksToday) {
+        setStatusNote(
+          `粉丝同步完成${res.followers !== null ? `：当前粉丝 ${res.followers}` : ''}${res.skippedWorksToday ? '（今日作品已最新，已跳过重复拉取）' : ''}`,
+        );
+      } else {
+        setStatusNote(
+          `同步完成：保留 ${res.worksKept} 条作品${res.followers !== null ? ` · 当前粉丝 ${res.followers}` : ''}`,
+        );
+      }
       await onUpdated();
     } catch (err) {
-      setErrorNote(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setErrorNote(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       unlisten?.();
-      setRefreshing(false);
-      setProgress(null);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setRefreshing(false);
+        setProgress(null);
+      }
+    }
+  };
+
+  const handleBrowserCollectBrand = async () => {
+    if (browserCollecting || refreshing) return;
+    const gen = ++actionGenRef.current;
+    const targetBrand = account.brand;
+    setRefreshMenuOpen(false);
+    setBrowserCollecting(true);
+    setStatusNote(null);
+    setWarningNote(null);
+    setErrorNote(null);
+    setShowSidecarHintBtn(false);
+    try {
+      const res = await sidecarCollect({ brand: targetBrand });
+      if (!mountedRef.current || actionGenRef.current !== gen) return;
+      if (res.problems.length > 0) {
+        setErrorNote(res.problems.join('；'));
+        setShowSidecarHintBtn(true);
+      }
+      if (res.summary) {
+        setStatusNote(res.summary);
+      }
+      await onUpdated();
+    } catch (err) {
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setErrorNote(err instanceof Error ? err.message : String(err));
+        setShowSidecarHintBtn(true);
+      }
+    } finally {
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setBrowserCollecting(false);
+      }
     }
   };
 
   const handleToggleEnabled = async () => {
+    const gen = ++actionGenRef.current;
+    const targetId = account.id;
+    const nextEnabled = !account.enabled;
     setBusyToggle(true);
     setErrorNote(null);
     try {
-      await setAccountEnabled(account.id, !account.enabled);
+      await setAccountEnabled(targetId, nextEnabled);
+      if (!mountedRef.current || actionGenRef.current !== gen) return;
       await onUpdated();
     } catch (err) {
-      setErrorNote(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setErrorNote(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setBusyToggle(false);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setBusyToggle(false);
+      }
     }
   };
 
   const handleDelete = async () => {
+    const gen = ++actionGenRef.current;
+    const targetId = account.id;
+    const targetBrand = account.brand;
     setBusyToggle(true);
     setErrorNote(null);
     try {
-      const res = await deleteAccount(account.id);
+      const res = await deleteAccount(targetId);
+      if (!mountedRef.current || actionGenRef.current !== gen) return;
       setConfirmDelete(false);
       registerDeletedAccount({
         undoId: res.undoId,
         displayName: res.displayName,
-        accountId: account.id,
-        brand: account.brand,
+        accountId: targetId,
+        brand: targetBrand,
       });
       await onDeleted();
     } catch (err) {
-      setErrorNote(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setErrorNote(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setBusyToggle(false);
+      if (mountedRef.current && actionGenRef.current === gen) {
+        setBusyToggle(false);
+      }
     }
   };
 
@@ -151,16 +264,12 @@ export function AccountDetailHeader({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-          <PlatformLogo platform={account.platform} size={28} />
-          {showAvatar ? (
-            <div className="sketch-avatar-badge">
-              <img
-                src={account.avatarUrl!}
-                alt={account.displayName}
-                onError={() => setAvatarFailed(true)}
-              />
-            </div>
-          ) : null}
+          <CreatorAvatar
+            avatarUrl={account.avatarUrl}
+            label={account.displayName || account.brand}
+            size={44}
+            platformBadge={account.platform}
+          />
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>
@@ -173,8 +282,12 @@ export function AccountDetailHeader({
                 {account.enabled ? '已启用' : '已停用'}
               </span>
               {isBound ? (
-                <span className="sketch-badge sketch-badge--muted" data-testid="account-bound-badge">
-                  已绑定 ({binding?.id})
+                <span
+                  className="sketch-badge sketch-badge--muted"
+                  title={binding?.id ? `平台标识：${binding.id}` : undefined}
+                  data-testid="account-bound-badge"
+                >
+                  已绑定
                 </span>
               ) : null}
             </div>
@@ -203,27 +316,138 @@ export function AccountDetailHeader({
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-          {isApiPlatform && isBound ? (
+        <div
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}
+          ref={menuWrapRef}
+        >
+          {account.enabled ? (
+            <>
+              <SketchButton
+                variant="quiet"
+                size="sm"
+                className="sketch-header-ghost-btn"
+                onClick={() => void handleBrowserCollectBrand()}
+                disabled={browserCollecting || refreshing}
+                title={`使用本机已登录账号直接采集「${account.brand}」最新数据（免 API 额度）`}
+                data-testid="account-browser-collect-btn"
+              >
+                {browserCollecting ? '采集中…' : '用登录账号拉取'}
+              </SketchButton>
+
+              {isApiPlatform && isBound ? (
+                <div className="sketch-split-refresh-wrap">
+                  <div className="sketch-split-refresh">
+                    <button
+                      type="button"
+                      className="sketch-split-refresh-main"
+                      onClick={() => void handleRefreshSingle('smart')}
+                      disabled={refreshing || browserCollecting || !gatewayConfigured}
+                      title={
+                        worksFetchedToday
+                          ? '今日作品已拉取，本次仅更新粉丝数'
+                          : '拉取该账号最新粉丝与作品'
+                      }
+                      data-testid="account-refresh-btn"
+                    >
+                      <span>{refreshing ? '刷新中…' : worksFetchedToday ? '刷新粉丝' : '刷新数据'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sketch-split-refresh-caret"
+                      aria-label="选择单账号刷新方式"
+                      aria-haspopup="menu"
+                      aria-expanded={refreshMenuOpen}
+                      disabled={refreshing || browserCollecting || !gatewayConfigured}
+                      onClick={() => setRefreshMenuOpen((prev) => !prev)}
+                      data-testid="account-refresh-menu-btn"
+                    >
+                      ▾
+                    </button>
+                  </div>
+
+                  {refreshMenuOpen ? (
+                    <div className="sketch-refresh-menu" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="sketch-refresh-menu-item"
+                        onClick={() => void handleRefreshSingle('followersOnly')}
+                        data-testid="account-refresh-followers-only"
+                      >
+                        <span className="sketch-refresh-menu-title">
+                          <span>仅刷粉丝数</span>
+                          <span className="sketch-refresh-menu-tag">1 次请求</span>
+                        </span>
+                        <span className="sketch-refresh-menu-desc">只更新今日粉丝与头像，不拉作品</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="sketch-refresh-menu-item"
+                        onClick={() => void handleRefreshSingle('forceWithWorks')}
+                        data-testid="account-refresh-force-works"
+                      >
+                        <span className="sketch-refresh-menu-title">
+                          <span>强制重拉作品与封面</span>
+                        </span>
+                        <span className="sketch-refresh-menu-desc">拉取近期视频数据并补齐封面缓存</span>
+                      </button>
+                      {onOpenSidecar ? (
+                        <>
+                          <div className="sketch-refresh-menu-divider" role="separator" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="sketch-refresh-menu-item"
+                            onClick={() => {
+                              setRefreshMenuOpen(false);
+                              onOpenSidecar();
+                            }}
+                          >
+                            <span className="sketch-refresh-menu-title">
+                              <span>管理浏览器登录状态…</span>
+                            </span>
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <SketchButton
+                  variant="primaryInk"
+                  size="sm"
+                  onClick={onConnect}
+                  data-testid="account-connect-btn"
+                >
+                  {normalizedPlatform === '视频号' ? '绑定 / 扫码…' : '连接主页…'}
+                </SketchButton>
+              )}
+
+              {normalizedPlatform === '视频号' && isBound && onOpenSidecar ? (
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={onOpenSidecar}
+                  data-testid="account-wechat-sidecar-btn"
+                >
+                  扫码登录…
+                </SketchButton>
+              ) : null}
+            </>
+          ) : null}
+
+          {isBound && onToggleManualEntry ? (
             <SketchButton
-              variant="primaryInk"
+              variant="quiet"
               size="sm"
-              onClick={() => void handleRefreshSingle()}
-              disabled={refreshing || !gatewayConfigured}
-              data-testid="account-refresh-btn"
+              onClick={onToggleManualEntry}
+              data-testid="account-toggle-manual-btn"
             >
-              {refreshing ? '刷新中…' : '刷新数据'}
+              {showManualEntry ? '收起补录' : '+ 手工补录'}
             </SketchButton>
-          ) : (
-            <SketchButton
-              variant="primaryInk"
-              size="sm"
-              onClick={onConnect}
-              data-testid="account-connect-btn"
-            >
-              {normalizedPlatform === '视频号' ? '绑定 / 扫码…' : '连接主页…'}
-            </SketchButton>
-          )}
+          ) : null}
+
           <SketchButton
             variant="quiet"
             size="sm"
@@ -263,8 +487,9 @@ export function AccountDetailHeader({
             </div>
           ) : (
             <SketchButton
-              variant="quiet"
+              variant="inline"
               size="sm"
+              style={{ color: 'var(--sketch-ink-muted)' }}
               onClick={() => setConfirmDelete(true)}
               data-testid="account-delete-btn"
             >
@@ -302,7 +527,14 @@ export function AccountDetailHeader({
 
       {errorNote ? (
         <div className="sketch-feedback sketch-feedback--error" role="alert">
-          {errorNote}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span>{errorNote}</span>
+            {showSidecarHintBtn && onOpenSidecar ? (
+              <SketchButton variant="quiet" size="sm" onClick={onOpenSidecar}>
+                去登录浏览器账号 →
+              </SketchButton>
+            ) : null}
+          </div>
           {!gatewayConfigured ? (
             <div style={{ marginTop: '6px' }}>
               <KeySetupPrompt kind="gateway" variant="inline" />

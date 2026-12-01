@@ -48,6 +48,7 @@ import type {
   RefreshAccountResultDto,
   RefreshAllAccountsResultDto,
   RefreshBenchmarksResultDto,
+  RefreshMode,
   RestoreBackupResult,
   SafeDataDirDto,
   SaveCredentialsInput,
@@ -536,6 +537,7 @@ interface TombstoneEntry {
   binding?: PlatformBindingDto;
   snapshots: AccountSnapshotDto[];
   works: FollowerWorkDto[];
+  worksFetchedDay?: string;
 }
 
 interface QueuedInboxBatch {
@@ -560,6 +562,7 @@ interface BackupSnapshotPayload {
   snapshots: AccountSnapshotDto[];
   csvMappings: AccountCsvMappingDto[];
   followerWorks: Record<string, FollowerWorkDto[]>;
+  worksFetchedDays: Record<string, string>;
   workReviews: Record<string, WorkReviewNoteDto>;
   benchmarkAccounts: BenchmarkAccountDto[];
   benchmarkVideos: BenchmarkVideoDto[];
@@ -577,6 +580,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
   private snapshots: AccountSnapshotDto[] = [];
   private csvMappings: AccountCsvMappingDto[] = [];
   private followerWorks: Record<string, FollowerWorkDto[]> = {};
+  private worksFetchedDays: Record<string, string> = {};
   private workGrowthHistory: Record<string, Record<string, WorkGrowthSampleDto[]>> = {};
   private workReviews: Record<string, WorkReviewNoteDto> = {};
   private workComments = new Map<string, WorkCommentFile>();
@@ -1069,6 +1073,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       accountCsvMappings: deepClone(this.csvMappings),
       followerWorks: deepClone(this.followerWorks),
       followerWorksLists: {},
+      worksFetchedDays: { ...this.worksFetchedDays },
       workGrowthHistory: deepClone(this.workGrowthHistory),
       workReviews: deepClone(this.workReviews),
       benchmarkAccounts: deepClone(this.benchmarkAccounts),
@@ -1106,7 +1111,10 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
     throw new Error('请先在设置或引导向导中配置 Monid 或 TikHub API 密钥。');
   }
 
-  private performAccountRefresh(account: AccountDto): RefreshAccountResultDto {
+  private performAccountRefresh(
+    account: AccountDto,
+    mode: RefreshMode = 'smart',
+  ): RefreshAccountResultDto {
     const binding = this.bindings[account.id];
     if (!binding) {
       throw new Error('该账号尚未绑定平台 ID，请先绑定。');
@@ -1117,55 +1125,66 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
     }
     const source = this.assertGatewayConfigured();
 
+    const today = todayLocalDay();
+    const nowIso = new Date().toISOString();
+    const alreadyFetchedToday = this.worksFetchedDays[account.id] === today;
+    const shouldFetchWorks =
+      mode === 'forceWithWorks' || (mode === 'smart' && !alreadyFetchedToday);
+    const skippedWorksToday = mode === 'smart' && alreadyFetchedToday;
+
     this.emit(TAURI_EVENTS.REFRESH_PROGRESS, {
       accountId: account.id,
       stage: 'profile',
       message: '正在读取账号资料与粉丝数…',
       done: 1,
-      total: 4,
-    });
-    this.emit(TAURI_EVENTS.REFRESH_PROGRESS, {
-      accountId: account.id,
-      stage: 'works',
-      message: '正在拉取近期作品列表…',
-      done: 2,
-      total: 4,
-    });
-    this.emit(TAURI_EVENTS.REFRESH_PROGRESS, {
-      accountId: account.id,
-      stage: 'covers',
-      message: '正在缓存作品封面…',
-      done: 3,
-      total: 4,
+      total: shouldFetchWorks ? 4 : 2,
     });
 
-    const today = todayLocalDay();
-    const nowIso = new Date().toISOString();
-    const existingWorks = this.followerWorks[account.id] ?? [];
-    const sampleWork: FollowerWorkDto = {
-      id: `work-${account.id}-1`,
-      title: `${account.displayName} 最新内容复盘`,
-      url: account.url || `https://example.com/${account.id}/work/1`,
-      publishedAt: `${today}T08:30:00Z`,
-      fetchedAt: nowIso,
-      views: NO_PUBLIC_VIEWS_PLATFORMS.has(platform) ? null : 18500,
-      likes: 640,
-      comments: 48,
-      shares: 32,
-      collects: 120,
-      previousValues: null,
-      pageIndex: 0,
-      coverUrl: existingWorks[0]?.coverUrl ?? null,
-    };
+    if (shouldFetchWorks) {
+      this.emit(TAURI_EVENTS.REFRESH_PROGRESS, {
+        accountId: account.id,
+        stage: 'works',
+        message: '正在拉取近期作品列表…',
+        done: 2,
+        total: 4,
+      });
+      this.emit(TAURI_EVENTS.REFRESH_PROGRESS, {
+        accountId: account.id,
+        stage: 'covers',
+        message: '正在缓存作品封面…',
+        done: 3,
+        total: 4,
+      });
 
-    if (existingWorks.length === 0) {
-      this.followerWorks[account.id] = [sampleWork];
+      const existingWorks = this.followerWorks[account.id] ?? [];
+      const sampleWork: FollowerWorkDto = {
+        id: `work-${account.id}-1`,
+        title: `${account.displayName} 最新内容复盘`,
+        url: account.url || `https://example.com/${account.id}/work/1`,
+        publishedAt: `${today}T08:30:00Z`,
+        fetchedAt: nowIso,
+        views: NO_PUBLIC_VIEWS_PLATFORMS.has(platform) ? null : 18500,
+        likes: 640,
+        comments: 48,
+        shares: 32,
+        collects: 120,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: existingWorks[0]?.coverUrl ?? null,
+      };
+
+      if (existingWorks.length === 0) {
+        this.followerWorks[account.id] = [sampleWork];
+      }
+      this.worksFetchedDays[account.id] = today;
     }
 
     let followers: number | null = null;
     let warning: string | null = null;
     if (platform === '视频号') {
-      warning = '视频号公开主页隐藏粉丝数，作品列表仍继续更新。';
+      warning = shouldFetchWorks
+        ? '视频号公开主页隐藏粉丝数，作品列表仍继续更新。'
+        : '视频号公开主页隐藏粉丝数，可通过「用登录账号拉取」同步粉丝数。';
     } else {
       const prevLatest = this.snapshots
         .filter((s) => s.accountId === account.id && s.status === 'active')
@@ -1194,8 +1213,8 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       accountId: account.id,
       stage: 'done',
       message: '数据刷新完成',
-      done: 4,
-      total: 4,
+      done: shouldFetchWorks ? 4 : 2,
+      total: shouldFetchWorks ? 4 : 2,
     });
 
     return {
@@ -1204,6 +1223,8 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       worksKept: (this.followerWorks[account.id] ?? []).length,
       warning,
       source,
+      worksFetched: shouldFetchWorks,
+      skippedWorksToday,
     };
   }
 
@@ -1214,7 +1235,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       case 'app_info':
         return {
           name: 'Inchwise',
-          version: '4.0.0',
+          version: '1.0.0',
           platform: 'web-preview',
           arch: 'x86_64',
           rootDir: '/mock/inchwise-preview',
@@ -1235,6 +1256,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           snapshots: deepClone(this.snapshots),
           csvMappings: deepClone(this.csvMappings),
           followerWorks: deepClone(this.followerWorks),
+          worksFetchedDays: deepClone(this.worksFetchedDays),
           workReviews: deepClone(this.workReviews),
           benchmarkAccounts: deepClone(this.benchmarkAccounts),
           benchmarkVideos: deepClone(this.benchmarkVideos),
@@ -1260,11 +1282,14 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           this.snapshots = deepClone(saved.snapshots);
           this.csvMappings = deepClone(saved.csvMappings);
           this.followerWorks = deepClone(saved.followerWorks);
+          this.worksFetchedDays = deepClone(saved.worksFetchedDays ?? {});
           this.workReviews = deepClone(saved.workReviews);
           this.benchmarkAccounts = deepClone(saved.benchmarkAccounts);
           this.benchmarkVideos = deepClone(saved.benchmarkVideos);
           this.schedules = deepClone(saved.schedules);
           this.lastDeletedTombstone = null;
+        } else {
+          this.worksFetchedDays = {};
         }
         this.bumpRevision('restore_backup');
         return {
@@ -1320,6 +1345,9 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         if (input.platform != null) {
           const clean = normalizeCanonicalPlatform(input.platform);
           if (!clean) throw new Error('平台名称不能为空。');
+          if (found.platform !== clean) {
+            delete this.worksFetchedDays[input.id];
+          }
           found.platform = clean;
         }
         if (input.displayName != null) {
@@ -1373,6 +1401,8 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         this.snapshots = this.snapshots.filter((s) => s.accountId !== id);
         const removedWorks = this.followerWorks[id] ?? [];
         delete this.followerWorks[id];
+        const removedWorksFetchedDay = this.worksFetchedDays[id];
+        delete this.worksFetchedDays[id];
 
         const undoId = this.nextId('undo');
         this.lastDeletedTombstone = {
@@ -1382,6 +1412,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           binding,
           snapshots: removedSnapshots,
           works: removedWorks,
+          worksFetchedDay: removedWorksFetchedDay,
         };
         this.bumpRevision('delete_account');
         return { undoId, displayName: removed.displayName } satisfies DeleteAccountResult;
@@ -1410,6 +1441,9 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         if (tombstone.works.length > 0) {
           this.followerWorks[tombstone.account.id] = tombstone.works;
         }
+        if (tombstone.worksFetchedDay) {
+          this.worksFetchedDays[tombstone.account.id] = tombstone.worksFetchedDay;
+        }
         this.bumpRevision('undo_delete_account');
         return { restoredAccountId: tombstone.account.id } satisfies UndoDeleteResult;
       }
@@ -1424,6 +1458,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         }
         found.platform = platform;
         this.bindings[input.id] = { id: remoteId, platform };
+        delete this.worksFetchedDays[input.id];
         if (input.displayName && input.displayName.trim()) {
           found.displayName = input.displayName.trim();
         }
@@ -1433,13 +1468,15 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       }
       case 'unbind_account': {
         const id = String(args.id ?? '');
-        const existed = Boolean(this.bindings[id]);
-        if (!existed) {
+        const hadBinding = Boolean(this.bindings[id]);
+        const hadWorksDay = Object.prototype.hasOwnProperty.call(this.worksFetchedDays, id);
+        if (!hadBinding && !hadWorksDay) {
           return false;
         }
         delete this.bindings[id];
+        delete this.worksFetchedDays[id];
         this.bumpRevision('unbind_account');
-        return true;
+        return hadBinding;
       }
 
       case 'parse_chinese_number':
@@ -2181,15 +2218,35 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       }
       case 'refresh_account_data': {
         const accountId = String(args.accountId ?? '');
+        const rawMode = args.mode;
+        if (
+          rawMode != null &&
+          rawMode !== 'smart' &&
+          rawMode !== 'followersOnly' &&
+          rawMode !== 'forceWithWorks'
+        ) {
+          throw new Error(`无效的刷新模式: ${String(rawMode)}`);
+        }
+        const mode: RefreshMode = rawMode ?? 'smart';
         const account = this.accounts.find((a) => a.id === accountId);
         if (!account) {
           throw new Error(`账号不存在: ${accountId}`);
         }
-        const res = this.performAccountRefresh(account);
+        const res = this.performAccountRefresh(account, mode);
         this.bumpRevision('refresh_account_data');
         return res;
       }
       case 'refresh_all_accounts': {
+        const rawMode = args.mode;
+        if (
+          rawMode != null &&
+          rawMode !== 'smart' &&
+          rawMode !== 'followersOnly' &&
+          rawMode !== 'forceWithWorks'
+        ) {
+          throw new Error(`无效的刷新模式: ${String(rawMode)}`);
+        }
+        const mode: RefreshMode = rawMode ?? 'smart';
         const eligible = this.accounts.filter((a) => {
           const plat = normalizeCanonicalPlatform(a.platform);
           return a.enabled && Boolean(this.bindings[a.id]) && API_SUPPORTED_PLATFORMS.has(plat);
@@ -2198,7 +2255,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         const errors: Record<string, string> = {};
         for (const acc of eligible) {
           try {
-            results.push(this.performAccountRefresh(acc));
+            results.push(this.performAccountRefresh(acc, mode));
           } catch (err) {
             errors[acc.id] = err instanceof Error ? err.message : String(err);
           }

@@ -11,8 +11,12 @@ export function SystemHealthBar({ signals, onNavigate }: SystemHealthBarProps) {
   const [showAll, setShowAll] = useState(false);
 
   const attentionSignals = signals.filter((s) => s.level === 'attention');
-  const visibleSignals =
-    showAll || attentionSignals.length === 0 ? signals : attentionSignals;
+  const visibleSignals = showAll ? signals : attentionSignals;
+
+  // Match native macOS SystemHealthBar.showsOnlyAttention: completely quiet when all-clear
+  if (visibleSignals.length === 0) {
+    return null;
+  }
 
   return (
     <div className="sketch-health-bar" data-testid="system-health-bar">
@@ -20,7 +24,7 @@ export function SystemHealthBar({ signals, onNavigate }: SystemHealthBarProps) {
         <button
           key={sig.id}
           type="button"
-          className="sketch-health-pill"
+          className="sketch-health-item"
           data-level={sig.level}
           data-testid={`health-pill-${sig.id}`}
           title={sig.tooltip}
@@ -28,18 +32,18 @@ export function SystemHealthBar({ signals, onNavigate }: SystemHealthBarProps) {
           onClick={() => onNavigate(sig.target)}
         >
           <span className="sketch-health-dot" aria-hidden="true" />
-          <span>{sig.label}</span>
-          <span style={{ color: 'var(--sketch-ink-muted)' }}>{sig.detail}</span>
+          <span className="sketch-health-label">{sig.label}</span>
+          <span className="sketch-health-detail">{sig.detail}</span>
         </button>
       ))}
-      {attentionSignals.length > 0 && attentionSignals.length < signals.length ? (
+      {signals.length > attentionSignals.length ? (
         <button
           type="button"
-          className="sketch-btn sketch-btn--inline sketch-btn--sm"
+          className="sketch-health-toggle"
           onClick={() => setShowAll((prev) => !prev)}
           data-testid="health-toggle-all"
         >
-          {showAll ? '只看提醒' : '全部状态'}
+          {showAll ? '收起' : '更多'}
         </button>
       ) : null}
     </div>

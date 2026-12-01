@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { SketchButton, SketchCard } from '../sketchbook';
+import { SketchButton } from '../sketchbook';
 import {
   IMPROVEMENTS_STARTERS,
   SHORTCOMINGS_STARTERS,
@@ -18,6 +18,7 @@ export interface ReviewNoteEditorsProps {
   saveError: string | null;
   previousCallout: PreviousReviewCallout | null;
   onJumpToCallout: (workId: string) => void;
+  onNextPendingWork?: () => void;
   shortcomingsRef: RefObject<HTMLTextAreaElement | null>;
   improvementsRef: RefObject<HTMLTextAreaElement | null>;
 }
@@ -37,6 +38,7 @@ export function ReviewNoteEditors({
   saveError,
   previousCallout,
   onJumpToCallout,
+  onNextPendingWork,
   shortcomingsRef,
   improvementsRef,
 }: ReviewNoteEditorsProps) {
@@ -62,10 +64,10 @@ export function ReviewNoteEditors({
             : '';
 
   return (
-    <SketchCard variant="raised" data-testid="review-note-editors">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div className="wb-toolbar-row">
-          <strong style={{ fontSize: 'var(--text-section-title)' }}>复盘笔记</strong>
+    <div className="wb-review-notes-section" data-testid="review-note-editors">
+      <div className="wb-toolbar-row">
+        <strong style={{ fontSize: 'var(--text-section-title)' }}>复盘笔记</strong>
+        <div className="wb-inline-actions" style={{ gap: 10 }}>
           {statusText ? (
             <span
               data-testid="review-save-status"
@@ -83,33 +85,45 @@ export function ReviewNoteEditors({
               {statusText}
             </span>
           ) : null}
-        </div>
-
-        {previousCallout ? (
-          <div className="wb-callout-banner" data-testid="review-previous-callout">
-            <span style={{ minWidth: 0, flex: '1 1 220px' }}>
-              ↩︎ 上一条「{previousCallout.shortTitle}」说下次要：{previousCallout.improvements}
-              <span style={{ display: 'block', fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)', marginTop: 2 }}>
-                这一条做到了吗？做到或没做到，都值得在下面写一句。
-              </span>
-            </span>
+          {onNextPendingWork ? (
             <SketchButton
               variant="inline"
               size="sm"
-              onClick={() => onJumpToCallout(previousCallout.workId)}
-              data-testid="review-previous-callout-jump"
+              onClick={onNextPendingWork}
+              data-testid="review-next-pending-btn"
             >
-              看那条
+              下一条待复盘 →
             </SketchButton>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
+      </div>
 
-        {saveStatus === 'error' && saveError ? (
-          <div className="sketch-feedback sketch-feedback--error" role="alert">
-            没有保存成功，内容还在这里：{saveError}
-          </div>
-        ) : null}
+      {previousCallout ? (
+        <div className="wb-callout-banner" data-testid="review-previous-callout">
+          <span style={{ minWidth: 0, flex: '1 1 220px' }}>
+            ↩︎ 上一条「{previousCallout.shortTitle}」说下次要：{previousCallout.improvements}
+            <span style={{ display: 'block', fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)', marginTop: 2 }}>
+              这一条做到了吗？做到或没做到，都值得在下面写一句。
+            </span>
+          </span>
+          <SketchButton
+            variant="inline"
+            size="sm"
+            onClick={() => onJumpToCallout(previousCallout.workId)}
+            data-testid="review-previous-callout-jump"
+          >
+            看那条
+          </SketchButton>
+        </div>
+      ) : null}
 
+      {saveStatus === 'error' && saveError ? (
+        <div className="sketch-feedback sketch-feedback--error" role="alert">
+          没有保存成功，内容还在这里：{saveError}
+        </div>
+      ) : null}
+
+      <div className="wb-notes-two-col">
         <div className="sketch-field">
           <label className="sketch-field-label" htmlFor="review-shortcomings-input">
             哪里不足
@@ -168,6 +182,6 @@ export function ReviewNoteEditors({
           />
         </div>
       </div>
-    </SketchCard>
+    </div>
   );
 }

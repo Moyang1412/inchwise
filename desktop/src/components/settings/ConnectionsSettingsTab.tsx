@@ -27,7 +27,7 @@ import {
 
 const SOURCE_LABELS: Record<CredentialSource, string> = {
   environment: '环境变量',
-  localFile: '本机安全存储（0600 / DPAPI）',
+  localFile: '本机安全存储',
   keychain: '系统钥匙串',
   unconfigured: '未配置',
   keychainUnreadable: '钥匙串不可读',
@@ -544,7 +544,11 @@ export function ConnectionsSettingsTab() {
                   <TabularNumber value={monidBalance.freeCreditUsd} format="currencyUsd" />
                 </span>
               ) : null}
-              {monidBalance.summary ? ` · ${monidBalance.summary}` : ''}
+              {monidBalance.summary &&
+              !(monidBalance.balanceUsd !== null &&
+                monidBalance.summary.includes(monidBalance.balanceUsd.toFixed(2))) ? (
+                ` · ${monidBalance.summary}`
+              ) : ''}
             </div>
           ) : monidBalanceErr ? (
             <div style={{ fontSize: '12px', color: 'var(--sketch-negative-red)' }}>

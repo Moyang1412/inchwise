@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { isTauriRuntime, setTrayVisible, subscribeSystemThemeChanged } from '../../api';
+import { isMacOverlayRuntime, useDesktopWindowPolish } from '../../hooks/useDesktopWindowPolish';
 import { AccountsPage } from '../../pages/AccountsPage';
 import { BenchmarkPage } from '../../pages/BenchmarkPage';
 import { ReviewPage } from '../../pages/ReviewPage';
@@ -8,21 +9,40 @@ import { SettingsPage } from '../../pages/SettingsPage';
 import { TodayPage } from '../../pages/TodayPage';
 import { useAccountUndo } from '../../state/accountUndo';
 import { useNavigation } from '../../state/navigation';
-import { readUiPreferences, useUiPreferences } from '../../state/preferences';
+import { readUiPreferences, useUiPreferences, type NavTab } from '../../state/preferences';
 import { useWorkspace } from '../../state/workspace';
 import { applyBackendSystemTheme, setThemeOverride } from '../../styles/theme';
 import { ByokWizardModal } from '../onboarding';
 import { PageBackdrop, SketchButton } from '../sketchbook';
+import { CommandPaletteModal } from './CommandPaletteModal';
 import { Sidebar } from './Sidebar';
 import { StartupDiagnosticBanner } from './StartupDiagnosticBanner';
 
+const SPLIT_STUDIO_TABS = new Set<NavTab>(['schedule', 'review', 'accounts', 'benchmarks']);
+
 export function AppShell() {
-  const { activeTab, openSetupWizard, isSetupWizardOpen } = useNavigation();
+  const {
+    activeTab,
+    openSetupWizard,
+    isSetupWizardOpen,
+    isCommandPaletteOpen,
+    closeCommandPalette,
+  } = useNavigation();
   const { preferences } = useUiPreferences();
-  const { snapshot, loading } = useWorkspace();
+  const { snapshot, loading, refreshSnapshot } = useWorkspace();
   const { pendingUndo, undoFeedback, undoing, performUndo, dismissUndo } = useAccountUndo();
   const hasAutoPromptedRef = useRef(false);
   const hasSyncedTrayVisibilityRef = useRef(false);
+
+  const macOverlay = isMacOverlayRuntime();
+  const viewportLayout = SPLIT_STUDIO_TABS.has(activeTab) ? 'split' : 'flow';
+
+  useDesktopWindowPolish({
+    disabledShortcut: isSetupWizardOpen || isCommandPaletteOpen,
+    onFallbackRefresh: () => {
+      void refreshSnapshot();
+    },
+  });
 
   // Sync initial tray icon visibility on Tauri startup only when explicitly disabled
   useEffect(() => {
@@ -91,17 +111,31 @@ export function AppShell() {
   };
 
   return (
-    <div className="sketch-app-shell">
-      <Sidebar />
-      <main className="sketch-main-viewport sketch-scrollable">
-        <PageBackdrop>
+    <div
+      className="sketch-app-shell"
+      data-mac-overlay={macOverlay ? 'true' : 'false'}
+    >
+      <Sidebar macOverlay={macOverlay} />
+      <main
+        className={
+          viewportLayout === 'flow'
+            ? 'sketch-main-viewport sketch-scrollable'
+            : 'sketch-main-viewport sketch-main-viewport--split'
+        }
+        data-layout={viewportLayout}
+      >
+        <PageBackdrop tab={activeTab} layout={viewportLayout}>
           <StartupDiagnosticBanner />
-          <div key={activeTab} className="sketch-page-enter">
+          <div key={activeTab} className="sketch-page-enter" data-layout={viewportLayout}>
             {renderPage()}
           </div>
         </PageBackdrop>
       </main>
       <ByokWizardModal />
+      <CommandPaletteModal
+        open={isCommandPaletteOpen && !isSetupWizardOpen}
+        onClose={closeCommandPalette}
+      />
 
       {!isSetupWizardOpen && (pendingUndo || undoFeedback) ? (
         <div

@@ -22,6 +22,7 @@ export interface NavigationTarget {
   selectedBrand?: string | null;
   selectedAccountId?: string | null;
   selectedWorkId?: string | null;
+  selectedBenchmarkVideoId?: string | null;
   settingsSection?: SettingsSection;
   accountsFocus?: AccountsFocusSection | null;
 }
@@ -31,6 +32,7 @@ export interface AppNavigationContextValue {
   selectedBrand: string | null;
   selectedAccountId: string | null;
   selectedWorkId: string | null;
+  selectedBenchmarkVideoId: string | null;
   settingsSection: SettingsSection;
   accountsFocus: AccountsFocusSection | null;
   navigateTo: (target: NavigationTarget) => void;
@@ -38,6 +40,10 @@ export interface AppNavigationContextValue {
   closeSetupWizard: () => void;
   isSetupWizardOpen: boolean;
   wizardInitialStep: 1 | 2;
+  isCommandPaletteOpen: boolean;
+  openCommandPalette: () => void;
+  closeCommandPalette: () => void;
+  toggleCommandPalette: () => void;
 }
 
 const NavigationContext = createContext<AppNavigationContextValue | null>(null);
@@ -94,10 +100,12 @@ export function NavigationProvider({
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
+  const [selectedBenchmarkVideoId, setSelectedBenchmarkVideoId] = useState<string | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const [accountsFocus, setAccountsFocus] = useState<AccountsFocusSection | null>(null);
   const [isSetupWizardOpen, setIsSetupWizardOpen] = useState(false);
   const [wizardInitialStep, setWizardInitialStep] = useState<1 | 2>(1);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   const navigateTo = useCallback((target: NavigationTarget) => {
     setActiveTab(target.tab);
@@ -111,6 +119,9 @@ export function NavigationProvider({
     if (target.selectedWorkId !== undefined) {
       setSelectedWorkId(target.selectedWorkId);
     }
+    if (target.selectedBenchmarkVideoId !== undefined) {
+      setSelectedBenchmarkVideoId(target.selectedBenchmarkVideoId);
+    }
     if (target.settingsSection !== undefined) {
       setSettingsSection(target.settingsSection);
     }
@@ -122,6 +133,7 @@ export function NavigationProvider({
   }, []);
 
   const openSetupWizard = useCallback((initialStep: 1 | 2 = 1) => {
+    setIsCommandPaletteOpen(false);
     setWizardInitialStep(initialStep);
     setIsSetupWizardOpen(true);
   }, []);
@@ -129,6 +141,21 @@ export function NavigationProvider({
   const closeSetupWizard = useCallback(() => {
     setIsSetupWizardOpen(false);
   }, []);
+
+  const openCommandPalette = useCallback(() => {
+    if (!isSetupWizardOpen) {
+      setIsCommandPaletteOpen(true);
+    }
+  }, [isSetupWizardOpen]);
+
+  const closeCommandPalette = useCallback(() => {
+    setIsCommandPaletteOpen(false);
+  }, []);
+
+  const toggleCommandPalette = useCallback(() => {
+    if (isSetupWizardOpen) return;
+    setIsCommandPaletteOpen((prev) => !prev);
+  }, [isSetupWizardOpen]);
 
   useEffect(() => {
     if (initialTab) return;
@@ -149,7 +176,13 @@ export function NavigationProvider({
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
         return;
       }
-      if (isSetupWizardOpen || isEditableElement(event.target)) {
+      if (event.key.toLowerCase() === 'k') {
+        if (isSetupWizardOpen) return;
+        event.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (isSetupWizardOpen || isCommandPaletteOpen || isEditableElement(event.target)) {
         return;
       }
       const nextTab = SHORTCUT_TAB_MAP[event.key];
@@ -163,7 +196,7 @@ export function NavigationProvider({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isSetupWizardOpen, navigateTo]);
+  }, [isSetupWizardOpen, isCommandPaletteOpen, navigateTo]);
 
   useEffect(() => {
     let active = true;
@@ -171,6 +204,7 @@ export function NavigationProvider({
     void subscribeTrayNavigateAccount((payload) => {
       if (!active) return;
       setIsSetupWizardOpen(false);
+      setIsCommandPaletteOpen(false);
       navigateTo({
         tab: 'accounts',
         selectedBrand: payload.brand ?? null,
@@ -200,6 +234,7 @@ export function NavigationProvider({
       selectedBrand,
       selectedAccountId,
       selectedWorkId,
+      selectedBenchmarkVideoId,
       settingsSection,
       accountsFocus,
       navigateTo,
@@ -207,12 +242,17 @@ export function NavigationProvider({
       closeSetupWizard,
       isSetupWizardOpen,
       wizardInitialStep,
+      isCommandPaletteOpen,
+      openCommandPalette,
+      closeCommandPalette,
+      toggleCommandPalette,
     }),
     [
       activeTab,
       selectedBrand,
       selectedAccountId,
       selectedWorkId,
+      selectedBenchmarkVideoId,
       settingsSection,
       accountsFocus,
       navigateTo,
@@ -220,6 +260,10 @@ export function NavigationProvider({
       closeSetupWizard,
       isSetupWizardOpen,
       wizardInitialStep,
+      isCommandPaletteOpen,
+      openCommandPalette,
+      closeCommandPalette,
+      toggleCommandPalette,
     ],
   );
 

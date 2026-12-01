@@ -1804,6 +1804,18 @@ impl WorkspaceState {
             .unwrap_or_default()
     }
 
+    pub fn works_fetched_days(&self) -> BTreeMap<String, String> {
+        self.raw
+            .get("worksFetchedDays")
+            .and_then(|v| v.as_object())
+            .map(|obj| {
+                obj.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn follower_works(&self, account_id: &str) -> Vec<CachedFollowerWork> {
         self.raw
             .get("followerWorks")

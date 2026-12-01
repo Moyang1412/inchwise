@@ -231,12 +231,15 @@ pub fn create_account<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn update_account<R: tauri::Runtime>(
+pub async fn update_account<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     image_cache: tauri::State<'_, ManagedImageCache>,
     input: UpdateAccountInput,
 ) -> Result<AccountDto, String> {
+    let _account_guard = super::gateway::account_refresh_lock(&input.id)
+        .lock_owned()
+        .await;
     let (dto, rev) = managed.with_store_mut(|store| {
         let rec = store
             .update_account(
@@ -300,12 +303,13 @@ pub fn rename_brand<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn delete_account<R: tauri::Runtime>(
+pub async fn delete_account<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     undo_state: tauri::State<'_, ManagedAccountUndo>,
     id: String,
 ) -> Result<DeleteAccountResult, String> {
+    let _account_guard = super::gateway::account_refresh_lock(&id).lock_owned().await;
     let (tombstone, rev) = managed.with_store_mut(|store| {
         let tomb = store
             .delete_account_for_undo(&id)
@@ -374,12 +378,15 @@ pub fn undo_delete_account<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn bind_account<R: tauri::Runtime>(
+pub async fn bind_account<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     image_cache: tauri::State<'_, ManagedImageCache>,
     input: BindAccountInput,
 ) -> Result<AccountDto, String> {
+    let _account_guard = super::gateway::account_refresh_lock(&input.id)
+        .lock_owned()
+        .await;
     let (dto, rev) = managed.with_store_mut(|store| {
         let rec = store
             .bind_account(
@@ -400,11 +407,12 @@ pub fn bind_account<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn unbind_account<R: tauri::Runtime>(
+pub async fn unbind_account<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     managed: tauri::State<'_, ManagedWorkspaceStore>,
     id: String,
 ) -> Result<bool, String> {
+    let _account_guard = super::gateway::account_refresh_lock(&id).lock_owned().await;
     let (removed, rev) = managed.with_store_mut(|store| {
         let ok = store.unbind_account(&id).map_err(|e| e.to_string())?;
         Ok((ok, store.snapshot().revision))
@@ -591,7 +599,10 @@ pub fn save_csv_mapping<R: tauri::Runtime>(
         let saved = store
             .save_csv_mapping(input.into())
             .map_err(|e| e.to_string())?;
-        Ok((AccountCsvMappingDto::from(&saved), store.snapshot().revision))
+        Ok((
+            AccountCsvMappingDto::from(&saved),
+            store.snapshot().revision,
+        ))
     })?;
     emit_state_updated(&app, "save_csv_mapping", rev);
     Ok(dto)
@@ -657,7 +668,9 @@ pub fn save_work_review<R: tauri::Runtime>(
         let after_rev = store.snapshot().revision;
         let root_dir = store.paths().root_dir.clone();
         Ok((
-            saved.as_ref().map(|n| WorkReviewNoteDto::from_note(n, &root_dir)),
+            saved
+                .as_ref()
+                .map(|n| WorkReviewNoteDto::from_note(n, &root_dir)),
             after_rev,
             after_rev != before_rev,
         ))
@@ -690,8 +703,8 @@ pub fn save_work_comments(
 ) -> Result<WorkCommentsResultDto, String> {
     let root_dir = managed.with_store(|store| Ok(store.paths().root_dir.clone()))?;
     write_comments_file(&root_dir, &file).map_err(|e| e.to_string())?;
-    let insights = (!file.comments.is_empty())
-        .then(|| LocalCommentInsights::make(&file.comments, 8, 5));
+    let insights =
+        (!file.comments.is_empty()).then(|| LocalCommentInsights::make(&file.comments, 8, 5));
     Ok(WorkCommentsResultDto {
         file: Some(file),
         insights,

@@ -183,8 +183,9 @@ test.describe('E2E 06: M3 Workbenches (Review / Schedule / Benchmark) & Sidecar'
     const errors = attachErrorCollector(page);
     const today = localCivilDay(0);
     const futureDay = localCivilDay(3);
-    // Keep futureDay inside current month if near month-end; otherwise use today
-    const sameMonthFuture = futureDay.slice(0, 7) === today.slice(0, 7) ? futureDay : today;
+    // Keep target day inside current month and outside the ±1 day reconciliation window of recent seeded works
+    const sameMonthFuture =
+      futureDay.slice(0, 7) === today.slice(0, 7) ? futureDay : localCivilDay(-10);
 
     await installMockBridge(page, buildM3FullWorkbenchSeed());
     await page.goto('/');

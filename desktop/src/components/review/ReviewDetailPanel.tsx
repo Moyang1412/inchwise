@@ -13,6 +13,7 @@ import {
   computeWorkComparison,
   computeWorkGrowthComparison,
   findPreviousCallout,
+  type PeerDotPoint,
   type ReviewWorkItem,
 } from '../../domain/workReview';
 import { ReviewCommentsSection } from './ReviewCommentsSection';
@@ -37,6 +38,7 @@ export interface ReviewDetailPanelProps {
   saveStatus: ReviewSaveStatus;
   saveError: string | null;
   onJumpToWorkId: (workId: string) => void;
+  onNextPendingWork?: () => void;
   shortcomingsRef: RefObject<HTMLTextAreaElement | null>;
   improvementsRef: RefObject<HTMLTextAreaElement | null>;
 }
@@ -44,6 +46,36 @@ export interface ReviewDetailPanelProps {
 function formatRate(numerator: number | null, denom: number | null): string | null {
   if (numerator === null || denom === null || denom <= 0) return null;
   return `${((numerator / denom) * 100).toFixed(1)}%`;
+}
+
+/**
+ * Deterministic vertical micro-beeswarm offset so 50+ densely clustered peer works remain
+ * individually legible & clickable instead of overlapping into a single line smear.
+ */
+function computeBeeswarmOffsets(
+  dots: PeerDotPoint[],
+  toX: (val: number) => number,
+): Map<string, number> {
+  const offsets = new Map<string, number>();
+  const pattern = [0, -4.2, 4.2, -7.8, 7.8];
+  let clusterIdx = 0;
+  let prevX: number | null = null;
+  for (const dot of dots) {
+    if (dot.isCurrent) {
+      offsets.set(dot.workId, 0);
+      continue;
+    }
+    const cx = toX(dot.value);
+    if (prevX !== null && Math.abs(cx - prevX) < 6.8) {
+      clusterIdx += 1;
+      offsets.set(dot.workId, pattern[clusterIdx % pattern.length]);
+    } else {
+      clusterIdx = 0;
+      offsets.set(dot.workId, 0);
+    }
+    prevX = cx;
+  }
+  return offsets;
 }
 
 export function ReviewDetailPanel({
@@ -63,6 +95,7 @@ export function ReviewDetailPanel({
   saveStatus,
   saveError,
   onJumpToWorkId,
+  onNextPendingWork,
   shortcomingsRef,
   improvementsRef,
 }: ReviewDetailPanelProps) {
@@ -88,14 +121,14 @@ export function ReviewDetailPanel({
 
   if (!work || !comparison || !growth) {
     return (
-      <section className="wb-detail-panel" aria-label="作品复盘详情">
-        <SketchCard variant="raised">
+      <section className="wb-studio-detail-pane sketch-scrollable" aria-label="作品复盘详情">
+        <div className="wb-studio-detail-inner">
           <LineArtEmptyState
             art="review"
             title="选一条视频开始复盘"
             subtitle="在左侧选一条视频，核对中位数表现、同龄增长并记下复盘结论。"
           />
-        </SketchCard>
+        </div>
       </section>
     );
   }
@@ -127,10 +160,12 @@ export function ReviewDetailPanel({
     requestAnimationFrame(() => improvementsRef.current?.focus());
   };
 
-  // PeerStripView SVG coordinates
-  const stripWidth = 520;
-  const stripHeight = 46;
-  const stripPad = 18;
+  // Plan 1: 3-zone diagnostic spectrum + deterministic beeswarm + top-layer current beacon
+  const stripWidth = 640;
+  const stripHeight = 68;
+  const stripPad = 24;
+  const trackY = 38;
+
   const minPeerVal = Math.max(
     1,
     ...(comparison.peerDots.length > 0
@@ -148,8 +183,41 @@ export function ReviewDetailPanel({
   const logSpan = Math.max(0.1, logMax - logMin);
   const toStripX = (val: number) => {
     const lv = Math.log10(Math.max(1, val));
-    return stripPad + ((lv - logMin) / logSpan) * (stripWidth - stripPad * 2);
+    const ratio = Math.max(0, Math.min(1, (lv - logMin) / logSpan));
+    return stripPad + ratio * (stripWidth - stripPad * 2);
   };
+
+  const beeswarmOffsets = computeBeeswarmOffsets(comparison.peerDots, toStripX);
+  const otherPeerDots = comparison.peerDots.filter((d) => !d.isCurrent);
+  const currentPeerDot = comparison.peerDots.find((d) => d.isCurrent) ?? null;
+
+  const verdictTone: -1 | 0 | 1 = comparison.versus?.tone ?? 0;
+  const verdictAccent =
+    verdictTone === 1
+      ? 'var(--sketch-positive-green)'
+      : verdictTone === -1
+        ? 'var(--sketch-warning-amber)'
+        : 'var(--sketch-brand-blue)';
+
+  const medianX =
+    comparison.basisMedian !== null ? toStripX(comparison.basisMedian) : null;
+  const lowZoneX =
+    comparison.basisMedian !== null
+      ? toStripX(Math.max(1, comparison.basisMedian * 0.8))
+      : null;
+  const highZoneX =
+    comparison.basisMedian !== null
+      ? toStripX(comparison.basisMedian * 1.2)
+      : null;
+
+  const currentShortPlace =
+    comparison.rank === 1
+      ? '最高'
+      : comparison.rank !== null && comparison.rank === comparison.totalWithOwn
+        ? `第${comparison.rank}`
+        : comparison.rank !== null
+          ? `第${comparison.rank}`
+          : '当前';
 
   const hoveredPeer =
     hoveredPeerId !== null
@@ -247,15 +315,20 @@ export function ReviewDetailPanel({
   }
 
   return (
-    <section className="wb-detail-panel" aria-label="作品复盘详情" data-testid="review-detail-panel">
-      <SketchCard variant="raised">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <section
+      className="wb-studio-detail-pane sketch-scrollable"
+      aria-label="作品复盘详情"
+      data-testid="review-detail-panel"
+    >
+      <div className="wb-studio-detail-inner">
+        {/* Clean Borderless Studio Header */}
+        <header className="wb-review-header">
           <div className="wb-toolbar-row" style={{ alignItems: 'flex-start' }}>
             <h2
               className="wb-line-clamp-2"
               style={{
                 margin: 0,
-                fontSize: 'var(--text-page-title)',
+                fontSize: '18px',
                 fontWeight: 700,
                 lineHeight: 1.35,
                 flex: '1 1 280px',
@@ -264,16 +337,18 @@ export function ReviewDetailPanel({
             >
               {work.title}
             </h2>
-            {work.url && /^https?:\/\//i.test(work.url) ? (
-              <SketchButton
-                variant="quiet"
-                size="sm"
-                onClick={handleOpenExternal}
-                data-testid="review-open-external-btn"
-              >
-                在平台打开 ↗
-              </SketchButton>
-            ) : null}
+            <div className="wb-inline-actions">
+              {work.url && /^https?:\/\//i.test(work.url) ? (
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={handleOpenExternal}
+                  data-testid="review-open-external-btn"
+                >
+                  在平台打开 ↗
+                </SketchButton>
+              ) : null}
+            </div>
           </div>
 
           <div className="wb-meta-line">
@@ -331,164 +406,312 @@ export function ReviewDetailPanel({
               <span>3. 写下不足和改法</span>
             </button>
           </div>
-        </div>
-      </SketchCard>
+        </header>
 
-      <SketchCard variant="raised" data-testid="review-verdict-card">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="wb-toolbar-row">
-            <span
-              className={`sketch-badge ${
-                comparison.versus?.tone === 1
-                  ? 'sketch-badge--ok'
-                  : comparison.versus?.tone === -1
-                    ? 'sketch-badge--warn'
-                    : 'sketch-badge--muted'
-              }`}
-              data-testid="review-verdict-badge"
-            >
-              {comparison.verdictBadge}
-            </span>
-            <span
-              className="tabular-nums"
-              style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}
-            >
-              {hoveredPeer
-                ? `${hoveredPeer.title} · ${work.basis} ${formatCompactNumber(hoveredPeer.value)}`
-                : comparison.peerDots.length > 0
-                  ? `同账号 ${comparison.totalWithOwn} 条可比作品（点击圆点切换）`
-                  : ''}
-            </span>
-          </div>
-
-          <div style={{ fontSize: 'var(--text-body)', fontWeight: 700 }} data-testid="review-verdict-headline">
-            {comparison.verdictHeadline}
-          </div>
-          <div style={{ fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}>
-            {comparison.verdictAdvice}
-          </div>
-
-          {comparison.peerDots.length >= 2 ? (
-            <svg
-              className="wb-peer-strip"
-              viewBox={`0 0 ${stripWidth} ${stripHeight}`}
-              role="img"
-              aria-label="同账号作品分布对比条"
-              data-testid="review-peer-strip"
-            >
-              <line
-                x1={stripPad}
-                y1={24}
-                x2={stripWidth - stripPad}
-                y2={24}
-                stroke="var(--sketch-ink-border)"
-                strokeWidth="1.5"
-              />
-              {comparison.basisMedian !== null ? (
-                <g>
-                  <line
-                    x1={toStripX(comparison.basisMedian)}
-                    y1={8}
-                    x2={toStripX(comparison.basisMedian)}
-                    y2={38}
-                    stroke="var(--sketch-ink-strong-border)"
-                    strokeDasharray="3 2"
-                    strokeWidth="1.5"
-                  />
-                  <text
-                    x={toStripX(comparison.basisMedian)}
-                    y={44}
-                    textAnchor="middle"
-                    fontSize="9.5"
-                    fill="var(--sketch-ink-muted)"
-                  >
-                    平常 {formatCompactNumber(comparison.basisMedian)}
-                  </text>
-                </g>
-              ) : null}
-
-              {comparison.peerDots.map((dot) => {
-                const cx = toStripX(dot.value);
-                return (
-                  <circle
-                    key={dot.workId}
-                    cx={cx}
-                    cy={24}
-                    r={dot.isCurrent ? 6.5 : 4.5}
-                    fill={dot.isCurrent ? 'var(--sketch-primary-fill)' : 'var(--sketch-paper)'}
-                    stroke="var(--sketch-ink)"
-                    strokeWidth={dot.isCurrent ? 2 : 1.5}
-                    style={{ cursor: dot.isCurrent ? 'default' : 'pointer' }}
-                    onMouseEnter={() => setHoveredPeerId(dot.workId)}
-                    onMouseLeave={() => setHoveredPeerId(null)}
-                    onClick={() => {
-                      if (!dot.isCurrent) onJumpToWorkId(dot.workId);
-                    }}
-                    data-testid={`review-peer-dot-${dot.rawWorkId}`}
-                  >
-                    <title>{`${dot.title} (${formatCompactNumber(dot.value)})`}</title>
-                  </circle>
-                );
-              })}
-            </svg>
-          ) : null}
-        </div>
-      </SketchCard>
-
-      {metricTiles.length > 0 ? (
-        <div className="wb-metric-grid" data-testid="review-metric-grid">
-          {metricTiles.map((tile) => (
-            <div key={tile.key} className="wb-metric-tile">
-              <span className="wb-metric-label">{tile.label}</span>
-              <span className="wb-metric-value tabular-nums">
-                {tile.value}
-                {tile.deltaText ? (
-                  <span
-                    style={{
-                      fontSize: 'var(--text-caption)',
-                      marginLeft: 6,
-                      color: 'var(--sketch-positive-green)',
-                    }}
-                  >
-                    {tile.deltaText}
-                  </span>
-                ) : null}
+        {/* Diagnostic Verdict Card (Plan 1: 3-zone beeswarm spectrum + top-layer colored beacon) */}
+        <SketchCard variant="raised" data-testid="review-verdict-card">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="wb-toolbar-row">
+              <span
+                className="sketch-badge"
+                style={{
+                  color: verdictAccent,
+                  borderColor: `color-mix(in srgb, ${verdictAccent} 55%, transparent)`,
+                  backgroundColor: `color-mix(in srgb, ${verdictAccent} 12%, transparent)`,
+                }}
+                data-testid="review-verdict-badge"
+              >
+                {comparison.verdictBadge}
               </span>
-              {tile.subText ? (
-                <span className="wb-metric-sub tabular-nums">{tile.subText}</span>
-              ) : null}
+              <span
+                className="tabular-nums"
+                style={{
+                  fontSize: 'var(--text-caption)',
+                  color: hoveredPeer ? 'var(--sketch-ink)' : 'var(--sketch-ink-muted)',
+                }}
+              >
+                {hoveredPeer
+                  ? `「${hoveredPeer.title}」 · ${work.basis} ${formatCompactNumber(hoveredPeer.value)}`
+                  : comparison.peerDots.length > 0
+                    ? `同账号 ${comparison.totalWithOwn} 条可比作品（滑过查看，点击切换）`
+                    : ''}
+              </span>
             </div>
-          ))}
-        </div>
-      ) : null}
 
-      <ReviewGrowthChart growth={growth} />
+            <div style={{ fontSize: '14.5px', fontWeight: 700 }} data-testid="review-verdict-headline">
+              {comparison.verdictHeadline}
+            </div>
+            <div style={{ fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}>
+              {comparison.verdictAdvice}
+            </div>
 
-      <ReviewVideoStage
-        localVideoPath={draftLocalVideoPath}
-        onAttachPath={onAttachVideoPath}
-        onUnlinkVideo={onUnlinkVideoPath}
-      />
+            {comparison.peerDots.length >= 2 ? (
+              <svg
+                className="wb-peer-strip"
+                viewBox={`0 0 ${stripWidth} ${stripHeight}`}
+                role="img"
+                aria-label="同账号作品分布对比条"
+                data-testid="review-peer-strip"
+              >
+                {/* 3-zone subtle diagnostic track */}
+                {lowZoneX !== null && highZoneX !== null ? (
+                  <>
+                    <line
+                      x1={stripPad}
+                      y1={trackY}
+                      x2={Math.max(stripPad, lowZoneX)}
+                      y2={trackY}
+                      stroke="color-mix(in srgb, var(--sketch-warning-amber) 38%, transparent)"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1={Math.max(stripPad, lowZoneX)}
+                      y1={trackY}
+                      x2={Math.min(stripWidth - stripPad, highZoneX)}
+                      y2={trackY}
+                      stroke="var(--sketch-ink-border)"
+                      strokeWidth="2.5"
+                    />
+                    <line
+                      x1={Math.min(stripWidth - stripPad, highZoneX)}
+                      y1={trackY}
+                      x2={stripWidth - stripPad}
+                      y2={trackY}
+                      stroke="color-mix(in srgb, var(--sketch-positive-green) 38%, transparent)"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                    />
+                  </>
+                ) : (
+                  <line
+                    x1={stripPad}
+                    y1={trackY}
+                    x2={stripWidth - stripPad}
+                    y2={trackY}
+                    stroke="var(--sketch-ink-border)"
+                    strokeWidth="2"
+                  />
+                )}
 
-      <ReviewCommentsSection
-        work={work}
-        aiConfigured={aiConfigured}
-        onFillImprovement={handleFillAiImprovement}
-      />
+                {/* Logarithmic scale endpoints so min/max range is clear at a glance */}
+                <text
+                  x={stripPad}
+                  y={stripHeight - 4}
+                  textAnchor="start"
+                  fontSize="9.5"
+                  fill="var(--sketch-ink-muted)"
+                  opacity="0.72"
+                  className="tabular-nums"
+                >
+                  {formatCompactNumber(minPeerVal)}
+                </text>
+                <text
+                  x={stripWidth - stripPad}
+                  y={stripHeight - 4}
+                  textAnchor="end"
+                  fontSize="9.5"
+                  fill="var(--sketch-ink-muted)"
+                  opacity="0.72"
+                  className="tabular-nums"
+                >
+                  {formatCompactNumber(maxPeerVal)}
+                </text>
 
-      <ReviewNoteEditors
-        shortcomings={draftShortcomings}
-        improvements={draftImprovements}
-        onChangeShortcomings={onChangeShortcomings}
-        onChangeImprovements={onChangeImprovements}
-        onBlurFlush={onBlurFlush}
-        saveStatus={saveStatus}
-        saveError={saveError}
-        previousCallout={previousCallout}
-        onJumpToCallout={onJumpToWorkId}
-        shortcomingsRef={shortcomingsRef}
-        improvementsRef={improvementsRef}
-      />
+                {/* Median reference tick */}
+                {medianX !== null && comparison.basisMedian !== null ? (
+                  <g>
+                    <line
+                      x1={medianX}
+                      y1={trackY - 12}
+                      x2={medianX}
+                      y2={trackY + 12}
+                      stroke="var(--sketch-ink-strong-border)"
+                      strokeDasharray="3 2"
+                      strokeWidth="1.4"
+                    />
+                    <text
+                      x={Math.max(38, Math.min(stripWidth - 38, medianX))}
+                      y={stripHeight - 4}
+                      textAnchor="middle"
+                      fontSize="10.5"
+                      fontWeight="600"
+                      fill="var(--sketch-ink-muted)"
+                      className="tabular-nums"
+                    >
+                      平常 {formatCompactNumber(comparison.basisMedian)}
+                    </text>
+                  </g>
+                ) : null}
+
+                {/* Other peer works (borderless translucent beeswarm dots, drawn BEFORE current beacon) */}
+                {otherPeerDots.map((dot) => {
+                  const cx = toStripX(dot.value);
+                  const cy = trackY + (beeswarmOffsets.get(dot.workId) ?? 0);
+                  const isHovered = hoveredPeerId === dot.workId;
+                  const ratio =
+                    comparison.basisMedian && comparison.basisMedian > 0
+                      ? dot.value / comparison.basisMedian
+                      : 1;
+                  const fill =
+                    ratio <= 0.8
+                      ? 'color-mix(in srgb, var(--sketch-warning-amber) 38%, transparent)'
+                      : ratio >= 1.2
+                        ? 'color-mix(in srgb, var(--sketch-positive-green) 42%, transparent)'
+                        : 'color-mix(in srgb, var(--sketch-ink) 22%, transparent)';
+
+                  return (
+                    <circle
+                      key={dot.workId}
+                      cx={cx}
+                      cy={cy}
+                      r={isHovered ? 4.8 : 2.6}
+                      fill={isHovered ? 'var(--sketch-ink)' : fill}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`切换到「${dot.title}」(${work.basis} ${formatCompactNumber(dot.value)})`}
+                      style={{ cursor: 'pointer', transition: 'r 120ms ease', outline: 'none' }}
+                      onMouseEnter={() => setHoveredPeerId(dot.workId)}
+                      onMouseLeave={() => setHoveredPeerId(null)}
+                      onFocus={() => setHoveredPeerId(dot.workId)}
+                      onBlur={() => setHoveredPeerId(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onJumpToWorkId(dot.workId);
+                        }
+                      }}
+                      onClick={() => onJumpToWorkId(dot.workId)}
+                      data-testid={`review-peer-dot-${dot.rawWorkId}`}
+                    >
+                      <title>{`${dot.title} (${formatCompactNumber(dot.value)})`}</title>
+                    </circle>
+                  );
+                })}
+
+                {/* Current work beacon — ALWAYS drawn LAST on top with semantic glow & callout pill */}
+                {currentPeerDot ? (() => {
+                  const curX = toStripX(currentPeerDot.value);
+                  const pillX = Math.max(46, Math.min(stripWidth - 46, curX));
+                  return (
+                    <g
+                      tabIndex={0}
+                      role="img"
+                      aria-label={`当前作品：${currentPeerDot.title}，${work.basis} ${formatCompactNumber(currentPeerDot.value)}，${currentShortPlace}`}
+                      onMouseEnter={() => setHoveredPeerId(currentPeerDot.workId)}
+                      onMouseLeave={() => setHoveredPeerId(null)}
+                      onFocus={() => setHoveredPeerId(currentPeerDot.workId)}
+                      onBlur={() => setHoveredPeerId(null)}
+                      data-testid={`review-peer-dot-${currentPeerDot.rawWorkId}`}
+                    >
+                      <title>{`${currentPeerDot.title}（这一条 · ${formatCompactNumber(currentPeerDot.value)}）`}</title>
+                      <circle
+                        cx={curX}
+                        cy={trackY}
+                        r="10.5"
+                        fill={`color-mix(in srgb, ${verdictAccent} 22%, transparent)`}
+                      />
+                      <circle
+                        cx={curX}
+                        cy={trackY}
+                        r="7"
+                        fill="var(--sketch-card-paper)"
+                      />
+                      <circle
+                        cx={curX}
+                        cy={trackY}
+                        r="5.2"
+                        fill={verdictAccent}
+                      />
+                      <rect
+                        x={pillX - 38}
+                        y={4}
+                        width={76}
+                        height={18}
+                        rx={9}
+                        fill={`color-mix(in srgb, ${verdictAccent} 16%, var(--sketch-card-paper))`}
+                        stroke={verdictAccent}
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={pillX}
+                        y={16.5}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fontWeight="700"
+                        fill={verdictAccent}
+                      >
+                        当前 · {currentShortPlace}
+                      </text>
+                    </g>
+                  );
+                })() : null}
+              </svg>
+            ) : null}
+          </div>
+        </SketchCard>
+
+        {/* Compact Metric Strip */}
+        {metricTiles.length > 0 ? (
+          <div className="wb-metric-grid" data-testid="review-metric-grid">
+            {metricTiles.map((tile) => (
+              <div key={tile.key} className="wb-metric-tile">
+                <span className="wb-metric-label">{tile.label}</span>
+                <span className="wb-metric-value tabular-nums">
+                  {tile.value}
+                  {tile.deltaText ? (
+                    <span
+                      style={{
+                        fontSize: 'var(--text-caption)',
+                        marginLeft: 6,
+                        color: 'var(--sketch-positive-green)',
+                      }}
+                    >
+                      {tile.deltaText}
+                    </span>
+                  ) : null}
+                </span>
+                {tile.subText ? (
+                  <span className="wb-metric-sub tabular-nums">{tile.subText}</span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Side-by-side Notes elevated right below metrics so user writes while seeing the verdict */}
+        <ReviewNoteEditors
+          shortcomings={draftShortcomings}
+          improvements={draftImprovements}
+          onChangeShortcomings={onChangeShortcomings}
+          onChangeImprovements={onChangeImprovements}
+          onBlurFlush={onBlurFlush}
+          saveStatus={saveStatus}
+          saveError={saveError}
+          previousCallout={previousCallout}
+          onJumpToCallout={onJumpToWorkId}
+          onNextPendingWork={onNextPendingWork}
+          shortcomingsRef={shortcomingsRef}
+          improvementsRef={improvementsRef}
+        />
+
+        {/* Compact video stage (1-line slim drop strip until a video is attached) */}
+        <ReviewVideoStage
+          localVideoPath={draftLocalVideoPath}
+          onAttachPath={onAttachVideoPath}
+          onUnlinkVideo={onUnlinkVideoPath}
+        />
+
+        {/* Linked Growth Comparison Curve */}
+        <ReviewGrowthChart growth={growth} verdictTone={verdictTone} />
+
+        {/* Comments & AI Insight */}
+        <ReviewCommentsSection
+          work={work}
+          aiConfigured={aiConfigured}
+          onFillImprovement={handleFillAiImprovement}
+        />
+      </div>
     </section>
   );
 }

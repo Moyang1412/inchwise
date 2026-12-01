@@ -42,6 +42,7 @@ import type {
   RefreshAccountResultDto,
   RefreshAllAccountsResultDto,
   RefreshBenchmarksResultDto,
+  RefreshMode,
   RestoreBackupResult,
   SafeDataDirDto,
   SaveCredentialsInput,
@@ -338,12 +339,20 @@ export function resolveGatewayAccount(
 
 export function refreshAccountData(
   accountId: string,
+  mode?: RefreshMode | null,
 ): Promise<RefreshAccountResultDto> {
-  return invokeIpc<RefreshAccountResultDto>('refresh_account_data', { accountId });
+  return invokeIpc<RefreshAccountResultDto>('refresh_account_data', {
+    accountId,
+    mode: mode ?? null,
+  });
 }
 
-export function refreshAllAccounts(): Promise<RefreshAllAccountsResultDto> {
-  return invokeIpc<RefreshAllAccountsResultDto>('refresh_all_accounts');
+export function refreshAllAccounts(
+  mode?: RefreshMode | null,
+): Promise<RefreshAllAccountsResultDto> {
+  return invokeIpc<RefreshAllAccountsResultDto>('refresh_all_accounts', {
+    mode: mode ?? null,
+  });
 }
 
 export function refreshBenchmarks(

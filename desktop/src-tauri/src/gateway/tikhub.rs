@@ -54,12 +54,11 @@ impl TikHubGateway {
         base_url: impl AsRef<str>,
         budget_ledger: Option<Arc<BudgetLedger>>,
     ) -> Result<Self, GatewayError> {
-        let normalized = normalize_key(api_key.expose_secret()).ok_or_else(|| {
-            GatewayError::AuthFailed {
+        let normalized =
+            normalize_key(api_key.expose_secret()).ok_or_else(|| GatewayError::AuthFailed {
                 gateway: GatewaySource::TikHub,
                 detail: "invalid TikHub API key format".to_string(),
-            }
-        })?;
+            })?;
         let parsed_base =
             Url::parse(base_url.as_ref().trim()).map_err(|err| GatewayError::InvalidInput {
                 detail: format!("invalid TikHub base URL: {err}"),
@@ -99,10 +98,7 @@ impl TikHubGateway {
         Ok(url)
     }
 
-    async fn send_raw(
-        &self,
-        req: EndpointRequest<'_>,
-    ) -> Result<EndpointResponse, GatewayError> {
+    async fn send_raw(&self, req: EndpointRequest<'_>) -> Result<EndpointResponse, GatewayError> {
         if let Some(ref ledger) = self.budget_ledger {
             ledger.reserve(req.path, Local::now())?;
         }
@@ -174,11 +170,7 @@ impl TikHubGateway {
         let Some(envelope) = parsed else {
             if !(200..=299).contains(&status) {
                 return Err(map_tikhub_http_error(
-                    status,
-                    req.path,
-                    raw_str,
-                    None,
-                    &secrets,
+                    status, req.path, raw_str, None, &secrets,
                 ));
             }
             return Err(GatewayError::MalformedResponse {
@@ -201,6 +193,61 @@ impl TikHubGateway {
     }
 }
 
+fn readable_tikhub_error_detail(value: &Value) -> Option<String> {
+    let object = value.as_object()?;
+    for key in [
+        "message_zh",
+        "message",
+        "status_msg",
+        "statusMsg",
+        "status_message",
+    ] {
+        if let Some(text) = object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            return Some(text.to_string());
+        }
+    }
+    for key in ["detail", "error"] {
+        if let Some(text) = object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            return Some(text.to_string());
+        }
+    }
+    for key in ["detail", "error"] {
+        if let Some(nested) = object.get(key).and_then(readable_tikhub_error_detail) {
+            return Some(nested);
+        }
+    }
+    non_bool_i64(object.get("code")).map(|code| code.to_string())
+}
+
+fn find_tikhub_request_id(value: &Value) -> Option<String> {
+    let object = value.as_object()?;
+    for key in ["request_id", "requestId"] {
+        if let Some(id) = object
+            .get(key)
+            .and_then(|value| value.as_str().map(str::trim))
+            .filter(|id| !id.is_empty())
+        {
+            return Some(id.to_string());
+        }
+    }
+    for key in ["detail", "error"] {
+        if let Some(id) = object.get(key).and_then(find_tikhub_request_id) {
+            return Some(id);
+        }
+    }
+    None
+}
+
 fn map_tikhub_http_error(
     status: u16,
     path: &str,
@@ -208,27 +255,27 @@ fn map_tikhub_http_error(
     parsed_body: Option<&Value>,
     secrets: &[&str],
 ) -> GatewayError {
-    let raw_detail = parsed_body
-        .and_then(|v| {
-            v.get("detail")
-                .or_else(|| v.get("error"))
-                .and_then(|d| {
-                    d.as_object()
-                        .and_then(|o| text(o, &["message_zh", "message", "detail", "code"]))
-                        .or_else(|| d.as_str().map(str::to_string))
-                })
-                .or_else(|| {
-                    v.as_object()
-                        .and_then(|o| text(o, &["message_zh", "message", "detail"]))
-                })
-        })
-        .or_else(|| {
-            raw_body
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        })
+    let raw_detail = raw_body
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| parsed_body.map(ToString::to_string))
         .unwrap_or_else(|| format!("HTTP {status}"));
+    let raw_detail = if status == 400
+        && raw_detail
+            .to_ascii_lowercase()
+            .contains("request failed. please retry")
+    {
+        let base = "上游抓取节点临时失败（上游建议重试），请稍后单独重试该账号，或点顶部「用登录账号拉取」通过本地浏览器采集";
+        parsed_body
+            .and_then(find_tikhub_request_id)
+            .map(|id| format!("{base}（request_id: {id}）"))
+            .unwrap_or_else(|| base.to_string())
+    } else {
+        parsed_body
+            .and_then(readable_tikhub_error_detail)
+            .unwrap_or(raw_detail)
+    };
     let detail = redact_sensitive(&raw_detail, secrets);
 
     match status {
@@ -373,11 +420,13 @@ pub(crate) async fn fetch_account_works_via_invoker(
                 params.insert("sec_user_id".to_string(), clean_id.to_string());
                 params.insert("max_cursor".to_string(), "0".to_string());
                 params.insert("count".to_string(), "20".to_string());
+                params.insert("sort_type".to_string(), "0".to_string());
+                params.insert("channel".to_string(), "normal".to_string());
                 for (k, v) in &page {
                     params.insert(k.clone(), v.clone());
                 }
                 (
-                    "/api/v1/douyin/web/fetch_user_post_videos",
+                    "/api/v1/douyin/app/v3/fetch_user_post_videos",
                     EndpointMethod::Get,
                     params.into_iter().collect(),
                     None,
@@ -397,7 +446,12 @@ pub(crate) async fn fetch_account_works_via_invoker(
                 } else {
                     "/api/v1/youtube/web_v2/get_channel_videos"
                 };
-                (path, EndpointMethod::Get, params.into_iter().collect(), None)
+                (
+                    path,
+                    EndpointMethod::Get,
+                    params.into_iter().collect(),
+                    None,
+                )
             }
             Platform::X | Platform::Instagram => {
                 return Err(GatewayError::UnsupportedPlatform(platform));
@@ -434,10 +488,12 @@ pub(crate) async fn fetch_account_works_via_invoker(
         }
     }
 
-    let payload = resp.payload.ok_or_else(|| GatewayError::MalformedResponse {
-        gateway: source,
-        detail: "missing works payload".to_string(),
-    })?;
+    let payload = resp
+        .payload
+        .ok_or_else(|| GatewayError::MalformedResponse {
+            gateway: source,
+            detail: "missing works payload".to_string(),
+        })?;
 
     if let Some(obj) = payload.as_object() {
         if has_tikhub_inner_error(Some(platform), obj) {
@@ -587,10 +643,12 @@ impl DataGateway for TikHubGateway {
                     gateway: GatewaySource::TikHub,
                     detail: "TikHub user info JSON parse error".to_string(),
                 })?;
-            let env_obj = envelope.as_object().ok_or_else(|| GatewayError::MalformedResponse {
-                gateway: GatewaySource::TikHub,
-                detail: "TikHub user info not an object".to_string(),
-            })?;
+            let env_obj = envelope
+                .as_object()
+                .ok_or_else(|| GatewayError::MalformedResponse {
+                    gateway: GatewaySource::TikHub,
+                    detail: "TikHub user info not an object".to_string(),
+                })?;
             let code = non_bool_i64(env_obj.get("code")).ok_or_else(|| {
                 GatewayError::MalformedResponse {
                     gateway: GatewaySource::TikHub,
@@ -650,12 +708,13 @@ impl DataGateway for TikHubGateway {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
 
-            let (monthly_quota_used, monthly_quota_limit) = if let Some(ref ledger) = self.budget_ledger {
-                let (used, limit) = ledger.monthly_usage(Local::now())?;
-                (Some(used), Some(limit))
-            } else {
-                (None, Some(MONTHLY_REQUEST_LIMIT))
-            };
+            let (monthly_quota_used, monthly_quota_limit) =
+                if let Some(ref ledger) = self.budget_ledger {
+                    let (used, limit) = ledger.monthly_usage(Local::now())?;
+                    (Some(used), Some(limit))
+                } else {
+                    (None, Some(MONTHLY_REQUEST_LIMIT))
+                };
 
             let summary = if let Some(b) = balance {
                 format!("连接正常 · 余额 ${b:.2}")
@@ -679,5 +738,23 @@ impl DataGateway for TikHubGateway {
                 summary,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readable_tikhub_error_detail;
+    use serde_json::json;
+
+    #[test]
+    fn readable_error_detail_prefers_nested_message_over_code() {
+        let value = json!({
+            "code": 400,
+            "detail": {"message": "invalid sec_user_id"}
+        });
+        assert_eq!(
+            readable_tikhub_error_detail(&value).as_deref(),
+            Some("invalid sec_user_id")
+        );
     }
 }

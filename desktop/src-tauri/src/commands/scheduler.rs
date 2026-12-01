@@ -1,7 +1,7 @@
-use super::gateway::{refresh_account_data_with_store, refresh_account_works_with_store};
+use super::gateway::{refresh_account_data_with_store, refresh_account_works_with_store, RefreshMode};
 use super::{emit_state_updated, EVENT_SCHEDULER_STATUS};
 use crate::gateway::{BoxFuture, GatewayRouter, Platform, WorksOperation};
-use crate::media::RemoteImageCache;
+use crate::media::{ImageFolder, RemoteImageCache};
 use crate::scheduler::{
     DailyRefreshExecutor, DailyRefreshRecord, DailyRefreshSettings, FollowersRefreshOutcome,
     SchedulerStatusSnapshot, WorksRefreshOutcome,
@@ -94,13 +94,16 @@ where
             router,
             image_cache,
             &aid,
+            RefreshMode::Smart,
             |_, _, _, _| {},
         )
         .await
         {
-            Ok(_) => {
+            Ok(res) => {
                 updated += 1;
-                succeeded_ids.push(aid);
+                if res.works_fetched || res.skipped_works_today {
+                    succeeded_ids.push(aid);
+                }
             }
             Err(msg) => {
                 if msg.contains("API 密钥") {
@@ -112,10 +115,8 @@ where
     }
 
     if updated > 0 {
-        if errors.is_empty() {
-            if let Ok(mut synced) = works_synced_in_cycle.lock() {
-                synced.extend(succeeded_ids);
-            }
+        if let Ok(mut synced) = works_synced_in_cycle.lock() {
+            synced.extend(succeeded_ids);
         }
         if let Ok(guard) = store_mutex.lock() {
             if let Some(store) = guard.as_ref() {
@@ -166,18 +167,26 @@ where
 
     let mut updated = 0usize;
     let mut errors = Vec::new();
+    let mut persisted = false;
     let total_pending = pending_ids.len();
 
     for aid in pending_ids {
         match refresh_account_works_with_store(store_mutex, startup_error, router, image_cache, &aid)
             .await
         {
-            Ok(_) => updated += 1,
+            Ok(res) => {
+                persisted = true;
+                if let Some(note) = res.stopped_note {
+                    errors.push(format!("{aid}: {note}"));
+                } else {
+                    updated += 1;
+                }
+            }
             Err(msg) => errors.push(format!("{aid}: {msg}")),
         }
     }
 
-    if updated > 0 {
+    if persisted {
         if let Ok(guard) = store_mutex.lock() {
             if let Some(store) = guard.as_ref() {
                 on_updated("scheduler_works", store.snapshot().revision);
@@ -314,11 +323,43 @@ impl<R: tauri::Runtime> DailyRefreshExecutor for DesktopRefreshExecutor<R> {
                     .fetch_account_profile(platform, &binding, false)
                     .await
                     .ok();
-                let works = self
+                let works_page = self
                     .router
                     .fetch_account_works(platform, &binding, WorksOperation::Videos, None)
                     .await
-                    .ok()
+                    .ok();
+                if let Some(page) = works_page.as_ref() {
+                    for work in page.works.iter().take(12) {
+                        if let Some(cover) = work.cover_url.as_deref() {
+                            let key = RemoteImageCache::work_cover_file_key(
+                                platform.as_str(),
+                                &work.id,
+                            );
+                            if let Err(err) = self
+                                .image_cache
+                                .ensure_cached(ImageFolder::WorkCovers, &key, cover)
+                                .await
+                            {
+                                let safe_error = err
+                                    .to_string()
+                                    .split('?')
+                                    .next()
+                                    .unwrap_or("未知错误")
+                                    .chars()
+                                    .filter(|ch| !ch.is_control())
+                                    .take(200)
+                                    .collect::<String>();
+                                eprintln!(
+                                    "封面缓存失败 platform={} work_id={} error={}",
+                                    platform.as_str(),
+                                    work.id,
+                                    safe_error
+                                );
+                            }
+                        }
+                    }
+                }
+                let works = works_page
                     .map(|p| p.works.into_iter().map(|w| w.into_follower_work()).collect());
                 if prof.is_some() || works.is_some() {
                     let followers = prof.as_ref().and_then(|p| p.followers);

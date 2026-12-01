@@ -1,10 +1,498 @@
-/* ── Inchwise 4.0 M3 Workbench Styles (Sketchbook Dual-Theme Safe) ── */
+/* ── Inchwise 1.0 Native 100vh Split Studio & Workbench Styles ───── */
 
 .wb-page {
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
   min-width: 0;
+}
+
+/* Native macOS Full-Height Split Studio (Schedule, Review, Accounts, Benchmarks) */
+.wb-studio-page {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wb-split-studio {
+  display: grid;
+  grid-template-columns: var(--wb-left-pane-width, 288px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-studio-list-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  border-right: 1px solid var(--sketch-ink-faint);
+  background-color: color-mix(in srgb, var(--sketch-sidebar-paper) 45%, var(--sketch-paper));
+  overflow: hidden;
+}
+
+.wb-studio-list-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--sketch-ink-faint);
+}
+
+.wb-studio-list-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-studio-detail-pane {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.wb-studio-detail-inner {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 18px 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Review Decluttered Studio */
+.wb-review-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--sketch-ink-faint);
+}
+
+.wb-review-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+}
+
+.wb-notes-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 820px) {
+  .wb-notes-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wb-stage-compact-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-stage-compact-bar[data-dragging='true'] {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-ink-wash);
+}
+
+/* Benchmark Theater Dual-Pane Screening Studio */
+.wb-benchmark-studio-right {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wb-benchmark-pinned-stage {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 18px 12px;
+  border-bottom: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-paper);
+}
+
+.wb-benchmark-pinned-stage .wb-stage-surface {
+  max-height: 290px;
+}
+
+.wb-benchmark-study-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wb-benchmark-study-inner {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 14px 18px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (min-width: 1080px) {
+  .wb-benchmark-studio-right {
+    display: grid;
+    grid-template-columns: minmax(340px, 46%) minmax(360px, 1fr);
+  }
+
+  .wb-benchmark-pinned-stage {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    border-bottom: 0;
+    border-right: 1px solid var(--sketch-ink-faint);
+    padding: 16px 18px 22px;
+  }
+
+  .wb-benchmark-pinned-stage .wb-stage-surface {
+    max-height: min(54vh, 480px);
+  }
+
+  .wb-benchmark-pinned-stage .wb-stage-surface[data-aspect='portrait'] {
+    aspect-ratio: auto;
+    min-height: 340px;
+    max-height: min(60vh, 540px);
+    background-color: color-mix(in srgb, #0e0f13 92%, var(--sketch-subtle-paper));
+  }
+
+  .wb-benchmark-pinned-stage .wb-stage-surface[data-aspect='portrait'] .wb-stage-video {
+    background-color: transparent;
+  }
+
+  .wb-benchmark-study-inner {
+    padding: 16px 20px 28px;
+  }
+}
+
+.wb-stage-card {
+  padding: 12px 13px;
+}
+
+/* Custom Sketchbook Timeline Scrubber & Note Pins */
+.wb-scrubber-wrap {
+  position: relative;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  padding: 0 2px;
+}
+
+.wb-scrubber-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: var(--sketch-ink-wash);
+  border: 0.5px solid var(--sketch-ink-border);
+  transition: height 120ms ease;
+}
+
+.wb-scrubber-wrap:hover .wb-scrubber-track {
+  height: 7px;
+}
+
+.wb-scrubber-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--sketch-brand-blue);
+}
+
+.wb-scrubber-thumb {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background-color: var(--sketch-brand-blue);
+  border: 2px solid var(--sketch-card-paper);
+  box-shadow: 0 1px 3px var(--sketch-ink-shadow);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.wb-scrubber-pin {
+  position: absolute;
+  top: 2px;
+  width: 7px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translateX(-50%);
+  cursor: pointer;
+  z-index: 2;
+}
+
+.wb-scrubber-pin::after {
+  content: '';
+  display: block;
+  width: 5px;
+  height: 5px;
+  margin: 0 auto;
+  border-radius: 9999px;
+  background-color: var(--sketch-warning-amber);
+  box-shadow: 0 0 0 1.5px var(--sketch-card-paper);
+  transition: transform 120ms ease;
+}
+
+.wb-scrubber-pin:hover::after {
+  transform: scale(1.45);
+}
+
+/* Interactive Transcript Lines & Structured AI Module Cards */
+.wb-transcript-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-transcript-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: var(--text-secondary);
+  line-height: 1.55;
+  transition: background-color var(--duration-quick) ease;
+}
+
+.wb-transcript-line:hover {
+  background-color: var(--sketch-card-paper);
+}
+
+.wb-transcript-line-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.wb-transcript-quote-btn {
+  opacity: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 6px;
+  background-color: var(--sketch-ink-wash);
+  color: var(--sketch-ink-muted);
+  font-size: 11px;
+  flex-shrink: 0;
+  transition:
+    opacity var(--duration-quick) ease,
+    color var(--duration-quick) ease;
+}
+
+.wb-transcript-line:hover .wb-transcript-quote-btn,
+.wb-transcript-quote-btn:focus-visible {
+  opacity: 1;
+}
+
+.wb-transcript-quote-btn:hover {
+  color: var(--sketch-ink);
+}
+
+.wb-ai-module-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-ai-module-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-ai-module-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-ai-module-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--sketch-ink);
+}
+
+.wb-ai-module-body {
+  white-space: pre-wrap;
+  font-size: var(--text-secondary);
+  line-height: 1.6;
+  color: var(--sketch-ink);
+}
+
+/* Accounts Direct-Select Left Tree (Apple HIG borderless source list) */
+.wb-brand-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 4px 10px;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 0.5px solid var(--sketch-ink-faint);
+  background-color: transparent;
+}
+
+.wb-brand-group:last-child {
+  border-bottom: 0;
+}
+
+.wb-brand-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 6px 4px;
+  border-bottom: 0;
+}
+
+.wb-brand-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--duration-quick) ease;
+}
+
+.wb-brand-group-head:hover .wb-brand-head-actions,
+.wb-brand-group-head:focus-within .wb-brand-head-actions {
+  opacity: 1;
+}
+
+.wb-brand-title-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wb-brand-platform-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 1px;
+}
+
+.wb-brand-platform-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-control);
+  border: 0;
+  transition: background-color var(--duration-quick) ease;
+}
+
+.wb-brand-platform-row-wrap[data-disabled='true'] {
+  opacity: 0.48;
+}
+
+.wb-brand-platform-row-wrap:hover {
+  background-color: var(--sketch-ink-wash);
+}
+
+.wb-brand-platform-row-wrap[data-selected='true'] {
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 12%, var(--sketch-ink-wash));
+}
+
+.wb-brand-platform-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--sketch-ink);
+}
+
+.wb-brand-platform-row[data-selected='true'] {
+  font-weight: 600;
+}
+
+.wb-tree-inline-action {
+  font-size: 11px;
+  padding: 2px 5px;
+  min-height: 24px;
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+.wb-brand-platform-row-wrap:hover .wb-tree-inline-action,
+.wb-tree-inline-action:focus-visible {
+  opacity: 1;
+}
+
+.wb-brand-platform-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-pending-quiet-bar,
+.sketch-card.wb-pending-quiet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--sketch-ink-faint);
+  background-color: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  color: var(--sketch-ink-muted);
 }
 
 .wb-split-layout {
@@ -15,7 +503,8 @@
 }
 
 @media (max-width: 880px) {
-  .wb-split-layout {
+  .wb-split-layout,
+  .wb-split-studio {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -94,13 +583,17 @@
 .wb-list-row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  padding: 10px 11px;
+  padding: 9px 11px;
   border-radius: var(--radius-md);
   border: 1px solid var(--sketch-ink-border);
   background-color: var(--sketch-card-paper);
   text-align: left;
+  transition:
+    background-color var(--duration-quick) ease,
+    border-color var(--duration-quick) ease,
+    box-shadow var(--duration-reveal) var(--ease-sketch);
 }
 
 .wb-list-row:hover {
@@ -108,15 +601,32 @@
   border-color: var(--sketch-ink-strong-border);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .wb-list-row {
+    transition:
+      background-color var(--duration-quick) ease,
+      border-color var(--duration-quick) ease,
+      box-shadow var(--duration-reveal) var(--ease-sketch),
+      transform var(--duration-standard) var(--ease-sketch);
+    transition-timing-function: ease, ease, var(--ease-sketch), var(--ease-spring-snappy);
+  }
+
+  .wb-list-row:hover {
+    transform: translateY(-1px);
+  }
+
+  .wb-list-row:active {
+    transform: scale(0.988);
+  }
+}
+
+/* Clean selected state: zero zebra stripes, crisp left brand-blue edge */
 .wb-list-row[data-selected='true'] {
-  background-color: var(--sketch-ink-wash);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    transparent 0 5px,
-    var(--sketch-hatch-stroke) 5px 6px
-  );
-  border-color: var(--sketch-ink-strong-border);
-  box-shadow: var(--shadow-card);
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 8%, var(--sketch-card-paper));
+  border-color: color-mix(in srgb, var(--sketch-brand-blue) 52%, var(--sketch-ink-strong-border));
+  box-shadow:
+    inset 2.5px 0 0 var(--sketch-brand-blue),
+    var(--shadow-card);
 }
 
 .wb-list-row-body {
@@ -147,6 +657,13 @@
   color: var(--sketch-ink-muted);
 }
 
+.wb-line-clamp-1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .wb-line-clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -161,28 +678,31 @@
   overflow: hidden;
 }
 
-/* ── Review Status Mark & Celebration ────────────────────────────── */
+/* ── Review Semantic Status Mark (eliminating fake checkbox lookalike) ─ */
 
 .wb-review-mark {
-  width: 18px;
-  height: 18px;
+  width: 8px;
+  height: 8px;
   border-radius: 9999px;
-  border: 1.5px solid var(--sketch-ink-strong-border);
+  border: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--sketch-ink-muted);
-  background-color: var(--sketch-paper);
+  margin: 6px 4px 0;
+  background-color: var(--sketch-warning-amber);
+  color: transparent;
 }
 
 .wb-review-mark[data-done='true'] {
-  background-color: var(--sketch-primary-fill);
-  border-color: var(--sketch-primary-fill);
-  color: var(--sketch-primary-text);
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  background-color: color-mix(in srgb, var(--sketch-positive-green) 16%, var(--sketch-card-paper));
+  border: 1px solid var(--sketch-positive-green);
+  color: var(--sketch-positive-green);
 }
 
 .wb-celebrate-banner {
@@ -243,12 +763,17 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  padding: 4px 10px;
   border-radius: 9999px;
   border: 1px solid var(--sketch-ink-border);
   background-color: var(--sketch-subtle-paper);
   font-size: var(--text-caption);
   color: var(--sketch-ink);
+  transition: border-color var(--duration-quick) ease;
+}
+
+button.wb-check-step:hover {
+  border-color: var(--sketch-ink-strong-border);
 }
 
 .wb-check-step[data-status='done'] {
@@ -386,6 +911,7 @@
   object-fit: contain;
   background-color: var(--sketch-subtle-paper);
   display: block;
+  cursor: pointer;
 }
 
 .wb-stage-strip {
@@ -412,7 +938,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--sketch-ink-faint);
   background-color: var(--sketch-subtle-paper);
@@ -436,7 +962,129 @@
   background-color: var(--sketch-ink-wash);
 }
 
-/* ── Schedule Month Grid & Day Detail ────────────────────────────── */
+/* ── Schedule One-Screen Full-Height Split Calendar & Pipeline ───── */
+
+.wb-schedule-studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--wb-right-pane-width, 304px);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 960px) {
+  .wb-schedule-studio {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+}
+
+.wb-schedule-cal-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 14px 16px 12px 18px;
+  border-right: 1px solid var(--sketch-ink-faint);
+  overflow: hidden;
+}
+
+.wb-schedule-cal-header {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+
+.wb-schedule-month-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  min-width: 52px;
+}
+
+/* Apple Calendar Compact Segmented Month Stepper */
+.wb-cal-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  overflow: hidden;
+}
+
+.wb-cal-stepper-btn {
+  border: 0;
+  background: transparent;
+  color: var(--sketch-ink);
+  height: 100%;
+  min-width: 26px;
+  padding: 0 7px;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--duration-quick) ease;
+}
+
+.wb-cal-stepper-btn + .wb-cal-stepper-btn {
+  border-left: 0.5px solid var(--sketch-ink-border);
+}
+
+.wb-cal-stepper-btn--text {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 0 9px;
+}
+
+.wb-cal-stepper-btn:hover {
+  background-color: var(--sketch-ink-wash);
+}
+
+.wb-schedule-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sketch-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-calendar-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-schedule-day-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background-color: var(--sketch-paper);
+  overflow: hidden;
+}
+
+.wb-schedule-day-head {
+  flex: 0 0 auto;
+  padding: 16px 16px 10px;
+  border-bottom: 1px dashed var(--sketch-ink-faint);
+}
+
+.wb-schedule-day-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+}
 
 .wb-schedule-layout {
   display: grid;
@@ -452,49 +1100,72 @@
 }
 
 .wb-calendar-weekdays {
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
+  gap: 5px;
   margin-bottom: 4px;
 }
 
 .wb-calendar-weekday {
-  text-align: center;
-  font-size: var(--text-caption);
-  font-weight: 600;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--sketch-ink-muted);
-  padding: 4px 0;
+  padding: 2px 4px;
 }
 
 .wb-calendar-grid {
+  flex: 1 1 auto;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-rows: repeat(var(--cal-weeks, 5), minmax(0, 1fr));
+  gap: 5px;
   outline: none;
 }
 
 .wb-calendar-cell {
   position: relative;
-  min-height: 92px;
-  padding: 6px;
-  border-radius: var(--radius-md);
+  min-height: 0;
+  padding: 5px 6px;
+  border-radius: 8px;
   border: 1px solid var(--sketch-ink-border);
   background-color: var(--sketch-card-paper);
+  box-shadow: var(--sketch-surface-specular);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   text-align: left;
   min-width: 0;
+  overflow: hidden;
   cursor: pointer;
+  transition:
+    border-color var(--duration-quick) ease,
+    background-color var(--duration-quick) ease,
+    box-shadow var(--duration-quick) ease;
+}
+
+.wb-cell-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .wb-calendar-cell[data-in-month='false'] {
-  opacity: 0.45;
+  opacity: 0.42;
   background-color: var(--sketch-subtle-paper);
+  box-shadow: none;
 }
 
+/* Quiet solid hairline for future days (no dashed grid glare across 20+ empty cells) */
 .wb-calendar-cell[data-future='true'] {
-  border-style: dashed;
+  border-style: solid;
+  border-color: var(--sketch-ink-faint);
+  background-color: color-mix(in srgb, var(--sketch-card-paper) 58%, var(--sketch-paper));
+  box-shadow: none;
 }
 
 .wb-calendar-cell:hover {
@@ -503,15 +1174,17 @@
 }
 
 .wb-calendar-cell[data-selected='true'] {
-  border-color: var(--sketch-ink-strong-border);
+  border-color: var(--sketch-brand-blue);
   border-style: solid;
-  background-color: var(--sketch-ink-wash);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    transparent 0 5px,
-    var(--sketch-hatch-stroke) 5px 6px
-  );
-  box-shadow: var(--shadow-card);
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 7%, var(--sketch-card-paper));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sketch-brand-blue) 28%, transparent);
+}
+
+.wb-calendar-cell[data-drop-target='true'] {
+  border-color: var(--sketch-brand-blue);
+  border-style: dashed;
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 14%, var(--sketch-card-paper));
+  box-shadow: 0 0 0 1.5px var(--sketch-brand-blue);
 }
 
 .wb-cell-head {
@@ -519,17 +1192,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .wb-cell-day-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
+  min-width: 19px;
+  height: 19px;
   padding: 0 4px;
   border-radius: 9999px;
-  font-size: var(--text-caption);
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--sketch-ink);
 }
@@ -540,17 +1215,32 @@
 }
 
 .wb-cell-quick-add {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  z-index: 2;
   opacity: 0;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
   border-radius: 9999px;
-  border: 1px solid var(--sketch-ink-border);
-  background-color: var(--sketch-paper);
+  border: 0.5px solid var(--sketch-ink-strong-border);
+  background-color: var(--sketch-card-paper);
+  color: var(--sketch-ink);
   font-size: 12px;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: opacity var(--duration-quick) ease, background-color var(--duration-quick) ease;
+}
+
+.wb-cell-quick-add:hover {
+  background-color: var(--sketch-primary-fill);
+  color: var(--sketch-primary-text);
+  border-color: var(--sketch-primary-fill);
 }
 
 .wb-calendar-cell:hover .wb-cell-quick-add,
@@ -562,30 +1252,127 @@
   font-size: 10px;
   color: var(--sketch-ink-muted);
   white-space: nowrap;
+  transition: opacity var(--duration-quick) ease;
+}
+
+.wb-calendar-cell:hover .wb-cell-plays {
+  opacity: 0.16;
 }
 
 .wb-cell-chip {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 5px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--sketch-ink-border);
-  background-color: var(--sketch-paper);
-  font-size: 11px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 0.5px solid var(--sketch-ink-faint);
+  background-color: color-mix(in srgb, var(--sketch-ink) 4.5%, transparent);
+  font-size: 10.5px;
   color: var(--sketch-ink);
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .wb-cell-chip[data-kind='scheduled'] {
   border-style: dashed;
-  background-color: var(--sketch-subtle-paper);
+  border-color: var(--sketch-ink-strong-border);
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 6%, transparent);
+}
+
+.wb-cell-chip[draggable='true'] {
+  cursor: grab;
+}
+
+.wb-cell-chip[draggable='true']:active {
+  cursor: grabbing;
 }
 
 .wb-cell-chip-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Allow 2-line readable chip title when a calendar day only has a single item */
+.wb-cell-entries[data-single='true'] .wb-cell-chip {
+  height: auto;
+  min-height: 20px;
+  padding: 3px 5px;
+  align-items: flex-start;
+}
+
+.wb-cell-entries[data-single='true'] .wb-cell-chip-title {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.28;
+}
+
+.wb-cell-overflow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 16px;
+  padding: 0 2px;
+  font-size: 10px;
+  color: var(--sketch-ink-muted);
+  flex-shrink: 0;
+}
+
+.wb-cell-overflow-logos {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wb-cell-overflow-count {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 2-Week Pipeline View */
+.wb-pipeline-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.wb-pipeline-day-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-card-paper);
+  cursor: pointer;
+  transition: border-color var(--duration-quick) ease, background-color var(--duration-quick) ease;
+}
+
+.wb-pipeline-day-row:hover {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-pipeline-day-row[data-selected='true'] {
+  border-color: var(--sketch-brand-blue);
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 7%, var(--sketch-card-paper));
+}
+
+.wb-pipeline-day-row[data-drop-target='true'] {
+  border-color: var(--sketch-brand-blue);
+  border-style: dashed;
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 14%, var(--sketch-card-paper));
 }
 
 .wb-legend-swatch {
@@ -610,6 +1397,94 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--sketch-ink-border);
   background-color: var(--sketch-card-paper);
+  transition:
+    border-color var(--duration-quick) ease,
+    background-color var(--duration-quick) ease;
+}
+
+.wb-schedule-entry-card:hover {
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-subtle-paper);
+}
+
+.wb-schedule-entry-card--compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+}
+
+.wb-schedule-entry-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.wb-schedule-entry-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--sketch-ink-muted);
+}
+
+.wb-schedule-entry-plat {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-schedule-entry-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sketch-ink);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.wb-schedule-entry-chevron {
+  color: var(--sketch-ink-muted);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.wb-schedule-entry-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--sketch-ink);
+}
+
+.wb-entry-thumb,
+.wb-list-thumb {
+  width: 40px;
+  height: 26px;
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 0.5px solid var(--sketch-ink-faint);
+  background-color: var(--sketch-subtle-paper);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wb-entry-thumb--lg {
+  width: 56px;
+  height: 34px;
+  border-radius: 6px;
+}
+
+.wb-entry-thumb img,
+.wb-list-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .wb-schedule-entry-card[data-kind='scheduled'] {

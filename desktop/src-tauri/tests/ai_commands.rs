@@ -22,7 +22,7 @@ use inchwise_desktop_lib::commands::environment::{
     EnvironmentProbeHost, ToolAvailability,
 };
 use inchwise_desktop_lib::commands::gateway::{
-    compute_tikhub_usage, refresh_account_data_with_store,
+    compute_tikhub_usage, refresh_account_data_with_store, RefreshMode,
 };
 use inchwise_desktop_lib::commands::media::get_media_playback_url_inner;
 use inchwise_desktop_lib::commands::scheduler::{
@@ -787,11 +787,20 @@ fn state_mutations_full_crud_guards_csv_schedules_and_benchmarks() {
     let renamed = store.rename_brand("BrandA", "BrandB").unwrap();
     assert!(renamed.iter().all(|a| a.brand == "BrandB"));
     assert!(!store.set_account_enabled(&acct2.id, false).unwrap().enabled);
+    store
+        .state_mut()
+        .set_works_fetched_day(&acct.id, "2026-11-20");
+    store.persist("test_works_fetched_day").unwrap();
 
     let tomb = store.delete_account_for_undo(&acct.id).unwrap();
     assert!(store.state().find_account(&acct.id).is_none());
+    assert!(!store.state().works_fetched_days().contains_key(&acct.id));
     let restored = store.restore_deleted_account(&tomb).unwrap();
     assert_eq!(restored.id, acct.id);
+    assert_eq!(
+        store.state().works_fetched_days().get(&acct.id),
+        Some(&"2026-11-20".to_string())
+    );
     assert_eq!(
         store.state().platform_bindings().get(&acct.id).unwrap().id,
         "123"
@@ -1242,6 +1251,7 @@ async fn gateway_router_refresh_youtube_bundle_and_credential_masking() {
         &router,
         &image_cache,
         &acct_id,
+        RefreshMode::Smart,
         |_, _, _, _| {},
     )
     .await
@@ -1256,7 +1266,7 @@ async fn gateway_router_refresh_youtube_bundle_and_credential_masking() {
             state_file: dir.path().join("state.json"),
             is_isolated_root: true,
         },
-        version: "4.0.0",
+        version: "1.0.0",
     };
     let usage = compute_tikhub_usage(&config).unwrap();
     assert_eq!(usage.used, 0);
@@ -1618,6 +1628,7 @@ async fn wechat_hidden_followers_and_models_error_envelope() {
         &router,
         &cache,
         &acct.id,
+        RefreshMode::Smart,
         |_, _, _, _| {},
     )
     .await
@@ -1949,6 +1960,8 @@ struct CountingSchedulerGateway {
     fail_account_id: Option<String>,
     profile_calls: Arc<AtomicUsize>,
     works_calls: Arc<AtomicUsize>,
+    stop_works: bool,
+    works_delay_ms: u64,
 }
 
 impl DataGateway for CountingSchedulerGateway {
@@ -2007,8 +2020,19 @@ impl DataGateway for CountingSchedulerGateway {
     ) -> BoxFuture<'a, Result<WorksPage, GatewayError>> {
         let wid = format!("work_{account_id}");
         let counter = Arc::clone(&self.works_calls);
+        let stop_works = self.stop_works;
+        let works_delay_ms = self.works_delay_ms;
         Box::pin(async move {
-            counter.fetch_add(1, Ordering::SeqCst);
+            if works_delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(works_delay_ms)).await;
+            }
+            let call_index = counter.fetch_add(1, Ordering::SeqCst);
+            if stop_works && call_index > 0 {
+                return Err(GatewayError::Network {
+                    gateway: GatewaySource::Monid,
+                    detail: "simulated mid-refresh failure".into(),
+                });
+            }
             Ok(WorksPage {
                 works: vec![GatewayWork {
                     id: wid,
@@ -2022,7 +2046,8 @@ impl DataGateway for CountingSchedulerGateway {
                     collects: None,
                     cover_url: None,
                 }],
-                next_cursor: None,
+                next_cursor: stop_works
+                    .then(|| WorksCursor(BTreeMap::from([("page".into(), "2".into())]))),
                 author_name: Some("Tester".into()),
                 author_avatar_url: None,
                 source: GatewaySource::Monid,
@@ -2150,6 +2175,8 @@ async fn remediation_scheduler_refresh_works_partial_followers_and_windows_versi
             fail_account_id: None,
             profile_calls: Arc::clone(&profile_calls),
             works_calls: Arc::clone(&works_calls),
+            stop_works: false,
+            works_delay_ms: 0,
         })),
         None,
     ));
@@ -2184,6 +2211,66 @@ async fn remediation_scheduler_refresh_works_partial_followers_and_windows_versi
         "work_1001"
     );
 
+    // 2b. A stopped refresh persists the first page, skips today's completion marker,
+    // emits the state update callback, and remains unsettled for a retry.
+    let partial_dir = tempfile::tempdir().unwrap();
+    let mut partial_store = WorkspaceStore::open(partial_dir.path(), true).unwrap();
+    let acct_partial = partial_store
+        .create_account("B1", "B站", "UpPartial", None, None, Some("1003"))
+        .unwrap();
+    let partial_store_mutex = Arc::new(Mutex::new(Some(partial_store)));
+    let partial_image_cache = Arc::new(RemoteImageCache::new(partial_dir.path()));
+    let partial_works_calls = Arc::new(AtomicUsize::new(0));
+    let partial_router = GatewayRouter::new(
+        DataSourcePreference::Monid,
+        Some(Arc::new(CountingSchedulerGateway {
+            fail_account_id: None,
+            profile_calls: Arc::new(AtomicUsize::new(0)),
+            works_calls: Arc::clone(&partial_works_calls),
+            stop_works: true,
+            works_delay_ms: 0,
+        })),
+        None,
+    );
+    let partial_events = Mutex::new(Vec::<String>::new());
+    let partial_outcome = execute_scheduler_refresh_works(
+        &partial_store_mutex,
+        None,
+        &partial_router,
+        &partial_image_cache,
+        &Mutex::new(HashSet::new()),
+        vec![acct_partial.id.clone()],
+        |reason, _| partial_events.lock().unwrap().push(reason.to_string()),
+    )
+    .await;
+    assert!(!partial_outcome.settled);
+    assert!(partial_outcome
+        .summary
+        .contains("simulated mid-refresh failure"));
+    assert_eq!(*partial_events.lock().unwrap(), vec!["scheduler_works"]);
+    let today = inchwise_desktop_lib::state::local_civil_day(Utc::now());
+    {
+        let guard = partial_store_mutex.lock().unwrap();
+        let partial_store = guard.as_ref().unwrap();
+        assert_eq!(
+            partial_store.state().follower_works(&acct_partial.id)[0]
+                .work
+                .id,
+            "work_1003"
+        );
+        assert!(!partial_store
+            .state()
+            .works_fetched_days()
+            .contains_key(&acct_partial.id));
+        assert_ne!(
+            partial_store
+                .state()
+                .works_fetched_days()
+                .get(&acct_partial.id),
+            Some(&today)
+        );
+    }
+
     // 3. Mid-day include_works toggle (false -> true) triggers genuine works refresh in DailyRefreshScheduler
     let events2 = Arc::new(Mutex::new(Vec::<String>::new()));
     let executor = Arc::new(BridgedTestSchedulerExecutor {
@@ -2208,7 +2295,7 @@ async fn remediation_scheduler_refresh_works_partial_followers_and_windows_versi
         .with_ymd_and_hms(2026, 11, 25, 2, 0, 0)
         .unwrap(); // 10:00 +08:00
     sched.tick_at_in_tz(morning, &tz).await;
-    assert_eq!(works_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(works_calls.load(Ordering::SeqCst), 1);
     assert_eq!(profile_calls.load(Ordering::SeqCst), 1);
 
     sched
@@ -2226,14 +2313,14 @@ async fn remediation_scheduler_refresh_works_partial_followers_and_windows_versi
     sched.tick_at_in_tz(afternoon, &tz).await;
     // Followers did NOT re-run, but works DID refresh!
     assert_eq!(profile_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(works_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(works_calls.load(Ordering::SeqCst), 2);
     let st = sched.status_snapshot_in_tz(afternoon, &tz).await;
     assert!(st.today_record.unwrap().works_done);
 
-    // 3b. Same-cycle manual trigger runs followers + works without double-fetching works
+    // 3b. Same-day manual trigger refreshes followers without fetching works twice
     sched.trigger_manual_at_in_tz(afternoon, &tz).await.unwrap();
     assert_eq!(profile_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(works_calls.load(Ordering::SeqCst), 4);
+    assert_eq!(works_calls.load(Ordering::SeqCst), 2);
 
     // 4. Partial failure in refresh_followers continues to remaining enabled bound accounts
     let acct2 = {
@@ -2249,6 +2336,8 @@ async fn remediation_scheduler_refresh_works_partial_followers_and_windows_versi
             fail_account_id: Some("1001".into()),
             profile_calls: Arc::clone(&profile_calls),
             works_calls: Arc::clone(&works_calls),
+            stop_works: false,
+            works_delay_ms: 0,
         })),
         None,
     );
@@ -2276,4 +2365,102 @@ async fn remediation_scheduler_refresh_works_partial_followers_and_windows_versi
             .id,
         "work_1002"
     );
+}
+
+#[tokio::test]
+async fn refresh_modes_fetch_and_skip_works_by_local_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(dir.path(), true).unwrap();
+    let account = store
+        .create_account("B1", "B站", "Up1", None, None, Some("1001"))
+        .unwrap();
+    let store_mutex = Mutex::new(Some(store));
+    let profile_calls = Arc::new(AtomicUsize::new(0));
+    let works_calls = Arc::new(AtomicUsize::new(0));
+    let router = GatewayRouter::new(
+        DataSourcePreference::Monid,
+        Some(Arc::new(CountingSchedulerGateway {
+            fail_account_id: None,
+            profile_calls: Arc::clone(&profile_calls),
+            works_calls: Arc::clone(&works_calls),
+            stop_works: false,
+            works_delay_ms: 0,
+        })),
+        None,
+    );
+    let image_cache = RemoteImageCache::new(dir.path());
+
+    let first = refresh_account_data_with_store(
+        &store_mutex,
+        None,
+        &router,
+        &image_cache,
+        &account.id,
+        RefreshMode::Smart,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(first.works_fetched);
+    assert!(!first.skipped_works_today);
+    assert_eq!(works_calls.load(Ordering::SeqCst), 1);
+
+    let today = inchwise_desktop_lib::state::local_civil_day(Utc::now());
+    assert_eq!(
+        store_mutex
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .state()
+            .works_fetched_days()
+            .get(&account.id),
+        Some(&today)
+    );
+
+    let second = refresh_account_data_with_store(
+        &store_mutex,
+        None,
+        &router,
+        &image_cache,
+        &account.id,
+        RefreshMode::Smart,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(!second.works_fetched);
+    assert!(second.skipped_works_today);
+    assert_eq!(works_calls.load(Ordering::SeqCst), 1);
+
+    let followers_only = refresh_account_data_with_store(
+        &store_mutex,
+        None,
+        &router,
+        &image_cache,
+        &account.id,
+        RefreshMode::FollowersOnly,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(!followers_only.works_fetched);
+    assert!(!followers_only.skipped_works_today);
+    assert_eq!(works_calls.load(Ordering::SeqCst), 1);
+
+    let forced = refresh_account_data_with_store(
+        &store_mutex,
+        None,
+        &router,
+        &image_cache,
+        &account.id,
+        RefreshMode::ForceWithWorks,
+        |_, _, _, _| {},
+    )
+    .await
+    .unwrap();
+    assert!(forced.works_fetched);
+    assert!(!forced.skipped_works_today);
+    assert_eq!(works_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(profile_calls.load(Ordering::SeqCst), 4);
 }

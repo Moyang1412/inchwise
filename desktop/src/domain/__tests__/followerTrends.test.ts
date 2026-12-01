@@ -591,4 +591,102 @@ describe('followerTrends domain calculations', () => {
     expect(milestone).not.toBeNull();
     expect(milestone?.streak).toBe(0);
   });
+
+  it('builds continuousTotals with baseline anchor for newly-bound accounts and carry-forward for lagging accounts without fake jumps', () => {
+    const snap = buildBaseSnapshot();
+    snap.accounts = [
+      {
+        id: 'acc-b',
+        brand: '主号',
+        platform: 'B站',
+        displayName: 'B站主号',
+        url: '',
+        enabled: true,
+        notes: '',
+        avatarUrl: null,
+      },
+      {
+        id: 'acc-xhs',
+        brand: '主号',
+        platform: '小红书',
+        displayName: '小红书主号',
+        url: '',
+        enabled: true,
+        notes: '',
+        avatarUrl: null,
+      },
+      {
+        id: 'acc-tt',
+        brand: '主号',
+        platform: 'TikTok',
+        displayName: 'TikTok新号',
+        url: '',
+        enabled: true,
+        notes: '',
+        avatarUrl: null,
+      },
+    ];
+
+    const mk = (id: string, accountId: string, date: string, followers: number) => ({
+      id,
+      accountId,
+      date,
+      followers,
+      views: null,
+      likes: null,
+      works: null,
+      source: 'manual',
+      capturedAt: `${date}T12:00:00Z`,
+      status: 'active' as const,
+      submittedBy: 'manual',
+      submittedAt: '',
+      decidedAt: '',
+      previousValuesNote: '',
+    });
+
+    snap.accountSnapshots = [
+      // B站 has Nov 24..27
+      mk('b1', 'acc-b', '2026-11-24', 50000),
+      mk('b2', 'acc-b', '2026-11-25', 51000),
+      mk('b3', 'acc-b', '2026-11-26', 52000),
+      mk('b4', 'acc-b', '2026-11-27', 52300),
+      // 小红书 has Nov 24..26 (lagging on today Nov 27)
+      mk('x1', 'acc-xhs', '2026-11-24', 30000),
+      mk('x2', 'acc-xhs', '2026-11-25', 30100),
+      mk('x3', 'acc-xhs', '2026-11-26', 30200),
+      // TikTok newly bound on Nov 26 with 5,000 existing followers
+      mk('t1', 'acc-tt', '2026-11-26', 5000),
+      mk('t2', 'acc-tt', '2026-11-27', 5010),
+    ];
+
+    const trend = computeFollowerTrend(snap, { days: 7, today: '2026-11-27' });
+    const i24 = trend.displayedDates.indexOf('2026-11-24');
+    const i25 = trend.displayedDates.indexOf('2026-11-25');
+    const i26 = trend.displayedDates.indexOf('2026-11-26');
+    const i27 = trend.displayedDates.indexOf('2026-11-27');
+
+    // Strict allTotals only had Nov 26 (1 single point -> previously couldn't draw a line!)
+    expect(trend.allTotals[i24]).toBeNull();
+    expect(trend.allTotals[i25]).toBeNull();
+    expect(trend.allTotals[i26]).toBe(87200);
+    expect(trend.allTotals[i27]).toBeNull();
+
+    // Continuous totals: TikTok anchored to 5000 before Nov 26 (zero fake cliff!), 小红书 carried forward on Nov 27
+    expect(trend.continuousTotals[i24]).toBe(85000);
+    expect(trend.continuousTotals[i25]).toBe(86100);
+    expect(trend.continuousTotals[i26]).toBe(87200);
+    expect(trend.continuousTotals[i27]).toBe(87510);
+    expect(trend.currentFollowers).toBe(87510);
+
+    // Daily deltas accurately reflect real growth without any fake +5000 TikTok cliff
+    expect(trend.continuousDailyDeltas[i25]).toBe(1100);
+    expect(trend.continuousDailyDeltas[i26]).toBe(1100);
+    expect(trend.continuousDailyDeltas[i27]).toBe(310);
+    expect(trend.continuousTodayDelta).toBe(310);
+
+    // Day metadata transparently tracks anchored & carried platforms
+    expect(trend.continuousDayMeta[i24].anchoredPlatforms).toEqual(['TikTok']);
+    expect(trend.continuousDayMeta[i26].exact).toBe(true);
+    expect(trend.continuousDayMeta[i27].carriedPlatforms).toEqual(['小红书']);
+  });
 });

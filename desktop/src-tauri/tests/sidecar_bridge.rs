@@ -62,7 +62,7 @@ fn make_isolated_config(root: &Path) -> AppConfig {
             state_file: root.join("state.json"),
             is_isolated_root: true,
         },
-        version: "4.0.0-test",
+        version: "1.0.0-test",
     }
 }
 

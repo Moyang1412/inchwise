@@ -202,4 +202,76 @@ describe('FI-14b SchedulePage & ScheduleModal', () => {
     expect(screen.queryByTestId('review-page')).not.toBeInTheDocument();
     expect(screen.getByTestId('schedule-page')).toBeInTheDocument();
   });
+
+  it('sorts same-day published videos strictly by highest views first in both grid and day panel', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    const today = getLocalTodayDay();
+
+    const accTt = (await bridge.invoke('create_account', {
+      input: { brand: '主品牌', platform: 'TikTok', displayName: 'TT号' },
+    })) as { id: string };
+    const accBili = (await bridge.invoke('create_account', {
+      input: { brand: '主品牌', platform: 'B站', displayName: 'B站号' },
+    })) as { id: string };
+    const accWx = (await bridge.invoke('create_account', {
+      input: { brand: '主品牌', platform: '视频号', displayName: '视频号' },
+    })) as { id: string };
+
+    bridge.seedFollowerWorks(accTt.id, [
+      {
+        id: 'w-tt-low',
+        title: '低播视频',
+        url: 'https://www.tiktok.com/@a/video/1',
+        publishedAt: `${today}T09:00:00Z`,
+        fetchedAt: `${today}T12:00:00Z`,
+        views: 111,
+        likes: 4,
+        comments: 0,
+        shares: 0,
+        collects: 0,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+    bridge.seedFollowerWorks(accBili.id, [
+      {
+        id: 'w-bili-top',
+        title: '最高播放爆款',
+        url: 'https://www.bilibili.com/video/BV1top',
+        publishedAt: `${today}T10:00:00Z`,
+        fetchedAt: `${today}T12:00:00Z`,
+        views: 3030000,
+        likes: 98000,
+        comments: 1200,
+        shares: 500,
+        collects: 20000,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+    bridge.seedFollowerWorks(accWx.id, [
+      {
+        id: 'w-wx-mid',
+        title: '中播视频',
+        url: 'https://channels.weixin.qq.com/v/2',
+        publishedAt: `${today}T11:00:00Z`,
+        fetchedAt: `${today}T12:00:00Z`,
+        views: 42900,
+        likes: 800,
+        comments: 30,
+        shares: 10,
+        collects: 100,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+
+    const snap = bridge.buildWorkspaceSnapshot();
+    const cal = buildCalendarData(snap, today.slice(0, 7), null, today);
+    const ordered = cal.dayMap.get(today) ?? [];
+    expect(ordered.map((e) => e.title)).toEqual(['最高播放爆款', '中播视频', '低播视频']);
+  });
 });

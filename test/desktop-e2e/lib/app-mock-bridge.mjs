@@ -1626,7 +1626,7 @@ export async function installAppMockBridge(page, { seed = {}, baseUrls = {}, loc
       async invoke(cmd, args = {}) {
         switch (cmd) {
           case 'ping': return 'pong';
-          case 'app_info': return { name: 'Inchwise Desktop', version: '4.0.0', platform: 'macos', arch: 'aarch64', rootDir: '/tmp/inchwise-e2e-isolated', isIsolatedRoot: true, stateSchemaVersion: 2 };
+          case 'app_info': return { name: 'Inchwise Desktop', version: '1.0.0', platform: 'macos', arch: 'aarch64', rootDir: '/tmp/inchwise-e2e-isolated', isIsolatedRoot: true, stateSchemaVersion: 2 };
           case 'workspace_startup_status': return { ready: true, startupError: null };
           case 'get_workspace_snapshot': return buildSnapshot();
           case 'get_safe_data_dir': return { rootDir: '/tmp/inchwise-e2e-isolated', backupsDir: '/tmp/inchwise-e2e-isolated/backups', isIsolatedRoot: true };

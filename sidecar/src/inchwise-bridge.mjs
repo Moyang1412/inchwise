@@ -21,6 +21,21 @@ export function runInchwiseCLI(config, cliArgs, { rootOverride } = {}) {
     maxBuffer: 10 * 1024 * 1024,
     ...(isWin ? { windowsHide: true } : {}),
   };
+  // The sidecar process receives INCHWISE_ROOT so it can resolve its own
+  // support files. Passing that environment variable through to the native
+  // CLI would turn an ordinary export into an isolated-workspace invocation.
+  // The native CLI deliberately rejects an isolated root that is the real
+  // user-data directory. Keep an explicit root override when one was asked
+  // for, and clear inherited root selectors for normal app data access.
+  const childEnv = { ...process.env };
+  if (effectiveRoot) {
+    childEnv.INCHWISE_ROOT = effectiveRoot;
+    delete childEnv.CUTLOOM_ROOT;
+  } else {
+    delete childEnv.INCHWISE_ROOT;
+    delete childEnv.CUTLOOM_ROOT;
+  }
+  execOpts.env = childEnv;
   if (isWin && /\.(cmd|bat)$/i.test(bin)) {
     const comspec = process.env.ComSpec || 'cmd.exe';
     return execFileSync(comspec, ['/d', '/s', '/c', bin, ...fullArgs], execOpts);

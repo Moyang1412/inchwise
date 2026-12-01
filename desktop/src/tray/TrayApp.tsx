@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   hideTrayCard,
+  isTauriRuntime,
+  listenIpc,
   openAccountFromTray,
   refreshAllAccounts,
   showMainWindow,
@@ -9,6 +11,7 @@ import {
   type GatewayRefreshProgressEvent,
 } from '../api';
 import {
+  CreatorAvatar,
   DeltaBadge,
   PlatformLogo,
   SketchButton,
@@ -54,7 +57,12 @@ export function TrayApp() {
     useState<GatewayRefreshProgressEvent | null>(null);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [isTrayPresented, setIsTrayPresented] = useState<boolean>(true);
+  const [openSeq, setOpenSeq] = useState<number>(0);
   const mountedRef = useRef(true);
+  const isPresentedRef = useRef(true);
+  const lastOpenAtRef = useRef<number>(0);
+  const syncTimerRef = useRef<number | null>(null);
 
   const syncPreferencesAndSnapshot = useCallback(() => {
     reloadPreferences();
@@ -63,14 +71,66 @@ export function TrayApp() {
     void refreshSnapshot();
   }, [reloadPreferences, refreshSnapshot]);
 
+  const scheduleSmoothSync = useCallback(
+    (delayMs: number) => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+      if (delayMs <= 0) {
+        syncTimerRef.current = null;
+        syncPreferencesAndSnapshot();
+        return;
+      }
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        if (mountedRef.current) {
+          syncPreferencesAndSnapshot();
+        }
+      }, delayMs);
+    },
+    [syncPreferencesAndSnapshot],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
+    const triggerOpen = (deferSync: boolean) => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      // Deduplicate paired `focus` + `tray://opened` events emitted during the same presentation
+      if (isPresentedRef.current && now - lastOpenAtRef.current < 160) {
+        return;
+      }
+      lastOpenAtRef.current = now;
+      isPresentedRef.current = true;
+      setIsTrayPresented(true);
+      setOpenSeq((seq) => seq + 1);
+      // Defer IPC refresh slightly in Tauri so the 210ms GPU drop-in spring runs at 60fps with zero jank
+      scheduleSmoothSync(deferSync ? 180 : 0);
+    };
+    const triggerClose = () => {
+      if (!isTauriRuntime()) return;
+      isPresentedRef.current = false;
+      setIsTrayPresented(false);
+    };
+
     const onFocus = () => {
-      syncPreferencesAndSnapshot();
+      if (isTauriRuntime()) {
+        if (!isPresentedRef.current) {
+          triggerOpen(true);
+        } else {
+          scheduleSmoothSync(160);
+        }
+      } else {
+        scheduleSmoothSync(0);
+      }
+    };
+    const onBlur = () => {
+      triggerClose();
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        syncPreferencesAndSnapshot();
+        scheduleSmoothSync(isTauriRuntime() ? 180 : 0);
+      } else {
+        triggerClose();
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -80,6 +140,7 @@ export function TrayApp() {
     };
 
     window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('keydown', onKeyDown);
     const stopSystemTheme = subscribeSystemTheme(() => {
@@ -88,6 +149,9 @@ export function TrayApp() {
     });
     let cancelled = false;
     let stopBackendTheme: (() => void) | undefined;
+    let stopTrayOpened: (() => void) | undefined;
+    let stopTrayClosed: (() => void) | undefined;
+
     void subscribeSystemThemeChanged((payload) => {
       applyBackendSystemTheme(payload.theme);
       const latest = readUiPreferences();
@@ -102,16 +166,43 @@ export function TrayApp() {
       }
     });
 
+    if (isTauriRuntime()) {
+      void listenIpc<void>('tray://opened', () => {
+        if (mountedRef.current) {
+          triggerOpen(true);
+        }
+      }).then((unlisten) => {
+        if (cancelled) unlisten();
+        else stopTrayOpened = unlisten;
+      });
+
+      void listenIpc<void>('tray://closed', () => {
+        if (mountedRef.current) {
+          triggerClose();
+        }
+      }).then((unlisten) => {
+        if (cancelled) unlisten();
+        else stopTrayClosed = unlisten;
+      });
+    }
+
     return () => {
       mountedRef.current = false;
       cancelled = true;
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('keydown', onKeyDown);
       stopSystemTheme();
       stopBackendTheme?.();
+      stopTrayOpened?.();
+      stopTrayClosed?.();
     };
-  }, [syncPreferencesAndSnapshot]);
+  }, [scheduleSmoothSync]);
 
   const trend = useMemo(
     () =>
@@ -155,7 +246,8 @@ export function TrayApp() {
     return partials.reduce((sum, val) => sum + val, 0);
   }, [trend.platformSeries]);
 
-  const heroTodayDelta = trend.todayDelta ?? partialTodayDelta;
+  const heroTodayDelta =
+    trend.todayDelta ?? trend.continuousTodayDelta ?? partialTodayDelta;
 
   const laggingSummary = useMemo(() => {
     if (trend.laggingAccounts.length === 0) {
@@ -223,15 +315,20 @@ export function TrayApp() {
           setRefreshProgress(ev);
         }
       });
-      const result = await refreshAllAccounts();
+      const result = await refreshAllAccounts('smart');
       await refreshSnapshot();
       if (mountedRef.current) {
         const failedCount = Object.keys(result.errors ?? {}).length;
         const updatedCount = result.updatedCount;
+        const skippedOnly =
+          updatedCount > 0 &&
+          (result.results ?? []).every((r) => r.skippedWorksToday);
         if (failedCount > 0 && updatedCount === 0) {
           setRefreshError(`刷新失败 (${failedCount})`);
         } else if (failedCount > 0) {
           setRefreshMessage(`已更新 ${updatedCount} 个，失败 ${failedCount} 个`);
+        } else if (skippedOnly) {
+          setRefreshMessage(`已秒刷 ${updatedCount} 个账号粉丝`);
         } else {
           setRefreshMessage(`已刷新 ${updatedCount} 个账号`);
         }
@@ -261,7 +358,10 @@ export function TrayApp() {
 
   return (
     <div className="tray-viewport" data-testid="tray-card-root">
-      <div className="tray-shell">
+      <div
+        key={isTrayPresented ? `open-${openSeq}` : 'closed'}
+        className={isTrayPresented ? 'tray-shell tray-shell--open' : 'tray-shell tray-shell--closed'}
+      >
         <div className="tray-dot-band" aria-hidden="true" />
         <div className="tray-content">
           {trend.availableBrands.length > 1 ? (
@@ -314,8 +414,8 @@ export function TrayApp() {
               {heroTodayDelta !== null ? (
                 <DeltaBadge
                   delta={heroTodayDelta}
-                  prefix="今日 "
-                  variant="hatched"
+                  prefix="今天 "
+                  variant="pill"
                   size="sm"
                 />
               ) : (
@@ -371,7 +471,11 @@ export function TrayApp() {
                   .join('、');
 
                 return (
-                  <div key={series.platform} className="tray-row-wrap">
+                  <div
+                    key={series.platform}
+                    className="tray-row-wrap"
+                    style={{ '--row-i': index } as CSSProperties}
+                  >
                     <button
                       type="button"
                       className="tray-row"
@@ -387,7 +491,16 @@ export function TrayApp() {
                       data-testid={`tray-platform-row-${series.platform}`}
                     >
                       <span className="tray-row-platform">
-                        <PlatformLogo platform={series.platform} size={16} />
+                        {primaryAccount?.avatarUrl ? (
+                          <CreatorAvatar
+                            avatarUrl={primaryAccount.avatarUrl}
+                            label={primaryAccount.displayName || series.platform}
+                            size={20}
+                            platformBadge={series.platform}
+                          />
+                        ) : (
+                          <PlatformLogo platform={series.platform} size={16} />
+                        )}
                         <span className="tray-row-names">
                           <span className="tray-row-title">
                             {series.platform}
@@ -400,10 +513,13 @@ export function TrayApp() {
                         </span>
                       </span>
 
-                      <TraySparkline
-                        points={series.points}
-                        color={getPlatformChartColor(series.platform)}
-                      />
+                      <span className="tray-spark-wrap">
+                        <TraySparkline
+                          points={series.points}
+                          color={getPlatformChartColor(series.platform)}
+                          width={60}
+                        />
+                      </span>
 
                       <span className="tray-row-followers">
                         <TabularNumber

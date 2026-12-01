@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   formatCompactNumber,
   LineArtEmptyState,
   PlatformLogo,
   SketchButton,
-  SketchCard,
 } from '../sketchbook';
 import {
   formatSelectedDayHeading,
@@ -17,6 +16,7 @@ import {
 export interface ScheduleDayPanelProps {
   daySummary: CalendarDaySummary;
   todayDay: string;
+  resizer?: ReactNode;
   onSelectDay: (day: string) => void;
   onCreateOnDay: (day: string) => void;
   onOpenPublishedInReview: (accountId: string, workId: string) => void;
@@ -27,6 +27,7 @@ export interface ScheduleDayPanelProps {
 export function ScheduleDayPanel({
   daySummary,
   todayDay,
+  resizer,
   onSelectDay,
   onCreateOnDay,
   onOpenPublishedInReview,
@@ -36,10 +37,12 @@ export function ScheduleDayPanel({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [failedThumbs, setFailedThumbs] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     setConfirmDeleteId(null);
     setDeleteError(null);
+    setFailedThumbs(new Set());
   }, [daySummary.day]);
 
   const heading = formatSelectedDayHeading(daySummary.day, todayDay);
@@ -79,36 +82,62 @@ export function ScheduleDayPanel({
     }
   };
 
+  const isDenseDay = daySummary.entries.length > 3;
+
   const renderEntry = (entry: CalendarDayEntry) => {
     if (entry.kind === 'published') {
       const metric =
         entry.views !== null
-          ? `播放 ${formatCompactNumber(entry.views)}`
+          ? `▶ ${formatCompactNumber(entry.views)}`
           : entry.likes !== null
             ? `${formatCompactNumber(entry.likes)} 赞`
             : '已发布';
+      const showThumb = Boolean(entry.coverUrl) && !failedThumbs.has(entry.id);
       return (
         <button
           key={entry.id}
           type="button"
-          className="wb-schedule-entry-card"
+          className="wb-schedule-entry-card wb-schedule-entry-card--compact"
           data-kind="published"
           data-testid={`day-published-${entry.workId}`}
+          title={entry.title}
           onClick={() => onOpenPublishedInReview(entry.accountId, entry.workId)}
           style={{ textAlign: 'left', width: '100%' }}
         >
-          <div className="wb-toolbar-row">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-              <PlatformLogo platform={entry.platform} size={14} />
-              <span style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>
-                {entry.platform} · {entry.brand}
+          {showThumb ? (
+            <span className="wb-entry-thumb" aria-hidden="true">
+              <img
+                src={entry.coverUrl!}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setFailedThumbs((prev) => new Set(prev).add(entry.id))}
+              />
+            </span>
+          ) : null}
+          <span className="wb-schedule-entry-body">
+            <span className="wb-schedule-entry-meta">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                <PlatformLogo platform={entry.platform} size={13} />
+                <span className="wb-schedule-entry-plat">
+                  {entry.platform} · {entry.brand}
+                </span>
+              </span>
+              <span className="wb-schedule-entry-right tabular-nums">
+                <span>{metric}</span>
+                <span className="wb-schedule-entry-chevron" aria-hidden="true">
+                  ›
+                </span>
               </span>
             </span>
-            <span className="sketch-badge sketch-badge--ok tabular-nums">{metric}</span>
-          </div>
-          <strong style={{ fontSize: 'var(--text-body)' }}>{entry.title}</strong>
-          <span style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>
-            点击去复盘 →
+            <strong
+              className={
+                isDenseDay
+                  ? 'wb-schedule-entry-title wb-line-clamp-1'
+                  : 'wb-schedule-entry-title wb-line-clamp-2'
+              }
+            >
+              {entry.title}
+            </strong>
           </span>
         </button>
       );
@@ -121,6 +150,7 @@ export function ScheduleDayPanel({
         className="wb-schedule-entry-card"
         data-kind="scheduled"
         data-testid={`day-scheduled-${entry.scheduleId}`}
+        title={entry.title}
       >
         <div className="wb-toolbar-row">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -132,10 +162,13 @@ export function ScheduleDayPanel({
           <span className="sketch-badge sketch-badge--muted">{entry.status}</span>
         </div>
 
-        <strong style={{ fontSize: 'var(--text-body)' }}>{entry.title}</strong>
+        <strong className="wb-schedule-entry-title wb-line-clamp-2">{entry.title}</strong>
 
         {isConfirming ? (
-          <div className="sketch-feedback sketch-feedback--error" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div
+            className="sketch-feedback sketch-feedback--error"
+            style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+          >
             <span>删除排期「{entry.title}」？删除后不会影响已发布的视频记录。</span>
             <div className="wb-inline-actions">
               <SketchButton
@@ -185,87 +218,94 @@ export function ScheduleDayPanel({
   };
 
   return (
-    <aside className="wb-detail-panel" aria-label="当日排期详情" data-testid="schedule-day-panel">
-      <SketchCard variant="raised">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div>
-            <h2
-              style={{ margin: 0, fontSize: 'var(--text-page-title)', fontWeight: 700 }}
-              data-testid="schedule-day-heading"
-            >
-              {heading}
-            </h2>
-            <p
-              className="tabular-nums"
-              style={{ margin: '4px 0 0', fontSize: 'var(--text-secondary)', color: 'var(--sketch-ink-muted)' }}
-              data-testid="schedule-day-meta"
-            >
-              {metaText}
-            </p>
+    <aside
+      className="wb-schedule-day-pane"
+      aria-label="当日排期详情"
+      data-testid="schedule-day-panel"
+    >
+      {resizer}
+      <div className="wb-schedule-day-head">
+        <h2
+          style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}
+          data-testid="schedule-day-heading"
+        >
+          {heading}
+        </h2>
+        <p
+          className="tabular-nums"
+          style={{ margin: '3px 0 0', fontSize: '12px', color: 'var(--sketch-ink-muted)' }}
+          data-testid="schedule-day-meta"
+        >
+          {metaText}
+        </p>
+      </div>
+
+      <div className="wb-schedule-day-scroll sketch-scrollable">
+        {deleteError ? (
+          <div
+            className="sketch-feedback sketch-feedback--error"
+            role="alert"
+            data-testid="schedule-delete-error"
+          >
+            {deleteError}
           </div>
+        ) : null}
 
-          {deleteError ? (
-            <div className="sketch-feedback sketch-feedback--error" role="alert" data-testid="schedule-delete-error">
-              {deleteError}
-            </div>
-          ) : null}
+        {daySummary.entries.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {daySummary.entries.map(renderEntry)}
+            <SketchButton
+              variant="quiet"
+              size="sm"
+              fullWidth
+              onClick={() => onCreateOnDay(daySummary.day)}
+              data-testid="schedule-day-add-btn"
+            >
+              + 在此日新建排期
+            </SketchButton>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <LineArtEmptyState
+              art="day"
+              title={isFuture ? '这一天还没有排期' : '这一天没有发布记录'}
+              subtitle="点下面按钮记录发布计划，也可从月历拖拽排期卡片改期。"
+              action={{
+                label: '在此日新建排期',
+                onClick: () => onCreateOnDay(daySummary.day),
+                prominent: true,
+              }}
+            />
 
-          {daySummary.entries.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {daySummary.entries.map(renderEntry)}
-              <SketchButton
-                variant="quiet"
-                size="sm"
-                fullWidth
-                onClick={() => onCreateOnDay(daySummary.day)}
-                data-testid="schedule-day-add-btn"
-              >
-                + 在此日新建排期
-              </SketchButton>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <LineArtEmptyState
-                art="day"
-                title={isFuture ? '这一天还没有排期' : '这一天没有发布记录'}
-                subtitle="点下面按钮记录发布计划，发出后会自动对账。"
-                action={{
-                  label: '在此日新建排期',
-                  onClick: () => onCreateOnDay(daySummary.day),
-                  prominent: true,
-                }}
-              />
-
-              {daySummary.nearestPrevDay || daySummary.nearestNextDay ? (
-                <div className="wb-toolbar-row">
-                  {daySummary.nearestPrevDay ? (
-                    <SketchButton
-                      variant="quiet"
-                      size="sm"
-                      onClick={() => onSelectDay(daySummary.nearestPrevDay!)}
-                      data-testid="schedule-jump-prev-day"
-                    >
-                      ← 上一次 {formatShortMonthDay(daySummary.nearestPrevDay)}
-                    </SketchButton>
-                  ) : (
-                    <span />
-                  )}
-                  {daySummary.nearestNextDay ? (
-                    <SketchButton
-                      variant="quiet"
-                      size="sm"
-                      onClick={() => onSelectDay(daySummary.nearestNextDay!)}
-                      data-testid="schedule-jump-next-day"
-                    >
-                      下一次 {formatShortMonthDay(daySummary.nearestNextDay)} →
-                    </SketchButton>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
-      </SketchCard>
+            {daySummary.nearestPrevDay || daySummary.nearestNextDay ? (
+              <div className="wb-toolbar-row">
+                {daySummary.nearestPrevDay ? (
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => onSelectDay(daySummary.nearestPrevDay!)}
+                    data-testid="schedule-jump-prev-day"
+                  >
+                    ← 上一次 {formatShortMonthDay(daySummary.nearestPrevDay)}
+                  </SketchButton>
+                ) : (
+                  <span />
+                )}
+                {daySummary.nearestNextDay ? (
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => onSelectDay(daySummary.nearestNextDay!)}
+                    data-testid="schedule-jump-next-day"
+                  >
+                    下一次 {formatShortMonthDay(daySummary.nearestNextDay)} →
+                  </SketchButton>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
     </aside>
   );
 }

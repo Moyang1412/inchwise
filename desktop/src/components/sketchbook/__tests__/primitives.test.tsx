@@ -167,13 +167,17 @@ describe('Sketchbook design system primitives (FI-11a)', () => {
     expect(onConfigure).toHaveBeenCalledTimes(1);
   });
 
-  it('aligns NavGlyphTile today golden-angle dots and keeps TikTok border inside 0..100 viewBox', () => {
-    const { container: tileContainer } = render(<NavGlyphTile tab="today" active />);
-    const circles = tileContainer.querySelectorAll('circle');
-    expect(circles).toHaveLength(9);
-    // n=1 point from BrandGlyphs.swift:80-83 with svgY = 22 - swiftY
-    expect(circles[1].getAttribute('cx')).toBe('9.49');
-    expect(circles[1].getAttribute('cy')).toBe('9.62');
+  it('renders borderless Apple HIG SF-Symbols NavGlyphTile glyphs and keeps TikTok border inside 0..100 viewBox', () => {
+    for (const tab of ['today', 'schedule', 'review', 'accounts', 'benchmarks', 'settings'] as const) {
+      const { container, unmount } = render(<NavGlyphTile tab={tab} active />);
+      const svg = container.querySelector('svg');
+      expect(svg).toHaveAttribute('viewBox', '0 0 18 18');
+      expect(svg).toHaveAttribute('data-active', 'true');
+      expect(svg).toHaveAttribute('data-nav-glyph', tab);
+      // No heavy boxed outer tile frame (x="0.75" width="20.5")
+      expect(container.querySelector('rect[width="20.5"]')).toBeNull();
+      unmount();
+    }
 
     const { container: logoContainer } = render(<PlatformLogo platform="TikTok" size={22} />);
     const rimRect = logoContainer.querySelectorAll('rect')[1];

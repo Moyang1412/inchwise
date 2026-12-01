@@ -54,7 +54,9 @@ fn quote_large_json_integers(raw: &str) -> String {
 
         // Check for unquoted numeric token starting with optional '-' and ASCII digit.
         let prev_is_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-        if !prev_is_ident && (b.is_ascii_digit() || (b == b'-' && i + 1 < len && bytes[i + 1].is_ascii_digit())) {
+        if !prev_is_ident
+            && (b.is_ascii_digit() || (b == b'-' && i + 1 < len && bytes[i + 1].is_ascii_digit()))
+        {
             let start = i;
             if bytes[i] == b'-' {
                 i += 1;
@@ -67,8 +69,7 @@ fn quote_large_json_integers(raw: &str) -> String {
             let is_float_or_exp = i < len && matches!(bytes[i], b'.' | b'e' | b'E');
             if is_float_or_exp {
                 while i < len
-                    && (bytes[i].is_ascii_alphanumeric()
-                        || matches!(bytes[i], b'.' | b'+' | b'-'))
+                    && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'.' | b'+' | b'-'))
                 {
                     i += 1;
                 }
@@ -173,10 +174,9 @@ pub fn truthy(value: Option<&Value>) -> bool {
             .or_else(|| n.as_u64().map(|u| u != 0))
             .or_else(|| n.as_f64().map(|f| f != 0.0))
             .unwrap_or(false),
-        Some(Value::String(s)) => matches!(
-            s.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes"
-        ),
+        Some(Value::String(s)) => {
+            matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+        }
         _ => false,
     }
 }
@@ -305,9 +305,10 @@ pub fn extract_author_name(payload: &Value) -> Option<String> {
     for row in rows_recursive(payload) {
         for key in ["author", "user", "owner", "user_info", "contact"] {
             if let Some(author) = row.get(key).and_then(|v| v.as_object()) {
-                if let Some(name) = text(author, &["nickname", "nickName", "uname", "name", "title"])
-                    .map(|s| strip_markup(&s))
-                    .filter(|s| !s.is_empty())
+                if let Some(name) =
+                    text(author, &["nickname", "nickName", "uname", "name", "title"])
+                        .map(|s| strip_markup(&s))
+                        .filter(|s| !s.is_empty())
                 {
                     return Some(name);
                 }
@@ -473,8 +474,8 @@ pub fn wechat_work_cover(row: &Map<String, Value>) -> Option<Url> {
             return Some(direct);
         }
     }
-    if let Some(media_cover) =
-        wechat_media_cover(row.get("media")).or_else(|| wechat_media_cover(desc.and_then(|d| d.get("media"))))
+    if let Some(media_cover) = wechat_media_cover(row.get("media"))
+        .or_else(|| wechat_media_cover(desc.and_then(|d| d.get("media"))))
     {
         return Some(media_cover);
     }
@@ -658,7 +659,14 @@ pub fn parse_account_candidates(platform: Platform, payload: &Value) -> Vec<Gate
         Platform::YouTube => &["channel_id"],
         Platform::WeChatChannels | Platform::X | Platform::Instagram => &[],
     };
-    let name_keys = ["nickname", "nickName", "nick_name", "uname", "name", "title"];
+    let name_keys = [
+        "nickname",
+        "nickName",
+        "nick_name",
+        "uname",
+        "name",
+        "title",
+    ];
     let handle_keys = [
         "handle",
         "unique_id",
@@ -755,7 +763,9 @@ pub fn parse_followers(platform: Platform, payload: &Value) -> Result<i64, Gatew
         Platform::TikTok => &["followerCount", "follower_count", "fans"],
         Platform::Xiaohongshu => &["fans", "fans_count", "fansCount", "fans_num"],
         Platform::WeChatChannels => &["fans_count", "fansCount", "follower_count", "fans"],
-        Platform::X | Platform::Instagram => return Err(GatewayError::UnsupportedPlatform(platform)),
+        Platform::X | Platform::Instagram => {
+            return Err(GatewayError::UnsupportedPlatform(platform))
+        }
     };
 
     let mut saw_zero = false;
@@ -879,7 +889,8 @@ pub fn work_date(
                 if secs <= 4_102_444_800.0 {
                     let whole = secs.trunc() as i64;
                     let nanos = ((secs.fract()) * 1_000_000_000.0).round() as u32;
-                    if let Some(dt) = DateTime::<Utc>::from_timestamp(whole, nanos.min(999_999_999)) {
+                    if let Some(dt) = DateTime::<Utc>::from_timestamp(whole, nanos.min(999_999_999))
+                    {
                         return Some(dt);
                     }
                 }
@@ -891,7 +902,13 @@ pub fn work_date(
         return Some(dt.with_timezone(&Utc));
     }
 
-    for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d", "%Y%m%d"] {
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+        "%Y/%m/%d",
+        "%Y%m%d",
+    ] {
         if let Ok(ndt) = NaiveDateTime::parse_from_str(&raw, fmt) {
             return Local
                 .from_local_datetime(&ndt)
@@ -1036,9 +1053,7 @@ fn tiktok_work_share_url(
         .get("author")
         .and_then(|v| v.as_object())
         .or_else(|| item.get("author").and_then(|v| v.as_object()))?;
-    let handle = text(author, &["unique_id", "uniqueId"])?
-        .trim()
-        .to_string();
+    let handle = text(author, &["unique_id", "uniqueId"])?.trim().to_string();
     if handle.is_empty() {
         return None;
     }
@@ -1070,14 +1085,12 @@ fn work_cover(row: &Map<String, Value>, platform: Platform) -> Option<Url> {
     }
 }
 
-pub fn parse_works(
-    platform: Platform,
-    payload: &Value,
-    now: DateTime<Utc>,
-) -> Vec<GatewayWork> {
+pub fn parse_works(platform: Platform, payload: &Value, now: DateTime<Utc>) -> Vec<GatewayWork> {
     let (id_keys, title_keys, date_keys): (&[&str], &[&str], &[&str]) = match platform {
         Platform::Bilibili => (&["bvid"], &["title"], &["created", "pubdate", "ctime"]),
-        Platform::Douyin | Platform::TikTok => (&["aweme_id"], &["desc", "title"], &["create_time"]),
+        Platform::Douyin | Platform::TikTok => {
+            (&["aweme_id"], &["desc", "title"], &["create_time"])
+        }
         Platform::Xiaohongshu => (
             &["note_id", "noteId"],
             &["display_title", "displayTitle", "title", "desc"],
@@ -1311,11 +1324,7 @@ pub fn parse_next_works_cursor(platform: Platform, payload: &Value) -> Option<Wo
             if !truthy(holder.get("has_more")) {
                 return None;
             }
-            let last = holder
-                .get("notes")?
-                .as_array()?
-                .last()?
-                .as_object()?;
+            let last = holder.get("notes")?.as_array()?.last()?.as_object()?;
             let cursor = text(last, &["cursor"])?;
             if cursor.is_empty() {
                 return None;
@@ -1346,8 +1355,8 @@ pub fn parse_next_works_cursor(platform: Platform, payload: &Value) -> Option<Wo
                 if !has_more {
                     continue;
                 }
-                if let Some(cursor) = text(holder, &["last_buffer", "lastBuffer"])
-                    .filter(|s| !s.is_empty())
+                if let Some(cursor) =
+                    text(holder, &["last_buffer", "lastBuffer"]).filter(|s| !s.is_empty())
                 {
                     map.insert("last_buffer".to_string(), cursor);
                     return Some(WorksCursor(map));
@@ -1380,8 +1389,8 @@ pub fn has_tikhub_inner_error(platform: Option<Platform>, row: &Map<String, Valu
         }
     }
     if platform == Some(Platform::TikTok) {
-        let sc = non_bool_i64(row.get("statusCode"))
-            .or_else(|| non_bool_i64(row.get("status_code")));
+        let sc =
+            non_bool_i64(row.get("statusCode")).or_else(|| non_bool_i64(row.get("status_code")));
         if let Some(code) = sc {
             if code != 0 && code != 200 {
                 return true;
@@ -1409,12 +1418,12 @@ pub fn parse_work_detail(
     source: GatewaySource,
     now: DateTime<Utc>,
 ) -> Result<GatewayWorkDetail, GatewayError> {
-    let unavailable = || GatewayError::Message(
-        format!(
+    let unavailable = || {
+        GatewayError::Message(format!(
             "{} 未返回可读的作品详情。作品可能已删除、受限，或平台暂未提供数据。",
             source.display_name()
-        ),
-    );
+        ))
+    };
     let root_obj = root.as_object().ok_or_else(unavailable)?;
     if root_obj.is_empty() || has_tikhub_inner_error(Some(platform), root_obj) {
         return Err(unavailable());
@@ -1451,7 +1460,8 @@ pub fn parse_work_detail(
                 .and_then(|a| text(a, &["nickname"]))
                 .or_else(|| text(picked, &["author"]));
             author_id = author_row.and_then(|a| text(a, &["sec_uid", "sec_user_id"]));
-            author_handle = author_row.and_then(|a| text(a, &["unique_id", "uniqueId", "short_id"]));
+            author_handle =
+                author_row.and_then(|a| text(a, &["unique_id", "uniqueId", "short_id"]));
             author_avatar_url = author_row.and_then(extract_avatar).map(|u| u.to_string());
             let video = picked.get("video").and_then(|v| v.as_object());
             cover_url = video
@@ -1619,12 +1629,17 @@ pub fn parse_work_detail(
         }
         Platform::YouTube => {
             let cid = text(root_obj, &["channel_id", "channelId"]);
-            if cid.is_none() && root_obj.get("video_id").is_none() && root_obj.get("title").is_none()
+            if cid.is_none()
+                && root_obj.get("video_id").is_none()
+                && root_obj.get("title").is_none()
             {
                 return Err(unavailable());
             }
             item = root_obj.clone();
-            author = text(root_obj, &["channel_name", "author", "channel_title", "name"]);
+            author = text(
+                root_obj,
+                &["channel_name", "author", "channel_title", "name"],
+            );
             author_id = cid;
             author_handle = text(root_obj, &["channel_handle", "handle"]);
             author_avatar_url = extract_avatar(root_obj).map(|u| u.to_string());
@@ -1671,7 +1686,11 @@ pub fn parse_work_detail(
         .map(str::to_string);
     let raw_title = text(&item, &["title", "short_title", "preview_title"])
         .or(first_desc_line)
-        .or_else(|| author.as_ref().map(|a| format!("{a}的{}作品", platform.as_str())))
+        .or_else(|| {
+            author
+                .as_ref()
+                .map(|a| format!("{a}的{}作品", platform.as_str()))
+        })
         .ok_or_else(unavailable)?;
     let title: String = raw_title.chars().take(160).collect();
 
@@ -1716,7 +1735,8 @@ pub fn redact_sensitive(message: &str, secrets: &[&str]) -> String {
     for term in terms {
         if term.len() <= 4 && term.is_ascii() {
             let escaped = regex::escape(&term);
-            if let Ok(re) = Regex::new(&format!(r"(?i)(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])")) {
+            if let Ok(re) = Regex::new(&format!(r"(?i)(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])"))
+            {
                 out = re.replace_all(&out, "[已省略]").into_owned();
             }
         } else {
@@ -1728,8 +1748,7 @@ pub fn redact_sensitive(message: &str, secrets: &[&str]) -> String {
     }
 
     static URL_RE: OnceLock<Regex> = OnceLock::new();
-    let url_re = URL_RE
-        .get_or_init(|| Regex::new(r#"(?i)https?://[^\s<>\"'，。；]+"#).unwrap());
+    let url_re = URL_RE.get_or_init(|| Regex::new(r#"(?i)https?://[^\s<>\"'，。；]+"#).unwrap());
     out = url_re.replace_all(&out, "[链接已省略]").into_owned();
 
     static CRED_RE: OnceLock<Regex> = OnceLock::new();
@@ -1761,10 +1780,7 @@ mod tests {
         }
 
         let ok = preserve_large_json_integers(r#"{"id":18446744073709551616}"#).unwrap();
-        assert_eq!(
-            ok["id"],
-            Value::String("18446744073709551616".to_string())
-        );
+        assert_eq!(ok["id"], Value::String("18446744073709551616".to_string()));
     }
 
     #[test]

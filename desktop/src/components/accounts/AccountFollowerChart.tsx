@@ -170,28 +170,47 @@ export function AccountFollowerChart({
           points={polyline}
         />
 
-        {points.map((pt, idx) => (
-          <g
-            key={pt.snap.id}
-            tabIndex={0}
-            role="button"
-            aria-label={`${pt.snap.date} 粉丝 ${pt.snap.followers}`}
-            onMouseEnter={() => setHoveredIdx(idx)}
-            onFocus={() => setHoveredIdx(idx)}
-            onBlur={() => setHoveredIdx(null)}
-            style={{ cursor: 'pointer' }}
-          >
-            <circle cx={pt.x} cy={pt.y} r="25" fill="transparent" />
-            <circle
-              cx={pt.x}
-              cy={pt.y}
-              r={hoveredIdx === idx ? 4.5 : 3}
-              fill="var(--sketch-card-paper)"
-              stroke={color}
-              strokeWidth="2"
-            />
-          </g>
-        ))}
+        {hovered ? (
+          <line
+            x1={hovered.x}
+            y1={top}
+            x2={hovered.x}
+            y2={bottom}
+            stroke={color}
+            strokeOpacity="0.4"
+            strokeDasharray="3 3"
+            strokeWidth="1.2"
+          />
+        ) : null}
+
+        {points.map((pt, idx) => {
+          const isHovered = hoveredIdx === idx;
+          const isTerminal = hoveredIdx === null && idx === points.length - 1;
+          return (
+            <g
+              key={pt.snap.id}
+              tabIndex={0}
+              role="button"
+              aria-label={`${pt.snap.date} 粉丝 ${pt.snap.followers}`}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onFocus={() => setHoveredIdx(idx)}
+              onBlur={() => setHoveredIdx(null)}
+              style={{ cursor: 'pointer', outline: 'none' }}
+            >
+              <circle cx={pt.x} cy={pt.y} r="25" fill="transparent" />
+              {isHovered || isTerminal ? (
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={isHovered ? 4.5 : 3.5}
+                  fill={color}
+                  stroke="var(--sketch-card-paper)"
+                  strokeWidth="2"
+                />
+              ) : null}
+            </g>
+          );
+        })}
 
         <text x={left} y={h - 6} fontSize="10" fill="var(--sketch-ink-muted)">
           {formatMonthDay(ordered[0].date)}

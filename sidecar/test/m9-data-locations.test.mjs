@@ -57,6 +57,33 @@ test('the default bridge invocation leaves root selection to the app', () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('the default bridge does not leak the sidecar root selector into the native CLI', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-bridge-env-'));
+  const previous = process.env.INCHWISE_ROOT;
+  const previousCutLoom = process.env.CUTLOOM_ROOT;
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.INCHWISE_ROOT;
+    else process.env.INCHWISE_ROOT = previous;
+    if (previousCutLoom === undefined) delete process.env.CUTLOOM_ROOT;
+    else process.env.CUTLOOM_ROOT = previousCutLoom;
+  });
+  process.env.INCHWISE_ROOT = path.join(root, 'real-user-data');
+  process.env.CUTLOOM_ROOT = path.join(root, 'legacy-user-data');
+
+  if (process.platform === 'win32') {
+    const capture = path.join(root, 'capture.cmd');
+    fs.writeFileSync(capture, '@echo off\necho root=%INCHWISE_ROOT%\necho cutloom=%CUTLOOM_ROOT%\n');
+    const output = runInchwiseCLI({ inchwiseBin: capture, inchwiseRoot: '' }, ['--export', 'accounts']);
+    assert.deepEqual(output.trim().split(/\r?\n/), ['root=', 'cutloom=']);
+  } else {
+    const capture = path.join(root, 'capture');
+    fs.writeFileSync(capture, '#!/bin/sh\nprintf "root=%s\\n" "${INCHWISE_ROOT-}"\nprintf "cutloom=%s\\n" "${CUTLOOM_ROOT-}"\n', { mode: 0o700 });
+    const output = runInchwiseCLI({ inchwiseBin: capture, inchwiseRoot: '' }, ['--export', 'accounts']);
+    assert.deepEqual(output.trim().split('\n'), ['root=', 'cutloom=']);
+  }
+});
+
 test('the CutLoomSidecar link the app leaves resolves to the new profile and reports no conflict', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inchwise-profile-'));
   const support = path.join(root, 'Application Support');

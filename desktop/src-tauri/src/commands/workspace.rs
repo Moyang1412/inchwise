@@ -323,13 +323,17 @@ pub struct BenchmarkWorksCacheDto {
 }
 
 impl BenchmarkWorksCacheDto {
-    pub fn from_cache(c: &BenchmarkWorksCache, platform: &str) -> Self {
+    pub fn from_cache(
+        c: &BenchmarkWorksCache,
+        platform: &str,
+        image_cache: Option<&RemoteImageCache>,
+    ) -> Self {
         Self {
             fetched_at: c.fetched_at.map(format_iso_utc_seconds),
             works: c
                 .works
                 .iter()
-                .map(|w| FollowerWorkDto::from_cached(w, platform, None))
+                .map(|w| FollowerWorkDto::from_cached(w, platform, image_cache))
                 .collect(),
         }
     }
@@ -461,6 +465,7 @@ pub struct WorkspaceSnapshotDto {
     pub account_csv_mappings: Vec<AccountCsvMappingDto>,
     pub follower_works: BTreeMap<String, Vec<FollowerWorkDto>>,
     pub follower_works_lists: BTreeMap<String, WorksListStateDto>,
+    pub works_fetched_days: BTreeMap<String, String>,
     pub work_growth_history: BTreeMap<String, BTreeMap<String, Vec<WorkGrowthSampleDto>>>,
     pub work_reviews: BTreeMap<String, WorkReviewNoteDto>,
     pub benchmark_accounts: Vec<BenchmarkAccountDto>,
@@ -596,7 +601,7 @@ pub fn build_workspace_snapshot_from_store(
         .into_iter()
         .map(|(k, v)| {
             let plat = bench_platform.get(&k).map(String::as_str).unwrap_or("");
-            (k, BenchmarkWorksCacheDto::from_cache(&v, plat))
+            (k, BenchmarkWorksCacheDto::from_cache(&v, plat, image_cache))
         })
         .collect();
     let benchmark_videos = state
@@ -634,6 +639,7 @@ pub fn build_workspace_snapshot_from_store(
         account_csv_mappings,
         follower_works,
         follower_works_lists,
+        works_fetched_days: state.works_fetched_days(),
         work_growth_history,
         work_reviews,
         benchmark_accounts,
@@ -669,6 +675,7 @@ pub fn build_error_workspace_snapshot(
         account_csv_mappings: Vec::new(),
         follower_works: BTreeMap::new(),
         follower_works_lists: BTreeMap::new(),
+        works_fetched_days: BTreeMap::new(),
         work_growth_history: BTreeMap::new(),
         work_reviews: BTreeMap::new(),
         benchmark_accounts: Vec::new(),
@@ -832,5 +839,52 @@ pub fn get_safe_data_dir(config: tauri::State<'_, AppConfig>) -> SafeDataDirDto 
             .to_string_lossy()
             .into_owned(),
         is_isolated_root: config.paths.is_isolated_root,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::CachedRemoteImage;
+    use crate::state::FollowerWork;
+
+    #[test]
+    fn benchmark_works_cache_maps_cached_cover_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = RemoteImageCache::new(dir.path());
+        let key = RemoteImageCache::work_cover_file_key("B站", "bv-cover");
+        cache
+            .install(
+                ImageFolder::WorkCovers,
+                &key,
+                &CachedRemoteImage {
+                    contents: vec![0xFF, 0xD8, 0xFF],
+                    file_extension: "jpg".into(),
+                    content_type: "image/jpeg".into(),
+                    source_fingerprint: None,
+                },
+            )
+            .unwrap();
+        let cache_data = BenchmarkWorksCache {
+            fetched_at: None,
+            works: vec![CachedFollowerWork {
+                work: FollowerWork {
+                    id: "bv-cover".into(),
+                    title: "封面作品".into(),
+                    url: None,
+                    published_at: None,
+                    views: None,
+                    likes: None,
+                    comments: None,
+                    shares: None,
+                    collects: None,
+                },
+                fetched_at: None,
+                previous_values: None,
+                page_index: None,
+            }],
+        };
+        let dto = BenchmarkWorksCacheDto::from_cache(&cache_data, "B站", Some(&cache));
+        assert!(dto.works[0].cover_url.is_some());
     }
 }
