@@ -1,6 +1,6 @@
 # 积微 · Inchwise（原生 macOS 应用）
 
-`Inchwise.app`（旧名 CutLoom）是一个独立的原生 AppKit 应用（兼容 `MediaWorkbench` 既有数据目录）。运行时不启动 DeepSeek Harness，也不加载 `dsh-media-desk` 的 Client bundle。
+`Inchwise.app`（旧名 CutLoom）是一个完全独立运行的原生 AppKit 应用（兼容 `MediaWorkbench` 既有数据目录）。
 
 ## 构建
 
