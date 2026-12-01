@@ -319,8 +319,6 @@ bash macos/test-native.sh
 
 ---
 
-## 来源与协议
+## 开源协议
 
-积微最初由 [dsh-media-desk](https://github.com/woniuniuniu/dsh-media-desk)（作者：蜗牛的科技笔记）演化而来，先后演进为原生 macOS AppKit 应用，并正式定版为 **Inchwise 1.0** 跨平台（macOS & Windows）Tauri 桌面工作台。原项目 MIT 许可证保留在 [LICENSE](LICENSE)。
-
-<p align="center"><sub><a href="LICENSE">MIT License</a></sub></p>
+本项目采用 [MIT License](LICENSE) 开源。

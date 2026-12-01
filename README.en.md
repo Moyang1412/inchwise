@@ -319,8 +319,6 @@ bash macos/test-native.sh
 
 ---
 
-## Origin & License
+## License
 
-Inchwise evolved from [dsh-media-desk](https://github.com/woniuniuniu/dsh-media-desk) (by 蜗牛的科技笔记), was rebuilt as a native macOS AppKit app, and now launches as **Inchwise 1.0**, a unified cross-platform (macOS & Windows) Tauri desktop workbench. The original MIT license is preserved in [LICENSE](LICENSE).
-
-<p align="center"><sub><a href="LICENSE">MIT License</a></sub></p>
+This project is open-sourced under the [MIT License](LICENSE).
