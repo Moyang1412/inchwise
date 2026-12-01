@@ -11,7 +11,7 @@
 <p align="center"><b>A local-first, cross-platform (macOS & Windows) creator analytics workbench built with Tauri v2, Rust, and React 19 — track follower growth, review post performance, plan your schedule, and break down benchmark videos in one place.</b></p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest">Download v1.0.0</a> ·
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest">Download v1.0.1</a> ·
   <a href="#six-pages--split-studio-workbenches">Six Pages</a> ·
   <a href="#8-platforms--dual-data-gateways">8 Platforms & Gateways</a> ·
   <a href="#byok-onboarding--credential-security">BYOK & Security</a> ·
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.0.0" src="https://img.shields.io/badge/Release-v1.0.0-111?style=flat-square"></a>
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.0.1" src="https://img.shields.io/badge/Release-v1.0.1-111?style=flat-square"></a>
   <img alt="Tauri v2 + Rust + React 19" src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React%2019-111?style=flat-square">
   <img alt="macOS Universal & Windows x64" src="https://img.shields.io/badge/Platform-macOS%20Universal%20%7C%20Windows%20x64-111?style=flat-square">
   <img alt="Light & Dark Theme" src="https://img.shields.io/badge/Theme-Light%20%2F%20Dark-111?style=flat-square">
@@ -43,9 +43,9 @@ Inchwise brings multi-account, multi-platform creator metrics into one local-fir
 
 Grab the prebuilt installers from [**GitHub Releases**](https://github.com/Moyang1412/inchwise/releases/latest):
 
-- **macOS (Apple Silicon & Intel)**: Download `Inchwise_1.0.0_universal.dmg` and drag `Inchwise.app` to Applications.
+- **macOS (Apple Silicon & Intel)**: Download `Inchwise_1.0.1_universal.dmg` and drag `Inchwise.app` to Applications.
   - For unsigned builds, allow it via **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/Inchwise.app`.
-- **Windows (x64)**: Download `Inchwise_1.0.0_x64-setup.exe` (NSIS installer) or `Inchwise_1.0.0_x64_en-US.msi` (WiX installer).
+- **Windows (x64)**: Download `Inchwise_1.0.1_x64-setup.exe` (NSIS installer) or `Inchwise_1.0.1_x64_en-US.msi` (WiX installer).
 
 ---
 

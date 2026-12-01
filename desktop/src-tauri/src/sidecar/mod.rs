@@ -223,7 +223,7 @@ impl ManagedSidecarState {
             .map_err(|e| format!("启动小组件网关失败：{e}"))?;
 
         #[cfg(windows)]
-        let job = WindowsJobGuard::create_and_assign(&child);
+        let job = WindowsJobGuard::create_and_assign(&child, WindowsJobPolicy::KillOnClose);
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -1134,7 +1134,9 @@ pub async fn run_hub_command(
         .map_err(|e| format!("启动浏览器助手失败：{e}"))?;
 
     #[cfg(windows)]
-    let job = WindowsJobGuard::create_and_assign(&child);
+    let policy = WindowsJobPolicy::for_hub(args.first().map(String::as_str));
+    #[cfg(windows)]
+    let mut job = WindowsJobGuard::create_and_assign(&child, policy).map(ActiveHubJobLease::register);
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
@@ -1164,12 +1166,25 @@ pub async fn run_hub_command(
         _ = &mut sleep_fut => {
             timed_out = true;
             #[cfg(windows)]
-            kill_child_tree(&mut child, job.as_ref()).await;
+            if policy == WindowsJobPolicy::ChildOnly {
+                // taskkill /T would also terminate the detached login browser.
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            } else {
+                kill_child_tree(&mut child, job.as_ref().map(ActiveHubJobLease::job)).await;
+                if let Some(lease) = job.as_mut() {
+                    lease.disarm();
+                }
+            }
             #[cfg(not(windows))]
             kill_child_tree(&mut child).await;
             exit_code = 124;
         }
         wait_res = child.wait() => {
+            #[cfg(windows)]
+            if let Some(lease) = job.as_mut() {
+                lease.disarm();
+            }
             let status = wait_res.map_err(|e| format!("等待浏览器助手退出失败：{e}"))?;
             exit_code = status.code().unwrap_or(1);
         }
@@ -1438,6 +1453,33 @@ fn configure_subprocess_platform(cmd: &mut Command) {
     let _ = OsStr::new("");
 }
 
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum WindowsJobPolicy {
+    ChildOnly,
+    TerminateTreeOnTimeout,
+    KillOnClose,
+}
+
+#[cfg(any(windows, test))]
+impl WindowsJobPolicy {
+    fn for_hub(command: Option<&str>) -> Self {
+        if command == Some("login") {
+            Self::ChildOnly
+        } else {
+            Self::TerminateTreeOnTimeout
+        }
+    }
+
+    fn kill_on_close(self) -> Option<bool> {
+        match self {
+            Self::ChildOnly => None,
+            Self::TerminateTreeOnTimeout => Some(false),
+            Self::KillOnClose => Some(true),
+        }
+    }
+}
+
 #[cfg(windows)]
 struct WindowsJobGuard {
     handle: windows_sys::Win32::Foundation::HANDLE,
@@ -1450,42 +1492,38 @@ unsafe impl Sync for WindowsJobGuard {}
 
 #[cfg(windows)]
 impl WindowsJobGuard {
-    fn create_and_assign(child: &Child) -> Option<Self> {
-        use windows_sys::Win32::Foundation::CloseHandle;
+    fn create_and_assign(child: &Child, policy: WindowsJobPolicy) -> Option<Self> {
         use windows_sys::Win32::System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
             SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
 
+        let kill_on_close = policy.kill_on_close()?;
         let raw_proc = child.raw_handle()?;
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
             return None;
         }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let set_ok = unsafe {
-            SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                (&raw const info).cast(),
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        };
-        if set_ok == 0 {
-            unsafe {
-                CloseHandle(job);
+        let guard = Self { handle: job };
+        if kill_on_close {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if unsafe {
+                SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const info).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            } == 0 {
+                return None;
             }
-            return None;
         }
         if unsafe { AssignProcessToJobObject(job, raw_proc) } == 0 {
-            unsafe {
-                CloseHandle(job);
-            }
             return None;
         }
-        Some(Self { handle: job })
+        Some(guard)
     }
 
     fn terminate(&self) {
@@ -1506,10 +1544,81 @@ impl Drop for WindowsJobGuard {
     }
 }
 
-async fn kill_child_tree(
-    child: &mut Child,
-    #[cfg(windows)] job: Option<&WindowsJobGuard>,
-) {
+#[cfg(windows)]
+static ACTIVE_HUB_JOBS: std::sync::OnceLock<
+    Mutex<std::collections::HashMap<u64, Arc<WindowsJobGuard>>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+static NEXT_HUB_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[cfg(windows)]
+struct ActiveHubJobLease {
+    id: u64,
+    job: Arc<WindowsJobGuard>,
+    disarmed: bool,
+}
+
+#[cfg(windows)]
+impl ActiveHubJobLease {
+    fn register(job: WindowsJobGuard) -> Self {
+        let id = NEXT_HUB_JOB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let shared = Arc::new(job);
+        let map = ACTIVE_HUB_JOBS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        if let Ok(mut guard) = map.lock() {
+            guard.insert(id, Arc::clone(&shared));
+        }
+        Self {
+            id,
+            job: shared,
+            disarmed: false,
+        }
+    }
+
+    fn job(&self) -> &WindowsJobGuard {
+        &self.job
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+        if let Some(map) = ACTIVE_HUB_JOBS.get() {
+            if let Ok(mut guard) = map.lock() {
+                guard.remove(&self.id);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ActiveHubJobLease {
+    fn drop(&mut self) {
+        if let Some(map) = ACTIVE_HUB_JOBS.get() {
+            if let Ok(mut guard) = map.lock() {
+                guard.remove(&self.id);
+            }
+        }
+        if !self.disarmed {
+            self.job.terminate();
+        }
+    }
+}
+
+/// Terminates any in-flight non-login Windows sidecar hub Job Objects when the desktop app exits,
+/// preventing orphaned Node/Chrome processes while leaving user-launched `login` browsers intact.
+pub fn terminate_active_hub_jobs_blocking() {
+    #[cfg(windows)]
+    if let Some(map) = ACTIVE_HUB_JOBS.get() {
+        let jobs: Vec<Arc<WindowsJobGuard>> = match map.lock() {
+            Ok(mut guard) => guard.drain().map(|(_, job)| job).collect(),
+            Err(poisoned) => poisoned.into_inner().drain().map(|(_, job)| job).collect(),
+        };
+        for job in jobs {
+            job.terminate();
+        }
+    }
+}
+
+async fn kill_child_tree(child: &mut Child, #[cfg(windows)] job: Option<&WindowsJobGuard>) {
     #[cfg(unix)]
     {
         if let Some(pid) = child.id() {
@@ -1549,7 +1658,7 @@ async fn kill_child_tree(
 
 #[cfg(test)]
 mod tests {
-    use super::strip_windows_verbatim;
+    use super::{strip_windows_verbatim, WindowsJobPolicy};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -1566,5 +1675,18 @@ mod tests {
             strip_windows_verbatim(Path::new("/opt/inchwise/sidecar")),
             PathBuf::from("/opt/inchwise/sidecar")
         );
+    }
+
+    #[test]
+    fn windows_job_lifetime_matches_sidecar_command() {
+        assert_eq!(WindowsJobPolicy::KillOnClose.kill_on_close(), Some(true));
+        let login = WindowsJobPolicy::for_hub(Some("login"));
+        assert_eq!(login, WindowsJobPolicy::ChildOnly);
+        assert_eq!(login.kill_on_close(), None);
+        for command in ["doctor", "collect", "comments"] {
+            let policy = WindowsJobPolicy::for_hub(Some(command));
+            assert_eq!(policy, WindowsJobPolicy::TerminateTreeOnTimeout);
+            assert_eq!(policy.kill_on_close(), Some(false));
+        }
     }
 }

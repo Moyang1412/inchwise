@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.0.0" src="https://img.shields.io/badge/Release-v1.0.0-111?style=flat-square"></a>
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.0.1" src="https://img.shields.io/badge/Release-v1.0.1-111?style=flat-square"></a>
   <img alt="Tauri v2 + Rust + React 19" src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React%2019-111?style=flat-square">
   <img alt="macOS Universal & Windows x64" src="https://img.shields.io/badge/Platform-macOS%20Universal%20%7C%20Windows%20x64-111?style=flat-square">
   <img alt="Sketchbook Light & Dark" src="https://img.shields.io/badge/Theme-Light%20%2F%20Dark-111?style=flat-square">
@@ -43,9 +43,9 @@
 
 前往 [**GitHub Releases**](https://github.com/Moyang1412/inchwise/releases/latest) 直接下载对应平台安装包：
 
-- **macOS（Apple Silicon & Intel）**：下载 `Inchwise_1.0.0_universal.dmg`，拖入「应用程序」即可使用。
+- **macOS（Apple Silicon & Intel）**：下载 `Inchwise_1.0.1_universal.dmg`，拖入「应用程序」即可使用。
   - 若当前为未公证构建，首次打开时如遇系统提示，可在「系统设置 → 隐私与安全性」中点击「仍要打开」，或在终端执行 `xattr -cr /Applications/Inchwise.app`。
-- **Windows（x64）**：下载 `Inchwise_1.0.0_x64-setup.exe`（NSIS 安装包）或 `Inchwise_1.0.0_x64_en-US.msi`（WiX 安装包）。
+- **Windows（x64）**：下载 `Inchwise_1.0.1_x64-setup.exe`（NSIS 安装包）或 `Inchwise_1.0.1_x64_en-US.msi`（WiX 安装包）。
 
 ---
 

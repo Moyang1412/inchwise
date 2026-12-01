@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, Window, WindowEvent};
 use tauri_plugin_positioner::{Position, WindowExt};
@@ -11,6 +12,8 @@ pub mod win_theme;
 pub use crate::commands::{EVENT_SYSTEM_THEME_CHANGED, EVENT_TRAY_NAVIGATE_ACCOUNT};
 pub use win_theme::{tray_icon_for_theme, SystemThemeChangedEvent, WindowsTrayTheme};
 pub const TRAY_ID: &str = "main-tray";
+pub const TRAY_MENU_OPEN_ID: &str = "tray-menu-open";
+pub const TRAY_MENU_QUIT_ID: &str = "tray-menu-quit";
 pub const TRAY_WINDOW_LABEL: &str = "tray-card";
 pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const EVENT_TRAY_OPENED: &str = "tray://opened";
@@ -92,16 +95,30 @@ impl TrayDebounceGuard {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MainCloseAction {
+    AllowClose,
     Hide,
     ExitFullscreen,
+    QuitApp,
     KeepOpen,
 }
 
-/// Conservative macOS main-window close policy:
+/// Conservative main-window close policy:
+/// - `exiting == true`: explicit shutdown in progress — allow the window to close.
+/// - `allow_hide_to_tray == false` (e.g. tray hidden on Windows/Linux with no Dock Reopen): quit cleanly.
 /// - `Ok(false)` (normal desktop window): hide immediately so Dock Reopen / tray brings it back.
-/// - `Ok(true)` (native macOS fullscreen): exit fullscreen only — never call `hide()` mid-transition.
+/// - `Ok(true)` (native fullscreen): exit fullscreen only — never call `hide()` mid-transition.
 /// - `Err(_)` (unknown): stay conservative and avoid hiding during an unverified state.
-pub fn decide_main_close_action(is_fullscreen: Result<bool, ()>) -> MainCloseAction {
+pub fn decide_main_close_action(
+    exiting: bool,
+    allow_hide_to_tray: bool,
+    is_fullscreen: Result<bool, ()>,
+) -> MainCloseAction {
+    if exiting {
+        return MainCloseAction::AllowClose;
+    }
+    if !allow_hide_to_tray {
+        return MainCloseAction::QuitApp;
+    }
     match is_fullscreen {
         Ok(false) => MainCloseAction::Hide,
         Ok(true) => MainCloseAction::ExitFullscreen,
@@ -112,6 +129,7 @@ pub fn decide_main_close_action(is_fullscreen: Result<bool, ()>) -> MainCloseAct
 pub struct ManagedTrayState {
     pub debounce: Mutex<TrayDebounceGuard>,
     pub visible: AtomicBool,
+    exiting: AtomicBool,
 }
 
 impl Default for ManagedTrayState {
@@ -125,11 +143,13 @@ impl ManagedTrayState {
         Self {
             debounce: Mutex::new(TrayDebounceGuard::new(TRAY_DEBOUNCE_WINDOW)),
             visible: AtomicBool::new(true),
+            exiting: AtomicBool::new(false),
         }
     }
 }
 
 pub fn wake_and_focus_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let _ = hide_tray_card(app.clone());
     let main_win = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window is not available".to_string())?;
@@ -137,12 +157,18 @@ pub fn wake_and_focus_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), 
         main_win.unminimize().map_err(|e| e.to_string())?;
     }
     main_win.show().map_err(|e| e.to_string())?;
-    main_win.set_focus().map_err(|e| e.to_string())?;
-    if let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) {
-        let _ = app.emit_to(TRAY_WINDOW_LABEL, EVENT_TRAY_CLOSED, ());
-        let _ = tray_win.hide();
+    main_win.set_focus().map_err(|e| e.to_string())
+}
+
+fn quit_application<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<ManagedTrayState>() {
+        state.exiting.store(true, Ordering::SeqCst);
     }
-    Ok(())
+    let _ = hide_tray_card(app.clone());
+    if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = main_win.hide();
+    }
+    app.exit(0);
 }
 
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -155,9 +181,25 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let icon = tauri::include_image!("icons/tray-win.png");
 
+    let open = MenuItemBuilder::with_id(TRAY_MENU_OPEN_ID, "打开积微").build(app)?;
+    let quit = MenuItemBuilder::with_id(TRAY_MENU_QUIT_ID, "退出积微").build(app)?;
+    let menu = MenuBuilder::new(app)
+        .item(&open)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&quit)
+        .build()?;
+
     let builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip("积微 Inchwise")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            TRAY_MENU_OPEN_ID => {
+                let _ = wake_and_focus_main_window(app);
+            }
+            TRAY_MENU_QUIT_ID => quit_application(app),
+            _ => {}
+        })
         .show_menu_on_left_click(false);
 
     #[cfg(target_os = "macos")]
@@ -178,14 +220,21 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 }
             );
             #[cfg(not(target_os = "macos"))]
-            let is_trigger = matches!(
-                event,
+            let is_trigger = match event {
+                TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    let _ = wake_and_focus_main_window(app);
+                    return;
+                }
                 TrayIconEvent::Click {
                     button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
                     ..
-                }
-            );
+                } => true,
+                _ => false,
+            };
 
             if is_trigger {
                 let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) else {
@@ -253,21 +302,39 @@ fn is_cursor_over_tray_icon<R: Runtime>(window: &Window<R>) -> Option<bool> {
 }
 
 pub fn handle_tray_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    // On macOS, clicking the red close button (×) or pressing ⌘W hides a normal main window
-    // instead of destroying it so clicking the Dock icon or menu-bar "打开积微 ↗" brings it back instantly.
-    // If the window is in native fullscreen, exit fullscreen only (never hide mid-transition).
-    #[cfg(target_os = "macos")]
     if window.label() == MAIN_WINDOW_LABEL {
         if let WindowEvent::CloseRequested { api, .. } = event {
+            let exiting = window
+                .try_state::<ManagedTrayState>()
+                .map(|state| state.exiting.load(Ordering::SeqCst))
+                .unwrap_or(false);
+            #[cfg(target_os = "macos")]
+            let allow_hide_to_tray = true;
+            #[cfg(not(target_os = "macos"))]
+            let allow_hide_to_tray = window
+                .try_state::<ManagedTrayState>()
+                .map(|state| state.visible.load(Ordering::SeqCst))
+                .unwrap_or(true);
+            let action = decide_main_close_action(
+                exiting,
+                allow_hide_to_tray,
+                window.is_fullscreen().map_err(|_| ()),
+            );
+            if action == MainCloseAction::AllowClose {
+                return;
+            }
             api.prevent_close();
-            match decide_main_close_action(window.is_fullscreen().map_err(|_| ())) {
+            match action {
                 MainCloseAction::Hide => {
                     let _ = window.hide();
                 }
                 MainCloseAction::ExitFullscreen => {
                     let _ = window.set_fullscreen(false);
                 }
-                MainCloseAction::KeepOpen => {}
+                MainCloseAction::QuitApp => {
+                    quit_application(window.app_handle());
+                }
+                MainCloseAction::KeepOpen | MainCloseAction::AllowClose => {}
             }
         }
         return;
@@ -428,12 +495,52 @@ mod tests {
 
     #[test]
     fn main_close_action_is_conservative_for_fullscreen_and_errors() {
-        assert_eq!(decide_main_close_action(Ok(false)), MainCloseAction::Hide);
         assert_eq!(
-            decide_main_close_action(Ok(true)),
+            decide_main_close_action(false, true, Ok(false)),
+            MainCloseAction::Hide
+        );
+        assert_eq!(
+            decide_main_close_action(false, true, Ok(true)),
             MainCloseAction::ExitFullscreen
         );
-        assert_eq!(decide_main_close_action(Err(())), MainCloseAction::KeepOpen);
+        assert_eq!(
+            decide_main_close_action(false, true, Err(())),
+            MainCloseAction::KeepOpen
+        );
+    }
+
+    #[test]
+    fn exiting_allows_main_close() {
+        assert_eq!(
+            decide_main_close_action(true, true, Ok(false)),
+            MainCloseAction::AllowClose
+        );
+        assert_eq!(
+            decide_main_close_action(true, false, Ok(false)),
+            MainCloseAction::AllowClose
+        );
+    }
+
+    #[test]
+    fn hidden_tray_quits_when_hiding_is_disallowed() {
+        assert_eq!(
+            decide_main_close_action(false, false, Ok(false)),
+            MainCloseAction::QuitApp
+        );
+        assert_eq!(
+            decide_main_close_action(false, false, Ok(true)),
+            MainCloseAction::QuitApp
+        );
+        assert_eq!(
+            decide_main_close_action(false, false, Err(())),
+            MainCloseAction::QuitApp
+        );
+    }
+
+    #[test]
+    fn tray_menu_ids_are_stable() {
+        assert_eq!(TRAY_MENU_OPEN_ID, "tray-menu-open");
+        assert_eq!(TRAY_MENU_QUIT_ID, "tray-menu-quit");
     }
 
     #[test]
