@@ -51,7 +51,7 @@ Grab the prebuilt installers from [**GitHub Releases**](https://github.com/Moyan
 
 ## Dual Themes, Global `⌘K` Palette & Pre-warmed Tray Card
 
-Inchwise 1.1 (UI 2.0) uses a 4-level neutral surface hierarchy and restrained, native-feeling desktop design system: crisp hairline borders, tabular monospace numbers (`tabular-nums`), an A5 minimalist phyllotaxis brand mark, collapsible sidebar, resizable **100vh split studios**, and live **Light / Dark** theme switching aligned with the host OS.
+Inchwise 1.1 (UI 2.0) uses a 4-level neutral surface hierarchy and restrained, native-feeling desktop design system: crisp hairline borders, brand-blue light-mode primary accents, official platform chart colors (with adaptive dark/light Douyin lines), tabular monospace numbers (`tabular-nums`), an A5 minimalist phyllotaxis brand mark, collapsible sidebar, resizable **100vh split studios**, and live **Light / Dark / System** switching that also syncs native macOS window appearance and the Dock icon.
 
 <table>
   <tr>
@@ -96,10 +96,10 @@ Schedule, Review, Accounts, and Benchmark run in independently scrollable split-
 
 | Page | Shortcut | Capabilities |
 | --- | --- | --- |
-| **今天 (Today)** | `⌘1` | Total followers & milestone progress (with celebration confetti), multi-brand roster pills & cached creator avatars, 7/30/90-day **Honest Growth Chart** (unrecorded-period band + gain / relative `%` / total modes), daily gain bars, platform cards & peek popovers, health bar, and a consolidated **Smart Sync ▾** menu (auto-skips works already synced today / followers-only / Sidecar browser sync). |
+| **今天 (Today)** | `⌘1` | Total followers & milestone progress (with celebration confetti), multi-brand roster pills & cached creator avatars, 7/30/90-day **Honest Growth Chart** (unrecorded-period band + gain / relative `%` / total modes + **dedicated right-side platform panel with hover highlight**), daily gain bars, platform cards & **peek popovers (hoverable daily follower readout + 30-day daily delta bars)**, health bar, and a consolidated **Smart Sync ▾** menu (auto-skips works already synced today / followers-only / Sidecar browser sync). |
 | **排期 (Schedule)** | `⌘2` | Master-Topic Chips with dynamic week row heights, monthly calendar & 2-week list views, month-over-month comparison, indexed `±1` day automatic reconciliation, and side-panel CRUD. |
 | **复盘 (Review)** | `⌘3` | `1→2→3` co-screen review flow with ramp-up/small-sample badges & account median comparison, age-matched growth curve, `inchwise-media://` HTTP 206 Range local video playback, comment fetching + local word frequency + PII-scrubbed AI insight, auto-saving review notes, and `↑/↓` keyboard navigation. |
-| **账号 (Accounts)** | `⌘4` | Brand & platform matrix tree, streamlined `≤3`-action header + `···` overflow menu, unified 8-platform binding modal, WeChat Channels QR quick entry, pending conflict review & `±30%` slope warning, manual entry (`万/w/千/k`) with atomic cross-date editing, CSV bulk import, `⌘Z` undo, and de-engineered browser auto-sync (Sidecar) panel. |
+| **账号 (Accounts)** | `⌘4` | Brand & platform matrix tree, streamlined `≤3`-action header + `···` overflow menu, unified 8-platform binding modal, single-platform QR quick entry for WeChat Channels / X / Instagram, pending conflict review & `±30%` slope warning, manual entry (`万/w/千/k`) with atomic cross-date editing, CSV bulk import, `⌘Z` undo, and **per-platform QR login** in the browser auto-sync (Sidecar) panel. |
 | **对标 (Benchmark)** | `⌘5` | 3-column studio + one-click **Focus Screening Mode**: paste-link watermark-free download (direct CDN stream first with `yt-dlp` + `ffmpeg` fallback), clip library (up to 200) & benchmark creators (up to 20), single-row director bar (speed / `±3s` / `J/K/L` / frame-step `,/.` / `⌘T` notes), AI 5-segment progress color bands, Karaoke-synced transcript, and one-click send to Schedule. |
 | **设置 (Settings)** | `⌘,` | De-engineered settings UI, daily auto-refresh scheduler & workspace backups, Light/Dark theme & delta colors, BYOK gateway routing (live Monid wallet balance & TikHub monthly budget guard with remaining-days forecast), and local dependency readiness checks (`yt-dlp`, `ffmpeg`, Node.js, Chrome/Edge). |
 
@@ -198,7 +198,7 @@ On first launch, Inchwise 1.1 opens straight into a clean empty **Today** worksp
 
 The Rust backend resolves credentials in strict priority order and scrubs secrets from every IPC response, log, and error message (UI receives masked previews only):
 1. **Environment variables**: `MONID_API_KEY`, `TIKHUB_API_KEY`, `DEEPSEEK_API_KEY` (falls back to `OPENAI_API_KEY`), `INCHWISE_AI_BASE_URL`, `INCHWISE_AI_MODEL`, `INCHWISE_DATA_SOURCE` (see [`.env.example`](.env.example)).
-2. **Local secure storage**: `0600` private `credentials.json` on macOS (`O_NOFOLLOW`, owner & size verified — avoids repeated Keychain prompts); Windows **DPAPI**-encrypted `%APPDATA%\Inchwise\credentials.json`.
+2. **Local secure storage**: `0600` private `credentials.json` on macOS (`O_NOFOLLOW`, owner & size verified — automatically migrates legacy Keychain secrets on first read and clears old entries to eliminate repeated password prompts); Windows **DPAPI**-encrypted `%APPDATA%\Inchwise\credentials.json`.
 3. **Optional OS Keychain**: Available in standard mode; **always disabled** alongside the background scheduler when running with `--root <dir>` or `INCHWISE_ROOT`.
 
 ```bash
@@ -223,11 +223,12 @@ cd sidecar
 cp config.example.json config.json
 # Edit config.json: configure profiles, leave chromeBin empty for auto-detection, set a random web.widgetToken
 
-node src/hub.mjs doctor --brand example     # Verify Node, Chrome/Edge, and profile readiness
-node src/hub.mjs login --brand example      # Open isolated profile window for QR/session login
-node src/hub.mjs collect --brand example    # Collect follower counts into Inchwise workspace
-node src/hub.mjs comments --brand example   # Fetch post comments (supports --work platform:workId)
-node src/widget-server.mjs                  # Start read-only Widget HTTP gateway (default 127.0.0.1:8787)
+node src/hub.mjs doctor --brand example              # Verify Node, Chrome/Edge, and profile readiness
+node src/hub.mjs login --brand example               # Open login tabs for all added platforms of a brand
+node src/hub.mjs login --brand example --only xhs    # Open only the requested platform(s) for QR login
+node src/hub.mjs collect --brand example             # Collect follower counts into Inchwise workspace
+node src/hub.mjs comments --brand example            # Fetch post comments (supports --work platform:workId)
+node src/widget-server.mjs                           # Start read-only Widget HTTP gateway (default 127.0.0.1:8787)
 ```
 
 > See [`sidecar/README.md`](sidecar/README.md) and [`.env.example`](.env.example) for full options.

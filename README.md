@@ -51,7 +51,7 @@
 
 ## 双主题界面、全局 `⌘K` 与预热托盘卡片
 
-积微 1.1（UI 2.0）采用 4 层中性灰阶与克制的现代桌面设计语言：细墨线边框、等宽数字（`tabular-nums`）、A5 极简叶序品牌徽标、可折叠侧栏与可拖拽记忆栏宽的 **100vh 分栏工作室**，并随系统外观实时切换 **Light / Dark** 双主题。
+积微 1.1（UI 2.0）采用 4 层中性灰阶与克制的现代桌面设计语言：细墨线边框、浅色品牌蓝主按钮、对齐各平台官方配色的趋势线条（抖音自动适配浅黑/深白）、等宽数字（`tabular-nums`）、A5 极简叶序品牌徽标、可折叠侧栏与可拖拽记忆栏宽的 **100vh 分栏工作室**，并在切换 **Light / Dark / 跟随系统** 时同步更新 macOS 原生窗口外观与 Dock 栏应用图标。
 
 <table>
   <tr>
@@ -96,10 +96,10 @@
 
 | 页面 | 快捷键 | 核心能力 |
 | --- | --- | --- |
-| **今天** | `⌘1` | 全平台总粉与整数关口进度（含里程碑庆祝动效）、多品牌胶囊切换与头像缓存、近 7 / 30 / 90 天**诚实增长曲线**（未记录区间斜纹提示 + 增量 / 相对增速 `%` / 总量切换）、每日涨粉柱、平台明细与悬浮速览、健康状态条及合一的「智能同步 ▾」菜单（含当日跳过已拉取作品 / 仅刷粉丝 / 浏览器免密同步）。 |
+| **今天** | `⌘1` | 全平台总粉与整数关口进度（含里程碑庆祝动效）、多品牌胶囊切换与头像缓存、近 7 / 30 / 90 天**诚实增长曲线**（未记录区间斜纹提示 + 增量 / 相对增速 `%` / 总量切换 + **右侧独立平台对比小面板与悬停联动高亮**）、每日涨粉柱、平台明细与**悬浮小卡片（支持悬停查看每日精确粉丝与近 30 天日净增柱）**、健康状态条及合一的「智能同步 ▾」菜单（含当日跳过已拉取作品 / 仅刷粉丝 / 浏览器免密同步）。 |
 | **排期** | `⌘2` | 主选题药丸卡片（Master-Topic Chips）与周行自适应高度、月历与双周清单双视图、本月/上月对比、索引化 `±1` 天自动对账、右侧当日明细与排期 CRUD。 |
 | **复盘** | `⌘3` | `1→2→3` 同屏复盘流（冷启动/小样本徽标 + 同账号历史中位数对比）、同龄增长对比曲线、`inchwise-media://` HTTP 206 Range 本地成片回看、评论拉取/本地词频与 AI 洞察（自动脱敏 PII）、双栏复盘笔记自动保存与 `↑/↓` 键盘切换。 |
-| **账号** | `⌘4` | 品牌与平台矩阵树、精简头部操作栏（≤3 主操作 + `···` 菜单）、8 平台统一绑定弹窗、微信视频号扫码快捷入口、待审冲突与 `±30%` 异常斜率预警、支持 `万/w/千/k` 的手工补录与原子跨日编辑、CSV 导入、`⌘Z` 撤销及去工程化的「浏览器免密同步（Sidecar）」面板。 |
+| **账号** | `⌘4` | 品牌与平台矩阵树、精简头部操作栏（≤3 主操作 + `···` 菜单）、8 平台统一绑定弹窗、微信视频号 / X / Instagram 单平台扫码快捷入口、待审冲突与 `±30%` 异常斜率预警、支持 `万/w/千/k` 的手工补录与原子跨日编辑、CSV 导入、`⌘Z` 撤销及支持**单平台独立扫码**的「浏览器免密同步（Sidecar）」面板。 |
 | **对标** | `⌘5` | 三栏与**沉浸拉片模式（Focus Screening）**一键切换：贴入无水印链接下载（直链优先 + `yt-dlp`/`ffmpeg` 兜底）、拉片库（上限 200 条）与对标博主（上限 20 名）、单行导控台（倍速 / `±3s` / `J/K/L` / `,/.` 逐帧 / `⌘T` 打点）、进度条 AI 五段结构色带、卡拉 OK 同步逐字稿并一键转为排期选题。 |
 | **设置** | `⌘,` | 去工程化设置面板、定时自动刷新与数据目录管理、Light / Dark 双主题与红涨绿跌配色、BYOK 密钥与数据源路由（实时 Monid 余额与 TikHub 月度预算护栏及可用天数估算）、本机依赖就绪检查（`yt-dlp` / `ffmpeg` / Node / Chrome & Edge）及备份恢复。 |
 
@@ -198,7 +198,7 @@
 
 Rust 核心按以下优先级读取密钥，并在所有 IPC 返回与日志/报错中严格脱敏（绝不返回明文密钥）：
 1. **环境变量**：`MONID_API_KEY`、`TIKHUB_API_KEY`、`DEEPSEEK_API_KEY`（回退 `OPENAI_API_KEY`）、`INCHWISE_AI_BASE_URL`、`INCHWISE_AI_MODEL`、`INCHWISE_DATA_SOURCE`（详见根目录 [`.env.example`](.env.example)）。
-2. **本机安全存储**：macOS 为 `0600` 权限私有文件 `~/Library/Application Support/Inchwise/credentials.json`（含 `O_NOFOLLOW` / 属主 / 大小校验，避免重复触发系统钥匙串弹窗）；Windows 使用系统 **DPAPI** 加密保存至 `%APPDATA%\Inchwise\credentials.json`。
+2. **本机安全存储**：macOS 为 `0600` 权限私有文件 `~/Library/Application Support/Inchwise/credentials.json`（含 `O_NOFOLLOW` / 属主 / 大小校验，首次读取旧版钥匙串密钥时自动迁入本地文件并清理旧项，避免重复触发系统密码弹窗）；Windows 使用系统 **DPAPI** 加密保存至 `%APPDATA%\Inchwise\credentials.json`。
 3. **可选系统钥匙串**：标准模式可读写系统钥匙串；在 `--root <dir>` 或 `INCHWISE_ROOT` 隔离测试模式下**自动禁用系统钥匙串与定时刷新**。
 
 ```bash
@@ -223,11 +223,12 @@ cd sidecar
 cp config.example.json config.json
 # 编辑 config.json：设置 profiles、chromeBin（留空可自动探测）与随机 web.widgetToken
 
-node src/hub.mjs doctor --brand example     # 检查 Node、浏览器与 Profile 就绪状态
-node src/hub.mjs login --brand example      # 打开独立 Profile 窗口扫码登录
-node src/hub.mjs collect --brand example    # 采集粉丝数并写入工作区
-node src/hub.mjs comments --brand example   # 采集作品评论（支持 --work 平台:作品ID）
-node src/widget-server.mjs                  # 启动只读 Widget HTTP 网关（默认 127.0.0.1:8787）
+node src/hub.mjs doctor --brand example              # 检查 Node、浏览器与 Profile 就绪状态
+node src/hub.mjs login --brand example               # 打开该品牌所有已添加平台的登录页
+node src/hub.mjs login --brand example --only xhs    # 仅打开指定单个平台扫码登录（支持逗号分隔）
+node src/hub.mjs collect --brand example             # 采集粉丝数并写入工作区
+node src/hub.mjs comments --brand example            # 采集作品评论（支持 --work 平台:作品ID）
+node src/widget-server.mjs                           # 启动只读 Widget HTTP 网关（默认 127.0.0.1:8787）
 ```
 
 > 更多协议细节与环境变量说明见 [`sidecar/README.md`](sidecar/README.md) 与 [`.env.example`](.env.example)。

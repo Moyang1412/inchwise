@@ -50,6 +50,16 @@ test.describe('E2E 05: Light/Dark visual theme screenshots (system colorScheme)'
           path: `${SCREENSHOT_DIR}/02_today_overview_${scheme}.png`,
         });
 
+        if (scheme === 'light') {
+          await page.getByTestId('sidebar-command-palette-btn').click();
+          await page.getByTestId('command-palette-dialog').waitFor({ state: 'visible' });
+          await page.waitForTimeout(150);
+          await page.screenshot({
+            path: `${SCREENSHOT_DIR}/02b_command_palette_light.png`,
+          });
+          await page.keyboard.press('Escape');
+        }
+
         await page.getByTestId('nav-item-accounts').click();
         await page.getByTestId('account-detail-header').waitFor({ state: 'visible' });
         await page.waitForTimeout(150);
