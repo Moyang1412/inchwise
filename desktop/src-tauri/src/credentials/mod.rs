@@ -561,10 +561,40 @@ impl CredentialStore {
         Ok(Some(secret))
     }
 
+    fn try_migrate_single_keychain_secret(
+        &self,
+        provider: CredentialProvider,
+        secret: &SecretString,
+    ) -> bool {
+        if self.is_isolated_root {
+            return false;
+        }
+        let Some(local_path) = self.local_file_path() else {
+            return false;
+        };
+        let mut stored = match read_local_credentials(&local_path, false) {
+            Ok(Some(map)) => map,
+            Ok(None) => BTreeMap::new(),
+            Err(_) => return false,
+        };
+        let key_name = provider.local_file_key();
+        if !stored
+            .get(key_name)
+            .is_some_and(|raw| normalize_key(raw).is_some())
+        {
+            stored.insert(key_name.to_string(), secret.expose_secret().to_string());
+            if write_local_credentials(&local_path, &stored, false).is_err() {
+                return false;
+            }
+        }
+        let _ = self.keychain.delete(provider);
+        true
+    }
+
     fn resolve_keychain_cached(
         &self,
         provider: CredentialProvider,
-    ) -> Result<Option<SecretString>, CredentialError> {
+    ) -> Result<Option<(SecretString, CredentialSource)>, CredentialError> {
         if !self.uses_keychain {
             return Ok(None);
         }
@@ -573,12 +603,16 @@ impl CredentialStore {
             .lock()
             .map_err(|_| CredentialError::Keychain("keychain cache mutex poisoned".into()))?;
         if let Some(cached) = cache.get(&provider) {
-            return Ok(Some(cached.clone()));
+            return Ok(Some((cached.clone(), CredentialSource::Keychain)));
         }
         match self.keychain.read(provider)? {
             Some(secret) => {
+                if self.try_migrate_single_keychain_secret(provider, &secret) {
+                    cache.remove(&provider);
+                    return Ok(Some((secret, CredentialSource::LocalFile)));
+                }
                 cache.insert(provider, secret.clone());
-                Ok(Some(secret))
+                Ok(Some((secret, CredentialSource::Keychain)))
             }
             None => Ok(None),
         }
@@ -597,8 +631,8 @@ impl CredentialStore {
             return Ok(Some((secret, CredentialSource::LocalFile)));
         }
         if allow_keychain {
-            if let Some(secret) = self.resolve_keychain_cached(provider)? {
-                return Ok(Some((secret, CredentialSource::Keychain)));
+            if let Some((secret, source)) = self.resolve_keychain_cached(provider)? {
+                return Ok(Some((secret, source)));
             }
         }
         Ok(None)
@@ -2092,6 +2126,84 @@ mod tests {
             & 0o777;
         assert_eq!(target_mode, 0o755);
         assert!(!target_dir.join(LOCAL_FILE_NAME).exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_legacy_keychain_auto_migrates_to_local_file_once() {
+        let tmp = make_temp_test_dir("auto_migrate_kc");
+        let root = tmp.join("ws");
+        let keychain = MockKeychain::with_items(vec![
+            (CredentialProvider::TikHub, "tikhub_legacy_auto_migrate_99"),
+            (CredentialProvider::DeepSeek, "sk-legacy-auto-migrate-88"),
+        ]);
+
+        let store = CredentialStore::with_test_keychain(
+            Some(root.clone()),
+            false,
+            true,
+            true,
+            BTreeMap::new(),
+            keychain.clone(),
+        );
+
+        // Before first resolve, masked_status checks Keychain without reading data or migrating.
+        let before = store.masked_status();
+        assert_eq!(before.tikhub.source, CredentialSource::Keychain);
+        assert_eq!(before.ai.source, CredentialSource::Keychain);
+        assert!(!root.join(LOCAL_FILE_NAME).exists());
+
+        // First resolve of TikHub migrates TikHub to 0600 credentials.json and removes it from Keychain.
+        assert_eq!(
+            store.resolve_tikhub_key().unwrap().expose_secret(),
+            "tikhub_legacy_auto_migrate_99"
+        );
+        assert!(root.join(LOCAL_FILE_NAME).exists());
+        assert_eq!(
+            keychain.exists(CredentialProvider::TikHub),
+            KeychainLookupStatus::NotFound
+        );
+        // DeepSeek wasn't resolved yet, so it remains in Keychain until resolved.
+        assert_eq!(
+            keychain.exists(CredentialProvider::DeepSeek),
+            KeychainLookupStatus::Present
+        );
+
+        let mid = store.masked_status();
+        assert_eq!(mid.tikhub.source, CredentialSource::LocalFile);
+        assert_eq!(mid.ai.source, CredentialSource::Keychain);
+
+        // First resolve of AI migrates DeepSeek too, preserving TikHub in credentials.json.
+        let ai_cfg = store.resolve_ai_config().unwrap();
+        assert_eq!(ai_cfg.api_key.expose_secret(), "sk-legacy-auto-migrate-88");
+        assert_eq!(ai_cfg.key_source, CredentialSource::LocalFile);
+        assert_eq!(
+            keychain.exists(CredentialProvider::DeepSeek),
+            KeychainLookupStatus::NotFound
+        );
+
+        // A brand-new store instance (simulating app restart/rebuild) reads both from LocalFile with empty Keychain.
+        let reloaded = CredentialStore::with_test_keychain(
+            Some(root),
+            false,
+            true,
+            true,
+            BTreeMap::new(),
+            keychain,
+        );
+        let after = reloaded.masked_status();
+        assert_eq!(after.tikhub.source, CredentialSource::LocalFile);
+        assert_eq!(after.ai.source, CredentialSource::LocalFile);
+        assert_eq!(
+            reloaded.resolve_tikhub_key().unwrap().expose_secret(),
+            "tikhub_legacy_auto_migrate_99"
+        );
+        assert_eq!(
+            reloaded.resolve_ai_config().unwrap().api_key.expose_secret(),
+            "sk-legacy-auto-migrate-88"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
