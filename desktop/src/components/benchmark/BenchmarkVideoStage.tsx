@@ -180,7 +180,13 @@ export function BenchmarkVideoStage({
   const [showPathInput, setShowPathInput] = useState(false);
   const [manualPath, setManualPath] = useState('');
   const [confirmRemoveLocal, setConfirmRemoveLocal] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'none' | 'volume' | 'speed' | 'shortcuts' | 'more'>('none');
+  const [openMenu, setOpenMenu] = useState<'none' | 'speed' | 'shortcuts' | 'more'>('none');
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const volumeWrapRef = useRef<HTMLDivElement | null>(null);
+  const volumeTrackRef = useRef<HTMLDivElement | null>(null);
+  const volumeDraggingRef = useRef(false);
+  const volumeCloseTimerRef = useRef<number | null>(null);
+  const volumeDragCleanupRef = useRef<(() => void) | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localBlobUrls, setLocalBlobUrls] = useState<Record<string, string>>({});
@@ -245,6 +251,7 @@ export function BenchmarkVideoStage({
     setConfirmRemoveLocal(false);
     setShowPathInput(false);
     setOpenMenu('none');
+    setVolumeOpen(false);
     setErrorMsg(null);
   }, [
     video.id,
@@ -256,6 +263,17 @@ export function BenchmarkVideoStage({
     onPlayingChange,
     releasePreviewDecoder,
   ]);
+
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setVolumeOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [volumeOpen]);
 
   useEffect(() => {
     if (openMenu === 'none') return;
@@ -289,6 +307,12 @@ export function BenchmarkVideoStage({
       releasePreviewDecoder();
       dragCleanupRef.current?.();
       dragCleanupRef.current = null;
+      volumeDragCleanupRef.current?.();
+      volumeDragCleanupRef.current = null;
+      if (volumeCloseTimerRef.current !== null) {
+        window.clearTimeout(volumeCloseTimerRef.current);
+        volumeCloseTimerRef.current = null;
+      }
       for (const u of localBlobUrlsRef.current.values()) {
         try {
           URL.revokeObjectURL(u);
@@ -483,6 +507,72 @@ export function BenchmarkVideoStage({
       }
     }
   }, [videoRef]);
+
+  const openVolumePopover = useCallback(() => {
+    if (volumeCloseTimerRef.current !== null) {
+      window.clearTimeout(volumeCloseTimerRef.current);
+      volumeCloseTimerRef.current = null;
+    }
+    setOpenMenu('none');
+    setVolumeOpen(true);
+  }, []);
+
+  const scheduleCloseVolumePopover = useCallback(() => {
+    if (volumeDraggingRef.current) return;
+    if (volumeCloseTimerRef.current !== null) {
+      window.clearTimeout(volumeCloseTimerRef.current);
+    }
+    volumeCloseTimerRef.current = window.setTimeout(() => {
+      volumeCloseTimerRef.current = null;
+      if (!volumeDraggingRef.current) {
+        setVolumeOpen(false);
+      }
+    }, 140);
+  }, []);
+
+  const updateVolumeFromClientY = useCallback(
+    (clientY: number) => {
+      const track = volumeTrackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const ratio = 1 - (clientY - rect.top) / rect.height;
+      applyVolume(ratio);
+    },
+    [applyVolume],
+  );
+
+  const handleVolumeTrackPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      volumeDragCleanupRef.current?.();
+      volumeDraggingRef.current = true;
+      updateVolumeFromClientY(e.clientY);
+      const onMove = (ev: PointerEvent) => updateVolumeFromClientY(ev.clientY);
+      const cleanup = () => {
+        volumeDraggingRef.current = false;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', cleanup);
+        window.removeEventListener('pointercancel', cleanup);
+        if (volumeDragCleanupRef.current === cleanup) {
+          volumeDragCleanupRef.current = null;
+        }
+        if (
+          volumeWrapRef.current &&
+          !volumeWrapRef.current.matches(':hover') &&
+          !volumeWrapRef.current.contains(document.activeElement)
+        ) {
+          scheduleCloseVolumePopover();
+        }
+      };
+      volumeDragCleanupRef.current = cleanup;
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', cleanup);
+      window.addEventListener('pointercancel', cleanup);
+    },
+    [updateVolumeFromClientY, scheduleCloseVolumePopover],
+  );
 
   // Release cached offscreen decoder & LRU frames whenever the underlying media source changes
   // (e.g. replacing local file or finishing a download for the same video.id).
@@ -1383,77 +1473,209 @@ export function BenchmarkVideoStage({
               </div>
 
               <div className="wb-inline-actions">
-                {/* Volume Control Popover */}
-                <div className="wb-director-menu-wrap">
-                  <SketchButton
-                    variant="quiet"
-                    size="sm"
-                    aria-label={
-                      muted || volume === 0
-                        ? '已静音，点击调节音量'
-                        : `音量 ${Math.round(volume * 100)}%，点击调节音量`
-                    }
-                    title="调节音量 (↑ / ↓)，双击或按 M 静音"
-                    aria-expanded={openMenu === 'volume'}
-                    aria-haspopup="dialog"
-                    onClick={() => setOpenMenu((m) => (m === 'volume' ? 'none' : 'volume'))}
-                    onDoubleClick={toggleMute}
-                    data-testid="benchmark-volume-trigger"
-                  >
-                    {muted || volume === 0 ? (
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                        <path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
-                        <path d="M11.2 6.2L14 9.8M14 6.2L11.2 9.8" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                      </svg>
-                    ) : volume <= 0.5 ? (
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                        <path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
-                        <path d="M11.3 5.8C12.1 6.6 12.1 9.4 11.3 10.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                      </svg>
-                    ) : (
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                        <path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
-                        <path d="M11.1 5.9C11.9 6.7 11.9 9.3 11.1 10.1" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                        <path d="M12.9 4.2C14.3 5.8 14.3 10.2 12.9 11.8" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-                      </svg>
-                    )}
-                  </SketchButton>
-                  {openMenu === 'volume' ? (
+                {/* Hover-to-Adjust Vertical Volume Capsule + Click-to-Mute Sketch Icon */}
+                {(() => {
+                  const isSilent = muted || volume === 0;
+                  const effectivePct = isSilent ? 0 : Math.round(volume * 100);
+                  return (
                     <div
-                      className="wb-director-popover wb-director-popover--volume"
-                      role="dialog"
-                      aria-label="调节视频音量"
-                      data-testid="benchmark-volume-popover"
+                      ref={volumeWrapRef}
+                      className="wb-volume-wrap"
+                      onMouseEnter={openVolumePopover}
+                      onMouseLeave={scheduleCloseVolumePopover}
+                      onFocusCapture={openVolumePopover}
+                      onBlurCapture={(e) => {
+                        const next = e.relatedTarget;
+                        if (
+                          next instanceof Node &&
+                          volumeWrapRef.current?.contains(next)
+                        ) {
+                          return;
+                        }
+                        scheduleCloseVolumePopover();
+                      }}
+                      onWheel={(e) => {
+                        e.preventDefault();
+                        applyVolume(
+                          (mutedRef.current ? 0 : volumeRef.current) +
+                            (e.deltaY < 0 ? 0.05 : -0.05),
+                        );
+                      }}
                     >
-                      <div className="wb-volume-head">
-                        <span>音量</span>
-                        <span className="sketch-mono tabular-nums" data-testid="benchmark-volume-percent">
-                          {muted ? '0%' : `${Math.round(volume * 100)}%`}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={1}
-                        aria-label="视频音量滑块"
-                        className="wb-volume-slider"
-                        value={muted ? 0 : Math.round(volume * 100)}
-                        onChange={(e) => applyVolume(Number(e.target.value) / 100)}
-                        data-testid="benchmark-volume-slider"
-                      />
-                      <button
-                        type="button"
-                        className="wb-director-menu-item"
+                      <SketchButton
+                        variant="quiet"
+                        size="sm"
+                        className="wb-volume-trigger-btn"
+                        aria-pressed={isSilent}
+                        aria-label={
+                          isSilent
+                            ? '已静音，点击取消静音'
+                            : `音量 ${effectivePct}%，点击静音`
+                        }
+                        title="点击静音 / 取消静音 (M)，悬浮或 ↑ / ↓ 调节音量"
+                        data-muted={isSilent ? 'true' : 'false'}
                         onClick={toggleMute}
-                        data-testid="benchmark-mute-toggle"
+                        data-testid="benchmark-volume-trigger"
                       >
-                        <span>{muted || volume === 0 ? '取消静音 (M)' : '静音 (M)'}</span>
-                        <span>{muted || volume === 0 ? '🔇' : '🔊'}</span>
-                      </button>
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M2.25 6.15C2.25 5.87 2.47 5.65 2.75 5.65H4.95L8.25 2.95C8.58 2.68 9.05 2.91 9.05 3.33V12.67C9.05 13.09 8.58 13.32 8.25 13.05L4.95 10.35H2.75C2.47 10.35 2.25 10.13 2.25 9.85V6.15Z"
+                            stroke="currentColor"
+                            strokeWidth="1.3"
+                          />
+                          {isSilent ? (
+                            <path
+                              d="M11.2 6.05L14 9.95M14 6.05L11.2 9.95"
+                              stroke="currentColor"
+                              strokeWidth="1.3"
+                            />
+                          ) : volume <= 0.5 ? (
+                            <path
+                              d="M11.2 5.75C12.05 6.65 12.05 9.35 11.2 10.25"
+                              stroke="currentColor"
+                              strokeWidth="1.3"
+                            />
+                          ) : (
+                            <>
+                              <path
+                                d="M10.95 5.85C11.75 6.7 11.75 9.3 10.95 10.15"
+                                stroke="currentColor"
+                                strokeWidth="1.3"
+                              />
+                              <path
+                                d="M12.8 4.1C14.15 5.7 14.15 10.3 12.8 11.9"
+                                stroke="currentColor"
+                                strokeWidth="1.3"
+                              />
+                            </>
+                          )}
+                        </svg>
+                      </SketchButton>
+                      {volumeOpen ? (
+                        <div className="wb-volume-popover-dock">
+                          <div
+                            className="wb-director-popover wb-volume-popover"
+                            role="dialog"
+                            aria-label="调节视频音量"
+                            data-testid="benchmark-volume-popover"
+                          >
+                            <span
+                              className="wb-volume-percent sketch-mono tabular-nums"
+                              data-testid="benchmark-volume-percent"
+                            >
+                              {effectivePct}%
+                            </span>
+                            <button
+                              type="button"
+                              className="wb-volume-step-btn"
+                              aria-label="调大音量"
+                              title="调大音量 (+10%)"
+                              onClick={() =>
+                                applyVolume(
+                                  (mutedRef.current ? 0 : volumeRef.current) + 0.1,
+                                )
+                              }
+                              data-testid="benchmark-volume-up"
+                            >
+                              <svg
+                                width="10"
+                                height="10"
+                                viewBox="0 0 12 12"
+                                fill="none"
+                                strokeLinecap="round"
+                                aria-hidden="true"
+                              >
+                                <path
+                                  d="M6 2.5V9.5M2.5 6H9.5"
+                                  stroke="currentColor"
+                                  strokeWidth="1.4"
+                                />
+                              </svg>
+                            </button>
+                            <div
+                              ref={volumeTrackRef}
+                              className="wb-volume-track-wrap"
+                              role="slider"
+                              tabIndex={0}
+                              aria-label="视频音量滑块"
+                              aria-orientation="vertical"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={effectivePct}
+                              onPointerDown={handleVolumeTrackPointerDown}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+                                  e.preventDefault();
+                                  applyVolume(
+                                    (mutedRef.current ? 0 : volumeRef.current) + 0.05,
+                                  );
+                                } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+                                  e.preventDefault();
+                                  applyVolume(
+                                    (mutedRef.current ? 0 : volumeRef.current) - 0.05,
+                                  );
+                                } else if (e.key === 'Home') {
+                                  e.preventDefault();
+                                  applyVolume(0);
+                                } else if (e.key === 'End') {
+                                  e.preventDefault();
+                                  applyVolume(1);
+                                }
+                              }}
+                              data-testid="benchmark-volume-slider"
+                            >
+                              <div className="wb-volume-track">
+                                <div
+                                  className="wb-volume-fill"
+                                  style={{ height: `${effectivePct}%` }}
+                                />
+                                <div
+                                  className="wb-volume-thumb"
+                                  style={{ bottom: `${effectivePct}%` }}
+                                />
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="wb-volume-step-btn"
+                              aria-label="调小音量"
+                              title="调小音量 (-10%)"
+                              onClick={() =>
+                                applyVolume(
+                                  (mutedRef.current ? 0 : volumeRef.current) - 0.1,
+                                )
+                              }
+                              data-testid="benchmark-volume-down"
+                            >
+                              <svg
+                                width="10"
+                                height="10"
+                                viewBox="0 0 12 12"
+                                fill="none"
+                                strokeLinecap="round"
+                                aria-hidden="true"
+                              >
+                                <path
+                                  d="M2.5 6H9.5"
+                                  stroke="currentColor"
+                                  strokeWidth="1.4"
+                                />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
-                  ) : null}
-                </div>
+                  );
+                })()}
 
                 {/* Speed Dropdown */}
                 <div className="wb-director-menu-wrap">

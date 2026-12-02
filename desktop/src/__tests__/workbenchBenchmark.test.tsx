@@ -1094,28 +1094,40 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
       (screen.getByTestId('benchmark-notes-textarea') as HTMLTextAreaElement).value,
     ).toContain('今天我将挑战全世界最辣的汉堡！');
 
-    // 4. Volume slider popover, mute toggle, persistence, and M / ↑ / ↓ shortcuts
-    fireEvent.click(screen.getByTestId('benchmark-volume-trigger'));
+    // 4. Hover-revealed vertical volume capsule (+/-), click-to-mute speaker, persistence, and M / ↑ / ↓ shortcuts
+    const volumeTrigger = screen.getByTestId('benchmark-volume-trigger');
+    expect(screen.queryByTestId('benchmark-volume-popover')).not.toBeInTheDocument();
+    fireEvent.mouseEnter(volumeTrigger);
     expect(await screen.findByTestId('benchmark-volume-popover')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('benchmark-volume-slider'), {
-      target: { value: '40' },
-    });
-    expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('40%');
-    expect(videoEl.volume).toBeCloseTo(0.4, 2);
-    expect(window.localStorage.getItem('inchwise.ui.benchmarkVolume')).toBe('0.4');
+    expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('100%');
 
-    fireEvent.click(screen.getByTestId('benchmark-mute-toggle'));
+    fireEvent.click(screen.getByTestId('benchmark-volume-down'));
+    expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('90%');
+    expect(videoEl.volume).toBeCloseTo(0.9, 2);
+    expect(window.localStorage.getItem('inchwise.ui.benchmarkVolume')).toBe('0.9');
+
+    fireEvent.click(screen.getByTestId('benchmark-volume-up'));
+    expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('100%');
+
+    // Direct click on speaker button mutes & second click unmutes cleanly
+    fireEvent.click(volumeTrigger);
     expect(videoEl.muted).toBe(true);
     expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('0%');
     expect(window.localStorage.getItem('inchwise.ui.benchmarkMuted')).toBe('true');
 
+    fireEvent.click(volumeTrigger);
+    expect(videoEl.muted).toBe(false);
+    expect(videoEl.volume).toBeCloseTo(1, 2);
+    expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('100%');
+
+    fireEvent.keyDown(window, { key: 'm' });
+    expect(videoEl.muted).toBe(true);
     fireEvent.keyDown(window, { key: 'm' });
     expect(videoEl.muted).toBe(false);
-    expect(videoEl.volume).toBeCloseTo(0.4, 2);
 
-    fireEvent.keyDown(window, { key: 'ArrowUp' });
-    expect(videoEl.volume).toBeCloseTo(0.5, 2);
     fireEvent.keyDown(window, { key: 'ArrowDown' });
-    expect(videoEl.volume).toBeCloseTo(0.4, 2);
+    expect(videoEl.volume).toBeCloseTo(0.9, 2);
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    expect(videoEl.volume).toBeCloseTo(1, 2);
   });
 });
