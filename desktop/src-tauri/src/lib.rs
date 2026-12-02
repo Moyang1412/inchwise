@@ -938,7 +938,7 @@ mod tests {
 
         let info = build_app_info(&config);
         assert_eq!(info.name, "Inchwise");
-        assert_eq!(info.version, "1.1.0");
+        assert_eq!(info.version, "1.1.1");
         assert_eq!(info.root_dir, isolated_root.to_string_lossy());
         assert!(info.is_isolated_root);
         assert_eq!(info.state_schema_version, 2);

@@ -1204,7 +1204,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       case 'app_info':
         return {
           name: 'Inchwise',
-          version: '1.1.0',
+          version: '1.1.1',
           platform: 'web-preview',
           arch: 'x86_64',
           rootDir: '/mock/inchwise-preview',

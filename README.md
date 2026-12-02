@@ -11,7 +11,7 @@
 <p align="center"><b>跨平台（macOS & Windows）本地优先创作者数据工作台：基于 Tauri v2 + Rust + React 19，在一处看清全平台粉丝增长、作品复盘、发布排期与对标拆解。</b></p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest">下载 v1.1.0 正式版</a> ·
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest">下载 v1.1.1 正式版</a> ·
   <a href="#六大页面与分栏工作室">六大页面</a> ·
   <a href="#全-8-平台与双数据网关">8 平台与双网关</a> ·
   <a href="#byok-引导与凭据安全">BYOK 凭据</a> ·
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.1.0" src="https://img.shields.io/badge/Release-v1.1.0-111?style=flat-square"></a>
+  <a href="https://github.com/Moyang1412/inchwise/releases/latest"><img alt="Release v1.1.1" src="https://img.shields.io/badge/Release-v1.1.1-111?style=flat-square"></a>
   <img alt="Tauri v2 + Rust + React 19" src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React%2019-111?style=flat-square">
   <img alt="macOS Universal & Windows x64" src="https://img.shields.io/badge/Platform-macOS%20Universal%20%7C%20Windows%20x64-111?style=flat-square">
   <img alt="Sketchbook Light & Dark" src="https://img.shields.io/badge/Theme-Light%20%2F%20Dark-111?style=flat-square">
@@ -43,9 +43,9 @@
 
 前往 [**GitHub Releases**](https://github.com/Moyang1412/inchwise/releases/latest) 直接下载对应平台安装包：
 
-- **macOS（Apple Silicon & Intel）**：下载 `Inchwise_1.1.0_universal.dmg`，拖入「应用程序」即可使用。
+- **macOS（Apple Silicon & Intel）**：下载 `Inchwise_1.1.1_universal.dmg`，拖入「应用程序」即可使用。
   - 若当前为未公证构建，首次打开时如遇系统提示，可在「系统设置 → 隐私与安全性」中点击「仍要打开」，或在终端执行 `xattr -cr /Applications/Inchwise.app`。
-- **Windows（x64）**：下载 `Inchwise_1.1.0_x64-setup.exe`（NSIS 安装包）或 `Inchwise_1.1.0_x64_en-US.msi`（WiX 安装包）。
+- **Windows（x64）**：下载 `Inchwise_1.1.1_x64-setup.exe`（NSIS 安装包）或 `Inchwise_1.1.1_x64_en-US.msi`（WiX 安装包）。
 
 ---
 
