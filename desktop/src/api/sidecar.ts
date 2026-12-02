@@ -96,6 +96,51 @@ export interface SidecarMockDriver {
 const MOCK_RAW_TOKEN = 'mock_secret_widget_token_abcdef1234567890';
 const MOCK_MASKED_TOKEN = 'mock...7890';
 
+export const SIDECAR_SLUG_TO_LABEL: Readonly<Record<string, string>> = {
+  bilibili: 'B站',
+  xhs: '小红书',
+  douyin: '抖音',
+  channels: '视频号',
+  youtube: 'YouTube',
+  x: 'X',
+  instagram: 'Instagram',
+  tiktok: 'TikTok',
+};
+
+const PLATFORM_ALIAS_TO_SLUG: Readonly<Record<string, string>> = {
+  bilibili: 'bilibili',
+  b站: 'bilibili',
+  b: 'bilibili',
+  xiaohongshu: 'xhs',
+  xhs: 'xhs',
+  小红书: 'xhs',
+  douyin: 'douyin',
+  抖音: 'douyin',
+  shipinhao: 'channels',
+  wechatchannels: 'channels',
+  wechat_channels: 'channels',
+  channels: 'channels',
+  视频号: 'channels',
+  youtube: 'youtube',
+  yt: 'youtube',
+  x: 'x',
+  twitter: 'x',
+  instagram: 'instagram',
+  ig: 'instagram',
+  tiktok: 'tiktok',
+};
+
+export function platformToSidecarSlug(platform: string | null | undefined): string | null {
+  const key = (platform ?? '').trim().toLowerCase();
+  if (!key) return null;
+  return PLATFORM_ALIAS_TO_SLUG[key] ?? null;
+}
+
+export function sidecarSlugToLabel(slug: string): string {
+  const resolved = platformToSidecarSlug(slug);
+  return (resolved && SIDECAR_SLUG_TO_LABEL[resolved]) || slug;
+}
+
 export class InMemorySidecarMock implements SidecarMockDriver {
   private running = false;
   private port = 8787;
@@ -138,7 +183,24 @@ export class InMemorySidecarMock implements SidecarMockDriver {
 
   async login(input: SidecarBrandInput): Promise<SidecarLoginResult> {
     const brand = input.brand.trim() || '默认品牌';
-    const message = `已在品牌「${brand}」专用 Chrome 打开已添加平台的登录页`;
+    let message: string;
+    if (Array.isArray(input.only)) {
+      const slugs = Array.from(
+        new Set(
+          input.only
+            .map((raw) => platformToSidecarSlug(raw))
+            .filter((s): s is string => Boolean(s)),
+        ),
+      );
+      if (slugs.length === 0) {
+        message = `品牌「${brand}」没有可打开的平台，未打开登录页`;
+      } else {
+        const names = slugs.map((slug) => sidecarSlugToLabel(slug)).join('、');
+        message = `已在品牌「${brand}」专用 Chrome 打开 ${names} 的登录页`;
+      }
+    } else {
+      message = `已在品牌「${brand}」专用 Chrome 打开已添加平台的登录页`;
+    }
     this.lastMessage = message;
     return {
       ok: true,

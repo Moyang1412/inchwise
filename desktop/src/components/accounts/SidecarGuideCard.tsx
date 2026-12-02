@@ -6,6 +6,7 @@ import {
   type LocalEnvironmentReportDto,
 } from '../../api';
 import {
+  platformToSidecarSlug,
   sidecarCollect,
   sidecarDoctor,
   sidecarFetchComments,
@@ -227,6 +228,20 @@ export function SidecarGuideCard({
       setFeedback({ kind: res.ok ? 'info' : 'error', text: res.message });
     });
 
+  const handlePlatformLogin = (targetBrand: string, platformLabel: string, slug: string) =>
+    void runAction(`login:${targetBrand}:${slug}`, async () => {
+      setFeedback({
+        kind: 'info',
+        text: `正在只打开「${targetBrand}」的 ${platformLabel} 登录页…`,
+      });
+      const res = await sidecarLogin({
+        brand: targetBrand,
+        targetBrand,
+        only: [slug],
+      });
+      setFeedback({ kind: res.ok ? 'info' : 'error', text: res.message });
+    });
+
   const handleBrandDoctor = (targetBrand: string) =>
     void runAction(`doctor:${targetBrand}`, async () => {
       setFeedback({
@@ -338,7 +353,7 @@ export function SidecarGuideCard({
       </div>
 
       <p style={{ margin: 0, fontSize: '12px', color: 'var(--sketch-ink-muted)' }}>
-        为每个品牌启动独立浏览器，登录创作者后台即可直接同步精确粉丝数、30 天曲线与作品评论，不消耗云端 API 额度。
+        为每个品牌启动独立浏览器，登录创作者后台即可直接同步精确粉丝数、30 天曲线与作品评论，不消耗云端 API 额度。点击单个平台按钮可只打开该平台扫码，不会重复打开已登录的其他网站。
       </p>
 
       {missingTools.length > 0 ? (
@@ -399,10 +414,48 @@ export function SidecarGuideCard({
                 borderRadius: '8px',
               }}
             >
-              <div style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0, flex: '1 1 220px' }}>
                 <div style={{ fontWeight: 600, fontSize: '13px' }}>{row.brand}</div>
-                <div style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
-                  {row.platforms.join('、')}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '6px',
+                    marginTop: '6px',
+                    alignItems: 'center',
+                  }}
+                >
+                  {row.platforms.map((plat) => {
+                    const slug = platformToSidecarSlug(plat);
+                    if (!slug) {
+                      return (
+                        <span
+                          key={plat}
+                          className="sketch-badge sketch-badge--muted"
+                          style={{ fontSize: '11px' }}
+                        >
+                          {plat}
+                        </span>
+                      );
+                    }
+                    return (
+                      <SketchButton
+                        key={plat}
+                        variant="quiet"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => handlePlatformLogin(row.brand, plat, slug)}
+                        data-testid={`sidecar-login-platform-btn-${row.brand}-${slug}`}
+                        title={`只打开「${row.brand}」的 ${plat} 登录页扫码`}
+                        aria-label={`单平台扫码：${row.brand} ${plat}`}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <PlatformLogo platform={plat} size={13} />
+                          <span>{plat}扫码</span>
+                        </span>
+                      </SketchButton>
+                    );
+                  })}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
@@ -421,8 +474,9 @@ export function SidecarGuideCard({
                   disabled={isBusy}
                   onClick={() => handleBrandLogin(row.brand)}
                   data-testid={`sidecar-login-btn-${row.brand}`}
+                  title="打开该品牌下所有已添加平台的登录页"
                 >
-                  重新扫码
+                  全部重新扫码
                 </SketchButton>
                 <SketchButton
                   variant="inline"

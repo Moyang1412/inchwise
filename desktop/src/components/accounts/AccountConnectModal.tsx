@@ -9,7 +9,7 @@ import {
   type AccountDto,
   type GatewayCandidate,
 } from '../../api';
-import { sidecarLogin } from '../../api/sidecar';
+import { platformToSidecarSlug, sidecarLogin } from '../../api/sidecar';
 import { useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import { useNavigation } from '../../state/navigation';
 import { useWorkspace } from '../../state/workspace';
@@ -475,9 +475,11 @@ export function AccountConnectModal({
       }
       let loginFeedback: SidecarFeedback | undefined;
       try {
+        const slug = platformToSidecarSlug(saved.platform);
         const res = await sidecarLogin({
           brand: saved.brand,
           targetBrand: saved.brand,
+          ...(slug ? { only: [slug] } : {}),
         });
         loginFeedback = {
           kind: res.ok ? 'info' : 'error',

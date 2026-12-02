@@ -215,7 +215,7 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     expect(await screen.findByTestId('settings-tab-connections')).toBeInTheDocument();
   });
 
-  it('invokes sidecarLogin directly from AccountConnectModal quick entry for WeChat Channels and X, and handles missing Node errors cleanly', async () => {
+  it('invokes sidecarLogin with single-platform only from AccountConnectModal quick entries and handles missing Node errors cleanly', async () => {
     const bridge = await setupSeededBridge();
     window.__INCHWISE_MOCK_BRIDGE__ = bridge;
 
@@ -226,16 +226,23 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     render(<App />);
     await screen.findByTestId('accounts-header-create-btn');
 
-    // 1. WeChat Channels quick entry invokes sidecarLogin
+    // 1. WeChat Channels quick entry invokes sidecarLogin with only: ['channels']
     fireEvent.click(screen.getByTestId('accounts-header-create-btn'));
     const modal = screen.getByTestId('account-connect-modal');
     fireEvent.click(screen.getByTestId('platform-tile-视频号'));
     fireEvent.click(screen.getByTestId('open-wechat-sidecar-btn'));
 
-    await waitFor(() => expect(loginSpy).toHaveBeenCalledWith({ brand: '积微主号', targetBrand: '积微主号' }));
+    await waitFor(() =>
+      expect(loginSpy).toHaveBeenCalledWith({
+        brand: '积微主号',
+        targetBrand: '积微主号',
+        only: ['channels'],
+      }),
+    );
     expect(await screen.findByTestId('sidecar-guide-card')).toBeInTheDocument();
     const okFeedback = await screen.findByTestId('sidecar-feedback');
-    expect(okFeedback).toHaveTextContent('已在品牌「积微主号」专用 Chrome 打开已添加平台的登录页');
+    expect(okFeedback).toHaveTextContent('已在品牌「积微主号」专用 Chrome 打开 视频号 的登录页');
+    expect(okFeedback).not.toHaveTextContent('已添加平台');
     expect(okFeedback).toHaveAttribute('role', 'status');
     expect(modal).not.toHaveAttribute('open');
 
@@ -253,6 +260,13 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     });
     fireEvent.click(screen.getByTestId('open-social-sidecar-btn'));
 
+    await waitFor(() =>
+      expect(loginSpy).toHaveBeenCalledWith({
+        brand: '积微主号',
+        targetBrand: '积微主号',
+        only: ['instagram'],
+      }),
+    );
     await waitFor(() => {
       const errFeedback = screen.getByTestId('sidecar-feedback');
       expect(errFeedback).toHaveTextContent('打开失败：未检测到 Chrome 或 Edge');
@@ -261,7 +275,7 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     });
     expect(modal).not.toHaveAttribute('open');
 
-    // 3. X quick entry with rejected sidecarLogin (e.g., Node missing) still saves account & surfaces error alert
+    // 3. X quick entry with rejected sidecarLogin (e.g., Node missing) still passes only: ['x'], saves account & surfaces error alert
     loginSpy.mockRejectedValueOnce(new Error('没找到 Node.js >= 22.5'));
     fireEvent.click(screen.getByTestId('accounts-header-create-btn'));
     fireEvent.click(screen.getByTestId('platform-tile-X'));
@@ -270,6 +284,13 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     });
     fireEvent.click(screen.getByTestId('open-social-sidecar-btn'));
 
+    await waitFor(() =>
+      expect(loginSpy).toHaveBeenCalledWith({
+        brand: '积微主号',
+        targetBrand: '积微主号',
+        only: ['x'],
+      }),
+    );
     await waitFor(() => {
       const errFeedback = screen.getByTestId('sidecar-feedback');
       expect(errFeedback).toHaveTextContent('没找到 Node.js >= 22.5');
@@ -277,6 +298,74 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
       expect(errFeedback).toHaveClass('sketch-feedback--error');
     });
     expect(modal).not.toHaveAttribute('open');
+  });
+
+  it('supports single-platform login buttons and whole-brand fallback in SidecarGuideCard, and reflects only in InMemorySidecarMock', async () => {
+    // Direct mock contract checks
+    const directMock = new InMemorySidecarMock();
+    const onlyRes = await directMock.login({ brand: '积微主号', only: ['channels'] });
+    expect(onlyRes.message).toContain('视频号');
+    expect(onlyRes.message).not.toContain('B站');
+    const emptyRes = await directMock.login({ brand: '积微主号', only: [] });
+    expect(emptyRes.message).toContain('未打开登录页');
+    const unknownRes = await directMock.login({ brand: '积微主号', only: ['unknown'] });
+    expect(unknownRes.message).toContain('未打开登录页');
+
+    const bridge = await setupSeededBridge();
+    await bridge.invoke('create_account', {
+      input: {
+        brand: '积微主号',
+        platform: '视频号',
+        displayName: '积微视频号',
+      },
+    });
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    const mockSidecar = new InMemorySidecarMock();
+    const loginSpy = vi.spyOn(mockSidecar, 'login');
+    setSidecarMockOverride(mockSidecar);
+
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('accounts-toggle-sidecar-btn'));
+    await screen.findByTestId('sidecar-guide-card');
+
+    // 1. Clicking single-platform 视频号 button passes only: ['channels']
+    fireEvent.click(screen.getByTestId('sidecar-login-platform-btn-积微主号-channels'));
+    await waitFor(() =>
+      expect(loginSpy).toHaveBeenCalledWith({
+        brand: '积微主号',
+        targetBrand: '积微主号',
+        only: ['channels'],
+      }),
+    );
+    expect(await screen.findByTestId('sidecar-feedback')).toHaveTextContent(
+      '已在品牌「积微主号」专用 Chrome 打开 视频号 的登录页',
+    );
+
+    // 2. Clicking single-platform B站 button passes only: ['bilibili']
+    fireEvent.click(screen.getByTestId('sidecar-login-platform-btn-积微主号-bilibili'));
+    await waitFor(() =>
+      expect(loginSpy).toHaveBeenCalledWith({
+        brand: '积微主号',
+        targetBrand: '积微主号',
+        only: ['bilibili'],
+      }),
+    );
+    expect(await screen.findByTestId('sidecar-feedback')).toHaveTextContent(
+      '已在品牌「积微主号」专用 Chrome 打开 B站 的登录页',
+    );
+
+    // 3. Whole-brand fallback button opens all platforms (no `only` field)
+    fireEvent.click(screen.getByTestId('sidecar-login-btn-积微主号'));
+    await waitFor(() =>
+      expect(loginSpy).toHaveBeenCalledWith({
+        brand: '积微主号',
+        targetBrand: '积微主号',
+      }),
+    );
+    expect(await screen.findByTestId('sidecar-feedback')).toHaveTextContent(
+      '已在品牌「积微主号」专用 Chrome 打开已添加平台的登录页',
+    );
   });
 
   it('clears stale sidecarFeedback when SidecarGuideCard is dismissed and re-opened via header toggle', async () => {

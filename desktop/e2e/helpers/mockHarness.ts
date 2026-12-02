@@ -2454,11 +2454,38 @@ export async function installMockBridge(
         saveState(st);
         return { ok: true, brand, summary, lines, exitCode: 0, rawOutput: summary };
       },
-      async login(input: { brand: string }) {
+      async login(input: { brand: string; targetBrand?: string | null; only?: string[] | null }) {
         appendLog('sidecar_login', input);
         const st = loadOrCreateState();
         const brand = (input.brand || '').trim() || '默认品牌';
-        const message = `已在品牌「${brand}」专用 Chrome 打开已添加平台的登录页`;
+        const slugToCn: Record<string, string> = {
+          bilibili: 'B站',
+          xhs: '小红书',
+          douyin: '抖音',
+          channels: '视频号',
+          youtube: 'YouTube',
+          x: 'X',
+          instagram: 'Instagram',
+          tiktok: 'TikTok',
+        };
+        let message: string;
+        if (Array.isArray(input.only)) {
+          const valid = Array.from(
+            new Set(
+              input.only
+                .map((s) => String(s || '').trim().toLowerCase())
+                .filter((s) => Boolean(slugToCn[s])),
+            ),
+          );
+          if (valid.length === 0) {
+            message = `品牌「${brand}」没有可打开的平台，未打开登录页`;
+          } else {
+            const names = valid.map((s) => slugToCn[s]).join('、');
+            message = `已在品牌「${brand}」专用 Chrome 打开 ${names} 的登录页`;
+          }
+        } else {
+          message = `已在品牌「${brand}」专用 Chrome 打开已添加平台的登录页`;
+        }
         st.sidecar.lastMessage = message;
         saveState(st);
         return { ok: true, brand, message, exitCode: 0 };
