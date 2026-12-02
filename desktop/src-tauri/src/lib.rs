@@ -644,7 +644,8 @@ pub fn run() {
             tray::set_tray_visible,
             tray::show_main_window,
             tray::open_account_from_tray,
-            tray::hide_tray_card
+            tray::hide_tray_card,
+            tray::set_app_theme
         ])
         .build(tauri::generate_context!())
         .expect("error while building Inchwise desktop application")

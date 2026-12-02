@@ -425,6 +425,21 @@ pub fn hide_tray_card<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+pub fn set_app_theme<R: Runtime>(app: AppHandle<R>, theme: String) -> Result<(), String> {
+    let target = match theme.trim().to_ascii_lowercase().as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    for label in [MAIN_WINDOW_LABEL, TRAY_WINDOW_LABEL] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.set_theme(target);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -600,7 +615,8 @@ mod tests {
         assert_eq!(tray_win["focus"], false);
         assert_eq!(tray_win["transparent"], true);
         assert_eq!(tray_win["noRedirectionBitmap"], true);
-        assert_eq!(tray_win["shadow"], true);
+        // Disable OS-level shadow so macOS does not draw a dark rectangular outline around the transparent tray window.
+        assert_eq!(tray_win["shadow"], false);
 
         let csp = conf["app"]["security"]["csp"]
             .as_str()
