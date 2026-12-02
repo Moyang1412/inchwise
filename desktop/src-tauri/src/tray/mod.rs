@@ -425,6 +425,84 @@ pub fn hide_tray_card<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+mod macos_dock_icon {
+    use std::ffi::{c_char, c_void};
+
+    static LIGHT_ICON_PNG: &[u8] =
+        include_bytes!("../../icons/macos-assets/AppIcon-1024.png");
+    static DARK_ICON_PNG: &[u8] =
+        include_bytes!("../../icons/macos-assets/AppIcon-Dark-1024.png");
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {}
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    pub fn apply(is_dark: bool) {
+        let png = if is_dark { DARK_ICON_PNG } else { LIGHT_ICON_PNG };
+        unsafe {
+            type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+            type Msg1 = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
+            type MsgBytes =
+                unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, usize) -> *mut c_void;
+            type MsgVoid = unsafe extern "C" fn(*mut c_void, *mut c_void);
+
+            let msg0: Msg0 = std::mem::transmute(objc_msgSend as *const ());
+            let msg1: Msg1 = std::mem::transmute(objc_msgSend as *const ());
+            let msg_bytes: MsgBytes = std::mem::transmute(objc_msgSend as *const ());
+            let msg_void: MsgVoid = std::mem::transmute(objc_msgSend as *const ());
+
+            let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+            let ns_data_cls = objc_getClass(c"NSData".as_ptr());
+            let ns_image_cls = objc_getClass(c"NSImage".as_ptr());
+            if ns_app_cls.is_null() || ns_data_cls.is_null() || ns_image_cls.is_null() {
+                return;
+            }
+
+            let shared_app = msg0(ns_app_cls, sel_registerName(c"sharedApplication".as_ptr()));
+            if shared_app.is_null() {
+                return;
+            }
+
+            let data = msg_bytes(
+                ns_data_cls,
+                sel_registerName(c"dataWithBytes:length:".as_ptr()),
+                png.as_ptr().cast::<c_void>(),
+                png.len(),
+            );
+            if data.is_null() {
+                return;
+            }
+
+            let image_alloc = msg0(ns_image_cls, sel_registerName(c"alloc".as_ptr()));
+            if image_alloc.is_null() {
+                return;
+            }
+            let image = msg1(
+                image_alloc,
+                sel_registerName(c"initWithData:".as_ptr()),
+                data,
+            );
+            if image.is_null() {
+                return;
+            }
+
+            let _ = msg1(
+                shared_app,
+                sel_registerName(c"setApplicationIconImage:".as_ptr()),
+                image,
+            );
+            msg_void(image, sel_registerName(c"release".as_ptr()));
+        }
+    }
+}
+
 #[tauri::command]
 pub fn set_app_theme<R: Runtime>(app: AppHandle<R>, theme: String) -> Result<(), String> {
     let target = match theme.trim().to_ascii_lowercase().as_str() {
@@ -436,6 +514,22 @@ pub fn set_app_theme<R: Runtime>(app: AppHandle<R>, theme: String) -> Result<(),
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_theme(target);
         }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let is_dark = match target {
+            Some(tauri::Theme::Light) => false,
+            Some(tauri::Theme::Dark) => true,
+            None => app
+                .get_webview_window(MAIN_WINDOW_LABEL)
+                .and_then(|win| win.theme().ok())
+                .map(|t| matches!(t, tauri::Theme::Dark))
+                .unwrap_or(false),
+            Some(_) => false,
+        };
+        let _ = app.run_on_main_thread(move || {
+            macos_dock_icon::apply(is_dark);
+        });
     }
     Ok(())
 }

@@ -7,8 +7,8 @@ let backendSystemThemeHint: 'light' | 'dark' | null = null;
 let lastSyncedNativeTheme: ThemeOverride | null = null;
 const backendThemeListeners = new Set<(theme: 'light' | 'dark') => void>();
 
-function syncNativeWindowTheme(mode: ThemeOverride): void {
-  if (lastSyncedNativeTheme === mode) return;
+function syncNativeWindowTheme(mode: ThemeOverride, force = false): void {
+  if (!force && lastSyncedNativeTheme === mode) return;
   lastSyncedNativeTheme = mode;
   if (isTauri()) {
     void invoke('set_app_theme', { theme: mode }).catch(() => {});
@@ -39,7 +39,7 @@ export function setThemeOverride(mode: ThemeOverride): void {
     document.documentElement.setAttribute('data-theme', mode);
     document.documentElement.removeAttribute('data-system-theme');
   }
-  syncNativeWindowTheme(mode);
+  syncNativeWindowTheme(mode, mode === 'system');
 }
 
 export function applyBackendSystemTheme(theme: 'light' | 'dark' | null): void {
