@@ -1815,9 +1815,125 @@ dialog.sketch-dialog[open]::backdrop {
   background-color: var(--sketch-card-paper);
 }
 
+.sketch-chart-layout {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  width: 100%;
+}
+
+.sketch-chart-plot-col {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .sketch-chart-container {
   position: relative;
   width: 100%;
+}
+
+.sketch-chart-side-panel {
+  flex: 0 0 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sketch-ink-faint);
+  background-color: color-mix(in srgb, var(--sketch-subtle-paper) 65%, transparent);
+  max-height: 188px;
+  overflow-y: auto;
+}
+
+.sketch-chart-side-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--sketch-ink-muted);
+  padding: 0 4px 4px;
+  border-bottom: 1px solid var(--sketch-ink-faint);
+}
+
+.sketch-chart-side-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sketch-chart-side-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3.5px 5px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: default;
+  transition:
+    background-color var(--duration-quick) ease,
+    opacity var(--duration-quick) ease;
+}
+
+.sketch-chart-side-row:hover,
+.sketch-chart-side-row.is-active {
+  background-color: var(--sketch-hover-wash, rgba(127, 127, 127, 0.1));
+}
+
+.sketch-chart-side-row.is-dimmed {
+  opacity: 0.42;
+}
+
+.sketch-chart-side-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.sketch-chart-side-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sketch-chart-side-stats {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sketch-chart-side-count {
+  color: var(--sketch-ink);
+  font-weight: 500;
+}
+
+.sketch-chart-side-delta {
+  font-size: 11px;
+  min-width: 38px;
+  text-align: right;
+}
+
+@media (max-width: 720px) {
+  .sketch-chart-layout {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .sketch-chart-side-panel {
+    flex: none;
+    max-height: none;
+  }
+
+  .sketch-chart-side-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 10px;
+  }
 }
 
 .sketch-chart-svg {
@@ -2205,6 +2321,56 @@ dialog.sketch-dialog[open]::backdrop {
   flex-direction: column;
   gap: 9px;
   min-width: 0;
+}
+
+.sketch-peek-spark-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sketch-peek-spark-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 17px;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.sketch-peek-spark-date {
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-peek-spark-followers {
+  color: var(--sketch-ink);
+  font-weight: 600;
+}
+
+.sketch-peek-spark-delta {
+  font-weight: 500;
+}
+
+.sketch-peek-spark-hint {
+  color: var(--sketch-ink-muted);
+  font-size: 10.5px;
+  opacity: 0.85;
+}
+
+.sketch-peek-spark-svg {
+  display: block;
+  width: 100%;
+  height: 61px;
+  cursor: crosshair;
+  outline: none;
+}
+
+.sketch-peek-spark-svg:focus-visible {
+  border-radius: 4px;
+  outline: 1.5px solid var(--sketch-ink-strong-border);
+  outline-offset: 2px;
 }
 
 .sketch-peek-cols[data-cols='2'] > .sketch-peek-account-col:nth-child(odd) {

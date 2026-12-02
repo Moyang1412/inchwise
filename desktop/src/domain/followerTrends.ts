@@ -47,6 +47,7 @@ export interface AccountTrendSummary {
   isLagging: boolean;
   sparkline30: Array<number | null>;
   dailyDeltas30: Array<number | null>;
+  sparkDates30?: string[];
 }
 
 export interface PlatformTrendSeries {
@@ -645,6 +646,8 @@ export function computeFollowerTrend(
         }
       }
       const sparkline30 = sparkFull.slice(1);
+      const sparkDates30 =
+        sparkDatesFull === null ? fullDates.slice(fullLen - 30) : sparkDatesFull.slice(1);
       const dailyDeltas30 = new Array<number | null>(sparkline30.length);
       for (let sIdx = 0; sIdx < sparkline30.length; sIdx++) {
         const val = sparkline30[sIdx];
@@ -662,6 +665,7 @@ export function computeFollowerTrend(
         isLagging: Boolean(latest && maxLatestDate && latest.date < maxLatestDate),
         sparkline30,
         dailyDeltas30,
+        sparkDates30,
       };
     });
 

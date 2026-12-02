@@ -169,6 +169,18 @@ describe('TodayPage (FI-12a) comprehensive behavior', () => {
     const svg = await screen.findByTestId('today-growth-chart-svg');
     expect(screen.getByTestId(`chart-bar-${today}`)).toBeInTheDocument();
 
+    // Right-side dedicated platform panel lists each platform's followers & delta and supports hover highlight
+    const sidePanel = screen.getByTestId('today-chart-side-panel');
+    const sideB = screen.getByTestId('chart-side-platform-B站');
+    const sideXhs = screen.getByTestId('chart-side-platform-小红书');
+    expect(sidePanel).toContainElement(sideB);
+    expect(sidePanel).toContainElement(sideXhs);
+    fireEvent.mouseEnter(sideB);
+    expect(sideB).toHaveClass('is-active');
+    expect(sideXhs).toHaveClass('is-dimmed');
+    fireEvent.mouseLeave(sidePanel);
+    expect(sideXhs).not.toHaveClass('is-dimmed');
+
     // Keyboard navigation updates aria-live region & tooltip, Escape clears
     fireEvent.keyDown(svg, { key: 'ArrowLeft' });
     expect(screen.getByTestId('today-chart-tooltip')).toBeInTheDocument();
@@ -188,6 +200,18 @@ describe('TodayPage (FI-12a) comprehensive behavior', () => {
     // Platform card click opens Peek popover, clicking sibling platform switches directly in 1 click without closing
     fireEvent.click(screen.getByTestId('platform-card-B站'));
     expect(screen.getByTestId('platform-peek-B站')).toBeInTheDocument();
+    // Peek popover sparkline displays daily delta bars and interactive hover/keyboard readout
+    const peekSparkSvg = screen.getByTestId(`peek-spark-svg-${accB.id}`);
+    const peekReadout = screen.getByTestId(`peek-spark-readout-${accB.id}`);
+    expect(peekReadout.textContent).toContain('悬停查看每日');
+    expect(
+      screen.getByTestId(`peek-sparkline-${accB.id}`).querySelectorAll(`[data-testid^="peek-delta-bar-${accB.id}-"]`).length,
+    ).toBeGreaterThan(0);
+    fireEvent.keyDown(peekSparkSvg, { key: 'ArrowLeft' });
+    expect(peekReadout.textContent).toContain('粉');
+    expect(peekReadout.textContent).toContain('日增');
+    fireEvent.keyDown(peekSparkSvg, { key: 'Escape' });
+    expect(peekReadout.textContent).toContain('悬停查看每日');
     fireEvent.pointerDown(screen.getByTestId('platform-card-小红书'));
     fireEvent.click(screen.getByTestId('platform-card-小红书'));
     expect(screen.queryByTestId('platform-peek-B站')).not.toBeInTheDocument();
