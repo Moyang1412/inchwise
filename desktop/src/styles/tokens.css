@@ -48,15 +48,15 @@
   --sketch-delta-up: var(--delta-rise);
   --sketch-delta-down: var(--delta-fall);
 
-  /* Platform Chart Colors (Light - zero collision with body ink) */
-  --sketch-platform-bilibili: #298ff5;
-  --sketch-platform-xhs: #ff4d5e;
-  --sketch-platform-douyin: #3b5bdb;
-  --sketch-platform-wechat: #e08200;
+  /* Platform Chart Colors (Light - matches official brand hues) */
+  --sketch-platform-bilibili: #00aeec;
+  --sketch-platform-xhs: #ff2442;
+  --sketch-platform-douyin: #161823;
+  --sketch-platform-wechat: #fa9d3b;
   --sketch-platform-youtube: #e03131;
   --sketch-platform-x: #5856d6;
   --sketch-platform-instagram: #af52de;
-  --sketch-platform-tiktok: #0ca678;
+  --sketch-platform-tiktok: #00b8c4;
 
   /* Typography */
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
@@ -175,11 +175,11 @@
     --sketch-scrollbar-thumb: rgba(241, 240, 235, 0.34);
     --sketch-scrollbar-track: #1d1d22;
 
-    /* Platform Chart Colors (Dark - high contrast, distinct from white ink) */
-    --sketch-platform-bilibili: #4db8ff;
-    --sketch-platform-xhs: #ff6b7a;
-    --sketch-platform-douyin: #748ffc;
-    --sketch-platform-wechat: #ffb340;
+    /* Platform Chart Colors (Dark - high contrast, official brand hues) */
+    --sketch-platform-bilibili: #00aeec;
+    --sketch-platform-xhs: #ff5c72;
+    --sketch-platform-douyin: #f0f0f5;
+    --sketch-platform-wechat: #fa9d3b;
     --sketch-platform-youtube: #ff453a;
     --sketch-platform-x: #9775fa;
     --sketch-platform-instagram: #da77f2;
@@ -236,10 +236,10 @@
   --sketch-scrollbar-thumb: rgba(241, 240, 235, 0.34);
   --sketch-scrollbar-track: #1d1d22;
 
-  --sketch-platform-bilibili: #4db8ff;
-  --sketch-platform-xhs: #ff6b7a;
-  --sketch-platform-douyin: #748ffc;
-  --sketch-platform-wechat: #ffb340;
+  --sketch-platform-bilibili: #00aeec;
+  --sketch-platform-xhs: #ff5c72;
+  --sketch-platform-douyin: #f0f0f5;
+  --sketch-platform-wechat: #fa9d3b;
   --sketch-platform-youtube: #ff453a;
   --sketch-platform-x: #9775fa;
   --sketch-platform-instagram: #da77f2;
@@ -299,12 +299,12 @@
   --sketch-scrollbar-thumb: rgba(26, 26, 29, 0.34);
   --sketch-scrollbar-track: #f4f4f2;
 
-  --sketch-platform-bilibili: #298ff5;
-  --sketch-platform-xhs: #ff4d5e;
-  --sketch-platform-douyin: #3b5bdb;
-  --sketch-platform-wechat: #e08200;
+  --sketch-platform-bilibili: #00aeec;
+  --sketch-platform-xhs: #ff2442;
+  --sketch-platform-douyin: #161823;
+  --sketch-platform-wechat: #fa9d3b;
   --sketch-platform-youtube: #e03131;
   --sketch-platform-x: #5856d6;
   --sketch-platform-instagram: #af52de;
-  --sketch-platform-tiktok: #0ca678;
+  --sketch-platform-tiktok: #00b8c4;
 }

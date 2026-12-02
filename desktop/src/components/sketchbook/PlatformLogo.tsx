@@ -30,14 +30,14 @@ export const NO_PUBLIC_VIEWS_PLATFORMS: ReadonlySet<string> = new Set([
 ]);
 
 export const PLATFORM_CHART_COLORS: Record<SupportedPlatform, string> = {
-  B站: '#298FF5',
-  小红书: '#FF4D5E',
-  抖音: '#292929',
-  视频号: '#FF9500',
+  B站: '#00AEEC',
+  小红书: '#FF2442',
+  抖音: '#161823',
+  视频号: '#FA9D3B',
   YouTube: '#FF0000',
   X: '#5856D6',
   Instagram: '#AF52DE',
-  TikTok: '#009E9E',
+  TikTok: '#00B8C4',
 };
 
 export const PLATFORM_CSS_COLOR_VARS: Record<SupportedPlatform, string> = {
