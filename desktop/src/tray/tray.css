@@ -17,7 +17,7 @@ body.tray-body #root {
   max-height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 6px 6px 8px;
+  padding: 6px 10px 14px;
 }
 
 .tray-shell {
@@ -27,19 +27,38 @@ body.tray-body #root {
   height: auto;
   max-height: 446px;
   border-radius: var(--radius-popover);
-  border: 0.5px solid var(--sketch-ink-strong-border);
+  border: 0.5px solid var(--sketch-ink-border);
   background-color: var(--sketch-vibrancy-bg);
   background-clip: padding-box;
   backdrop-filter: blur(26px) saturate(165%);
   -webkit-backdrop-filter: blur(26px) saturate(165%);
   color: var(--sketch-ink);
-  box-shadow: var(--sketch-surface-specular), 0 12px 30px rgba(0, 0, 0, 0.34);
+  box-shadow:
+    var(--sketch-surface-specular),
+    0 8px 20px rgba(15, 23, 42, 0.14),
+    0 1px 3px rgba(15, 23, 42, 0.08);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   isolation: isolate;
   transform-origin: 50% 0%;
   will-change: transform, opacity;
+}
+
+:root[data-theme='dark'] .tray-shell {
+  border-color: var(--sketch-ink-strong-border);
+  box-shadow:
+    var(--sketch-surface-specular),
+    0 12px 26px rgba(0, 0, 0, 0.42);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .tray-shell {
+    border-color: var(--sketch-ink-strong-border);
+    box-shadow:
+      var(--sketch-surface-specular),
+      0 12px 26px rgba(0, 0, 0, 0.42);
+  }
 }
 
 .tray-shell--closed {

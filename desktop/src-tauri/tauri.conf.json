@@ -25,8 +25,8 @@
         "label": "tray-card",
         "title": "积微速览",
         "url": "tray.html",
-        "width": 344,
-        "height": 460,
+        "width": 356,
+        "height": 468,
         "visible": false,
         "decorations": false,
         "skipTaskbar": true,
@@ -35,7 +35,7 @@
         "focus": false,
         "transparent": true,
         "noRedirectionBitmap": true,
-        "shadow": true
+        "shadow": false
       }
     ],
     "security": {
