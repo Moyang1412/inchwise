@@ -29,6 +29,41 @@ const SPEED_OPTIONS = [0.5, 1, 1.25, 1.5, 2] as const;
 const MAX_CACHED_BLOB_URLS = 8;
 const MAX_THUMB_CACHE_FRAMES = 24;
 const THUMB_HOVER_SETTLE_MS = 100;
+const VOLUME_STORAGE_KEY = 'inchwise.ui.benchmarkVolume';
+const MUTED_STORAGE_KEY = 'inchwise.ui.benchmarkMuted';
+
+function clampVolume(val: number): number {
+  if (!Number.isFinite(val)) return 1;
+  return Math.max(0, Math.min(1, Math.round(val * 100) / 100));
+}
+
+function readInitialVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw === null) return 1;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampVolume(parsed) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function readInitialMuted(): boolean {
+  try {
+    return window.localStorage.getItem(MUTED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function persistVolumeState(volume: number, muted: boolean): void {
+  try {
+    window.localStorage.setItem(VOLUME_STORAGE_KEY, String(clampVolume(volume)));
+    window.localStorage.setItem(MUTED_STORAGE_KEY, muted ? 'true' : 'false');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function isSafeLocalThumbnailSrc(src: string | null | undefined): boolean {
   if (!src) return false;
@@ -134,11 +169,18 @@ export function BenchmarkVideoStage({
   const [coverFailed, setCoverFailed] = useState(false);
   const [isPortrait, setIsPortrait] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [volume, setVolume] = useState<number>(() => readInitialVolume());
+  const [muted, setMuted] = useState<boolean>(() => readInitialMuted());
+  const lastNonZeroVolumeRef = useRef<number>(readInitialVolume() > 0 ? readInitialVolume() : 0.8);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const [dragging, setDragging] = useState(false);
   const [showPathInput, setShowPathInput] = useState(false);
   const [manualPath, setManualPath] = useState('');
   const [confirmRemoveLocal, setConfirmRemoveLocal] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'none' | 'speed' | 'shortcuts' | 'more'>('none');
+  const [openMenu, setOpenMenu] = useState<'none' | 'volume' | 'speed' | 'shortcuts' | 'more'>('none');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localBlobUrls, setLocalBlobUrls] = useState<Record<string, string>>({});
@@ -375,6 +417,73 @@ export function BenchmarkVideoStage({
       : (downloadProgress?.state ?? video.downloadState);
   const hasReadyVideo = effectiveState === 'ready' && Boolean(effectiveSrc);
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    try {
+      if (Math.abs(el.volume - volume) > 0.005) {
+        el.volume = volume;
+      }
+      if (el.muted !== muted) {
+        el.muted = muted;
+      }
+    } catch {
+      // ignore in jsdom
+    }
+  }, [volume, muted, video.id, effectiveSrc, videoRef]);
+
+  const applyVolume = useCallback(
+    (nextRaw: number) => {
+      const clamped = clampVolume(nextRaw);
+      const nextMuted = clamped === 0;
+      if (clamped > 0) {
+        lastNonZeroVolumeRef.current = clamped;
+      }
+      setVolume(clamped);
+      setMuted(nextMuted);
+      persistVolumeState(clamped, nextMuted);
+      const el = videoRef.current;
+      if (el) {
+        try {
+          el.volume = clamped;
+          el.muted = nextMuted;
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [videoRef],
+  );
+
+  const toggleMute = useCallback(() => {
+    const currentlySilent = mutedRef.current || volumeRef.current === 0;
+    let nextVol = volumeRef.current;
+    let nextMuted = false;
+    if (currentlySilent) {
+      if (nextVol <= 0) {
+        nextVol = lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 0.8;
+      }
+      nextMuted = false;
+    } else {
+      if (nextVol > 0) {
+        lastNonZeroVolumeRef.current = nextVol;
+      }
+      nextMuted = true;
+    }
+    setVolume(nextVol);
+    setMuted(nextMuted);
+    persistVolumeState(nextVol, nextMuted);
+    const el = videoRef.current;
+    if (el) {
+      try {
+        el.volume = nextVol;
+        el.muted = nextMuted;
+      } catch {
+        // ignore
+      }
+    }
+  }, [videoRef]);
+
   // Release cached offscreen decoder & LRU frames whenever the underlying media source changes
   // (e.g. replacing local file or finishing a download for the same video.id).
   useEffect(() => {
@@ -492,6 +601,15 @@ export function BenchmarkVideoStage({
         e.preventDefault();
         videoRef.current?.pause();
         handleSeekOffset(1 / 30);
+      } else if (lower === 'm') {
+        e.preventDefault();
+        toggleMute();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        applyVolume((mutedRef.current ? 0 : volumeRef.current) + 0.1);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        applyVolume((mutedRef.current ? 0 : volumeRef.current) - 0.1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -503,6 +621,8 @@ export function BenchmarkVideoStage({
     videoRef,
     togglePlayPause,
     handleSeekOffset,
+    toggleMute,
+    applyVolume,
   ]);
 
   const handleSpeedChange = (rate: number) => {
@@ -975,15 +1095,32 @@ export function BenchmarkVideoStage({
                 onClick={togglePlayPause}
                 data-testid="benchmark-video-player"
                 onLoadedMetadata={(e) => {
-                  const d = e.currentTarget.duration;
+                  const el = e.currentTarget;
+                  const d = el.duration;
                   if (Number.isFinite(d) && d > 0) {
                     setDuration(d);
                     onDurationChange?.(d);
                   }
-                  const vw = e.currentTarget.videoWidth;
-                  const vh = e.currentTarget.videoHeight;
+                  const vw = el.videoWidth;
+                  const vh = el.videoHeight;
                   if (vw > 0 && vh > 0) {
                     setIsPortrait(vh > vw);
+                  }
+                  try {
+                    el.volume = volumeRef.current;
+                    el.muted = mutedRef.current;
+                  } catch {
+                    // ignore
+                  }
+                }}
+                onVolumeChange={(e) => {
+                  const el = e.currentTarget;
+                  if (Number.isFinite(el.volume)) {
+                    const clamped = clampVolume(el.volume);
+                    if (clamped > 0) lastNonZeroVolumeRef.current = clamped;
+                    setVolume(clamped);
+                    setMuted(el.muted || clamped === 0);
+                    persistVolumeState(clamped, el.muted || clamped === 0);
                   }
                 }}
                 onPlay={() => {
@@ -1246,6 +1383,78 @@ export function BenchmarkVideoStage({
               </div>
 
               <div className="wb-inline-actions">
+                {/* Volume Control Popover */}
+                <div className="wb-director-menu-wrap">
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    aria-label={
+                      muted || volume === 0
+                        ? '已静音，点击调节音量'
+                        : `音量 ${Math.round(volume * 100)}%，点击调节音量`
+                    }
+                    title="调节音量 (↑ / ↓)，双击或按 M 静音"
+                    aria-expanded={openMenu === 'volume'}
+                    aria-haspopup="dialog"
+                    onClick={() => setOpenMenu((m) => (m === 'volume' ? 'none' : 'volume'))}
+                    onDoubleClick={toggleMute}
+                    data-testid="benchmark-volume-trigger"
+                  >
+                    {muted || volume === 0 ? (
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                        <path d="M11.2 6.2L14 9.8M14 6.2L11.2 9.8" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                      </svg>
+                    ) : volume <= 0.5 ? (
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                        <path d="M11.3 5.8C12.1 6.6 12.1 9.4 11.3 10.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                      </svg>
+                    ) : (
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                        <path d="M11.1 5.9C11.9 6.7 11.9 9.3 11.1 10.1" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                        <path d="M12.9 4.2C14.3 5.8 14.3 10.2 12.9 11.8" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                      </svg>
+                    )}
+                  </SketchButton>
+                  {openMenu === 'volume' ? (
+                    <div
+                      className="wb-director-popover wb-director-popover--volume"
+                      role="dialog"
+                      aria-label="调节视频音量"
+                      data-testid="benchmark-volume-popover"
+                    >
+                      <div className="wb-volume-head">
+                        <span>音量</span>
+                        <span className="sketch-mono tabular-nums" data-testid="benchmark-volume-percent">
+                          {muted ? '0%' : `${Math.round(volume * 100)}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        aria-label="视频音量滑块"
+                        className="wb-volume-slider"
+                        value={muted ? 0 : Math.round(volume * 100)}
+                        onChange={(e) => applyVolume(Number(e.target.value) / 100)}
+                        data-testid="benchmark-volume-slider"
+                      />
+                      <button
+                        type="button"
+                        className="wb-director-menu-item"
+                        onClick={toggleMute}
+                        data-testid="benchmark-mute-toggle"
+                      >
+                        <span>{muted || volume === 0 ? '取消静音 (M)' : '静音 (M)'}</span>
+                        <span>{muted || volume === 0 ? '🔇' : '🔊'}</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
                 {/* Speed Dropdown */}
                 <div className="wb-director-menu-wrap">
                   <SketchButton
@@ -1339,6 +1548,14 @@ export function BenchmarkVideoStage({
                       <div className="wb-director-shortcut-row">
                         <span>⌘T / Ctrl+T</span>
                         <span>插入当前时间码</span>
+                      </div>
+                      <div className="wb-director-shortcut-row">
+                        <span>M</span>
+                        <span>静音 / 取消静音</span>
+                      </div>
+                      <div className="wb-director-shortcut-row">
+                        <span>↑ / ↓</span>
+                        <span>调大 / 调小音量</span>
                       </div>
                     </div>
                   ) : null}

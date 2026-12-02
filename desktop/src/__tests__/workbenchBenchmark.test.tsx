@@ -1093,5 +1093,29 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
     expect(
       (screen.getByTestId('benchmark-notes-textarea') as HTMLTextAreaElement).value,
     ).toContain('今天我将挑战全世界最辣的汉堡！');
+
+    // 4. Volume slider popover, mute toggle, persistence, and M / ↑ / ↓ shortcuts
+    fireEvent.click(screen.getByTestId('benchmark-volume-trigger'));
+    expect(await screen.findByTestId('benchmark-volume-popover')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('benchmark-volume-slider'), {
+      target: { value: '40' },
+    });
+    expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('40%');
+    expect(videoEl.volume).toBeCloseTo(0.4, 2);
+    expect(window.localStorage.getItem('inchwise.ui.benchmarkVolume')).toBe('0.4');
+
+    fireEvent.click(screen.getByTestId('benchmark-mute-toggle'));
+    expect(videoEl.muted).toBe(true);
+    expect(screen.getByTestId('benchmark-volume-percent')).toHaveTextContent('0%');
+    expect(window.localStorage.getItem('inchwise.ui.benchmarkMuted')).toBe('true');
+
+    fireEvent.keyDown(window, { key: 'm' });
+    expect(videoEl.muted).toBe(false);
+    expect(videoEl.volume).toBeCloseTo(0.4, 2);
+
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    expect(videoEl.volume).toBeCloseTo(0.5, 2);
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(videoEl.volume).toBeCloseTo(0.4, 2);
   });
 });

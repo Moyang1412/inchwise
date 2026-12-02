@@ -291,7 +291,19 @@ test.describe('E2E 06: M3 Workbenches (Review / Schedule / Benchmark) & Sidecar'
       )
       .toBe(true);
 
-    // 2. Speed 1.5x (via dropdown), +3s seek, insert [mm:ss] timestamp & click pill to seek
+    // 2. Speed 1.5x (via dropdown), volume slider & mute popover, +3s seek, insert [mm:ss] timestamp & click pill to seek
+    await page.getByTestId('benchmark-volume-trigger').click();
+    await expect(page.getByTestId('benchmark-volume-popover')).toBeVisible();
+    await page.getByTestId('benchmark-volume-slider').fill('35');
+    await expect(page.getByTestId('benchmark-volume-percent')).toHaveText('35%');
+    const volAfterSlide = await player.evaluate((el: HTMLVideoElement) => el.volume);
+    expect(volAfterSlide).toBeCloseTo(0.35, 2);
+    await page.getByTestId('benchmark-mute-toggle').click();
+    const mutedAfterClick = await player.evaluate((el: HTMLVideoElement) => el.muted);
+    expect(mutedAfterClick).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('benchmark-volume-popover')).toHaveCount(0);
+
     await page.getByTestId('benchmark-speed-trigger').click();
     await page.getByTestId('benchmark-speed-1.5').click();
     await expect(page.getByTestId('benchmark-speed-trigger')).toContainText('1.5×');
