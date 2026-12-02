@@ -11,14 +11,17 @@ import {
   type CalendarDayEntry,
   type CalendarDaySummary,
   type CalendarScheduledItem,
+  type UnscheduledBenchmarkIdea,
 } from '../../domain/publishCalendar';
 
 export interface ScheduleDayPanelProps {
   daySummary: CalendarDaySummary;
   todayDay: string;
+  unscheduledIdeas?: UnscheduledBenchmarkIdea[];
   resizer?: ReactNode;
   onSelectDay: (day: string) => void;
   onCreateOnDay: (day: string) => void;
+  onScheduleBenchmarkIdea?: (videoId: string, day: string) => void;
   onOpenPublishedInReview: (accountId: string, workId: string) => void;
   onEditSchedule: (entry: CalendarScheduledItem) => void;
   onDeleteSchedule: (scheduleId: string) => Promise<void>;
@@ -27,9 +30,11 @@ export interface ScheduleDayPanelProps {
 export function ScheduleDayPanel({
   daySummary,
   todayDay,
+  unscheduledIdeas = [],
   resizer,
   onSelectDay,
   onCreateOnDay,
+  onScheduleBenchmarkIdea,
   onOpenPublishedInReview,
   onEditSchedule,
   onDeleteSchedule,
@@ -38,6 +43,7 @@ export function ScheduleDayPanel({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [failedThumbs, setFailedThumbs] = useState<Set<string>>(() => new Set());
+  const [ideaPoolOpen, setIdeaPoolOpen] = useState(true);
 
   useEffect(() => {
     setConfirmDeleteId(null);
@@ -92,7 +98,10 @@ export function ScheduleDayPanel({
           : entry.likes !== null
             ? `${formatCompactNumber(entry.likes)} 赞`
             : '已发布';
-      const showThumb = Boolean(entry.coverUrl) && !failedThumbs.has(entry.id);
+      const showThumb =
+        Boolean(entry.coverUrl) &&
+        !entry.coverUrl?.startsWith('data:image/svg+xml') &&
+        !failedThumbs.has(entry.id);
       return (
         <button
           key={entry.id}
@@ -253,7 +262,7 @@ export function ScheduleDayPanel({
       {resizer}
       <div className="wb-schedule-day-head">
         <h2
-          style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}
+          style={{ margin: 0, fontSize: '15px', fontWeight: 600 }}
           data-testid="schedule-day-heading"
         >
           {heading}
@@ -332,6 +341,64 @@ export function ScheduleDayPanel({
             ) : null}
           </div>
         )}
+
+        {unscheduledIdeas.length > 0 ? (
+          <section
+            className="wb-idea-pool"
+            aria-label="已拆解待排对标选题"
+            data-testid="schedule-idea-pool"
+          >
+            <button
+              type="button"
+              className="wb-idea-pool-toggle"
+              aria-expanded={ideaPoolOpen}
+              onClick={() => setIdeaPoolOpen((v) => !v)}
+              data-testid="schedule-idea-pool-toggle"
+            >
+              <span>已拆解待排选题 ({unscheduledIdeas.length})</span>
+              <span aria-hidden="true">{ideaPoolOpen ? '▾' : '▸'}</span>
+            </button>
+            {ideaPoolOpen ? (
+              <div className="wb-idea-pool-list">
+                {unscheduledIdeas.map((idea) => (
+                  <div
+                    key={idea.videoId}
+                    className="wb-idea-card"
+                    draggable
+                    onDragStart={(e) => {
+                      try {
+                        e.dataTransfer.setData('text/plain', `bench:${idea.videoId}`);
+                        e.dataTransfer.effectAllowed = 'copyMove';
+                      } catch {
+                        // ignore in jsdom
+                      }
+                    }}
+                    title="拖到左侧任意日期格排期，或点击右侧「排入当天」"
+                    data-testid={`schedule-idea-card-${idea.videoId}`}
+                  >
+                    <div className="wb-idea-card-head">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                        <PlatformLogo platform={idea.platform} size={13} />
+                        <strong className="wb-idea-card-title">{idea.title}</strong>
+                      </span>
+                      <SketchButton
+                        variant="inline"
+                        size="sm"
+                        onClick={() => onScheduleBenchmarkIdea?.(idea.videoId, daySummary.day)}
+                        data-testid={`schedule-idea-quick-add-${idea.videoId}`}
+                      >
+                        排入当天
+                      </SketchButton>
+                    </div>
+                    {idea.excerpt ? (
+                      <div className="wb-idea-card-excerpt">{idea.excerpt}</div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
       </div>
     </aside>
   );

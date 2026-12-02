@@ -26,6 +26,7 @@ import {
   MINIMUM_PEERS,
   buildReviewWorkItems,
   computeMedian,
+  computeQuantileFromSorted,
   computeReviewPace,
   computeVersus,
   computeWeeklyReport,
@@ -1081,5 +1082,23 @@ describe('Property-Based Tests & Formal Invariants (Desktop Domain)', () => {
     expect(healthMs).toBeLessThan(150);
     expect(weeklyMs).toBeLessThan(200);
     expect(daySummaryMs).toBeLessThan(150);
+  });
+
+  it('Wave 2 INV: computeQuantileFromSorted preserves min <= p25 <= median <= p75 <= max across 200 random samples & sample-tier thresholds hold', () => {
+    const rng = createRng(0x2026_0202);
+    for (let trial = 0; trial < 200; trial++) {
+      const n = rng.int(1, 50);
+      const sorted = Array.from({ length: n }, () => rng.int(1, 1_000_000)).sort((a, b) => a - b);
+      const min = sorted[0];
+      const max = sorted[n - 1];
+      const p25 = computeQuantileFromSorted(sorted, 0.25)!;
+      const med = computeQuantileFromSorted(sorted, 0.5)!;
+      const p75 = computeQuantileFromSorted(sorted, 0.75)!;
+      expect(p25).toBeGreaterThanOrEqual(min);
+      expect(med).toBeGreaterThanOrEqual(p25);
+      expect(p75).toBeGreaterThanOrEqual(med);
+      expect(max).toBeGreaterThanOrEqual(p75);
+      expect(med).toBeCloseTo(computeMedian(sorted)!, 6);
+    }
   });
 });

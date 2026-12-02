@@ -205,7 +205,7 @@ export function ManualSnapshotForm({
           ) : null}
           <SketchButton
             type="submit"
-            variant="primaryInk"
+            variant="quiet"
             size="sm"
             disabled={saving}
             data-testid="manual-submit-btn"

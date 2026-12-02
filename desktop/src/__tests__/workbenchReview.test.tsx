@@ -10,6 +10,7 @@ import {
   computeVersus,
   computeWorkComparison,
   computeWorkGrowthComparison,
+  isWorkRampUp48h,
   splitWorkTitle,
 } from '../domain/workReview';
 import { PREFERENCE_KEYS } from '../state/preferences';
@@ -721,5 +722,168 @@ describe('FI-14a ReviewPage & domain logic', () => {
       createObjSpy.mockRestore();
       revokeObjSpy.mockRestore();
     }
+  });
+
+  it('Wave 2: enforces 4/6 sample thresholds, P25-P75 box, rate diagnostics, <48h ramp-up guard, cross-platform siblings, and ReviewShareCardModal redaction', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    const today = getLocalTodayDay();
+    const accB = (await bridge.invoke('create_account', {
+      input: { brand: '双平台品牌', platform: 'B站', displayName: '主号B站' },
+    })) as { id: string };
+    const accXhs = (await bridge.invoke('create_account', {
+      input: { brand: '双平台品牌', platform: '小红书', displayName: '主号小红书' },
+    })) as { id: string };
+
+    // Seed 6 B站 works so sampleTier === 'full' (>= 6):
+    // w-low-old: >48h old, low views (3000) but very high collectRate (300/3000 = 10% vs ~1% median) -> triggers Scenario A rootCauseHint
+    // w-low-fresh: <48h old, low views (3000) + high collectRate -> protected by isRampUp48h (NO negative rootCauseHint)
+    // w-high-30d: highest views (80000) in last 30 days -> triggers is30DayHigh badge & highlight template
+    bridge.seedFollowerWorks(accB.id, [
+      {
+        id: 'w-high-30d',
+        title: '双平台同期发布代表作标题',
+        url: 'https://www.bilibili.com/video/BV1high30',
+        publishedAt: `${addDaysToCivilDay(today, -3)}T10:00:00Z`,
+        fetchedAt: `${today}T10:00:00Z`,
+        views: 80000,
+        likes: 4000,
+        comments: 300,
+        shares: 200,
+        collects: 1200,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'w-low-old',
+        title: '高收藏低播放干货老视频',
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -6)}T10:00:00Z`,
+        fetchedAt: `${today}T10:00:00Z`,
+        views: 3000,
+        likes: 150,
+        comments: 30,
+        shares: 45,
+        collects: 300,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'w-low-fresh',
+        title: '刚发布爬坡期视频',
+        url: null,
+        publishedAt: `${today}T02:00:00Z`,
+        fetchedAt: `${today}T08:00:00Z`,
+        views: 3000,
+        likes: 150,
+        comments: 30,
+        shares: 45,
+        collects: 300,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      ...[1, 2, 3].map((n) => ({
+        id: `w-mid-${n}`,
+        title: `常规基准视频${n}`,
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -10 - n)}T10:00:00Z`,
+        fetchedAt: `${today}T10:00:00Z`,
+        views: 15000 + n * 1000,
+        likes: 500,
+        comments: 40,
+        shares: 20,
+        collects: 150,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      })),
+    ]);
+
+    // Seed matching 小红书 sibling within ±3 days on same brand (NO_PUBLIC_VIEWS_PLATFORMS -> likes denominator)
+    bridge.seedFollowerWorks(accXhs.id, [
+      {
+        id: 'xhs-sib-1',
+        title: '双平台同期发布代表作标题',
+        url: 'https://www.xiaohongshu.com/explore/xhs1',
+        publishedAt: `${addDaysToCivilDay(today, -2)}T10:00:00Z`,
+        fetchedAt: `${today}T10:00:00Z`,
+        views: null,
+        likes: 2400,
+        comments: 120,
+        shares: 90,
+        collects: 600,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+
+    const snap = bridge.buildWorkspaceSnapshot();
+    const allWorks = buildReviewWorkItems(snap);
+    const oldLow = allWorks.find((w) => w.rawWorkId === 'w-low-old')!;
+    const freshLow = allWorks.find((w) => w.rawWorkId === 'w-low-fresh')!;
+    const oldComp = computeWorkComparison(oldLow, allWorks, today);
+    const freshComp = computeWorkComparison(freshLow, allWorks, today);
+
+    expect(oldComp.sampleTier).toBe('full');
+    expect(oldComp.p25Value).not.toBeNull();
+    expect(oldComp.p75Value).not.toBeNull();
+    expect(oldComp.rootCauseHint).toContain('播放偏低');
+    expect(freshComp.isRampUp48h).toBe(true);
+    expect(freshComp.rootCauseHint).toBeNull();
+
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+    localStorage.setItem(PREFERENCE_KEYS.activeTab, JSON.stringify('review'));
+
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText: writeTextSpy } });
+
+    render(<App />);
+    // Click 30-day best work -> verify P25-P75 box, rate diagnostics, 30d badge, template fill, sibling strip, and ReviewShareCardModal
+    fireEvent.click(await screen.findByTestId('review-row-w-high-30d'));
+    expect(await screen.findByTestId('review-p25-p75-box')).toBeInTheDocument();
+    expect(screen.getByTestId('review-rate-diagnostics')).toBeInTheDocument();
+    expect(screen.getByTestId('review-30d-high-badge')).toBeInTheDocument();
+    expect(screen.getByTestId('review-cross-platform-strip')).toHaveTextContent('小红书');
+
+    fireEvent.click(screen.getByTestId('review-fill-highlight-template-btn'));
+    expect(
+      (screen.getByTestId('review-improvements-textarea') as HTMLTextAreaElement).value,
+    ).toContain('近 30 天代表作复用');
+
+    // Open ReviewShareCardModal & toggle number redaction
+    fireEvent.click(screen.getByTestId('review-share-card-btn'));
+    const modal = await screen.findByTestId('review-share-card-modal');
+    expect(modal).toHaveAttribute('open');
+    expect(screen.getByTestId('review-share-preview')).toHaveTextContent('8万');
+
+    fireEvent.click(screen.getByTestId('review-share-redact-numbers-checkbox'));
+    expect(screen.getByTestId('review-share-preview')).not.toHaveTextContent('8万');
+
+    fireEvent.click(screen.getByTestId('review-share-copy-md-btn'));
+    await waitFor(() => {
+      expect(writeTextSpy).toHaveBeenCalledWith(expect.stringContaining('# 作品复盘卡'));
+    });
+    fireEvent.click(screen.getByTestId('review-share-close-btn'));
+
+    // Jump to cross-platform sibling on 小红书 -> metric tiles must use 评赞比/转赞比/藏赞比 (not 评论率)
+    fireEvent.click(screen.getByTestId('review-sibling-xhs-sib-1'));
+    await waitFor(() => {
+      expect(screen.getByTestId('review-small-sample-pill')).toHaveTextContent('同账号第 1 条作品');
+    });
+    const xhsMetrics = screen.getByTestId('review-metric-grid');
+    expect(xhsMetrics).toHaveTextContent('评赞比');
+    expect(xhsMetrics).not.toHaveTextContent('评论率');
+
+    // Mild clock/TZ skew (-4h, e.g. date-only UTC publishedAt vs +08:00 fetch) stays ramp-up protected
+    expect(
+      isWorkRampUp48h({
+        publishedAt: '2026-12-02T00:00:00Z',
+        fetchedAt: '2026-12-01T20:00:00Z',
+      }),
+    ).toBe(true);
   });
 });

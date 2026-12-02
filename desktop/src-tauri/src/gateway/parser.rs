@@ -249,6 +249,8 @@ pub fn extract_avatar(row: &Map<String, Value>) -> Option<Url> {
         "avatar_thumb",
         "avatar_medium",
         "avatar_larger",
+        "avatar_168x168",
+        "avatar_300x300",
         "avatarLarger",
         "avatarMedium",
         "avatarThumb",
@@ -687,6 +689,8 @@ pub fn parse_account_candidates(platform: Platform, payload: &Value) -> Vec<Gate
         "fans_count",
         "fansCount",
         "fans_cnt",
+        "fans_num",
+        "follower",
         "subscriber_count",
     ];
 
@@ -725,7 +729,8 @@ pub fn parse_account_candidates(platform: Platform, payload: &Value) -> Vec<Gate
             let handle = handle_keys
                 .iter()
                 .filter_map(|k| text(&item, &[k]))
-                .find(|h| h != "0")
+                .map(|h| h.trim().to_string())
+                .find(|h| !h.is_empty() && h != "0")
                 .unwrap_or_else(|| id.clone());
             let avatar_url = extract_avatar(&item).map(|u| u.to_string());
             let follower_count = follower_keys

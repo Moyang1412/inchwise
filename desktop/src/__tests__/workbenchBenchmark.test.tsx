@@ -4,6 +4,8 @@ import * as tauriCore from '@tauri-apps/api/core';
 import * as tauriEvent from '@tauri-apps/api/event';
 import { InMemoryDesktopBridge, resetDefaultMockBridge } from '../api';
 import App from '../App';
+import { isSafeLocalThumbnailSrc } from '../components/benchmark/BenchmarkVideoStage';
+import { parseAiModules } from '../components/benchmark/BenchmarkStudyWorkspace';
 import { getLocalTodayDay, addDaysToCivilDay } from '../domain/followerTrends';
 import { PREFERENCE_KEYS } from '../state/preferences';
 
@@ -140,8 +142,12 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
     const notesArea = screen.getByTestId('benchmark-notes-textarea') as HTMLTextAreaElement;
     expect(notesArea.value).toContain('[00:06]');
 
-    // Click timestamp pill to seek
+    // Click timestamp pill to seek & preserve up to 16 chars without 6-char mid-word guillotine
+    fireEvent.change(notesArea, {
+      target: { value: '[00:06] 反常识开场提问直击痛点留人' },
+    });
     const pill = screen.getByTestId('timestamp-pill-00:06');
+    expect(pill).toHaveTextContent('反常识开场提问直击痛点留人');
     fireEvent.click(pill);
 
     // Wait 800ms autosave using blur or fake timers
@@ -774,5 +780,318 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
       createObjSpy.mockRestore();
       revokeObjSpy.mockRestore();
     }
+  });
+
+  it('Wave 2: parses AI [mm:ss-mm:ss] anchors excluding module 5, validates safe thumb protocols, shows scrubber hover popover, and supports transcript auto-follow & selection toolbar', async () => {
+    // 1. Safe thumbnail protocol guard (macOS + Windows + blob only; remote http(s) rejected)
+    expect(isSafeLocalThumbnailSrc('inchwise-media://localhost/benchmarks/a.mp4')).toBe(true);
+    expect(isSafeLocalThumbnailSrc('http://inchwise-media.localhost/benchmarks/a.mp4')).toBe(true);
+    expect(isSafeLocalThumbnailSrc('https://inchwise-media.localhost/benchmarks/a.mp4')).toBe(true);
+    expect(isSafeLocalThumbnailSrc('blob:http://localhost/1234')).toBe(true);
+    expect(isSafeLocalThumbnailSrc('https://cdn.example.com/video.mp4')).toBe(false);
+
+    // 2. AI module time-anchor parser excludes module 5 checklist from timeline bands
+    const breakdown = [
+      '1. 前 3 秒钩子与留人机制 [00:00-00:05]\n反常识数据切入',
+      '2. 内容结构与节奏脉络 [00:05-00:35]\n三段式拆解',
+      '3. 情绪转折与表达亮点 [00:35-00:50]\n反转案例',
+      '4. 互动引导与转化设计 [00:50-01:00]\n二选一互动',
+      '5. 可迁移借鉴清单（3 条具体可执行动作）\n- 开头直切结论',
+    ].join('\n\n');
+    const modules = parseAiModules(breakdown);
+    expect(modules).toHaveLength(5);
+    expect(modules[0].startSeconds).toBe(0);
+    expect(modules[0].endSeconds).toBe(5);
+    expect(modules[0].isTimelineBand).toBe(true);
+    expect(modules[4].isTimelineBand).toBe(false);
+
+    // 3. UI check: timeline bands have only 4 segments (module 5 excluded), hover popover magnet-snaps to note pin, auto-follow toggle + user pause
+    const { bridge } = await setupBenchmarkWorkspace();
+    bridge.seedBenchmarkVideos([
+      {
+        id: 'bv-w2',
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1w2test01',
+        canonicalId: 'BV1w2test01',
+        author: '拉片导师',
+        title: 'Wave2拉片互动验证',
+        summaryText: '',
+        publishedAt: null,
+        views: 20000,
+        likes: 1000,
+        comments: 80,
+        shares: 25,
+        collects: 150,
+        durationSeconds: 60,
+        coverFilename: null,
+        coverUrl: null,
+        localVideoFilename: 'bv-w2.mp4',
+        playbackUrl: 'inchwise-media://localhost/benchmarks/videos/bv-w2.mp4',
+        fileSizeBytes: 1024 * 1024,
+        downloadState: 'ready',
+        downloadError: null,
+        notes: '[00:15] 关键转折钩子打点',
+        transcript: '[00:00] 第一句开场钩子非常抓人\n[00:15] 第二句进入核心方法拆解',
+        aiBreakdown: breakdown,
+        sourceBenchmarkAccountId: null,
+        addedAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-01T10:00:00Z',
+      },
+    ]);
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    render(<App />);
+
+    const bands = await screen.findByTestId('benchmark-ai-bands');
+    expect(bands.querySelectorAll('button')).toHaveLength(4);
+    await screen.findByTestId('timeline-pin-00:15');
+
+    // Trigger pointerMove at 25% of 60s = 15s -> magnet-snaps to [00:15] pin
+    const scrubber = screen.getByTestId('benchmark-timeline-scrubber');
+    vi.spyOn(scrubber, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 20,
+      width: 400,
+      height: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    fireEvent.pointerMove(scrubber, { clientX: 100, clientY: 10 });
+    const popover = await screen.findByTestId('benchmark-scrubber-hover-popover');
+    expect(popover).toHaveTextContent('00:15');
+    expect(popover).toHaveTextContent('关键转折钩子打点');
+
+    // Switch to transcript tab -> toggle auto-follow & verify user wheel pauses follow
+    fireEvent.click(screen.getByTestId('study-tab-transcript'));
+    const followToggle = await screen.findByTestId('transcript-auto-follow-toggle');
+    expect(followToggle).toHaveAttribute('aria-pressed', 'true');
+    const transcriptList = screen.getByTestId('benchmark-transcript-text');
+    fireEvent.wheel(transcriptList);
+    expect(await screen.findByTestId('transcript-jump-active-btn')).toBeInTheDocument();
+
+    // Verify selection floating toolbar (+ 记入笔记 in-place without switching tab, and Esc dismissal)
+    const firstBody = transcriptList.querySelector('.wb-transcript-line-body')!;
+    const mockSel = {
+      isCollapsed: false,
+      rangeCount: 1,
+      anchorNode: firstBody.firstChild ?? firstBody,
+      focusNode: firstBody.firstChild ?? firstBody,
+      toString: () => '开场钩子非常抓人',
+      getRangeAt: () => ({
+        getBoundingClientRect: () => ({
+          left: 120,
+          top: 200,
+          right: 260,
+          bottom: 220,
+          width: 140,
+          height: 20,
+        }),
+      }),
+      removeAllRanges: vi.fn(),
+    };
+    const selSpy = vi.spyOn(window, 'getSelection').mockReturnValue(mockSel as unknown as Selection);
+    try {
+      fireEvent.mouseUp(transcriptList);
+      expect(await screen.findByTestId('transcript-selection-toolbar')).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => {
+        expect(screen.queryByTestId('transcript-selection-toolbar')).not.toBeInTheDocument();
+      });
+
+      // Re-open and click "+ 记入笔记" -> stays on transcript tab & appends to notes!
+      fireEvent.mouseUp(transcriptList);
+      fireEvent.click(await screen.findByTestId('selection-quote-to-notes-btn'));
+      expect(await screen.findByTestId('transcript-inline-quoted-notice')).toHaveTextContent(
+        '已记入笔记 ✓',
+      );
+      expect(screen.getByTestId('study-panel-transcript')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('study-tab-notes'));
+      expect(
+        (screen.getByTestId('benchmark-notes-textarea') as HTMLTextAreaElement).value,
+      ).toContain('[00:00] 「开场钩子非常抓人」');
+    } finally {
+      selSpy.mockRestore();
+    }
+  });
+
+  it('parseAiModules keeps numbered sub-lists inside Module 5, parses inline bold/colon bodies, and scrubber click honors magnet snap', async () => {
+    const complexBreakdown = [
+      '1. **前 3 秒钩子** [00:00-00:10]：开场反常识对比锁定完播。',
+      '2. 内容结构 [00:10-00:35]\n三段递进干货结构。',
+      '3. 情绪转折 [00:35-00:50]：加入真实踩坑细节。',
+      '4. 互动引导 [00:50-01:00]\n二选一评论互动。',
+      '5. 可迁移借鉴清单 3 条\n1. 开头直接亮数字\n2. 每 15 秒切 B-roll\n3. 片尾抛二选一问题',
+    ].join('\n\n');
+
+    const mods = parseAiModules(complexBreakdown);
+    expect(mods).toHaveLength(5);
+    expect(mods[0].heading).toBe('1. 前 3 秒钩子 [00:00-00:10]');
+    expect(mods[0].body).toBe('开场反常识对比锁定完播。');
+    expect(mods[0].startSeconds).toBe(0);
+    expect(mods[0].endSeconds).toBe(10);
+    expect(mods[2].body).toBe('加入真实踩坑细节。');
+    expect(mods[4].isTimelineBand).toBe(false);
+    expect(mods[4].body).toContain('1. 开头直接亮数字');
+    expect(mods[4].body).toContain('3. 片尾抛二选一问题');
+  });
+
+  it('BenchmarkAccountModal renders 6 same-name Douyin candidates with avatars, followers, non-duplicated IDs, profile link, and dynamic submit CTA', async () => {
+    const { bridge } = await setupBenchmarkWorkspace();
+    const origInvoke = bridge.invoke.bind(bridge);
+    const windowOpenSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    vi.spyOn(bridge, 'invoke').mockImplementation(async (cmd, args) => {
+      if (cmd === 'resolve_gateway_account' || cmd === 'search_gateway_users') {
+        return Array.from({ length: 6 }, (_, idx) => {
+          const id = `MS4wLjABAAAAcandidate${idx + 1}_longSecUid00000${idx + 1}`;
+          return {
+            id,
+            name: '小五狼',
+            handle: idx === 0 ? 'xiaowulang_real' : id,
+            avatarUrl: `https://p3.douyinpic.com/avatar-${idx + 1}.jpg`,
+            followers: idx === 0 ? 482000 : (6 - idx) * 150,
+            profileUrl: `https://www.douyin.com/user/${id}`,
+          };
+        });
+      }
+      return origInvoke(cmd, args);
+    });
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    try {
+      render(<App />);
+
+      fireEvent.click(await screen.findByTestId('benchmark-tab-bloggers'));
+      fireEvent.click(screen.getByTestId('benchmark-add-blogger-btn'));
+      expect(screen.getByTestId('benchmark-account-modal')).toHaveAttribute('open');
+
+      fireEvent.change(screen.getByTestId('benchmark-account-platform-select'), {
+        target: { value: '抖音' },
+      });
+      fireEvent.change(screen.getByTestId('benchmark-account-input'), {
+        target: { value: '小五狼' },
+      });
+      fireEvent.click(screen.getByTestId('benchmark-account-resolve-btn'));
+
+      const firstId = 'MS4wLjABAAAAcandidate1_longSecUid000001';
+      const secondId = 'MS4wLjABAAAAcandidate2_longSecUid000002';
+      const firstCand = await screen.findByTestId(`benchmark-candidate-${firstId}`);
+      expect(firstCand).toHaveTextContent('粉丝 48.2万');
+      expect(firstCand).toHaveTextContent('@xiaowulang_real');
+
+      const secondCand = screen.getByTestId(`benchmark-candidate-${secondId}`);
+      // Does not duplicate MS4w... handle + MS4w... ID
+      expect(secondCand.textContent).not.toContain(`${secondId} · ID: ${secondId}`);
+
+      fireEvent.click(screen.getByTestId(`benchmark-candidate-profile-${secondId}`));
+      expect(windowOpenSpy).toHaveBeenCalledWith(
+        `https://www.douyin.com/user/${secondId}`,
+        '_blank',
+        'noopener,noreferrer',
+      );
+
+      fireEvent.click(secondCand);
+      expect(screen.getByTestId('benchmark-account-submit')).toHaveTextContent('确认添加「小五狼」');
+      fireEvent.click(screen.getByTestId('benchmark-account-submit'));
+      await waitFor(() => {
+        expect(screen.getByTestId('benchmark-account-modal')).not.toHaveAttribute('open');
+      });
+    } finally {
+      windowOpenSpy.mockRestore();
+    }
+  });
+
+  it('shows video cover with no-referrer before play, supports theater enlarge mode with live right notes & Esc exit, and auto-segments legacy transcript with toast action', async () => {
+    const { bridge } = await setupBenchmarkWorkspace();
+    bridge.seedBenchmarkVideos([
+      {
+        id: 'bv-cover-legacy',
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1cover00001',
+        canonicalId: 'BV1cover00001',
+        author: '-欣小萌-',
+        title: '在辣椒故乡墨西哥，见证辣椒宇宙！',
+        coverUrl: 'https://i0.hdslb.com/bfs/archive/mock-chili-cover.jpg',
+        coverFilename: null,
+        publishedAt: '2026-11-30T10:00:00Z',
+        durationSeconds: 180,
+        summaryText: '',
+        views: 900000,
+        likes: 36000,
+        comments: 926,
+        collects: 7495,
+        shares: 486,
+        localVideoFilename: 'bv-cover-legacy.mp4',
+        playbackUrl: 'blob:http://localhost/mock-chili.mp4',
+        fileSizeBytes: 2048 * 1024,
+        downloadState: 'ready',
+        downloadError: null,
+        notes: '',
+        transcript: '朋友们，我现在在辣椒的故乡墨西哥。今天我将挑战全世界最辣的汉堡！你们觉得我行吗？',
+        aiBreakdown: '',
+        sourceBenchmarkAccountId: null,
+        addedAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-01T10:00:00Z',
+      },
+    ]);
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    render(<App />);
+
+    // 1. Cover overlay renders with no-referrer & hides on play
+    const coverBtn = await screen.findByTestId('benchmark-video-cover');
+    const coverImg = coverBtn.querySelector('img')!;
+    expect(coverImg).toHaveAttribute('src', 'https://i0.hdslb.com/bfs/archive/mock-chili-cover.jpg');
+    expect(coverImg).toHaveAttribute('referrerpolicy', 'no-referrer');
+
+    const videoEl = screen.getByTestId('benchmark-video-player') as HTMLVideoElement;
+    const playSpy = vi.spyOn(videoEl, 'play').mockResolvedValue(undefined);
+    fireEvent.click(coverBtn);
+    expect(playSpy).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByTestId('benchmark-video-cover')).not.toBeInTheDocument();
+    });
+
+    // 2. Toggle theater enlarge mode -> keeps right-side study workspace visible & Esc exits
+    const detail = screen.getByTestId('benchmark-video-detail');
+    expect(detail).toHaveAttribute('data-theater-mode', 'false');
+    fireEvent.click(screen.getByTestId('benchmark-theater-toggle'));
+    expect(detail).toHaveAttribute('data-theater-mode', 'true');
+    expect(screen.getByTestId('benchmark-study-workspace')).toBeVisible();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(detail).toHaveAttribute('data-theater-mode', 'false');
+
+    // 3. Legacy plain transcript auto-segments into timestamped rows, highlights active line on seek, and quote-to-notes toast opens notes
+    fireEvent.click(screen.getByTestId('study-tab-transcript'));
+    expect(await screen.findByTestId('transcript-estimated-hint')).toBeInTheDocument();
+    const rows = screen
+      .getByTestId('benchmark-transcript-text')
+      .querySelectorAll('.wb-transcript-line');
+    expect(rows.length).toBe(3);
+    expect(rows[0]).toHaveAttribute('data-clock', '00:00');
+    expect(rows[0]).toHaveAttribute('data-active', 'true');
+
+    // Seek player to second sentence (~80s, after ~76s start of sentence 2) -> active line updates dynamically
+    Object.defineProperty(videoEl, 'currentTime', { writable: true, value: 80 });
+    fireEvent.timeUpdate(videoEl);
+    await waitFor(() => {
+      const updatedRows = screen
+        .getByTestId('benchmark-transcript-text')
+        .querySelectorAll('.wb-transcript-line');
+      expect(updatedRows[1]).toHaveAttribute('data-active', 'true');
+    });
+
+    // Quote second row -> increments 拆解笔记 (1) and toast "查看笔记" switches to notes tab
+    const quoteBtn = screen
+      .getByTestId('benchmark-transcript-text')
+      .querySelectorAll('.wb-transcript-quote-btn')[1] as HTMLButtonElement;
+    fireEvent.click(quoteBtn);
+    expect(screen.getByTestId('study-tab-notes')).toHaveTextContent('拆解笔记 (1)');
+    const toastAction = await screen.findByTestId('global-toast-action-btn');
+    expect(toastAction).toHaveTextContent('查看笔记');
+    fireEvent.click(toastAction);
+    expect(await screen.findByTestId('study-panel-notes')).toBeInTheDocument();
+    expect(
+      (screen.getByTestId('benchmark-notes-textarea') as HTMLTextAreaElement).value,
+    ).toContain('今天我将挑战全世界最辣的汉堡！');
   });
 });

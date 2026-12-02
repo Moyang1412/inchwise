@@ -739,7 +739,7 @@ async fn ffmpeg_asr_chunks_progress_stitching_and_cancel_cleanup() {
     .await
     .unwrap();
 
-    assert_eq!(text, "片段1\n\n片段2");
+    assert_eq!(text, "[00:00] 片段1\n[00:00] 片段2");
     assert_eq!(*progress.lock().unwrap(), vec![(1, 2), (2, 2)]);
 
     // Cancellation kills ffmpeg & cleans up temp dir
@@ -758,6 +758,56 @@ async fn ffmpeg_asr_chunks_progress_stitching_and_cancel_cleanup() {
     )
     .await;
     assert!(matches!(cancel_res, Err(AiError::Cancelled)));
+}
+
+#[test]
+fn asr_timed_chunk_offsets_and_sentence_segmentation() {
+    use inchwise_desktop_lib::ai::asr::format_chunk_with_timestamps;
+    use inchwise_desktop_lib::ai::client::{AsrSegment, AsrTranscription};
+
+    // 1. Plain-text ASR fallback splits sentences cleanly and distributes across chunk duration
+    let chunk0 = AsrTranscription {
+        text: "朋友们大家好。我今天来到墨西哥！这里有很多辣椒。".to_string(),
+        segments: Vec::new(),
+    };
+    let chunk1 = AsrTranscription {
+        text: "第二段开始测试。".to_string(),
+        segments: Vec::new(),
+    };
+    let lines0 = format_chunk_with_timestamps(&chunk0, 0.0, 110.0);
+    assert_eq!(lines0.len(), 3);
+    assert!(lines0[0].starts_with("[00:00] 朋友们大家好。"));
+    assert!(lines0[1].starts_with("[00:"));
+    assert_ne!(&lines0[1][..7], "[00:00]");
+    assert!(lines0[2].starts_with("[01:"));
+
+    let lines1 = format_chunk_with_timestamps(&chunk1, 110.0, 60.0);
+    assert_eq!(lines1, vec!["[01:50] 第二段开始测试。".to_string()]);
+
+    // 2. Native API segments offset accurately by chunk_start_secs
+    let structured = AsrTranscription {
+        text: "ignored".to_string(),
+        segments: vec![
+            AsrSegment {
+                start: 3.2,
+                end: Some(8.0),
+                text: "原生时间段一。".to_string(),
+            },
+            AsrSegment {
+                start: 14.5,
+                end: Some(20.0),
+                text: "原生时间段二。".to_string(),
+            },
+        ],
+    };
+    let seg_lines = format_chunk_with_timestamps(&structured, 110.0, 60.0);
+    assert_eq!(
+        seg_lines,
+        vec![
+            "[01:53] 原生时间段一。".to_string(),
+            "[02:04] 原生时间段二。".to_string(),
+        ]
+    );
 }
 
 // ============================================================================

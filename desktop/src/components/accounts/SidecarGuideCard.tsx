@@ -16,6 +16,12 @@ import {
   type SidecarWidgetStatus,
 } from '../../api/sidecar';
 import { useNavigation } from '../../state/navigation';
+import {
+  clearBrandExpiredHealth,
+  makeSidecarHealthKey,
+  recordDoctorPlatformStates,
+  useSidecarHealthMap,
+} from '../../state/sidecarHealth';
 import { PlatformLogo, SketchButton, SketchCard, normalizePlatformName } from '../sketchbook';
 
 export interface SidecarFeedback {
@@ -51,6 +57,7 @@ export function SidecarGuideCard({
   onDismiss,
 }: SidecarGuideCardProps) {
   const { navigateTo } = useNavigation();
+  const sidecarHealthMap = useSidecarHealthMap();
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedDepCmd, setCopiedDepCmd] = useState<string | null>(null);
   const [widgetStatus, setWidgetStatus] = useState<SidecarWidgetStatus | null>(null);
@@ -249,6 +256,7 @@ export function SidecarGuideCard({
         text: `正在检查「${targetBrand}」专用浏览器登录状态（约 15–60 秒）…`,
       });
       const res = await sidecarDoctor({ brand: targetBrand, targetBrand });
+      recordDoctorPlatformStates(targetBrand, res.platformStates);
       setFeedback({ kind: res.ok ? 'info' : 'error', text: res.summary });
     });
 
@@ -259,6 +267,9 @@ export function SidecarGuideCard({
         text: `正在从「${targetBrand}」专用浏览器采集粉丝与播放…`,
       });
       const res = await sidecarCollect({ brand: targetBrand, targetBrand });
+      if (res.ok && res.problems.length === 0) {
+        clearBrandExpiredHealth(targetBrand);
+      }
       await onStateChanged?.();
       setFeedback({ kind: res.ok ? 'info' : 'error', text: res.summary });
     });
@@ -283,6 +294,11 @@ export function SidecarGuideCard({
         text: '正在从所有品牌的专用浏览器采集粉丝与播放…',
       });
       const res = await sidecarCollect({});
+      if (res.ok && res.problems.length === 0) {
+        for (const row of brandRows) {
+          clearBrandExpiredHealth(row.brand);
+        }
+      }
       await onStateChanged?.();
       setFeedback({ kind: res.ok ? 'info' : 'error', text: res.summary });
     });
@@ -405,97 +421,119 @@ export function SidecarGuideCard({
               data-testid={`sidecar-brand-row-${row.brand}`}
               style={{
                 display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
+                flexDirection: 'column',
                 gap: '8px',
-                flexWrap: 'wrap',
-                padding: '8px 10px',
-                border: '1px solid var(--sketch-ink-faint)',
-                borderRadius: '8px',
+                padding: '10px 12px',
+                backgroundColor: 'var(--sketch-subtle-paper)',
+                borderRadius: 'var(--radius-md)',
               }}
             >
-              <div style={{ minWidth: 0, flex: '1 1 220px' }}>
-                <div style={{ fontWeight: 600, fontSize: '13px' }}>{row.brand}</div>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '6px',
-                    marginTop: '6px',
-                    alignItems: 'center',
-                  }}
-                >
-                  {row.platforms.map((plat) => {
-                    const slug = platformToSidecarSlug(plat);
-                    if (!slug) {
-                      return (
-                        <span
-                          key={plat}
-                          className="sketch-badge sketch-badge--muted"
-                          style={{ fontSize: '11px' }}
-                        >
-                          {plat}
-                        </span>
-                      );
-                    }
-                    return (
-                      <SketchButton
-                        key={plat}
-                        variant="quiet"
-                        size="sm"
-                        disabled={isBusy}
-                        onClick={() => handlePlatformLogin(row.brand, plat, slug)}
-                        data-testid={`sidecar-login-platform-btn-${row.brand}-${slug}`}
-                        title={`只打开「${row.brand}」的 ${plat} 登录页扫码`}
-                        aria-label={`单平台扫码：${row.brand} ${plat}`}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                          <PlatformLogo platform={plat} size={13} />
-                          <span>{plat}扫码</span>
-                        </span>
-                      </SketchButton>
-                    );
-                  })}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <strong style={{ fontWeight: 600, fontSize: '13px' }}>{row.brand}</strong>
+                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => handleBrandCollect(row.brand)}
+                    data-testid={`sidecar-collect-btn-${row.brand}`}
+                  >
+                    同步数据
+                  </SketchButton>
+                  <SketchButton
+                    variant="inline"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => handleBrandLogin(row.brand)}
+                    data-testid={`sidecar-login-btn-${row.brand}`}
+                    title="打开该品牌下所有已添加平台的登录页"
+                  >
+                    全部重新扫码
+                  </SketchButton>
+                  <SketchButton
+                    variant="inline"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => handleBrandDoctor(row.brand)}
+                    data-testid={`sidecar-doctor-btn-${row.brand}`}
+                  >
+                    检查登录
+                  </SketchButton>
+                  <SketchButton
+                    variant="inline"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => handleBrandComments(row.brand)}
+                    data-testid={`sidecar-comments-btn-${row.brand}`}
+                  >
+                    拉评论
+                  </SketchButton>
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                <SketchButton
-                  variant="quiet"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={() => handleBrandCollect(row.brand)}
-                  data-testid={`sidecar-collect-btn-${row.brand}`}
-                >
-                  同步数据
-                </SketchButton>
-                <SketchButton
-                  variant="quiet"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={() => handleBrandLogin(row.brand)}
-                  data-testid={`sidecar-login-btn-${row.brand}`}
-                  title="打开该品牌下所有已添加平台的登录页"
-                >
-                  全部重新扫码
-                </SketchButton>
-                <SketchButton
-                  variant="inline"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={() => handleBrandDoctor(row.brand)}
-                  data-testid={`sidecar-doctor-btn-${row.brand}`}
-                >
-                  检查登录
-                </SketchButton>
-                <SketchButton
-                  variant="inline"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={() => handleBrandComments(row.brand)}
-                  data-testid={`sidecar-comments-btn-${row.brand}`}
-                >
-                  拉评论
-                </SketchButton>
+
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '6px',
+                  alignItems: 'center',
+                }}
+              >
+                <span style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)', marginRight: '2px' }}>
+                  单平台扫码：
+                </span>
+                {row.platforms.map((plat) => {
+                  const slug = platformToSidecarSlug(plat);
+                  if (!slug) {
+                    return (
+                      <span
+                        key={plat}
+                        className="sketch-badge sketch-badge--muted"
+                        style={{ fontSize: '11px' }}
+                      >
+                        {plat}
+                      </span>
+                    );
+                  }
+                  const healthEntry = sidecarHealthMap[makeSidecarHealthKey(row.brand, plat)];
+                  const isExpired = healthEntry?.loggedIn === false;
+                  return (
+                    <SketchButton
+                      key={plat}
+                      variant="quiet"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => handlePlatformLogin(row.brand, plat, slug)}
+                      data-testid={`sidecar-login-platform-btn-${row.brand}-${slug}`}
+                      title={
+                        isExpired
+                          ? `登录已失效（${healthEntry.detail || '请重新扫码'}），点击只打开「${row.brand}」的 ${plat} 登录页`
+                          : `只打开「${row.brand}」的 ${plat} 登录页扫码`
+                      }
+                      aria-label={`单平台扫码：${row.brand} ${plat}`}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                        <PlatformLogo platform={plat} size={13} />
+                        <span>{plat}</span>
+                        {isExpired ? (
+                          <span
+                            className="wb-account-health-dot wb-account-health-dot--expired"
+                            data-testid={`sidecar-platform-expired-dot-${row.brand}-${slug}`}
+                            aria-label="登录已失效"
+                          />
+                        ) : null}
+                      </span>
+                    </SketchButton>
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -504,7 +542,7 @@ export function SidecarGuideCard({
 
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
         <SketchButton
-          variant="primaryInk"
+          variant="quiet"
           size="sm"
           disabled={isBusy}
           onClick={handleCollectAll}

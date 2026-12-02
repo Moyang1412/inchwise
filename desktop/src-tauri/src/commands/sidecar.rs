@@ -44,11 +44,21 @@ pub struct SidecarWidgetControlInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SidecarPlatformHealthDto {
+    pub platform: String,
+    pub slug: String,
+    pub logged_in: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SidecarDoctorResultDto {
     pub ok: bool,
     pub brand: String,
     pub summary: String,
     pub lines: Vec<String>,
+    pub platform_states: Vec<SidecarPlatformHealthDto>,
     pub exit_code: i32,
     pub raw_output: String,
 }
@@ -147,6 +157,66 @@ fn prepare_sidecar(
     })
 }
 
+fn canonical_sidecar_platform(raw: &str) -> Option<(&'static str, &'static str)> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "b站" | "bilibili" => Some(("B站", "bilibili")),
+        "小红书" | "xiaohongshu" | "xhs" => Some(("小红书", "xhs")),
+        "抖音" | "douyin" => Some(("抖音", "douyin")),
+        "视频号" | "channels" | "shipinhao" | "wechatchannels" | "wechat_channels" => {
+            Some(("视频号", "channels"))
+        }
+        "youtube" | "yt" => Some(("YouTube", "youtube")),
+        "x" | "twitter" => Some(("X", "x")),
+        "instagram" | "ig" => Some(("Instagram", "instagram")),
+        "tiktok" => Some(("TikTok", "tiktok")),
+        _ => None,
+    }
+}
+
+pub fn parse_doctor_platform_states(output: &str) -> Vec<SidecarPlatformHealthDto> {
+    let mut states = Vec::new();
+    for raw_line in output.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('[') {
+            continue;
+        }
+        let split = trimmed
+            .split_once('：')
+            .or_else(|| trimmed.split_once(':'));
+        let Some((lhs, rhs)) = split else {
+            continue;
+        };
+        let Some((platform, slug)) = canonical_sidecar_platform(lhs) else {
+            continue;
+        };
+        let rhs_trim = rhs.trim();
+        let (logged_in, detail) = if let Some(rest) = rhs_trim.strip_prefix('✅') {
+            let d = rest.trim();
+            (true, if d.is_empty() { "已登录".to_string() } else { d.to_string() })
+        } else if let Some(rest) = rhs_trim.strip_prefix('❌') {
+            let d = rest.trim();
+            (false, if d.is_empty() { "未登录".to_string() } else { d.to_string() })
+        } else if rhs_trim.contains('✅') {
+            (true, rhs_trim.replace('✅', "").trim().to_string())
+        } else if rhs_trim.contains('❌') {
+            (false, rhs_trim.replace('❌', "").trim().to_string())
+        } else if rhs_trim.starts_with("已登录") {
+            (true, rhs_trim.to_string())
+        } else if rhs_trim.starts_with("未登录") || rhs_trim.starts_with("登录检查失败") {
+            (false, rhs_trim.to_string())
+        } else {
+            continue;
+        };
+        states.push(SidecarPlatformHealthDto {
+            platform: platform.to_string(),
+            slug: slug.to_string(),
+            logged_in,
+            detail,
+        });
+    }
+    states
+}
+
 fn format_doctor_lines(output: &str) -> (bool, Vec<String>, String) {
     let lines: Vec<String> = output
         .lines()
@@ -236,6 +306,7 @@ pub async fn run_doctor_impl(
     .await?;
 
     let (no_bad_lines, lines, summary) = format_doctor_lines(&exec.stdout);
+    let platform_states = parse_doctor_platform_states(&exec.stdout);
     let final_summary = if exec.ok {
         summary
     } else if !exec.stderr.is_empty() {
@@ -252,6 +323,7 @@ pub async fn run_doctor_impl(
         brand: clean_brand,
         summary: final_summary,
         lines,
+        platform_states,
         exit_code: exec.exit_code,
         raw_output: exec.stdout,
     })
@@ -711,4 +783,51 @@ pub async fn sidecar_widget_control<R: tauri::Runtime>(
         input,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_doctor_platform_states_extracts_structured_health() {
+        let sample = "\
+[墨点实验室:9335]
+B站：✅ 已登录
+小红书：❌ Cookie 已过期，请重新扫码
+视频号：✅ 已登录
+YouTube: ❌ 未登录
+未知行：忽略
+";
+        let states = parse_doctor_platform_states(sample);
+        assert_eq!(
+            states,
+            vec![
+                SidecarPlatformHealthDto {
+                    platform: "B站".to_string(),
+                    slug: "bilibili".to_string(),
+                    logged_in: true,
+                    detail: "已登录".to_string(),
+                },
+                SidecarPlatformHealthDto {
+                    platform: "小红书".to_string(),
+                    slug: "xhs".to_string(),
+                    logged_in: false,
+                    detail: "Cookie 已过期，请重新扫码".to_string(),
+                },
+                SidecarPlatformHealthDto {
+                    platform: "视频号".to_string(),
+                    slug: "channels".to_string(),
+                    logged_in: true,
+                    detail: "已登录".to_string(),
+                },
+                SidecarPlatformHealthDto {
+                    platform: "YouTube".to_string(),
+                    slug: "youtube".to_string(),
+                    logged_in: false,
+                    detail: "未登录".to_string(),
+                },
+            ]
+        );
+    }
 }

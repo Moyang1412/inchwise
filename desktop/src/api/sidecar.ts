@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isDemoBridgeActive } from './bridge';
 
 export interface SidecarBrandInput {
   brand: string;
@@ -24,11 +25,19 @@ export interface SidecarWidgetControlInput {
   action: SidecarWidgetControlAction;
 }
 
+export interface SidecarPlatformHealthDto {
+  platform: string;
+  slug: string;
+  loggedIn: boolean;
+  detail: string;
+}
+
 export interface SidecarDoctorResult {
   ok: boolean;
   brand: string;
   summary: string;
   lines: string[];
+  platformStates?: SidecarPlatformHealthDto[];
   exitCode: number;
   rawOutput: string;
 }
@@ -176,6 +185,10 @@ export class InMemorySidecarMock implements SidecarMockDriver {
       brand,
       summary,
       lines: [`[${brand}:9335]`, 'B站：已登录', '视频号：已登录'],
+      platformStates: [
+        { platform: 'B站', slug: 'bilibili', loggedIn: true, detail: '已登录' },
+        { platform: '视频号', slug: 'channels', loggedIn: true, detail: '已登录' },
+      ],
       exitCode: 0,
       rawOutput: `[${brand}:9335]\nB站：✅ 已登录\n视频号：✅ 已登录`,
     };
@@ -285,6 +298,7 @@ declare global {
 }
 
 let defaultMock = new InMemorySidecarMock();
+let demoSidecarMock = new InMemorySidecarMock();
 let mockOverride: SidecarMockDriver | null = null;
 
 export function setSidecarMockOverride(mock: SidecarMockDriver | null): void {
@@ -293,11 +307,15 @@ export function setSidecarMockOverride(mock: SidecarMockDriver | null): void {
 
 export function resetSidecarMock(): InMemorySidecarMock {
   defaultMock = new InMemorySidecarMock();
+  demoSidecarMock = new InMemorySidecarMock();
   mockOverride = null;
   return defaultMock;
 }
 
 function getMockDriver(): SidecarMockDriver {
+  if (isDemoBridgeActive()) {
+    return demoSidecarMock;
+  }
   if (typeof window !== 'undefined' && window.__INCHWISE_MOCK_SIDECAR__) {
     return window.__INCHWISE_MOCK_SIDECAR__;
   }
@@ -305,14 +323,14 @@ function getMockDriver(): SidecarMockDriver {
 }
 
 export async function sidecarDoctor(input: SidecarBrandInput): Promise<SidecarDoctorResult> {
-  if (isTauri()) {
+  if (!isDemoBridgeActive() && isTauri()) {
     return invoke<SidecarDoctorResult>('sidecar_doctor', { input });
   }
   return getMockDriver().doctor(input);
 }
 
 export async function sidecarLogin(input: SidecarBrandInput): Promise<SidecarLoginResult> {
-  if (isTauri()) {
+  if (!isDemoBridgeActive() && isTauri()) {
     return invoke<SidecarLoginResult>('sidecar_login', { input });
   }
   return getMockDriver().login(input);
@@ -321,7 +339,7 @@ export async function sidecarLogin(input: SidecarBrandInput): Promise<SidecarLog
 export async function sidecarCollect(
   input: SidecarCollectInput = {},
 ): Promise<SidecarCollectResult> {
-  if (isTauri()) {
+  if (!isDemoBridgeActive() && isTauri()) {
     return invoke<SidecarCollectResult>('sidecar_collect', { input });
   }
   return getMockDriver().collect(input);
@@ -330,14 +348,14 @@ export async function sidecarCollect(
 export async function sidecarFetchComments(
   input: SidecarCommentsInput,
 ): Promise<SidecarCommentsResult> {
-  if (isTauri()) {
+  if (!isDemoBridgeActive() && isTauri()) {
     return invoke<SidecarCommentsResult>('sidecar_fetch_comments', { input });
   }
   return getMockDriver().fetchComments(input);
 }
 
 export async function sidecarWidgetStatus(): Promise<SidecarWidgetStatus> {
-  if (isTauri()) {
+  if (!isDemoBridgeActive() && isTauri()) {
     return invoke<SidecarWidgetStatus>('sidecar_widget_status');
   }
   return getMockDriver().widgetStatus();
@@ -346,7 +364,7 @@ export async function sidecarWidgetStatus(): Promise<SidecarWidgetStatus> {
 export async function sidecarWidgetControl(
   input: SidecarWidgetControlInput,
 ): Promise<SidecarWidgetControlResult> {
-  if (isTauri()) {
+  if (!isDemoBridgeActive() && isTauri()) {
     return invoke<SidecarWidgetControlResult>('sidecar_widget_control', { input });
   }
   return getMockDriver().widgetControl(input);

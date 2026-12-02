@@ -535,11 +535,17 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       platform: string | null;
       accountId: string | null;
     }>;
+    openTabFromTrayHistory: Array<{
+      tab: string;
+      brand: string | null;
+      day: string | null;
+    }>;
   } = {
     showMainWindowCount: 0,
     hideTrayCardCount: 0,
     setTrayVisibleHistory: [],
     openAccountFromTrayHistory: [],
+    openTabFromTrayHistory: [],
   };
   private tikhubUsageOverride: TikHubBudgetUsageDto | null = null;
   private schedulerStatus: SchedulerStatusSnapshot = {
@@ -2473,6 +2479,14 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       }
       case 'get_media_playback_url':
         return `inchwise-media://localhost/${String(args.relativePath ?? '').replace(/^\/+/, '')}`;
+      case 'export_png_to_downloads': {
+        const fileName = String(args.fileName ?? 'inchwise-card.png').trim() || 'inchwise-card.png';
+        const pngBase64 = String(args.pngBase64 ?? '').trim();
+        if (!pngBase64) {
+          throw new Error('PNG 图像内容为空，无法导出。');
+        }
+        return `/Downloads/${fileName.endsWith('.png') ? fileName : `${fileName}.png`}`;
+      }
 
       case 'get_scheduler_status':
         return { ...this.schedulerStatus };
@@ -2541,6 +2555,20 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         this.trayCardVisible = false;
         this.trayInvocations.openAccountFromTrayHistory.push(payload);
         this.emit(TAURI_EVENTS.TRAY_NAVIGATE_ACCOUNT, payload);
+        return null;
+      }
+      case 'open_tab_from_tray': {
+        const payload = {
+          tab: String(args.tab ?? '').trim(),
+          brand: typeof args.brand === 'string' ? args.brand : null,
+          day: typeof args.day === 'string' ? args.day : null,
+        };
+        if (!payload.tab) {
+          throw new Error('target tab cannot be empty');
+        }
+        this.trayCardVisible = false;
+        this.trayInvocations.openTabFromTrayHistory.push(payload);
+        this.emit(TAURI_EVENTS.TRAY_NAVIGATE, payload);
         return null;
       }
       case 'hide_tray_card':

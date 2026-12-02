@@ -355,7 +355,7 @@ export function ConnectionsSettingsTab() {
               </SketchButton>
             ) : null}
             <SketchButton
-              variant="primaryInk"
+              variant="quiet"
               size="sm"
               onClick={() => openSetupWizard(1)}
               data-testid="reopen-wizard-btn"
@@ -515,7 +515,7 @@ export function ConnectionsSettingsTab() {
               测试连接
             </SketchButton>
             <SketchButton
-              variant="primaryInk"
+              variant="quiet"
               size="sm"
               onClick={() => void handleSaveProviderKey('monid')}
               disabled={busyCred || !monidDraft.trim() || !creds?.canPersist}
@@ -618,7 +618,7 @@ export function ConnectionsSettingsTab() {
               测试连接
             </SketchButton>
             <SketchButton
-              variant="primaryInk"
+              variant="quiet"
               size="sm"
               onClick={() => void handleSaveProviderKey('tikHub')}
               disabled={busyCred || !tikhubDraft.trim() || !creds?.canPersist}
@@ -718,7 +718,7 @@ export function ConnectionsSettingsTab() {
               测试 AI 连接
             </SketchButton>
             <SketchButton
-              variant="primaryInk"
+              variant="quiet"
               size="sm"
               onClick={() => void handleSaveAi()}
               disabled={busyCred || !creds?.canPersist}

@@ -489,3 +489,138 @@ export function computeSelectedDaySummary(
     nearestNextDay,
   };
 }
+
+export interface PublishingCadence {
+  streakWeeks: number;
+  upcomingScheduled5d: number;
+  hasFiveDayGap: boolean;
+}
+
+export interface UnscheduledBenchmarkIdea {
+  videoId: string;
+  title: string;
+  platform: string;
+  author: string;
+  excerpt: string;
+  updatedAt: string;
+}
+
+function getIsoWeekMonday(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const dow = dt.getUTCDay();
+  const offset = dow === 0 ? -6 : 1 - dow;
+  return addDaysToCivilDay(day, offset);
+}
+
+/**
+ * Computes consecutive publishing week streak (>= 2 weeks highlighted) and 5-day upcoming gap
+ * based strictly on reconciledSchedules.calendarEntries and respecting brandFilter.
+ */
+export function computePublishingCadence(
+  snapshot: WorkspaceSnapshotDto | null,
+  brandFilter: string | null,
+  todayDay: string = getLocalTodayDay(),
+): PublishingCadence {
+  if (!snapshot) {
+    return { streakWeeks: 0, upcomingScheduled5d: 0, hasFiveDayGap: true };
+  }
+  const cleanBrand = brandFilter?.trim() || null;
+  const accountById = new Map(snapshot.accounts.map((a) => [a.id, a]));
+  const publishedWeeks = new Set<string>();
+
+  for (const [accountId, works] of Object.entries(snapshot.followerWorks ?? {})) {
+    const acc = accountById.get(accountId);
+    if (!acc) continue;
+    if (cleanBrand && acc.brand.trim() !== cleanBrand) continue;
+    for (const w of works ?? []) {
+      const m = w.publishedAt ? /^(\d{4}-\d{2}-\d{2})/.exec(w.publishedAt) : null;
+      if (!m || m[1] > todayDay) continue;
+      publishedWeeks.add(getIsoWeekMonday(m[1]));
+    }
+  }
+
+  const thisMonday = getIsoWeekMonday(todayDay);
+  const prevMonday = addDaysToCivilDay(thisMonday, -7);
+  let cursor = publishedWeeks.has(thisMonday)
+    ? thisMonday
+    : publishedWeeks.has(prevMonday)
+      ? prevMonday
+      : null;
+
+  let streakWeeks = 0;
+  while (cursor && publishedWeeks.has(cursor)) {
+    streakWeeks += 1;
+    cursor = addDaysToCivilDay(cursor, -7);
+    if (streakWeeks >= 260) break;
+  }
+
+  const endDay = addDaysToCivilDay(todayDay, 4);
+  const calendarEntries = snapshot.reconciledSchedules?.calendarEntries ?? [];
+  const countedScheduleIds = new Set<string>();
+
+  for (const ce of calendarEntries) {
+    if (cleanBrand && ce.brand.trim() !== cleanBrand) continue;
+    if (ce.day >= todayDay && ce.day <= endDay) {
+      countedScheduleIds.add(ce.scheduleId);
+    }
+  }
+
+  const upcomingScheduled5d = countedScheduleIds.size;
+  return {
+    streakWeeks,
+    upcomingScheduled5d,
+    hasFiveDayGap: upcomingScheduled5d === 0,
+  };
+}
+
+/**
+ * Selects studied benchmark videos (with notes or AI breakdown) not yet linked to any publish schedule.
+ */
+export function selectUnscheduledBenchmarks(
+  snapshot: WorkspaceSnapshotDto | null,
+  limit = 8,
+): UnscheduledBenchmarkIdea[] {
+  if (!snapshot) return [];
+  const linkedVideoIds = new Set<string>();
+  for (const sched of snapshot.publishSchedules ?? []) {
+    if (sched.benchmarkVideoId) {
+      linkedVideoIds.add(sched.benchmarkVideoId);
+    }
+  }
+
+  return (snapshot.benchmarkVideos ?? [])
+    .filter((v) => {
+      if (linkedVideoIds.has(v.id)) return false;
+      return Boolean(v.notes.trim() || v.aiBreakdown.trim());
+    })
+    .sort((a, b) => {
+      const tCmp = b.updatedAt.localeCompare(a.updatedAt);
+      if (tCmp !== 0) return tCmp;
+      return a.id.localeCompare(b.id);
+    })
+    .slice(0, limit)
+    .map((v) => {
+      const rawSource = v.notes.trim() || v.aiBreakdown.trim();
+      const firstLine =
+        rawSource
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find(Boolean) ?? '';
+      const chars = Array.from(firstLine);
+      const excerpt = chars.length > 34 ? `${chars.slice(0, 34).join('')}…` : firstLine;
+      const cleanTitle =
+        v.title.trim() && v.title.trim() !== '未命名对标视频'
+          ? v.title.trim()
+          : `${normalizePlatformName(v.platform)} 对标选题`;
+      return {
+        videoId: v.id,
+        title: cleanTitle,
+        platform: normalizePlatformName(v.platform),
+        author: v.author.trim(),
+        excerpt,
+        updatedAt: v.updatedAt,
+      };
+    });
+}

@@ -247,7 +247,7 @@ export function PlatformCardGrid({
                     width: '100%',
                   }}
                 >
-                  <div style={{ fontSize: '21px', fontWeight: 700, lineHeight: 1.18 }}>
+                  <div style={{ fontSize: '21px', fontWeight: 600, lineHeight: 1.18 }}>
                     <TabularNumber value={series.currentFollowers} format="integer" />
                   </div>
 

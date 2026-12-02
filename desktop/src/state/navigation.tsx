@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { subscribeTrayNavigateAccount } from '../api';
+import { subscribeTrayNavigate, subscribeTrayNavigateAccount } from '../api';
 import {
   readUiPreferences,
   updateUiPreferences,
@@ -23,8 +23,16 @@ export interface NavigationTarget {
   selectedAccountId?: string | null;
   selectedWorkId?: string | null;
   selectedBenchmarkVideoId?: string | null;
+  selectedScheduleDay?: string | null;
+  selectedScheduleBrand?: string | null;
+  openShareCard?: boolean;
   settingsSection?: SettingsSection;
   accountsFocus?: AccountsFocusSection | null;
+}
+
+export interface PendingScheduleFocus {
+  day?: string | null;
+  brand?: string | null;
 }
 
 export interface AppNavigationContextValue {
@@ -33,6 +41,10 @@ export interface AppNavigationContextValue {
   selectedAccountId: string | null;
   selectedWorkId: string | null;
   selectedBenchmarkVideoId: string | null;
+  pendingScheduleFocus: PendingScheduleFocus | null;
+  clearPendingScheduleFocus: () => void;
+  pendingOpenShareCard: boolean;
+  clearPendingOpenShareCard: () => void;
   settingsSection: SettingsSection;
   accountsFocus: AccountsFocusSection | null;
   navigateTo: (target: NavigationTarget) => void;
@@ -101,11 +113,22 @@ export function NavigationProvider({
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
   const [selectedBenchmarkVideoId, setSelectedBenchmarkVideoId] = useState<string | null>(null);
+  const [pendingScheduleFocus, setPendingScheduleFocus] =
+    useState<PendingScheduleFocus | null>(null);
+  const [pendingOpenShareCard, setPendingOpenShareCard] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const [accountsFocus, setAccountsFocus] = useState<AccountsFocusSection | null>(null);
   const [isSetupWizardOpen, setIsSetupWizardOpen] = useState(false);
   const [wizardInitialStep, setWizardInitialStep] = useState<1 | 2>(1);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  const clearPendingScheduleFocus = useCallback(() => {
+    setPendingScheduleFocus(null);
+  }, []);
+
+  const clearPendingOpenShareCard = useCallback(() => {
+    setPendingOpenShareCard(false);
+  }, []);
 
   const navigateTo = useCallback((target: NavigationTarget) => {
     setActiveTab(target.tab);
@@ -121,6 +144,18 @@ export function NavigationProvider({
     }
     if (target.selectedBenchmarkVideoId !== undefined) {
       setSelectedBenchmarkVideoId(target.selectedBenchmarkVideoId);
+    }
+    if (
+      target.selectedScheduleDay !== undefined ||
+      target.selectedScheduleBrand !== undefined
+    ) {
+      setPendingScheduleFocus({
+        day: target.selectedScheduleDay,
+        brand: target.selectedScheduleBrand,
+      });
+    }
+    if (target.openShareCard) {
+      setPendingOpenShareCard(true);
     }
     if (target.settingsSection !== undefined) {
       setSettingsSection(target.settingsSection);
@@ -200,7 +235,8 @@ export function NavigationProvider({
 
   useEffect(() => {
     let active = true;
-    let unlisten: (() => void) | undefined;
+    let unlistenAccount: (() => void) | undefined;
+    let unlistenTab: (() => void) | undefined;
     void subscribeTrayNavigateAccount((payload) => {
       if (!active) return;
       setIsSetupWizardOpen(false);
@@ -213,7 +249,31 @@ export function NavigationProvider({
     })
       .then((fn) => {
         if (active) {
-          unlisten = fn;
+          unlistenAccount = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {
+        // Non-blocking outside runtime
+      });
+
+    void subscribeTrayNavigate((payload) => {
+      if (!active) return;
+      const targetTab = HASH_TAB_MAP[(payload.tab || '').trim().toLowerCase()];
+      if (!targetTab) return;
+      setIsSetupWizardOpen(false);
+      setIsCommandPaletteOpen(false);
+      navigateTo({
+        tab: targetTab,
+        selectedBrand: payload.brand ?? undefined,
+        selectedScheduleBrand: targetTab === 'schedule' ? payload.brand ?? null : undefined,
+        selectedScheduleDay: targetTab === 'schedule' ? payload.day ?? null : undefined,
+      });
+    })
+      .then((fn) => {
+        if (active) {
+          unlistenTab = fn;
         } else {
           fn();
         }
@@ -224,7 +284,8 @@ export function NavigationProvider({
 
     return () => {
       active = false;
-      unlisten?.();
+      unlistenAccount?.();
+      unlistenTab?.();
     };
   }, [navigateTo]);
 
@@ -235,6 +296,10 @@ export function NavigationProvider({
       selectedAccountId,
       selectedWorkId,
       selectedBenchmarkVideoId,
+      pendingScheduleFocus,
+      clearPendingScheduleFocus,
+      pendingOpenShareCard,
+      clearPendingOpenShareCard,
       settingsSection,
       accountsFocus,
       navigateTo,
@@ -253,6 +318,10 @@ export function NavigationProvider({
       selectedAccountId,
       selectedWorkId,
       selectedBenchmarkVideoId,
+      pendingScheduleFocus,
+      clearPendingScheduleFocus,
+      pendingOpenShareCard,
+      clearPendingOpenShareCard,
       settingsSection,
       accountsFocus,
       navigateTo,

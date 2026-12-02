@@ -203,6 +203,11 @@ impl DeepSeekClient {
     }
 
     pub async fn transcribe_wav(&self, wav_bytes: &[u8]) -> Result<String, AiError> {
+        let timed = self.transcribe_wav_timed(wav_bytes).await?;
+        Ok(timed.text)
+    }
+
+    pub async fn transcribe_wav_timed(&self, wav_bytes: &[u8]) -> Result<AsrTranscription, AiError> {
         validate_wav_container(wav_bytes)?;
         let url = self.endpoint_url("/v1/tools/asr")?;
         let secrets = [self.api_key.expose_secret()];
@@ -247,9 +252,7 @@ impl DeepSeekClient {
         if let Some(obj) = val.as_object() {
             check_error_envelope(obj)?;
         }
-        let decoded: AsrResponse = serde_json::from_value(val)
-            .map_err(|_| AiError::MalformedResponse("语音转写响应缺少 text 字段。".into()))?;
-        Ok(decoded.text.trim().to_string())
+        parse_asr_transcription_value(&val)
     }
 
     async fn post_json(
@@ -472,6 +475,93 @@ struct ChatChoice {
 #[derive(Debug, Deserialize)]
 struct ChatMessage {
     content: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsrSegment {
+    pub start: f64,
+    pub end: Option<f64>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsrTranscription {
+    pub text: String,
+    pub segments: Vec<AsrSegment>,
+}
+
+fn parse_asr_time_seconds(obj: &serde_json::Map<String, Value>, ms_keys: &[&str], sec_keys: &[&str]) -> Option<f64> {
+    for key in ms_keys {
+        if let Some(v) = obj.get(*key).and_then(|v| v.as_f64()) {
+            if v.is_finite() && v >= 0.0 {
+                return Some(v / 1000.0);
+            }
+        }
+    }
+    for key in sec_keys {
+        if let Some(val) = obj.get(*key) {
+            if let Some(v) = val.as_f64() {
+                if v.is_finite() && v >= 0.0 {
+                    // Integer-heavy Chinese ASR gateways (e.g. Ali/Volcano) often put ms in begin_time/start_time
+                    if (*key == "begin_time" || *key == "end_time") && val.is_i64() && v >= 1000.0 {
+                        return Some(v / 1000.0);
+                    }
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_asr_transcription_value(val: &Value) -> Result<AsrTranscription, AiError> {
+    let decoded: AsrResponse = serde_json::from_value(val.clone())
+        .map_err(|_| AiError::MalformedResponse("语音转写响应缺少 text 字段。".into()))?;
+    let mut segments = Vec::new();
+    if let Some(obj) = val.as_object() {
+        let arr = obj
+            .get("segments")
+            .or_else(|| obj.get("utterances"))
+            .or_else(|| obj.get("sentences"))
+            .and_then(|v| v.as_array());
+        if let Some(items) = arr {
+            for item in items {
+                let Some(seg_obj) = item.as_object() else {
+                    continue;
+                };
+                let seg_text = seg_obj
+                    .get("text")
+                    .or_else(|| seg_obj.get("utterance"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                if seg_text.is_empty() {
+                    continue;
+                }
+                let Some(start) = parse_asr_time_seconds(
+                    seg_obj,
+                    &["start_ms", "begin_ms", "startTimeMs", "beginTimeMs"],
+                    &["start", "start_time", "begin_time", "offset"],
+                ) else {
+                    continue;
+                };
+                let end = parse_asr_time_seconds(
+                    seg_obj,
+                    &["end_ms", "endTimeMs"],
+                    &["end", "end_time"],
+                );
+                segments.push(AsrSegment {
+                    start,
+                    end: end.filter(|e| *e > start),
+                    text: seg_text.to_string(),
+                });
+            }
+        }
+    }
+    Ok(AsrTranscription {
+        text: decoded.text.trim().to_string(),
+        segments,
+    })
 }
 
 #[derive(Debug, Deserialize)]

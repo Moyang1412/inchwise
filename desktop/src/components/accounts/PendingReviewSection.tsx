@@ -15,19 +15,27 @@ import {
   TabularNumber,
 } from '../sketchbook';
 
-export interface PendingReviewSectionProps {
-  accounts: AccountDto[];
-  revision: number;
-  highlightPending?: boolean;
-  onChanged: () => Promise<void>;
+export interface PendingReviewController {
+  items: PendingSnapshotDto[];
+  busyIds: Set<string>;
+  scanning: boolean;
+  batchBusy: boolean;
+  scanReport: AgentInboxScanReport | null;
+  feedback: string | null;
+  errorMsg: string | null;
+  isQuietEmpty: boolean;
+  nonConflictCount: number;
+  handleScanInbox: () => Promise<void>;
+  handleApprove: (id: string, force: boolean) => Promise<void>;
+  handleReject: (id: string) => Promise<void>;
+  handleBatchApproveNonConflict: () => Promise<void>;
+  handleBatchRejectAll: () => Promise<void>;
 }
 
-export function PendingReviewSection({
-  accounts,
-  revision,
-  highlightPending = false,
-  onChanged,
-}: PendingReviewSectionProps) {
+export function usePendingReviewController(
+  revision: number,
+  onChanged: () => Promise<void>,
+): PendingReviewController {
   const [items, setItems] = useState<PendingSnapshotDto[]>([]);
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const busyIdsRef = useRef<Set<string>>(new Set());
@@ -49,13 +57,9 @@ export function PendingReviewSection({
   }, []);
 
   useEffect(() => {
+    if (revision < 0) return;
     void loadPending();
   }, [loadPending, revision]);
-
-  const accountMap = new Map<string, AccountDto>();
-  for (const acc of accounts) {
-    accountMap.set(acc.id, acc);
-  }
 
   const handleScanInbox = async () => {
     if (scanningRef.current || scanning) return;
@@ -197,6 +201,66 @@ export function PendingReviewSection({
     !errorMsg &&
     !(scanReport && scanReport.rejectedFiles.length > 0);
 
+  return {
+    items,
+    busyIds,
+    scanning,
+    batchBusy,
+    scanReport,
+    feedback,
+    errorMsg,
+    isQuietEmpty,
+    nonConflictCount,
+    handleScanInbox,
+    handleApprove,
+    handleReject,
+    handleBatchApproveNonConflict,
+    handleBatchRejectAll,
+  };
+}
+
+export interface PendingReviewSectionProps {
+  accounts: AccountDto[];
+  revision: number;
+  highlightPending?: boolean;
+  onChanged: () => Promise<void>;
+  controller?: PendingReviewController;
+}
+
+export function PendingReviewSection({
+  accounts,
+  revision,
+  highlightPending = false,
+  onChanged,
+  controller,
+}: PendingReviewSectionProps) {
+  const internalController = usePendingReviewController(
+    controller ? -1 : revision,
+    onChanged,
+  );
+  const ctrl = controller ?? internalController;
+  const {
+    items,
+    busyIds,
+    scanning,
+    batchBusy,
+    scanReport,
+    feedback,
+    errorMsg,
+    isQuietEmpty,
+    nonConflictCount,
+    handleScanInbox,
+    handleApprove,
+    handleReject,
+    handleBatchApproveNonConflict,
+    handleBatchRejectAll,
+  } = ctrl;
+
+  const accountMap = new Map<string, AccountDto>();
+  for (const acc of accounts) {
+    accountMap.set(acc.id, acc);
+  }
+
   return (
     <SketchCard
       variant={isQuietEmpty ? 'plain' : 'raised'}
@@ -225,17 +289,22 @@ export function PendingReviewSection({
               isQuietEmpty
                 ? {
                     margin: 0,
-                    fontSize: '12px',
+                    fontSize: '11.5px',
                     fontWeight: 500,
                     color: 'var(--sketch-ink-muted)',
                   }
                 : { margin: 0, fontSize: '14px', fontWeight: 600 }
             }
           >
-            {isQuietEmpty ? '外部 Agent 投递箱' : '待审快照队列'}
+            {isQuietEmpty ? '外部投递队列空闲' : '待审快照队列'}
           </h2>
           <span
             className={`sketch-badge ${items.length > 0 ? 'sketch-badge--warn' : 'sketch-badge--muted'}`}
+            style={
+              isQuietEmpty
+                ? { border: 0, padding: '0 2px', fontWeight: 400, opacity: 0.78 }
+                : undefined
+            }
             data-testid="pending-count-badge"
           >
             待确认 {items.length} 条
@@ -351,7 +420,7 @@ export function PendingReviewSection({
                     {conflict ? (
                       <>
                         <SketchButton
-                          variant="primaryInk"
+                          variant="quiet"
                           size="sm"
                           onClick={() => void handleApprove(snap.id, true)}
                           disabled={isBusy}
@@ -371,7 +440,7 @@ export function PendingReviewSection({
                       </>
                     ) : (
                       <SketchButton
-                        variant="primaryInk"
+                        variant="quiet"
                         size="sm"
                         onClick={() => void handleApprove(snap.id, false)}
                         disabled={isBusy}

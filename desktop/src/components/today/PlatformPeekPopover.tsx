@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   openExternalUrl,
   refreshAccountData,
@@ -328,6 +329,77 @@ interface PopoverGeometry {
   placement: 'bottom' | 'top';
 }
 
+function computePopoverGeometry(
+  anchorElement: HTMLElement | null | undefined,
+  desiredWidth: number,
+  popEl: HTMLElement | null,
+): PopoverGeometry {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const margin = 16;
+  const mainEl =
+    anchorElement?.closest('.sketch-main-viewport') ??
+    (typeof document !== 'undefined'
+      ? document.querySelector('.sketch-main-viewport')
+      : null);
+  const mainRect = mainEl?.getBoundingClientRect() ?? null;
+  const minLeft =
+    mainRect && mainRect.width >= 320
+      ? Math.max(margin, mainRect.left + 12)
+      : margin;
+  const availW = Math.max(296, vw - minLeft - margin);
+  const targetW = Math.min(desiredWidth, availW);
+  const popRect = popEl?.getBoundingClientRect();
+  const maxAllowedH = Math.max(200, Math.min(480, vh - margin * 2));
+  const popH =
+    popRect && popRect.height > 0
+      ? Math.min(popRect.height, maxAllowedH)
+      : Math.min(320, maxAllowedH);
+
+  const anchorRect = anchorElement?.getBoundingClientRect();
+  if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
+    const anchorCenterX = anchorRect.left + anchorRect.width / 2;
+    const idealLeft = anchorCenterX - targetW / 2;
+    const left = Math.max(minLeft, Math.min(vw - targetW - margin, idealLeft));
+    const arrowX = Math.max(22, Math.min(targetW - 22, anchorCenterX - left));
+
+    const gap = 10;
+    const spaceBelow = vh - anchorRect.bottom - margin;
+    const spaceAbove = anchorRect.top - margin;
+    let top: number;
+    let placement: 'bottom' | 'top' = 'bottom';
+
+    if (spaceBelow >= popH + gap || spaceBelow >= spaceAbove) {
+      placement = 'bottom';
+      top = Math.min(vh - popH - margin, anchorRect.bottom + gap);
+    } else {
+      placement = 'top';
+      top = Math.max(margin, anchorRect.top - popH - gap);
+    }
+
+    return {
+      left: Math.round(left),
+      top: Math.round(top),
+      width: Math.round(targetW),
+      arrowX: Math.round(arrowX),
+      placement,
+    };
+  }
+
+  const left = Math.max(
+    minLeft,
+    Math.round(minLeft + Math.max(0, (availW - targetW) / 2)),
+  );
+  const top = Math.max(margin, Math.min(vh - popH - margin, 110));
+  return {
+    left,
+    top,
+    width: Math.round(targetW),
+    arrowX: Math.round(targetW / 2),
+    placement: 'bottom',
+  };
+}
+
 export function PlatformPeekPopover({
   series,
   works,
@@ -349,66 +421,12 @@ export function PlatformPeekPopover({
   const isMultiCol = visibleAccounts.length >= 2;
   const desiredWidth = isMultiCol ? 616 : 352;
 
-  const [geometry, setGeometry] = useState<PopoverGeometry>({
-    left: 24,
-    top: 96,
-    width: desiredWidth,
-    arrowX: 48,
-    placement: 'bottom',
-  });
+  const [geometry, setGeometry] = useState<PopoverGeometry>(() =>
+    computePopoverGeometry(anchorElement, desiredWidth, null),
+  );
 
   const updatePosition = useCallback(() => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const margin = 16;
-    const targetW = Math.min(desiredWidth, Math.max(296, vw - margin * 2));
-    const popEl = popoverRef.current;
-    const popRect = popEl?.getBoundingClientRect();
-    const maxAllowedH = Math.max(200, Math.min(480, vh - margin * 2));
-    const popH =
-      popRect && popRect.height > 0
-        ? Math.min(popRect.height, maxAllowedH)
-        : Math.min(320, maxAllowedH);
-
-    const anchorRect = anchorElement?.getBoundingClientRect();
-    if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
-      const anchorCenterX = anchorRect.left + anchorRect.width / 2;
-      const idealLeft = anchorCenterX - targetW / 2;
-      const left = Math.max(margin, Math.min(vw - targetW - margin, idealLeft));
-      const arrowX = Math.max(22, Math.min(targetW - 22, anchorCenterX - left));
-
-      const gap = 10;
-      const spaceBelow = vh - anchorRect.bottom - margin;
-      const spaceAbove = anchorRect.top - margin;
-      let top: number;
-      let placement: 'bottom' | 'top' = 'bottom';
-
-      if (spaceBelow >= popH + gap || spaceBelow >= spaceAbove) {
-        placement = 'bottom';
-        top = Math.min(vh - popH - margin, anchorRect.bottom + gap);
-      } else {
-        placement = 'top';
-        top = Math.max(margin, anchorRect.top - popH - gap);
-      }
-
-      setGeometry({
-        left: Math.round(left),
-        top: Math.round(top),
-        width: Math.round(targetW),
-        arrowX: Math.round(arrowX),
-        placement,
-      });
-    } else {
-      const left = Math.max(margin, Math.round((vw - targetW) / 2));
-      const top = Math.max(margin, Math.min(vh - popH - margin, 110));
-      setGeometry({
-        left,
-        top,
-        width: Math.round(targetW),
-        arrowX: Math.round(targetW / 2),
-        placement: 'bottom',
-      });
-    }
+    setGeometry(computePopoverGeometry(anchorElement, desiredWidth, popoverRef.current));
   }, [anchorElement, desiredWidth]);
 
   useLayoutEffect(() => {
@@ -514,7 +532,7 @@ export function PlatformPeekPopover({
     '--arrow-x': `${geometry.arrowX}px`,
   } as CSSProperties;
 
-  return (
+  const popoverNode = (
     <div
       ref={popoverRef}
       tabIndex={-1}
@@ -769,4 +787,6 @@ export function PlatformPeekPopover({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(popoverNode, document.body) : popoverNode;
 }

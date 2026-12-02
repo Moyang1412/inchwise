@@ -7,11 +7,14 @@ use crate::media::{
 };
 use crate::state::BenchmarkVideoDownloadState;
 use crate::{ManagedActiveDownloads, ManagedBenchmarkDownloader, ManagedImageCache, ManagedWorkspaceStore};
+use base64::Engine as _;
 use chrono::Utc;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -398,9 +401,113 @@ pub fn cancel_benchmark_download(
     }
 }
 
+const MAX_EXPORT_PNG_BYTES: usize = 20 * 1024 * 1024;
+const PNG_MAGIC_BYTES: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+fn sanitize_png_file_stem(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without_ext = trimmed
+        .strip_suffix(".png")
+        .or_else(|| trimmed.strip_suffix(".PNG"))
+        .unwrap_or(trimmed);
+    let cleaned: String = without_ext
+        .chars()
+        .map(|ch| {
+            if ch.is_control()
+                || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            {
+                '-'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let compact = cleaned
+        .trim_matches(|c: char| c == '.' || c == '-' || c.is_whitespace())
+        .chars()
+        .take(96)
+        .collect::<String>();
+    if compact.is_empty() {
+        format!("inchwise-card-{}", Utc::now().format("%Y%m%d-%H%M%S"))
+    } else {
+        compact
+    }
+}
+
+pub fn export_png_to_dir(
+    dir: &Path,
+    file_name: &str,
+    png_base64: &str,
+) -> Result<String, String> {
+    let raw_b64 = png_base64
+        .trim()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(png_base64.trim());
+    if raw_b64.is_empty() {
+        return Err("PNG 图像内容为空，无法导出。".to_string());
+    }
+    if raw_b64.len() > (MAX_EXPORT_PNG_BYTES * 4) / 3 + 64 {
+        return Err("PNG 图像超过 20MB 导出上限。".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64)
+        .map_err(|e| format!("PNG Base64 解码失败：{e}"))?;
+    if bytes.len() > MAX_EXPORT_PNG_BYTES {
+        return Err("PNG 图像超过 20MB 导出上限。".to_string());
+    }
+    if bytes.len() < PNG_MAGIC_BYTES.len() || &bytes[..PNG_MAGIC_BYTES.len()] != PNG_MAGIC_BYTES {
+        return Err("无效的 PNG 图像数据。".to_string());
+    }
+
+    std::fs::create_dir_all(dir).map_err(|e| format!("无法创建导出目录：{e}"))?;
+    let stem = sanitize_png_file_stem(file_name);
+
+    for attempt in 0..100_u32 {
+        let candidate_name = if attempt == 0 {
+            format!("{stem}.png")
+        } else {
+            format!("{stem}-{attempt}.png")
+        };
+        let target = dir.join(&candidate_name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut file) => {
+                file.write_all(&bytes)
+                    .map_err(|e| format!("写入 PNG 文件失败：{e}"))?;
+                file.sync_all().ok();
+                return Ok(target.to_string_lossy().to_string());
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("创建导出文件失败：{err}")),
+        }
+    }
+
+    Err("下载目录同名 PNG 文件过多，请重命名后重试。".to_string())
+}
+
+#[tauri::command]
+pub fn export_png_to_downloads<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    file_name: String,
+    png_base64: String,
+) -> Result<String, String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().desktop_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+    export_png_to_dir(&dir, &file_name, &png_base64)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ensure_cached_image_with_cache, install_cached_image_if_current};
+    use super::{
+        ensure_cached_image_with_cache, export_png_to_dir, install_cached_image_if_current,
+    };
+    use base64::Engine as _;
     use crate::commands::gateway::{
         bump_workspace_restore_epoch, workspace_refresh_barrier, workspace_restore_epoch,
     };
@@ -618,5 +725,34 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(path, cache.file(ImageFolder::Avatars, "cached").unwrap());
+    }
+
+    #[test]
+    fn export_png_to_dir_validates_magic_sanitizes_name_and_avoids_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRtest";
+        let b64 = base64::engine::general_purpose::STANDARD.encode(valid_png);
+
+        // Traversal characters are sanitized and never leave target dir
+        let saved1 = export_png_to_dir(
+            dir.path(),
+            "../../evil/inchwise-card.png",
+            &format!("data:image/png;base64,{b64}"),
+        )
+        .unwrap();
+        let p1 = std::path::PathBuf::from(&saved1);
+        assert_eq!(p1.parent().unwrap(), dir.path());
+        assert_eq!(std::fs::read(&p1).unwrap(), valid_png);
+
+        // Second export with same name suffixes -1 instead of overwriting
+        let saved2 = export_png_to_dir(dir.path(), "../../evil/inchwise-card.png", &b64).unwrap();
+        let p2 = std::path::PathBuf::from(&saved2);
+        assert_ne!(p1, p2);
+        assert!(p2.file_name().unwrap().to_string_lossy().ends_with("-1.png"));
+        assert_eq!(std::fs::read(&p2).unwrap(), valid_png);
+
+        // Non-PNG bytes rejected
+        let not_png = base64::engine::general_purpose::STANDARD.encode(b"<html>not png</html>");
+        assert!(export_png_to_dir(dir.path(), "bad.png", &not_png).is_err());
     }
 }

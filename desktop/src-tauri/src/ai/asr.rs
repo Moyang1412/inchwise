@@ -1,4 +1,4 @@
-use super::client::validate_wav_container;
+use super::client::{validate_wav_container, AsrTranscription};
 use super::{AiError, DeepSeekClient};
 use crate::media::downloader::find_binary;
 use crate::media::DownloadCancelToken;
@@ -11,6 +11,197 @@ pub const ASR_SEGMENT_SECS: u32 = 110;
 pub const MAX_CHUNK_SAMPLES: usize = 120 * 16_000;
 pub const MAX_TOTAL_SAMPLES: usize = 30 * 60 * 16_000;
 pub const FFMPEG_ASR_TIMEOUT: Duration = Duration::from_secs(150);
+const MAX_CLAUSE_SPLIT_CHARS: usize = 60;
+
+pub fn format_asr_clock(secs: f64) -> String {
+    let total = if secs.is_finite() && secs >= 0.0 {
+        secs.floor() as u64
+    } else {
+        0
+    };
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+fn split_long_sentence_clauses(sentence: &str) -> Vec<String> {
+    let trimmed = sentence.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= MAX_CLAUSE_SPLIT_CHARS {
+        return vec![trimmed.to_string()];
+    }
+
+    let mut result = Vec::new();
+    let mut start_idx = 0usize;
+    let total = chars.len();
+    while start_idx < total {
+        if total - start_idx <= MAX_CLAUSE_SPLIT_CHARS {
+            let tail: String = chars[start_idx..].iter().collect();
+            let clean = tail.trim();
+            if !clean.is_empty() {
+                result.push(clean.to_string());
+            }
+            break;
+        }
+
+        let target_end = (start_idx + MAX_CLAUSE_SPLIT_CHARS).min(total);
+        let search_min = start_idx + 18;
+        let mut split_at = None;
+        for i in (search_min..target_end).rev() {
+            if matches!(chars[i], '，' | '；' | ',' | ';') {
+                split_at = Some(i + 1);
+                break;
+            }
+        }
+        if split_at.is_none() {
+            for i in (search_min..target_end).rev() {
+                if chars[i].is_whitespace() {
+                    split_at = Some(i + 1);
+                    break;
+                }
+            }
+        }
+        let end_idx = split_at.unwrap_or(target_end);
+        let slice_str: String = chars[start_idx..end_idx].iter().collect();
+        let clean = slice_str.trim();
+        if !clean.is_empty() {
+            result.push(clean.to_string());
+        }
+        start_idx = end_idx;
+        while start_idx < total && chars[start_idx].is_whitespace() {
+            start_idx += 1;
+        }
+    }
+    result
+}
+
+pub fn split_transcript_sentences(text: &str) -> Vec<String> {
+    let mut raw_sentences = Vec::new();
+    for line in text.lines() {
+        let trimmed_line = line.trim();
+        if trimmed_line.is_empty() {
+            continue;
+        }
+        let chars: Vec<char> = trimmed_line.chars().collect();
+        let mut buf = String::new();
+        for (i, &ch) in chars.iter().enumerate() {
+            buf.push(ch);
+            let is_cjk_end = matches!(ch, '。' | '！' | '？' | '!' | '?');
+            let is_ascii_period_end = ch == '.'
+                && !(i > 0
+                    && i + 1 < chars.len()
+                    && chars[i - 1].is_ascii_digit()
+                    && chars[i + 1].is_ascii_digit())
+                && chars
+                    .get(i + 1)
+                    .is_none_or(|next| next.is_whitespace() || matches!(next, '"' | '\'' | '”' | '」' | ')'));
+            if is_cjk_end || is_ascii_period_end {
+                let piece = buf.trim().to_string();
+                if !piece.is_empty() {
+                    raw_sentences.push(piece);
+                }
+                buf.clear();
+            }
+        }
+        let rem = buf.trim().to_string();
+        if !rem.is_empty() {
+            raw_sentences.push(rem);
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    for sentence in raw_sentences {
+        let is_punct_only = sentence.chars().all(|c| {
+            matches!(
+                c,
+                '。' | '！' | '？' | '!' | '?' | '.' | '，' | ',' | '；' | ';' | '"' | '”' | '」'
+            ) || c.is_whitespace()
+        });
+        if is_punct_only {
+            if let Some(last) = out.last_mut() {
+                last.push_str(&sentence);
+            }
+            continue;
+        }
+        out.extend(split_long_sentence_clauses(&sentence));
+    }
+    out
+}
+
+pub fn format_chunk_with_timestamps(
+    transcription: &AsrTranscription,
+    chunk_start_secs: f64,
+    chunk_duration_secs: f64,
+) -> Vec<String> {
+    if !transcription.segments.is_empty() {
+        let mut lines = Vec::new();
+        for seg in &transcription.segments {
+            let abs_start = (chunk_start_secs + seg.start).max(0.0);
+            let pieces = split_transcript_sentences(&seg.text);
+            if pieces.len() <= 1 {
+                let clean = seg.text.trim();
+                if !clean.is_empty() {
+                    lines.push(format!("[{}] {clean}", format_asr_clock(abs_start)));
+                }
+                continue;
+            }
+            let seg_span = seg
+                .end
+                .map(|e| (e - seg.start).max(0.0))
+                .unwrap_or(0.0);
+            let total_chars: usize = pieces
+                .iter()
+                .map(|s| s.chars().filter(|c| !c.is_whitespace()).count().max(1))
+                .sum();
+            let mut acc_chars = 0usize;
+            for piece in pieces {
+                let offset = if seg_span > 0.0 && total_chars > 0 {
+                    seg_span * (acc_chars as f64 / total_chars as f64)
+                } else {
+                    0.0
+                };
+                lines.push(format!("[{}] {piece}", format_asr_clock(abs_start + offset)));
+                acc_chars += piece.chars().filter(|c| !c.is_whitespace()).count().max(1);
+            }
+        }
+        if !lines.is_empty() {
+            return lines;
+        }
+    }
+
+    let sentences = split_transcript_sentences(&transcription.text);
+    if sentences.is_empty() {
+        return Vec::new();
+    }
+    let dur = chunk_duration_secs.max(0.0);
+    let total_chars: usize = sentences
+        .iter()
+        .map(|s| s.chars().filter(|c| !c.is_whitespace()).count().max(1))
+        .sum();
+    let mut acc_chars = 0usize;
+    let mut lines = Vec::with_capacity(sentences.len());
+    for sentence in sentences {
+        let offset = if dur > 0.0 && total_chars > 0 {
+            dur * (acc_chars as f64 / total_chars as f64)
+        } else {
+            0.0
+        };
+        lines.push(format!(
+            "[{}] {sentence}",
+            format_asr_clock(chunk_start_secs + offset)
+        ));
+        acc_chars += sentence.chars().filter(|c| !c.is_whitespace()).count().max(1);
+    }
+    lines
+}
 
 struct TempDirGuard {
     path: PathBuf,
@@ -157,7 +348,7 @@ where
         return Err(AiError::InvalidInput("音频提取后未生成有效语音切片。".into()));
     }
 
-    let mut validated_chunks: Vec<Vec<u8>> = Vec::with_capacity(chunk_paths.len());
+    let mut validated_chunks: Vec<(Vec<u8>, f64, f64)> = Vec::with_capacity(chunk_paths.len());
     let mut total_samples: usize = 0;
 
     for chunk_path in &chunk_paths {
@@ -174,6 +365,8 @@ where
                 "单个语音切片超过 120 秒上限或为空。".into(),
             ));
         }
+        let chunk_start_secs = total_samples as f64 / ASR_SAMPLE_RATE as f64;
+        let chunk_duration_secs = samples as f64 / ASR_SAMPLE_RATE as f64;
         total_samples = total_samples
             .checked_add(samples)
             .ok_or_else(|| AiError::InvalidInput("音频总长度超出上限。".into()))?;
@@ -182,23 +375,25 @@ where
                 "音频超过 30 分钟上限，暂不支持整条转写。".into(),
             ));
         }
-        validated_chunks.push(bytes);
+        validated_chunks.push((bytes, chunk_start_secs, chunk_duration_secs));
     }
 
     let total = validated_chunks.len();
-    let mut segments: Vec<String> = Vec::with_capacity(total);
+    let mut timed_lines: Vec<String> = Vec::new();
 
-    for (idx, wav_bytes) in validated_chunks.into_iter().enumerate() {
+    for (idx, (wav_bytes, chunk_start_secs, chunk_duration_secs)) in
+        validated_chunks.into_iter().enumerate()
+    {
         if cancel.is_cancelled() {
             return Err(AiError::Cancelled);
         }
         on_progress(idx + 1, total);
 
-        let text = tokio::select! {
+        let result = tokio::select! {
             _ = cancel.cancelled() => return Err(AiError::Cancelled),
-            res = client.transcribe_wav(&wav_bytes) => res,
+            res = client.transcribe_wav_timed(&wav_bytes) => res,
         };
-        let segment = match text {
+        let transcription = match result {
             Ok(t) => t,
             Err(AiError::Cancelled) => return Err(AiError::Cancelled),
             Err(err) => {
@@ -210,17 +405,18 @@ where
                 )));
             }
         };
-        let trimmed = segment.trim();
-        if !trimmed.is_empty() {
-            segments.push(trimmed.to_string());
-        }
+        timed_lines.extend(format_chunk_with_timestamps(
+            &transcription,
+            chunk_start_secs,
+            chunk_duration_secs,
+        ));
     }
 
-    if segments.is_empty() {
+    if timed_lines.is_empty() {
         return Err(AiError::MalformedResponse("音轨中未识别到语音。".into()));
     }
 
-    Ok(segments.join("\n\n"))
+    Ok(timed_lines.join("\n"))
 }
 
 async fn run_ffmpeg_segment(

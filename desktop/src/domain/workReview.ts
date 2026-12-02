@@ -256,6 +256,7 @@ export function buildReviewWorkItems(
 }
 
 export const MINIMUM_PEERS = 3;
+export const FULL_DIAGNOSTIC_MIN_WORKS = 6;
 
 export interface VersusResult {
   text: string;
@@ -272,6 +273,39 @@ export function computeMedian(values: number[]): number | null {
     return sorted[mid];
   }
   return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * R-7 linear interpolation quantile on an ascending sorted numeric array.
+ * Guarantees min <= q(0.25) <= q(0.5) <= q(0.75) <= max for any sorted non-empty array.
+ */
+export function computeQuantileFromSorted(
+  sorted: readonly number[],
+  q: number,
+): number | null {
+  const n = sorted.length;
+  if (n === 0) return null;
+  if (n === 1) return sorted[0];
+  const clampedQ = Math.max(0, Math.min(1, q));
+  const pos = (n - 1) * clampedQ;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+export function isWorkRampUp48h(
+  work: Pick<ReviewWorkItem, 'publishedAt' | 'fetchedAt'>,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!work.publishedAt) return false;
+  const pubMs = parseTimestampMs(work.publishedAt);
+  if (pubMs === null) return false;
+  const fetchedMs = parseTimestampMs(work.fetchedAt);
+  const refMs = fetchedMs !== null ? fetchedMs : nowMs;
+  const ageHours = (refMs - pubMs) / 3_600_000;
+  // Tolerate minor clock/timezone skew (up to -12h, e.g. date-only UTC vs local +08:00 fetch)
+  return ageHours >= -12 && ageHours < 48;
 }
 
 export function computeVersus(own: number, median: number): VersusResult {
@@ -318,6 +352,17 @@ export interface PeerDotPoint {
   isCurrent: boolean;
 }
 
+export interface RateDiagnosticItem {
+  key: 'likeRate' | 'commentRate' | 'shareRate' | 'collectRate';
+  label: string;
+  currentRate: number;
+  medianRate: number;
+  ratioToMedian: number;
+  tone: -1 | 0 | 1;
+}
+
+export type ReviewSampleTier = 'none' | 'small' | 'medianOnly' | 'full';
+
 export interface WorkMetricComparison {
   minimumPeers: number;
   peerCount: number;
@@ -335,6 +380,14 @@ export interface WorkMetricComparison {
     shareRate: number | null;
     collectRate: number | null;
   };
+  sampleTier: ReviewSampleTier;
+  p25Value: number | null;
+  p75Value: number | null;
+  isRampUp48h: boolean;
+  is30DayHigh: boolean;
+  rateDenominatorLabel: ReviewBasis;
+  rateDiagnostics: RateDiagnosticItem[];
+  rootCauseHint: string | null;
 }
 
 interface PeerBucket {
@@ -475,6 +528,7 @@ export function computeReviewPace(
 export function computeWorkComparison(
   work: ReviewWorkItem,
   allWorks: ReviewWorkItem[],
+  todayDay: string = getLocalTodayDay(),
 ): WorkMetricComparison {
   const bucket = getPeerBucket(allWorks, work.accountId, work.basis);
   const peers = bucket
@@ -482,11 +536,14 @@ export function computeWorkComparison(
     : [];
   const peerCount = peers.length;
   const ownVal = work.basisValue;
+  const rampUp48h = isWorkRampUp48h(work);
+  const rateDenominatorLabel: ReviewBasis =
+    work.basis === '赞' || NO_PUBLIC_VIEWS_PLATFORMS.has(work.platform) ? '赞' : '播放';
 
   const rateMedians = (key: 'likes' | 'comments' | 'shares' | 'collects'): number | null => {
     const rates: number[] = [];
     for (const p of peers) {
-      const denom = p.basis === '播放' ? p.views : p.likes;
+      const denom = rateDenominatorLabel === '播放' ? p.views : p.likes;
       const num = p[key];
       if (denom && denom > 0 && num !== null && num >= 0) {
         rates.push(num / denom);
@@ -496,7 +553,7 @@ export function computeWorkComparison(
   };
 
   const medianRates = {
-    likeRate: work.basis === '播放' ? rateMedians('likes') : null,
+    likeRate: rateDenominatorLabel === '播放' ? rateMedians('likes') : null,
     commentRate: rateMedians('comments'),
     shareRate: rateMedians('shares'),
     collectRate: rateMedians('collects'),
@@ -515,6 +572,14 @@ export function computeWorkComparison(
       verdictAdvice: '刷新一次账号作品数据后，这里会自动对比同类作品平常表现。',
       peerDots: [],
       medianRates,
+      sampleTier: 'none',
+      p25Value: null,
+      p75Value: null,
+      isRampUp48h: rampUp48h,
+      is30DayHigh: false,
+      rateDenominatorLabel,
+      rateDiagnostics: [],
+      rootCauseHint: null,
     };
   }
 
@@ -527,15 +592,27 @@ export function computeWorkComparison(
   const rankIdx = sortedDesc.findIndex((w) => w.rawWorkId === work.rawWorkId);
   const rank = rankIdx >= 0 ? rankIdx + 1 : null;
 
-  const peerDots: PeerDotPoint[] = [...allSameBasis]
-    .sort((a, b) => (a.basisValue ?? 0) - (b.basisValue ?? 0))
-    .map((w) => ({
-      workId: w.id,
-      rawWorkId: w.rawWorkId,
-      title: w.title,
-      value: w.basisValue as number,
-      isCurrent: w.rawWorkId === work.rawWorkId,
-    }));
+  const sortedAsc = [...allSameBasis].sort(
+    (a, b) => (a.basisValue ?? 0) - (b.basisValue ?? 0),
+  );
+  const peerDots: PeerDotPoint[] = sortedAsc.map((w) => ({
+    workId: w.id,
+    rawWorkId: w.rawWorkId,
+    title: w.title,
+    value: w.basisValue as number,
+    isCurrent: w.rawWorkId === work.rawWorkId,
+  }));
+
+  const cutoff30 = addDaysToCivilDay(todayDay, -29);
+  const recent30SameBasis = allSameBasis.filter(
+    (w) => w.publishedDay !== null && w.publishedDay >= cutoff30 && w.publishedDay <= todayDay,
+  );
+  const is30DayHigh =
+    recent30SameBasis.length >= 2 &&
+    work.publishedDay !== null &&
+    work.publishedDay >= cutoff30 &&
+    work.publishedDay <= todayDay &&
+    recent30SameBasis.every((w) => (w.basisValue ?? 0) <= ownVal);
 
   if (peerCount < MINIMUM_PEERS) {
     return {
@@ -550,6 +627,14 @@ export function computeWorkComparison(
       verdictAdvice: `至少需要 ${MINIMUM_PEERS} 条同平台历史作品才能算出可靠的中位数基准，继续发满后再看规律。`,
       peerDots,
       medianRates,
+      sampleTier: 'small',
+      p25Value: null,
+      p75Value: null,
+      isRampUp48h: rampUp48h,
+      is30DayHigh,
+      rateDenominatorLabel,
+      rateDiagnostics: [],
+      rootCauseHint: null,
     };
   }
 
@@ -571,16 +656,99 @@ export function computeWorkComparison(
     verdictAdvice = '比平常略好一点，看看是标题还是开头留存拉动了这波表现。';
   } else if (ratio <= 0.8) {
     verdictBadge = '低于平常';
-    verdictAdvice = '明显低于平时中位数。重点回看前 5 秒是否拖沓、封面标题是否让观众摸不着头脑。';
+    verdictAdvice = rampUp48h
+      ? '发布未满 48 小时仍在冷启动爬坡期，建议结合下方同龄增长曲线再下结论。'
+      : '明显低于平时中位数。重点回看前 5 秒是否拖沓、封面标题是否让观众摸不着头脑。';
   } else if (ratio <= 0.95) {
     verdictBadge = '略低于平常';
-    verdictAdvice = '略低于平常中位数，记下一条具体可改的小动作，下条马上验证。';
+    verdictAdvice = rampUp48h
+      ? '发布未满 48 小时仍在爬坡期，持续观察次日自然推荐走势。'
+      : '略低于平常中位数，记下一条具体可改的小动作，下条马上验证。';
   }
 
   const verdictHeadline =
     versus.text === '持平'
       ? `${work.basis}与平常持平，${allSameBasis.length} 条里第 ${rank ?? '-'}`
       : `${work.basis}${versus.text}，${allSameBasis.length} 条里第 ${rank ?? '-'}`;
+
+  // Unified sample tier: < 4 small, 4..5 medianOnly, >= 6 full (P25-P75 + rate diagnostics)
+  const isFullSample = allSameBasis.length >= FULL_DIAGNOSTIC_MIN_WORKS;
+  const sampleTier: ReviewSampleTier = isFullSample ? 'full' : 'medianOnly';
+  const sortedVals = sortedAsc.map((w) => w.basisValue as number);
+  const p25Value = isFullSample ? computeQuantileFromSorted(sortedVals, 0.25) : null;
+  const p75Value = isFullSample ? computeQuantileFromSorted(sortedVals, 0.75) : null;
+
+  const rateDiagnostics: RateDiagnosticItem[] = [];
+  if (isFullSample) {
+    const denom = rateDenominatorLabel === '播放' ? work.views : work.likes;
+    if (denom && denom > 0) {
+      const specs: Array<{
+        key: RateDiagnosticItem['key'];
+        label: string;
+        numerator: number | null;
+        medianRate: number | null;
+      }> =
+        rateDenominatorLabel === '播放'
+          ? [
+              { key: 'likeRate', label: '赞播比', numerator: work.likes, medianRate: medianRates.likeRate },
+              { key: 'commentRate', label: '评论率', numerator: work.comments, medianRate: medianRates.commentRate },
+              { key: 'shareRate', label: '分享率', numerator: work.shares, medianRate: medianRates.shareRate },
+              { key: 'collectRate', label: '收藏率', numerator: work.collects, medianRate: medianRates.collectRate },
+            ]
+          : [
+              { key: 'commentRate', label: '评赞比', numerator: work.comments, medianRate: medianRates.commentRate },
+              { key: 'shareRate', label: '转赞比', numerator: work.shares, medianRate: medianRates.shareRate },
+              { key: 'collectRate', label: '藏赞比', numerator: work.collects, medianRate: medianRates.collectRate },
+            ];
+
+      for (const spec of specs) {
+        if (spec.numerator === null || spec.medianRate === null || spec.medianRate <= 0) {
+          continue;
+        }
+        const currentRate = spec.numerator / denom;
+        const ratioToMedian = currentRate / spec.medianRate;
+        const tone: -1 | 0 | 1 =
+          ratioToMedian >= 1.25 ? 1 : ratioToMedian <= 0.75 ? -1 : 0;
+        rateDiagnostics.push({
+          key: spec.key,
+          label: spec.label,
+          currentRate,
+          medianRate: spec.medianRate,
+          ratioToMedian,
+          tone,
+        });
+      }
+    }
+  }
+
+  let rootCauseHint: string | null = null;
+  if (isFullSample) {
+    const strongDeepRates = rateDiagnostics.filter(
+      (d) => (d.key === 'collectRate' || d.key === 'shareRate') && d.ratioToMedian >= 1.3,
+    );
+    const weakEngagement = rateDiagnostics.filter((d) => d.ratioToMedian <= 0.75);
+
+    if (is30DayHigh && ratio >= 1.2) {
+      rootCauseHint =
+        '近 30 天同账号最佳代表作！建议立刻把这次的前 3 秒钩子和选题切入点沉淀进「下次怎么改」模板。';
+    } else if (!rampUp48h && ratio <= 0.85 && strongDeepRates.length > 0) {
+      const topStrong = [...strongDeepRates].sort((a, b) => b.ratioToMedian - a.ratioToMedian)[0];
+      rootCauseHint =
+        rateDenominatorLabel === '播放'
+          ? `播放偏低但${topStrong.label}达平时 ${topStrong.ratioToMedian.toFixed(1)}×：内容干货扎实，吃亏在封面或前 3 秒钩子没留住泛流量，建议换标题重发或拆切片。`
+          : `点赞偏低但${topStrong.label}达平时 ${topStrong.ratioToMedian.toFixed(1)}×：内容沉淀价值高，吃亏在曝光分发或开头抓力不足。`;
+    } else if (
+      !rampUp48h &&
+      ratio >= 1.3 &&
+      rateDiagnostics.length >= 2 &&
+      weakEngagement.length >= 2
+    ) {
+      rootCauseHint =
+        rateDenominatorLabel === '播放'
+          ? '选题与标题成功破圈，但互动转化偏弱：中后段价值密度或结尾互动引导可再收紧。'
+          : '破圈点赞表现很强，但深层互动（评论/收藏）偏弱：结尾可补一句更具体的讨论引导。';
+    }
+  }
 
   return {
     minimumPeers: MINIMUM_PEERS,
@@ -594,6 +762,14 @@ export function computeWorkComparison(
     verdictAdvice,
     peerDots,
     medianRates,
+    sampleTier,
+    p25Value,
+    p75Value,
+    isRampUp48h: rampUp48h,
+    is30DayHigh,
+    rateDenominatorLabel,
+    rateDiagnostics,
+    rootCauseHint,
   };
 }
 
@@ -1196,6 +1372,160 @@ export function formatDayGroupTitle(day: string | null, todayDay: string): strin
     return `${month}月${dateNum}日 ${wd}`;
   }
   return `${year}年${month}月${dateNum}日 ${wd}`;
+}
+
+export interface CrossPlatformSibling {
+  workId: string;
+  rawWorkId: string;
+  platform: string;
+  accountName: string;
+  title: string;
+  basis: ReviewBasis;
+  basisValue: number | null;
+  paceLabel: string | null;
+  paceTone: -1 | 0 | 1 | null;
+  matchSource: 'schedule' | 'title';
+}
+
+function normalizeTitleForSiblingMatch(raw: string): string {
+  return raw
+    .replace(/[#＃][^\s#＃]+/g, '')
+    .toLowerCase()
+    .replace(/[\s\-_—–·.,!?，。！？：:；;「」『』【】()（）\[\]'"“”‘’|/\\]+/g, '')
+    .trim();
+}
+
+function civilDayDiffAbs(a: string | null, b: string | null): number | null {
+  if (!a || !b) return null;
+  const ma = /^(\d{4})-(\d{2})-(\d{2})$/.exec(a);
+  const mb = /^(\d{4})-(\d{2})-(\d{2})$/.exec(b);
+  if (!ma || !mb) return null;
+  const ta = Date.UTC(Number(ma[1]), Number(ma[2]) - 1, Number(ma[3]));
+  const tb = Date.UTC(Number(mb[1]), Number(mb[2]) - 1, Number(mb[3]));
+  return Math.abs(Math.round((ta - tb) / 86_400_000));
+}
+
+function bigramDiceSimilarity(a: string, b: string): number {
+  const ca = Array.from(a);
+  const cb = Array.from(b);
+  if (ca.length < 2 || cb.length < 2) return a === b ? 1 : 0;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < ca.length - 1; i++) {
+    const bg = ca[i] + ca[i + 1];
+    counts.set(bg, (counts.get(bg) ?? 0) + 1);
+  }
+  let shared = 0;
+  for (let i = 0; i < cb.length - 1; i++) {
+    const bg = cb[i] + cb[i + 1];
+    const c = counts.get(bg) ?? 0;
+    if (c > 0) {
+      shared += 1;
+      counts.set(bg, c - 1);
+    }
+  }
+  return (2 * shared) / (ca.length - 1 + (cb.length - 1));
+}
+
+/**
+ * Finds same-brand cross-platform sibling uploads of the same master work:
+ * 1) Directly linked through the same `reconciledSchedules.reconciled[scheduleId]` record;
+ * 2) Same brand on another platform within ±3 days whose normalized title matches strongly.
+ */
+export function findCrossPlatformSiblings(
+  work: ReviewWorkItem,
+  allWorks: ReviewWorkItem[],
+  snapshot: WorkspaceSnapshotDto | null,
+): CrossPlatformSibling[] {
+  const byRawIdAndPlat = new Map<string, ReviewWorkItem>();
+  const byRawId = new Map<string, ReviewWorkItem[]>();
+  for (const w of allWorks) {
+    byRawIdAndPlat.set(`${w.platform}::${w.rawWorkId}`, w);
+    const list = byRawId.get(w.rawWorkId) ?? [];
+    list.push(w);
+    byRawId.set(w.rawWorkId, list);
+  }
+
+  const matched = new Map<string, { item: ReviewWorkItem; source: 'schedule' | 'title' }>();
+
+  // 1. Reconciled schedules match
+  const curBrand = work.brand.trim();
+  const reconciled = snapshot?.reconciledSchedules?.reconciled ?? {};
+  for (const platMap of Object.values(reconciled)) {
+    const entries = Object.entries(platMap ?? {});
+    const containsCurrent = entries.some(
+      ([platKey, v]) =>
+        v.workId === work.rawWorkId &&
+        normalizePlatformName(platKey) === work.platform &&
+        (!v.accountId || v.accountId === work.accountId),
+    );
+    if (!containsCurrent) continue;
+    for (const [platKey, view] of entries) {
+      if (view.workId === work.rawWorkId && (!view.accountId || view.accountId === work.accountId)) {
+        continue;
+      }
+      const normPlat = normalizePlatformName(platKey);
+      const candidate =
+        (view.accountId
+          ? allWorks.find(
+              (w) => w.accountId === view.accountId && w.rawWorkId === view.workId,
+            )
+          : undefined) ??
+        byRawIdAndPlat.get(`${normPlat}::${view.workId}`) ??
+        byRawId.get(view.workId)?.find((w) => w.id !== work.id && w.platform === normPlat);
+      if (
+        candidate &&
+        candidate.id !== work.id &&
+        (!curBrand || candidate.brand.trim() === curBrand) &&
+        !matched.has(candidate.id)
+      ) {
+        matched.set(candidate.id, { item: candidate, source: 'schedule' });
+      }
+    }
+  }
+
+  // 2. Normalized title match on same brand across different platforms within ±3 days
+  const curNorm = normalizeTitleForSiblingMatch(work.title);
+  if (curNorm.length >= 4 && work.brand.trim()) {
+    for (const candidate of allWorks) {
+      if (
+        candidate.id === work.id ||
+        candidate.platform === work.platform ||
+        candidate.brand.trim() !== work.brand.trim() ||
+        matched.has(candidate.id)
+      ) {
+        continue;
+      }
+      const dayDiff = civilDayDiffAbs(work.publishedDay, candidate.publishedDay);
+      if (dayDiff === null || dayDiff > 3) continue;
+      const candNorm = normalizeTitleForSiblingMatch(candidate.title);
+      if (candNorm.length < 4) continue;
+      const minLen = Math.min(curNorm.length, candNorm.length);
+      const exactOrContained =
+        curNorm === candNorm ||
+        (minLen >= 6 && (curNorm.includes(candNorm) || candNorm.includes(curNorm)));
+      if (exactOrContained || bigramDiceSimilarity(curNorm, candNorm) >= 0.72) {
+        matched.set(candidate.id, { item: candidate, source: 'title' });
+      }
+    }
+  }
+
+  return Array.from(matched.values())
+    .map(({ item, source }) => {
+      const pace = computeReviewPace(item, allWorks);
+      return {
+        workId: item.id,
+        rawWorkId: item.rawWorkId,
+        platform: item.platform,
+        accountName: item.accountName,
+        title: item.title,
+        basis: item.basis,
+        basisValue: item.basisValue,
+        paceLabel: pace?.label ?? null,
+        paceTone: pace?.tone ?? null,
+        matchSource: source,
+      };
+    })
+    .sort((a, b) => (b.basisValue ?? -1) - (a.basisValue ?? -1));
 }
 
 export function formatWorkTimeHHmm(iso: string | null): string | null {

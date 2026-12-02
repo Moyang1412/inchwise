@@ -4,12 +4,14 @@ import {
   isTauriRuntime,
   listenIpc,
   openAccountFromTray,
+  openTabFromTray,
   refreshAllAccounts,
   showMainWindow,
   subscribeRefreshProgress,
   subscribeSystemThemeChanged,
   type GatewayRefreshProgressEvent,
 } from '../api';
+import { sidecarCollect } from '../api/sidecar';
 import {
   API_SUPPORTED_PLATFORMS,
   CreatorAvatar,
@@ -284,14 +286,64 @@ export function TrayApp() {
     [accounts, bindings],
   );
 
-  const canRefresh =
-    !refreshing && gatewayConfigured && eligibleBoundAccounts.length > 0;
+  const enabledAccounts = useMemo(
+    () => accounts.filter((a) => a.enabled),
+    [accounts],
+  );
+  const hasGatewayRefreshable =
+    gatewayConfigured && eligibleBoundAccounts.length > 0;
+  const useSidecarFallback = !hasGatewayRefreshable && enabledAccounts.length > 0;
+  const canRefresh = !refreshing && (hasGatewayRefreshable || useSidecarFallback);
 
-  const refreshDisabledReason = !gatewayConfigured
-    ? '请先在主窗口配置 Monid 或 TikHub 密钥'
-    : eligibleBoundAccounts.length === 0
-      ? '暂无支持自动刷新的已绑定账号'
-      : undefined;
+  const refreshDisabledReason =
+    enabledAccounts.length === 0
+      ? '请先在主窗口添加并启用账号'
+      : useSidecarFallback
+        ? '未配置云端 API 网关，将通过已登录浏览器免密采集'
+        : undefined;
+
+  const todayScheduleSummary = useMemo(() => {
+    const entries = snapshot?.reconciledSchedules?.calendarEntries ?? [];
+    if (entries.length === 0) return null;
+    const skippedIds = new Set(
+      (snapshot?.publishSchedules ?? [])
+        .filter((s) => s.status === 'skipped')
+        .map((s) => s.id),
+    );
+    const seen = new Set<string>();
+    const items: Array<{ scheduleId: string; title: string; platforms: string[] }> = [];
+    const byId = new Map<string, { scheduleId: string; title: string; platforms: string[] }>();
+
+    for (const ce of entries) {
+      if (ce.day !== todayDay) continue;
+      if (skippedIds.has(ce.scheduleId)) continue;
+      if (activeBrand && ce.brand.trim() !== activeBrand) continue;
+      const existing = byId.get(ce.scheduleId);
+      if (existing) {
+        if (ce.platform && !existing.platforms.includes(ce.platform)) {
+          existing.platforms.push(ce.platform);
+        }
+        continue;
+      }
+      if (!seen.has(ce.scheduleId)) {
+        seen.add(ce.scheduleId);
+        const item = {
+          scheduleId: ce.scheduleId,
+          title: ce.title || '待发布排期',
+          platforms: ce.platform ? [ce.platform] : [],
+        };
+        byId.set(ce.scheduleId, item);
+        items.push(item);
+      }
+    }
+
+    if (items.length === 0) return null;
+    return {
+      count: items.length,
+      firstTitle: items[0].title,
+      platforms: items[0].platforms,
+    };
+  }, [snapshot?.reconciledSchedules?.calendarEntries, snapshot?.publishSchedules, todayDay, activeBrand]);
 
   const handleRefresh = async () => {
     if (!canRefresh) return;
@@ -299,6 +351,32 @@ export function TrayApp() {
     setRefreshError(null);
     setRefreshMessage(null);
     setRefreshProgress(null);
+
+    if (useSidecarFallback) {
+      try {
+        const res = await sidecarCollect({
+          brand: activeBrand ?? undefined,
+          targetBrand: activeBrand ?? undefined,
+        });
+        await refreshSnapshot();
+        if (mountedRef.current) {
+          if (res.ok) {
+            setRefreshMessage(res.summary || '浏览器免密同步完成');
+          } else {
+            setRefreshError(res.summary || '浏览器免密同步失败');
+          }
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setRefreshError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (mountedRef.current) {
+          setRefreshing(false);
+        }
+      }
+      return;
+    }
 
     let unlisten: (() => void) | undefined;
     try {
@@ -394,8 +472,6 @@ export function TrayApp() {
             </div>
           ) : null}
 
-          <hr className="tray-divider tray-divider--strong" />
-
           <section className="tray-hero" aria-label="粉丝概览">
             <div className="tray-hero-left">
               <div className="tray-hero-label" data-testid="tray-hero-title">
@@ -438,7 +514,31 @@ export function TrayApp() {
             </div>
           </section>
 
-          <hr className="tray-divider tray-divider--strong" />
+          {todayScheduleSummary ? (
+            <button
+              type="button"
+              className="tray-today-schedule-bar"
+              onClick={() =>
+                void openTabFromTray({
+                  tab: 'schedule',
+                  brand: activeBrand,
+                  day: todayDay,
+                })
+              }
+              title={`点击前往「排期」查看今日待发：${todayScheduleSummary.firstTitle}`}
+              data-testid="tray-today-schedule-bar"
+            >
+              <span className="tray-today-schedule-badge">
+                今日排期 · {todayScheduleSummary.count}
+              </span>
+              <span className="tray-today-schedule-title">
+                {todayScheduleSummary.firstTitle}
+              </span>
+              <span className="tray-today-schedule-arrow" aria-hidden="true">
+                →
+              </span>
+            </button>
+          ) : null}
 
           {trend.platformSeries.length === 0 ? (
             <div className="tray-empty-state" data-testid="tray-empty-state">
@@ -542,16 +642,11 @@ export function TrayApp() {
                         )}
                       </span>
                     </button>
-                    {index < displayPlatformSeries.length - 1 ? (
-                      <hr className="tray-divider" />
-                    ) : null}
                   </div>
                 );
               })}
             </div>
           )}
-
-          <hr className="tray-divider" />
 
           <footer className="tray-footer">
             <span
@@ -571,7 +666,11 @@ export function TrayApp() {
                 title={refreshDisabledReason}
                 data-testid="tray-refresh-btn"
               >
-                {refreshing ? '刷新中…' : '刷新'}
+                {refreshing
+                  ? '刷新中…'
+                  : useSidecarFallback
+                    ? '免密刷新'
+                    : '刷新'}
               </SketchButton>
               <SketchButton
                 variant="primaryInk"

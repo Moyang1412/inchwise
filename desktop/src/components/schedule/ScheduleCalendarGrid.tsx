@@ -68,6 +68,11 @@ export interface ScheduleCalendarGridProps {
   onQuickAddDay: (day: string) => void;
   onActivateEntry: (entry: CalendarDayEntry) => void;
   onMoveScheduleDay?: (scheduleId: string, targetDay: string) => void | Promise<void>;
+  onDropBenchmarkIdea?: (
+    videoId: string,
+    targetDay: string,
+    silentCreate: boolean,
+  ) => void | Promise<void>;
 }
 
 export function ScheduleCalendarGrid({
@@ -77,6 +82,7 @@ export function ScheduleCalendarGrid({
   onQuickAddDay,
   onActivateEntry,
   onMoveScheduleDay,
+  onDropBenchmarkIdea,
 }: ScheduleCalendarGridProps) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const weekRows = Math.max(4, Math.ceil(calendarData.cells.length / 7));
@@ -178,7 +184,7 @@ export function ScheduleCalendarGrid({
         data-testid={`calendar-cell-${cell.day}`}
         onClick={() => onSelectDay(cell.day)}
         onDragOver={(e) => {
-          if (!onMoveScheduleDay) return;
+          if (!onMoveScheduleDay && !onDropBenchmarkIdea) return;
           e.preventDefault();
           if (dropTargetDay !== cell.day) {
             setDropTargetDay(cell.day);
@@ -190,13 +196,19 @@ export function ScheduleCalendarGrid({
           }
         }}
         onDrop={(e) => {
-          if (!onMoveScheduleDay) return;
+          if (!onMoveScheduleDay && !onDropBenchmarkIdea) return;
           e.preventDefault();
           setDropTargetDay(null);
           const transferred = e.dataTransfer?.getData('text/plain') || draggingScheduleId;
           setDraggingScheduleId(null);
-          if (transferred) {
-            void onMoveScheduleDay(transferred, cell.day);
+          if (!transferred) return;
+          if (transferred.startsWith('bench:')) {
+            const videoId = transferred.slice('bench:'.length).trim();
+            if (videoId) {
+              void onDropBenchmarkIdea?.(videoId, cell.day, Boolean(e.altKey));
+            }
+          } else {
+            void onMoveScheduleDay?.(transferred, cell.day);
           }
         }}
       >

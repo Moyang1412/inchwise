@@ -122,11 +122,11 @@ export function RecentWorksGrid({
                   <div
                     className={
                       isSvgPoster
-                        ? 'sketch-work-cover sketch-work-cover--svg-poster'
+                        ? 'sketch-work-cover sketch-work-cover--editorial'
                         : 'sketch-work-cover'
                     }
                   >
-                    {showCover ? (
+                    {showCover && !isSvgPoster ? (
                       <img
                         src={work.coverUrl!}
                         alt={work.title}
@@ -135,47 +135,44 @@ export function RecentWorksGrid({
                           setFailedCovers((prev) => new Set(prev).add(coverKey))
                         }
                       />
+                    ) : isSvgPoster ? (
+                      <div className="sketch-work-editorial-poster">
+                        <div className="sketch-work-editorial-eyebrow" aria-hidden="true">
+                          <PlatformLogo platform={work.platform} size={14} />
+                          <span>{work.accountName || work.platform}</span>
+                        </div>
+                        <div className="sketch-work-editorial-headline">
+                          {work.title}
+                        </div>
+                      </div>
                     ) : (
                       <div
                         className="sketch-work-cover-placeholder"
                         data-testid={`work-cover-placeholder-${work.id}`}
                         aria-hidden="true"
                       >
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                          <circle
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            strokeWidth="1.2"
-                          />
-                          <polygon
-                            points="10,8 16,12 10,16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.3"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
+                        <PlatformLogo platform={work.platform} size={22} />
                       </div>
                     )}
                     {isToday ? <span className="sketch-work-today-badge">今天</span> : null}
                   </div>
 
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      lineHeight: 1.35,
-                      textWrap: 'pretty',
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    {work.title}
-                  </div>
+                  {!isSvgPoster ? (
+                    <div
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        lineHeight: 1.35,
+                        textWrap: 'pretty',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {work.title}
+                    </div>
+                  ) : null}
 
                   <div
                     style={{

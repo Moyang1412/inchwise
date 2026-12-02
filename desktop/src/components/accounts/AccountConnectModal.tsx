@@ -755,7 +755,9 @@ export function AccountConnectModal({
                   >
                     {candidates.map((c, idx) => (
                       <option key={c.id} value={idx}>
-                        {c.name} ({c.handle}) · ID: {c.id}
+                        {c.handle && c.handle !== c.id
+                          ? `${c.name} (@${c.handle}) · ID: ${c.id}`
+                          : `${c.name} · ID: ${c.id}`}
                       </option>
                     ))}
                   </select>
@@ -774,6 +776,7 @@ export function AccountConnectModal({
                         <img
                           src={selectedCandidate.avatarUrl}
                           alt={selectedCandidate.name}
+                          referrerPolicy="no-referrer"
                           onError={() =>
                             setFailedCandidateAvatars((prev) =>
                               new Set(prev).add(selectedCandidate.id),
@@ -785,11 +788,21 @@ export function AccountConnectModal({
                       <PlatformLogo platform={selectedPlatform} size={32} />
                     )}
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: '13px' }}>
+                      <div style={{ fontWeight: 600, fontSize: '13px' }}>
                         {selectedCandidate.name}
                       </div>
-                      <div style={{ fontSize: '12px', color: 'var(--sketch-ink-muted)' }}>
-                        {selectedCandidate.handle} · ID: {selectedCandidate.id}
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: 'var(--sketch-ink-muted)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {selectedCandidate.handle && selectedCandidate.handle !== selectedCandidate.id
+                          ? `${selectedCandidate.handle} · ID: ${selectedCandidate.id}`
+                          : `ID: ${selectedCandidate.id}`}
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
                         {selectedCandidate.followers !== null ? (

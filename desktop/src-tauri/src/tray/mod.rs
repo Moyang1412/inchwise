@@ -9,7 +9,9 @@ use tauri_plugin_positioner::{Position, WindowExt};
 
 pub mod win_theme;
 
-pub use crate::commands::{EVENT_SYSTEM_THEME_CHANGED, EVENT_TRAY_NAVIGATE_ACCOUNT};
+pub use crate::commands::{
+    EVENT_SYSTEM_THEME_CHANGED, EVENT_TRAY_NAVIGATE, EVENT_TRAY_NAVIGATE_ACCOUNT,
+};
 pub use win_theme::{tray_icon_for_theme, SystemThemeChangedEvent, WindowsTrayTheme};
 pub const TRAY_ID: &str = "main-tray";
 pub const TRAY_MENU_OPEN_ID: &str = "tray-menu-open";
@@ -26,6 +28,14 @@ pub struct TrayNavigateAccountPayload {
     pub brand: Option<String>,
     pub platform: Option<String>,
     pub account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayNavigatePayload {
+    pub tab: String,
+    pub brand: Option<String>,
+    pub day: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,6 +427,31 @@ pub fn open_account_from_tray<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn open_tab_from_tray<R: Runtime>(
+    app: AppHandle<R>,
+    tab: String,
+    brand: Option<String>,
+    day: Option<String>,
+) -> Result<(), String> {
+    let clean_tab = tab.trim().to_string();
+    if clean_tab.is_empty() {
+        return Err("target tab cannot be empty".to_string());
+    }
+    wake_and_focus_main_window(&app)?;
+    app.emit_to(
+        MAIN_WINDOW_LABEL,
+        EVENT_TRAY_NAVIGATE,
+        TrayNavigatePayload {
+            tab: clean_tab,
+            brand,
+            day,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn hide_tray_card<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     if let Some(tray_win) = app.get_webview_window(TRAY_WINDOW_LABEL) {
         let _ = app.emit_to(TRAY_WINDOW_LABEL, EVENT_TRAY_CLOSED, ());
@@ -679,6 +714,16 @@ mod tests {
         assert_eq!(json["platform"], "B站");
         assert_eq!(json["accountId"], "acc-123");
         assert!(json.get("account_id").is_none());
+
+        let tab_payload = TrayNavigatePayload {
+            tab: "schedule".to_string(),
+            brand: Some("示例品牌".to_string()),
+            day: Some("2026-12-02".to_string()),
+        };
+        let tab_json = serde_json::to_value(&tab_payload).unwrap();
+        assert_eq!(tab_json["tab"], "schedule");
+        assert_eq!(tab_json["brand"], "示例品牌");
+        assert_eq!(tab_json["day"], "2026-12-02");
     }
 
     #[test]

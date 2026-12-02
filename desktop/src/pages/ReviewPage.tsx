@@ -548,6 +548,7 @@ export function ReviewPage() {
         <ReviewDetailPanel
           work={selectedWork}
           allWorks={allWorks}
+          snapshot={snapshot}
           todayDay={todayDay}
           aiConfigured={Boolean(snapshot?.credentialsStatus.ai.configured)}
           growthSamplesByWorkId={growthSamplesForAccount}

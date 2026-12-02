@@ -172,7 +172,7 @@ export function BenchmarkBloggerDetail({
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <PlatformLogo platform={account.platform} size={22} />
               <div>
-                <h2 style={{ margin: 0, fontSize: 'var(--text-page-title)', fontWeight: 700 }}>
+                <h2 style={{ margin: 0, fontSize: 'var(--text-page-title)', fontWeight: 600 }}>
                   {account.name}
                 </h2>
                 <span style={{ fontSize: 'var(--text-caption)', color: 'var(--sketch-ink-muted)' }}>
@@ -340,7 +340,7 @@ export function BenchmarkBloggerDetail({
                           </SketchButton>
                         ) : (
                           <SketchButton
-                            variant="primaryInk"
+                            variant="quiet"
                             size="sm"
                             disabled={busyWorkId === w.id}
                             onClick={() => void handleDownloadForStudy(w)}

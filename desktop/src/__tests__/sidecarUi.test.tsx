@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tauriCore from '@tauri-apps/api/core';
 import * as tauriEvent from '@tauri-apps/api/event';
@@ -18,7 +18,14 @@ import {
   sidecarWidgetControl,
   sidecarWidgetStatus,
 } from '../api/sidecar';
+import { addDaysToCivilDay, getLocalTodayDay } from '../domain/followerTrends';
 import { PREFERENCE_KEYS } from '../state/preferences';
+import {
+  SIDECAR_HEALTH_TTL_MS,
+  clearSidecarHealth,
+  readSidecarHealthMap,
+  recordDoctorPlatformStates,
+} from '../state/sidecarHealth';
 import App from '../App';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -53,6 +60,7 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     delete window.__INCHWISE_MOCK_BRIDGE__;
     resetDefaultMockBridge();
     resetSidecarMock();
+    clearSidecarHealth();
     vi.mocked(tauriCore.isTauri).mockReturnValue(false);
     vi.mocked(tauriEvent.listen).mockResolvedValue(() => {});
     Object.defineProperty(navigator, 'clipboard', {
@@ -406,5 +414,117 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('sidecar-feedback')).not.toBeInTheDocument();
     });
+  });
+
+  it('surfaces expired login dot + relogin action from structured doctor platformStates, honors 24h TTL, and shows stale dot + refresh without colliding with inline actions', async () => {
+    const today = getLocalTodayDay();
+    const staleDay = addDaysToCivilDay(today, -5);
+    const bridge = new InMemoryDesktopBridge();
+    const bili = (await bridge.invoke('create_account', {
+      input: { brand: '健康品牌', platform: 'B站', displayName: 'B站主号' },
+    })) as { id: string };
+    await bridge.invoke('bind_account', {
+      input: { id: bili.id, platform: 'B站', remoteId: 'bili-stale' },
+    });
+    await bridge.invoke('record_account_snapshot', {
+      input: { accountId: bili.id, date: staleDay, followers: 8800 },
+    });
+
+    const wechat = (await bridge.invoke('create_account', {
+      input: { brand: '健康品牌', platform: '视频号', displayName: '视频号主号' },
+    })) as { id: string };
+    await bridge.invoke('bind_account', {
+      input: { id: wechat.id, platform: '视频号', remoteId: 'wx-1' },
+    });
+    await bridge.invoke('record_account_snapshot', {
+      input: { accountId: wechat.id, date: today, followers: 4200 },
+    });
+
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    const mockSidecar = new InMemorySidecarMock();
+    vi.spyOn(mockSidecar, 'doctor').mockResolvedValueOnce({
+      ok: false,
+      brand: '健康品牌',
+      summary: '视频号：登录检查失败 · Cookie 已过期',
+      lines: ['[健康品牌:9335]', 'B站：已登录', '视频号：登录检查失败 · Cookie 已过期'],
+      platformStates: [
+        { platform: 'B站', slug: 'bilibili', loggedIn: true, detail: '已登录' },
+        { platform: '视频号', slug: 'channels', loggedIn: false, detail: 'Cookie 已过期' },
+      ],
+      exitCode: 0,
+      rawOutput: '[健康品牌:9335]\nB站：✅ 已登录\n视频号：❌ Cookie 已过期',
+    });
+    const loginSpy = vi.spyOn(mockSidecar, 'login');
+    const collectSpy = vi.spyOn(mockSidecar, 'collect');
+    setSidecarMockOverride(mockSidecar);
+
+    render(<App />);
+
+    // Before doctor: B站 is >=3d stale (muted dot + 刷新), 视频号 is fresh (no dot, normal 扫码)
+    const staleDot = await screen.findByTestId(`account-health-dot-${bili.id}`);
+    expect(staleDot).toHaveAttribute('data-health', 'stale');
+    expect(screen.getByTestId(`row-refresh-${bili.id}`)).toHaveTextContent('刷新');
+    expect(screen.queryByTestId(`account-health-dot-${wechat.id}`)).not.toBeInTheDocument();
+    expect(screen.getByTestId(`row-wechat-scan-${wechat.id}`)).toBeInTheDocument();
+
+    // Clicking stale 刷新 triggers sidecar collect (since no gateway configured)
+    fireEvent.click(screen.getByTestId(`row-refresh-${bili.id}`));
+    await waitFor(() => expect(collectSpy).toHaveBeenCalledTimes(1));
+
+    // Open sidecar card & run doctor -> marks 视频号 expired (amber dot + 扫码续期 replacing 扫码, zero collision)
+    fireEvent.click(screen.getByTestId('accounts-toggle-sidecar-btn'));
+    fireEvent.click(await screen.findByTestId('sidecar-doctor-btn-健康品牌'));
+
+    const expiredDot = await screen.findByTestId(`account-health-dot-${wechat.id}`);
+    expect(expiredDot).toHaveAttribute('data-health', 'expired');
+    expect(screen.getByTestId(`row-relogin-${wechat.id}`)).toHaveTextContent('扫码续期');
+    expect(screen.queryByTestId(`row-wechat-scan-${wechat.id}`)).not.toBeInTheDocument();
+
+    // Clicking 扫码续期 invokes single-platform sidecarLogin with only: ['channels']
+    fireEvent.click(screen.getByTestId(`row-relogin-${wechat.id}`));
+    await waitFor(() =>
+      expect(loginSpy).toHaveBeenCalledWith({
+        brand: '健康品牌',
+        targetBrand: '健康品牌',
+        only: ['channels'],
+      }),
+    );
+
+    // Partial failure collect (ok: true with non-empty problems) must NOT clear expired amber dot
+    collectSpy.mockResolvedValueOnce({
+      ok: true,
+      summary: '部分采集成功（视频号未登录）',
+      updatedDays: 1,
+      pendingDays: 0,
+      keptDays: 0,
+      problems: ['视频号：登录已过期'],
+      inboxImported: 0,
+      revision: 2,
+      rawOutput: '{}',
+    });
+    fireEvent.click(screen.getByTestId('sidecar-collect-btn-健康品牌'));
+    await waitFor(() => expect(collectSpy).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId(`account-health-dot-${wechat.id}`)).toHaveAttribute(
+      'data-health',
+      'expired',
+    );
+
+    // Clean collect (ok: true, problems: []) clears expired amber dot
+    fireEvent.click(screen.getByTestId('sidecar-collect-btn-健康品牌'));
+    await waitFor(() => {
+      expect(screen.queryByTestId(`account-health-dot-${wechat.id}`)).not.toBeInTheDocument();
+    });
+
+    // 24h TTL check: entries older than 24h are automatically pruned
+    const now = Date.now();
+    act(() => {
+      recordDoctorPlatformStates(
+        '超时测试',
+        [{ platform: 'B站', slug: 'bilibili', loggedIn: false, detail: '过期' }],
+        now - SIDECAR_HEALTH_TTL_MS - 1_000,
+      );
+    });
+    expect(readSidecarHealthMap(now)['超时测试::B站']).toBeUndefined();
   });
 });

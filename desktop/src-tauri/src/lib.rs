@@ -631,6 +631,7 @@ pub fn run() {
             commands::media::download_benchmark_video,
             commands::media::cancel_benchmark_download,
             commands::media::get_media_playback_url,
+            commands::media::export_png_to_downloads,
             commands::scheduler::get_scheduler_status,
             commands::scheduler::update_scheduler_settings,
             commands::scheduler::trigger_daily_refresh,
@@ -644,6 +645,7 @@ pub fn run() {
             tray::set_tray_visible,
             tray::show_main_window,
             tray::open_account_from_tray,
+            tray::open_tab_from_tray,
             tray::hide_tray_card,
             tray::set_app_theme
         ])

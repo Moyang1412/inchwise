@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -26,6 +27,25 @@ import { isEditableElement } from '../../state/navigation';
 
 const SPEED_OPTIONS = [0.5, 1, 1.25, 1.5, 2] as const;
 const MAX_CACHED_BLOB_URLS = 8;
+const MAX_THUMB_CACHE_FRAMES = 24;
+const THUMB_HOVER_SETTLE_MS = 100;
+
+export function isSafeLocalThumbnailSrc(src: string | null | undefined): boolean {
+  if (!src) return false;
+  const trimmed = src.trim();
+  if (trimmed.startsWith('blob:') || trimmed.startsWith('inchwise-media://')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.hostname === 'inchwise-media.localhost'
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function inferInitialPortrait(platform: string, sourceUrl?: string | null): boolean {
   if (sourceUrl) {
@@ -49,6 +69,19 @@ export function inferInitialPortrait(platform: string, sourceUrl?: string | null
 export interface BenchmarkAiBandSegment {
   indexLabel: string;
   heading: string;
+  startSeconds?: number | null;
+  endSeconds?: number | null;
+  isTimelineBand?: boolean;
+}
+
+interface ScrubberHoverState {
+  ratio: number;
+  leftPx: number;
+  hoverSeconds: number;
+  bucketKey: number;
+  matchedPin: BenchmarkTimestamp | null;
+  matchedBand: { indexLabel: string; heading: string } | null;
+  thumbDataUrl: string | null;
 }
 
 export interface BenchmarkVideoStageProps {
@@ -59,9 +92,13 @@ export interface BenchmarkVideoStageProps {
   timestamps?: BenchmarkTimestamp[];
   aiSegments?: BenchmarkAiBandSegment[];
   isShortcutActive: boolean;
+  theaterMode?: boolean;
+  onToggleTheaterMode?: () => void;
+  onDurationChange?: (seconds: number) => void;
   onInsertTimestamp: (seconds: number) => void;
   onSeekToSeconds?: (seconds: number) => void;
   onTimeChange?: (seconds: number) => void;
+  onPlayingChange?: (playing: boolean) => void;
   onClearDownloadProgress?: (videoId: string) => void;
   onStageNotice?: (msg: string) => void;
 }
@@ -74,9 +111,13 @@ export function BenchmarkVideoStage({
   timestamps = [],
   aiSegments = [],
   isShortcutActive,
+  theaterMode = false,
+  onToggleTheaterMode,
+  onDurationChange,
   onInsertTimestamp,
   onSeekToSeconds,
   onTimeChange,
+  onPlayingChange,
   onClearDownloadProgress,
   onStageNotice,
 }: BenchmarkVideoStageProps) {
@@ -89,6 +130,8 @@ export function BenchmarkVideoStage({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(video.durationSeconds ?? 0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasActivatedPlayback, setHasActivatedPlayback] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
   const [isPortrait, setIsPortrait] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [dragging, setDragging] = useState(false);
@@ -99,6 +142,39 @@ export function BenchmarkVideoStage({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localBlobUrls, setLocalBlobUrls] = useState<Record<string, string>>({});
+  const [hoverState, setHoverState] = useState<ScrubberHoverState | null>(null);
+
+  // Offscreen thumbnail sampler state (serialized seek lock + 24-frame LRU + 100ms settle)
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const thumbCacheRef = useRef<Map<number, string>>(new Map());
+  const thumbDisabledRef = useRef(false);
+  const seekInFlightRef = useRef(false);
+  const pendingSeekSecRef = useRef<number | null>(null);
+  const activeHoverBucketRef = useRef<number | null>(null);
+  const hoverSettleTimerRef = useRef<number | null>(null);
+
+  const releasePreviewDecoder = useCallback(() => {
+    if (hoverSettleTimerRef.current !== null) {
+      window.clearTimeout(hoverSettleTimerRef.current);
+      hoverSettleTimerRef.current = null;
+    }
+    seekInFlightRef.current = false;
+    pendingSeekSecRef.current = null;
+    activeHoverBucketRef.current = null;
+    thumbCacheRef.current.clear();
+    thumbDisabledRef.current = false;
+    if (previewVideoRef.current) {
+      try {
+        previewVideoRef.current.pause();
+        previewVideoRef.current.removeAttribute('src');
+        previewVideoRef.current.load();
+      } catch {
+        // ignore in jsdom
+      }
+      previewVideoRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const map = localBlobUrlsRef.current;
@@ -113,15 +189,31 @@ export function BenchmarkVideoStage({
     currentTimeRef.current = 0;
     setCurrentTime(0);
     onTimeChange?.(0);
-    setDuration(video.durationSeconds ?? 0);
+    const initialDur = video.durationSeconds ?? 0;
+    setDuration(initialDur);
+    onDurationChange?.(initialDur);
     setIsPlaying(false);
+    setHasActivatedPlayback(false);
+    setCoverFailed(false);
+    onPlayingChange?.(false);
+    setHoverState(null);
+    releasePreviewDecoder();
     setIsPortrait(inferInitialPortrait(video.platform, video.sourceUrl));
     setPlaybackRate(1);
     setConfirmRemoveLocal(false);
     setShowPathInput(false);
     setOpenMenu('none');
     setErrorMsg(null);
-  }, [video.id, video.durationSeconds, video.platform, video.sourceUrl, onTimeChange]);
+  }, [
+    video.id,
+    video.durationSeconds,
+    video.platform,
+    video.sourceUrl,
+    onTimeChange,
+    onDurationChange,
+    onPlayingChange,
+    releasePreviewDecoder,
+  ]);
 
   useEffect(() => {
     if (openMenu === 'none') return;
@@ -152,6 +244,7 @@ export function BenchmarkVideoStage({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      releasePreviewDecoder();
       dragCleanupRef.current?.();
       dragCleanupRef.current = null;
       for (const u of localBlobUrlsRef.current.values()) {
@@ -282,14 +375,40 @@ export function BenchmarkVideoStage({
       : (downloadProgress?.state ?? video.downloadState);
   const hasReadyVideo = effectiveState === 'ready' && Boolean(effectiveSrc);
 
+  // Release cached offscreen decoder & LRU frames whenever the underlying media source changes
+  // (e.g. replacing local file or finishing a download for the same video.id).
+  useEffect(() => {
+    releasePreviewDecoder();
+  }, [effectiveSrc, releasePreviewDecoder]);
+
   const togglePlayPause = useCallback(() => {
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
+      setHasActivatedPlayback(true);
       const p = el.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } else {
       el.pause();
+    }
+  }, [videoRef]);
+
+  const requestNativeFullscreen = useCallback(() => {
+    const el = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    if (!el) return;
+    setHasActivatedPlayback(true);
+    try {
+      if (typeof el.requestFullscreen === 'function') {
+        void el.requestFullscreen().catch(() => {
+          el.webkitEnterFullscreen?.();
+        });
+        return;
+      }
+      el.webkitEnterFullscreen?.();
+    } catch {
+      // ignore unsupported fullscreen in test environment
     }
   }, [videoRef]);
 
@@ -298,6 +417,7 @@ export function BenchmarkVideoStage({
       const el = videoRef.current;
       const maxSec = duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
       const clamped = Math.max(0, Math.min(maxSec, seconds));
+      if (clamped > 0) setHasActivatedPlayback(true);
       setCurrentTime(clamped);
       onTimeChange?.(clamped);
       if (el) {
@@ -396,12 +516,44 @@ export function BenchmarkVideoStage({
     }
   };
 
-  const scrubFromClientX = (clientX: number) => {
+  const findMagnetPin = useCallback(
+    (relX: number, width: number, effDuration: number): BenchmarkTimestamp | null => {
+      if (effDuration <= 0 || timestamps.length === 0) return null;
+      const rawSeconds = width > 0 ? (relX / width) * effDuration : 0;
+      const snapSecThreshold = Math.max(1.2, effDuration * 0.018);
+      let matchedPin: BenchmarkTimestamp | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const ts of timestamps) {
+        const pinPx = (ts.seconds / effDuration) * width;
+        const pxDist = Math.abs(pinPx - relX);
+        const secDist = Math.abs(ts.seconds - rawSeconds);
+        if (pxDist <= 8 || secDist <= snapSecThreshold) {
+          if (secDist < bestDist) {
+            bestDist = secDist;
+            matchedPin = ts;
+          }
+        }
+      }
+      return matchedPin;
+    },
+    [timestamps],
+  );
+
+  const scrubFromClientX = (clientX: number, allowMagnetSnap = false) => {
     const bar = scrubberRef.current;
     if (!bar || duration <= 0) return;
     const rect = bar.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const relX = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    if (allowMagnetSnap) {
+      const snapped = findMagnetPin(relX, rect.width, duration);
+      if (snapped) {
+        if (onSeekToSeconds) onSeekToSeconds(snapped.seconds);
+        else seekAbsolute(snapped.seconds);
+        return;
+      }
+    }
+    const ratio = Math.max(0, Math.min(1, relX / rect.width));
     seekAbsolute(ratio * duration);
   };
 
@@ -410,8 +562,8 @@ export function BenchmarkVideoStage({
     if ((e.target as HTMLElement | null)?.closest('.wb-scrubber-pin')) return;
     e.preventDefault();
     dragCleanupRef.current?.();
-    scrubFromClientX(e.clientX);
-    const onMove = (ev: PointerEvent) => scrubFromClientX(ev.clientX);
+    scrubFromClientX(e.clientX, true);
+    const onMove = (ev: PointerEvent) => scrubFromClientX(ev.clientX, false);
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', cleanup);
@@ -504,6 +656,286 @@ export function BenchmarkVideoStage({
   const playRatio =
     duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
 
+  // Compute time-bound AI bands (modules 1–4 only; module 5 checklist excluded)
+  const resolvedAiBands = useMemo(() => {
+    const eligible = aiSegments
+      .filter((seg) => seg.isTimelineBand !== false)
+      .slice(0, 4);
+    if (eligible.length < 2) return [];
+
+    const validAnchors = eligible.filter(
+      (s) => typeof s.startSeconds === 'number' && Number.isFinite(s.startSeconds),
+    );
+    const useRealAnchors = duration > 0 && validAnchors.length >= 2;
+
+    if (!useRealAnchors) {
+      return eligible.map((seg, idx, arr) => {
+        const start = duration > 0 ? (idx / arr.length) * duration : 0;
+        const end = duration > 0 ? ((idx + 1) / arr.length) * duration : 1;
+        return {
+          ...seg,
+          startSec: start,
+          endSec: end,
+          weight: 1,
+        };
+      });
+    }
+
+    return eligible.map((seg, idx, arr) => {
+      const fallbackStart = (idx / arr.length) * duration;
+      const startSec = Math.max(
+        0,
+        Math.min(duration, seg.startSeconds ?? fallbackStart),
+      );
+      const nextAnchorStart = arr[idx + 1]?.startSeconds ?? null;
+      const rawEnd =
+        seg.endSeconds ??
+        (nextAnchorStart !== null && nextAnchorStart > startSec
+          ? nextAnchorStart
+          : ((idx + 1) / arr.length) * duration);
+      const endSec = Math.max(startSec + 0.5, Math.min(duration, rawEnd));
+      return {
+        ...seg,
+        startSec,
+        endSec,
+        weight: Math.max(0.4, endSec - startSec),
+      };
+    });
+  }, [aiSegments, duration]);
+
+  const requestThumbnailSample = useCallback(
+    (targetSeconds: number) => {
+      if (
+        thumbDisabledRef.current ||
+        !hasReadyVideo ||
+        !isSafeLocalThumbnailSrc(effectiveSrc)
+      ) {
+        return;
+      }
+      const bucket = Math.max(0, Math.round(targetSeconds * 2));
+      const cached = thumbCacheRef.current.get(bucket);
+      if (cached) {
+        // Refresh LRU position
+        thumbCacheRef.current.delete(bucket);
+        thumbCacheRef.current.set(bucket, cached);
+        setHoverState((prev) =>
+          prev && prev.bucketKey === bucket ? { ...prev, thumbDataUrl: cached } : prev,
+        );
+        return;
+      }
+
+      if (seekInFlightRef.current) {
+        pendingSeekSecRef.current = targetSeconds;
+        return;
+      }
+
+      if (!previewVideoRef.current) {
+        try {
+          const pv = document.createElement('video');
+          pv.muted = true;
+          pv.playsInline = true;
+          pv.preload = 'metadata';
+          pv.crossOrigin = 'anonymous';
+          pv.src = effectiveSrc!;
+          previewVideoRef.current = pv;
+        } catch {
+          thumbDisabledRef.current = true;
+          return;
+        }
+      }
+      if (!previewCanvasRef.current) {
+        const c = document.createElement('canvas');
+        c.width = 96;
+        c.height = 54;
+        previewCanvasRef.current = c;
+      }
+
+      const pv = previewVideoRef.current;
+      const canvas = previewCanvasRef.current;
+      if (!pv || !canvas) return;
+
+      seekInFlightRef.current = true;
+      const runSeek = (sec: number) => {
+        const bKey = Math.max(0, Math.round(sec * 2));
+        const finishSeek = (dataUrl: string | null) => {
+          seekInFlightRef.current = false;
+          if (!mountedRef.current) return;
+          if (dataUrl) {
+            const cache = thumbCacheRef.current;
+            cache.delete(bKey);
+            cache.set(bKey, dataUrl);
+            while (cache.size > MAX_THUMB_CACHE_FRAMES) {
+              const oldest = cache.keys().next().value;
+              if (oldest === undefined) break;
+              cache.delete(oldest);
+            }
+            if (activeHoverBucketRef.current === bKey) {
+              setHoverState((prev) =>
+                prev && prev.bucketKey === bKey ? { ...prev, thumbDataUrl: dataUrl } : prev,
+              );
+            }
+          }
+          const nextPending = pendingSeekSecRef.current;
+          pendingSeekSecRef.current = null;
+          if (nextPending !== null && !thumbDisabledRef.current) {
+            const nextBucket = Math.max(0, Math.round(nextPending * 2));
+            if (activeHoverBucketRef.current === nextBucket) {
+              requestThumbnailSample(nextPending);
+            }
+          }
+        };
+
+        let settled = false;
+        const needsMetadata = pv.readyState < 1;
+        const timeoutId = window.setTimeout(
+          () => {
+            if (settled) return;
+            settled = true;
+            pv.removeEventListener('loadedmetadata', onMetadataReady);
+            pv.removeEventListener('seeked', onSeeked);
+            pv.removeEventListener('error', onError);
+            finishSeek(null);
+          },
+          needsMetadata ? 1400 : 650,
+        );
+
+        const onError = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeoutId);
+          pv.removeEventListener('loadedmetadata', onMetadataReady);
+          pv.removeEventListener('seeked', onSeeked);
+          pv.removeEventListener('error', onError);
+          thumbDisabledRef.current = true;
+          finishSeek(null);
+        };
+
+        const onSeeked = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeoutId);
+          pv.removeEventListener('loadedmetadata', onMetadataReady);
+          pv.removeEventListener('seeked', onSeeked);
+          pv.removeEventListener('error', onError);
+          try {
+            if (pv.videoWidth <= 0 || pv.videoHeight <= 0) {
+              finishSeek(null);
+              return;
+            }
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              finishSeek(null);
+              return;
+            }
+            ctx.drawImage(pv, 0, 0, canvas.width, canvas.height);
+            const url = canvas.toDataURL('image/jpeg', 0.72);
+            finishSeek(url);
+          } catch {
+            // SecurityError / tainted canvas: degrade cleanly to text-only popover
+            thumbDisabledRef.current = true;
+            finishSeek(null);
+          }
+        };
+
+        const applyTargetSeek = () => {
+          if (settled) return;
+          const maxDur =
+            Number.isFinite(pv.duration) && pv.duration > 0
+              ? pv.duration
+              : duration || sec;
+          try {
+            pv.currentTime = Math.max(0, Math.min(maxDur, sec));
+          } catch {
+            onError();
+          }
+        };
+
+        const onMetadataReady = () => {
+          if (settled) return;
+          pv.removeEventListener('loadedmetadata', onMetadataReady);
+          applyTargetSeek();
+        };
+
+        pv.addEventListener('seeked', onSeeked, { once: true });
+        pv.addEventListener('error', onError, { once: true });
+        if (needsMetadata) {
+          pv.addEventListener('loadedmetadata', onMetadataReady, { once: true });
+        } else {
+          applyTargetSeek();
+        }
+      };
+
+      runSeek(targetSeconds);
+    },
+    [duration, effectiveSrc, hasReadyVideo],
+  );
+
+  const handleScrubberPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const el = scrubberRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const width = rect.width > 0 ? rect.width : 300;
+      const relX = Math.max(0, Math.min(width, e.clientX - rect.left));
+      const ratio = width > 0 ? relX / width : 0;
+      const effDuration = duration > 0 ? duration : video.durationSeconds ?? 0;
+      const rawSeconds = effDuration > 0 ? ratio * effDuration : 0;
+
+      // Magnet snap to nearest timestamp pin within ±8px or ±max(1.2s, 1.8% duration)
+      const matchedPin = findMagnetPin(relX, width, effDuration);
+
+      const displaySeconds = matchedPin ? matchedPin.seconds : rawSeconds;
+      const matchedBand =
+        resolvedAiBands.find(
+          (b) => displaySeconds >= b.startSec && displaySeconds <= b.endSec + 0.01,
+        ) ??
+        resolvedAiBands[
+          Math.min(
+            resolvedAiBands.length - 1,
+            Math.floor(ratio * resolvedAiBands.length),
+          )
+        ] ??
+        null;
+
+      const bucketKey = Math.max(0, Math.round(displaySeconds * 2));
+      activeHoverBucketRef.current = bucketKey;
+      const cachedThumb = thumbCacheRef.current.get(bucketKey) ?? null;
+      const clampedLeftPx = Math.max(56, Math.min(width - 56, relX));
+
+      setHoverState({
+        ratio,
+        leftPx: clampedLeftPx,
+        hoverSeconds: displaySeconds,
+        bucketKey,
+        matchedPin,
+        matchedBand: matchedBand
+          ? { indexLabel: matchedBand.indexLabel, heading: matchedBand.heading }
+          : null,
+        thumbDataUrl: cachedThumb,
+      });
+
+      if (hoverSettleTimerRef.current !== null) {
+        window.clearTimeout(hoverSettleTimerRef.current);
+      }
+      if (!cachedThumb && effDuration > 0 && !thumbDisabledRef.current) {
+        hoverSettleTimerRef.current = window.setTimeout(() => {
+          hoverSettleTimerRef.current = null;
+          requestThumbnailSample(displaySeconds);
+        }, THUMB_HOVER_SETTLE_MS);
+      }
+    },
+    [duration, video.durationSeconds, findMagnetPin, resolvedAiBands, requestThumbnailSample],
+  );
+
+  const handleScrubberPointerLeave = useCallback(() => {
+    if (hoverSettleTimerRef.current !== null) {
+      window.clearTimeout(hoverSettleTimerRef.current);
+      hoverSettleTimerRef.current = null;
+    }
+    activeHoverBucketRef.current = null;
+    setHoverState(null);
+  }, []);
+
   return (
     <SketchCard variant="raised" className="wb-stage-card" data-testid="benchmark-video-stage">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -523,6 +955,7 @@ export function BenchmarkVideoStage({
           <>
             <div
               className="wb-stage-surface"
+              data-ready="true"
               data-aspect={isPortrait ? 'portrait' : 'landscape'}
               data-dragging={dragging ? 'true' : 'false'}
               onDragOver={(e) => {
@@ -536,24 +969,41 @@ export function BenchmarkVideoStage({
                 ref={videoRef}
                 className="wb-stage-video"
                 src={effectiveSrc ?? undefined}
+                poster={video.coverUrl ?? undefined}
                 preload="metadata"
                 playsInline
                 onClick={togglePlayPause}
                 data-testid="benchmark-video-player"
                 onLoadedMetadata={(e) => {
                   const d = e.currentTarget.duration;
-                  if (Number.isFinite(d) && d > 0) setDuration(d);
+                  if (Number.isFinite(d) && d > 0) {
+                    setDuration(d);
+                    onDurationChange?.(d);
+                  }
                   const vw = e.currentTarget.videoWidth;
                   const vh = e.currentTarget.videoHeight;
                   if (vw > 0 && vh > 0) {
                     setIsPortrait(vh > vw);
                   }
                 }}
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                onEnded={() => setIsPlaying(false)}
+                onPlay={() => {
+                  setHasActivatedPlayback(true);
+                  setIsPlaying(true);
+                  onPlayingChange?.(true);
+                }}
+                onPause={() => {
+                  setIsPlaying(false);
+                  onPlayingChange?.(false);
+                }}
+                onEnded={() => {
+                  setIsPlaying(false);
+                  onPlayingChange?.(false);
+                }}
                 onTimeUpdate={(e) => {
                   if (Number.isFinite(e.currentTarget.currentTime)) {
+                    if (e.currentTarget.currentTime > 0) {
+                      setHasActivatedPlayback(true);
+                    }
                     setCurrentTime(e.currentTarget.currentTime);
                     onTimeChange?.(e.currentTarget.currentTime);
                   }
@@ -564,39 +1014,93 @@ export function BenchmarkVideoStage({
                   }
                 }}
               />
+              {!isPlaying &&
+              !hasActivatedPlayback &&
+              currentTime === 0 &&
+              Boolean(video.coverUrl) &&
+              !coverFailed ? (
+                <button
+                  type="button"
+                  className="wb-stage-cover-overlay"
+                  aria-label="播放视频"
+                  onClick={togglePlayPause}
+                  data-testid="benchmark-video-cover"
+                >
+                  <img
+                    src={video.coverUrl!}
+                    alt={video.title}
+                    className="wb-stage-cover-img"
+                    referrerPolicy="no-referrer"
+                    onError={() => setCoverFailed(true)}
+                  />
+                  <span className="wb-stage-cover-play" aria-hidden="true">
+                    ▶
+                  </span>
+                  {duration > 0 ? (
+                    <span className="wb-stage-cover-duration sketch-mono tabular-nums">
+                      {formatClock(duration)}
+                    </span>
+                  ) : null}
+                </button>
+              ) : null}
+              {onToggleTheaterMode ? (
+                <button
+                  type="button"
+                  className="wb-stage-theater-btn"
+                  aria-pressed={theaterMode}
+                  title={
+                    theaterMode
+                      ? '退出放大拉片 (Esc)'
+                      : '放大视频并保留右侧拆解笔记区'
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleTheaterMode();
+                  }}
+                  data-testid="benchmark-theater-toggle"
+                >
+                  {theaterMode ? '⤡ 退出放大' : '⤢ 放大'}
+                </button>
+              ) : null}
             </div>
 
-            {/* 5-segment AI Structure Color Bands above scrubber */}
-            {aiSegments.length >= 2 ? (
+            {/* Time-bound AI Structure Color Bands (modules 1–4; module 5 checklist excluded) */}
+            {resolvedAiBands.length >= 2 ? (
               <div
                 className="wb-ai-bands"
+                style={{
+                  gridTemplateColumns: resolvedAiBands
+                    .map((b) => `${b.weight.toFixed(2)}fr`)
+                    .join(' '),
+                }}
                 role="group"
                 aria-label="AI 结构分段色带"
                 data-testid="benchmark-ai-bands"
               >
-                {aiSegments.slice(0, 5).map((seg, idx, list) => {
-                  const targetSec = duration > 0 ? (idx / list.length) * duration : 0;
-                  return (
-                    <button
-                      key={seg.heading}
-                      type="button"
-                      className="wb-ai-band"
-                      data-band-idx={idx}
-                      title={seg.heading}
-                      aria-label={`跳至分段：${seg.heading}`}
-                      onClick={() => {
-                        if (onSeekToSeconds) onSeekToSeconds(targetSec);
-                        else seekAbsolute(targetSec);
-                      }}
-                    >
-                      <span className="wb-ai-band-label">{seg.indexLabel}</span>
-                    </button>
-                  );
-                })}
+                {resolvedAiBands.map((seg, idx) => (
+                  <button
+                    key={`${seg.indexLabel}-${idx}`}
+                    type="button"
+                    className="wb-ai-band"
+                    data-band-idx={idx}
+                    title={
+                      seg.startSeconds != null
+                        ? `${seg.heading} (${formatClock(seg.startSec)})`
+                        : seg.heading
+                    }
+                    aria-label={`跳至分段：${seg.heading}`}
+                    onClick={() => {
+                      if (onSeekToSeconds) onSeekToSeconds(seg.startSec);
+                      else seekAbsolute(seg.startSec);
+                    }}
+                  >
+                    <span className="wb-ai-band-label">{seg.indexLabel}</span>
+                  </button>
+                ))}
               </div>
             ) : null}
 
-            {/* Custom Sketchbook Timeline Scrubber with Note Timestamp Pins */}
+            {/* Custom Sketchbook Timeline Scrubber with Note Timestamp Pins & 0ms Hover Popover */}
             <div
               ref={scrubberRef}
               className="wb-scrubber-wrap"
@@ -607,6 +1111,8 @@ export function BenchmarkVideoStage({
               aria-valuemax={Math.round(duration)}
               aria-valuenow={Math.round(currentTime)}
               onPointerDown={handleScrubberPointerDown}
+              onPointerMove={handleScrubberPointerMove}
+              onPointerLeave={handleScrubberPointerLeave}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowLeft') {
                   e.preventDefault();
@@ -618,6 +1124,43 @@ export function BenchmarkVideoStage({
               }}
               data-testid="benchmark-timeline-scrubber"
             >
+              {hoverState ? (
+                <div
+                  className="wb-scrubber-hover-popover"
+                  style={{ left: `${hoverState.leftPx}px` }}
+                  data-testid="benchmark-scrubber-hover-popover"
+                >
+                  {hoverState.thumbDataUrl ? (
+                    <img
+                      src={hoverState.thumbDataUrl}
+                      alt=""
+                      className="wb-scrubber-hover-thumb"
+                      width={96}
+                      height={54}
+                    />
+                  ) : null}
+                  <div className="wb-scrubber-hover-meta">
+                    <span className="sketch-mono tabular-nums wb-scrubber-hover-clock">
+                      {formatClock(hoverState.hoverSeconds)}
+                    </span>
+                    {hoverState.matchedBand ? (
+                      <span className="wb-scrubber-hover-band">
+                        {hoverState.matchedBand.heading}
+                      </span>
+                    ) : null}
+                  </div>
+                  {hoverState.matchedPin ? (
+                    <div className="wb-scrubber-hover-pin">
+                      <span>
+                        {hoverState.matchedPin.fullText ||
+                          hoverState.matchedPin.snippet ||
+                          '笔记打点'}
+                      </span>
+                      <span className="wb-scrubber-hover-pin-cta">点击跳至打点</span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="wb-scrubber-track">
                 <div
                   className="wb-scrubber-fill"
@@ -661,7 +1204,7 @@ export function BenchmarkVideoStage({
               className="wb-player-controls"
               data-testid="benchmark-player-controls"
             >
-              <div className="wb-inline-actions" style={{ gap: 4 }}>
+              <div className="wb-inline-actions">
                 <SketchButton
                   variant="quiet"
                   size="sm"
@@ -675,10 +1218,10 @@ export function BenchmarkVideoStage({
                 <span
                   className="sketch-mono tabular-nums"
                   style={{
-                    fontSize: 'var(--text-caption)',
+                    fontSize: '11px',
                     color: 'var(--sketch-ink)',
                     fontWeight: 600,
-                    padding: '0 4px',
+                    padding: '0 2px',
                   }}
                   data-testid="benchmark-clock"
                 >
@@ -702,7 +1245,7 @@ export function BenchmarkVideoStage({
                 </SketchButton>
               </div>
 
-              <div className="wb-inline-actions" style={{ gap: 4 }}>
+              <div className="wb-inline-actions">
                 {/* Speed Dropdown */}
                 <div className="wb-director-menu-wrap">
                   <SketchButton
@@ -713,7 +1256,12 @@ export function BenchmarkVideoStage({
                     onClick={() => setOpenMenu((m) => (m === 'speed' ? 'none' : 'speed'))}
                     data-testid="benchmark-speed-trigger"
                   >
-                    <span className="tabular-nums">{playbackRate}× ▾</span>
+                    <span className="tabular-nums" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                      <span>{playbackRate}×</span>
+                      <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                        <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </span>
                   </SketchButton>
                   {openMenu === 'speed' ? (
                     <div
@@ -727,7 +1275,6 @@ export function BenchmarkVideoStage({
                           type="button"
                           role="menuitemradio"
                           aria-checked={Math.abs(playbackRate - rate) < 0.01}
-                          aria-pressed={Math.abs(playbackRate - rate) < 0.01}
                           className="wb-director-menu-item tabular-nums"
                           onClick={() => {
                             handleSpeedChange(rate);
@@ -753,7 +1300,7 @@ export function BenchmarkVideoStage({
                   }}
                   data-testid="benchmark-insert-timestamp-btn"
                 >
-                  插时间码 ⌘T
+                  打点 ⌘T
                 </SketchButton>
 
                 {/* Shortcuts Disclosure [?] */}
@@ -826,6 +1373,18 @@ export function BenchmarkVideoStage({
                         className="wb-director-menu-item"
                         onClick={() => {
                           setOpenMenu('none');
+                          requestNativeFullscreen();
+                        }}
+                        data-testid="benchmark-native-fullscreen-btn"
+                      >
+                        原画全屏播放
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="wb-director-menu-item"
+                        onClick={() => {
+                          setOpenMenu('none');
                           fileInputRef.current?.click();
                         }}
                         data-testid="benchmark-replace-local-btn"
@@ -861,7 +1420,7 @@ export function BenchmarkVideoStage({
                   </span>
                   <div className="wb-inline-actions">
                     <SketchButton
-                      variant="primaryInk"
+                      variant="quiet"
                       size="sm"
                       disabled={busy}
                       onClick={() => void handleRemoveLocal()}
@@ -1023,7 +1582,7 @@ export function BenchmarkVideoStage({
               data-testid="benchmark-manual-path-input"
             />
             <SketchButton
-              variant="primaryInk"
+              variant="quiet"
               size="sm"
               disabled={busy || !manualPath.trim()}
               onClick={() => void attachPath(manualPath)}

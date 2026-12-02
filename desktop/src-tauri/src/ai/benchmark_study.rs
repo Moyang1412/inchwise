@@ -24,7 +24,7 @@ pub fn build_benchmark_study_prompts(video: &BenchmarkVideo) -> Result<(String, 
         video.transcript.clone()
     };
 
-    let system = "你是短视频内容分析师。请基于给定素材做事实清楚、可执行的中文拉片拆解，不虚构素材中没有的信息。请严格按五个模块输出，并为每个模块写出观察依据。".to_string();
+    let system = "你是短视频内容分析师。请基于给定素材做事实清楚、可执行的中文拉片拆解，不虚构素材中没有的信息。请严格按五个模块输出，并为每个模块写出观察依据。若逐字稿包含时间码，请在模块 1 至 4 的标题或首行标注对应的时间区间（例如 [00:00-00:05]），模块 5 仅列动作清单无需标注时间区间。".to_string();
     let user = format!(
         "请拆解这条对标视频。\n\
 标题：{}\n\
@@ -32,7 +32,7 @@ pub fn build_benchmark_study_prompts(video: &BenchmarkVideo) -> Result<(String, 
 简介：{}\n\
 逐字稿：\n\
 {}\n\n\
-请按以下五个模块输出：\n\
+请按以下五个模块输出（若素材含时间码，模块 1–4 请附可选 [mm:ss-mm:ss] 锚点）：\n\
 1. 前 3 秒钩子与留人机制\n\
 2. 内容结构与节奏脉络\n\
 3. 情绪转折与表达亮点\n\

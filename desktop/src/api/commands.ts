@@ -1,6 +1,7 @@
 import { invokeIpc } from './bridge';
 import type {
   OpenAccountFromTrayInput,
+  OpenTabFromTrayInput,
   AccountCsvMappingDto,
   AccountDto,
   AccountSnapshotDto,
@@ -489,6 +490,13 @@ export function getMediaPlaybackUrl(relativePath: string): Promise<string> {
   return invokeIpc<string>('get_media_playback_url', { relativePath });
 }
 
+export function exportPngToDownloads(
+  fileName: string,
+  pngBase64: string,
+): Promise<string> {
+  return invokeIpc<string>('export_png_to_downloads', { fileName, pngBase64 });
+}
+
 export function getSchedulerStatus(): Promise<SchedulerStatusSnapshot> {
   return invokeIpc<SchedulerStatusSnapshot>('get_scheduler_status');
 }
@@ -520,6 +528,14 @@ export function openAccountFromTray(input: OpenAccountFromTrayInput): Promise<vo
     brand: input.brand ?? null,
     platform: input.platform ?? null,
     accountId: input.accountId ?? null,
+  });
+}
+
+export function openTabFromTray(input: OpenTabFromTrayInput): Promise<void> {
+  return invokeIpc<void>('open_tab_from_tray', {
+    tab: input.tab,
+    brand: input.brand ?? null,
+    day: input.day ?? null,
   });
 }
 
@@ -594,6 +610,7 @@ export const ALL_TAURI_COMMAND_NAMES = [
   'download_benchmark_video',
   'cancel_benchmark_download',
   'get_media_playback_url',
+  'export_png_to_downloads',
   'get_scheduler_status',
   'update_scheduler_settings',
   'trigger_daily_refresh',
@@ -601,5 +618,6 @@ export const ALL_TAURI_COMMAND_NAMES = [
   'set_tray_visible',
   'show_main_window',
   'open_account_from_tray',
+  'open_tab_from_tray',
   'hide_tray_card',
 ] as const;

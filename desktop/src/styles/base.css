@@ -116,6 +116,7 @@ input[type='checkbox'] {
 
 .sketch-sidebar {
   position: relative;
+  z-index: 2;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -337,9 +338,14 @@ input[type='checkbox'] {
 
 .sketch-backdrop {
   position: relative;
+  z-index: 1;
   min-height: 100%;
   background-color: var(--sketch-paper);
   isolation: isolate;
+}
+
+:root[data-benchmark-theater='true'] .sketch-sidebar {
+  display: none;
 }
 
 .sketch-backdrop[data-layout='split'] {
@@ -419,7 +425,7 @@ input[type='checkbox'] {
   overflow: hidden;
 }
 
-/* Plan A: Ultra-light 130ms opacity crossfade — zero scale pop, zero vertical jump */
+/* High-frequency sidebar tab switches are instant (0ms) per docs/design/principles.md */
 .sketch-page-enter {
   opacity: 1;
 }
@@ -434,10 +440,6 @@ input[type='checkbox'] {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .sketch-page-enter {
-    animation: sketch-page-fade 130ms var(--ease-sketch) both;
-  }
-
   .sketch-number-pop {
     animation: sketch-number-settle 200ms var(--ease-sketch) both;
   }
@@ -691,6 +693,12 @@ button.sketch-card {
 .sketch-btn--quiet:hover:not(:disabled) {
   background-color: var(--sketch-subtle-paper);
   border-color: var(--sketch-ink-strong-border);
+}
+
+.sketch-btn--quiet[aria-pressed='true'] {
+  background-color: var(--sketch-ink-strong-wash);
+  border-color: var(--sketch-ink-strong-border);
+  font-weight: 600;
 }
 
 .sketch-btn--inline {
@@ -968,6 +976,15 @@ dialog.sketch-dialog[open] {
   }
 }
 
+dialog.sketch-dialog > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+
 dialog.sketch-dialog:modal {
   overscroll-behavior: contain;
 }
@@ -998,6 +1015,7 @@ dialog.sketch-dialog[open]::backdrop {
 }
 
 .sketch-dialog-header {
+  flex-shrink: 0;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -1014,7 +1032,9 @@ dialog.sketch-dialog[open]::backdrop {
 .sketch-dialog-title {
   margin: 0;
   font-size: var(--text-page-title);
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
 }
 
 .sketch-dialog-subtitle {
@@ -1024,6 +1044,8 @@ dialog.sketch-dialog[open]::backdrop {
 }
 
 .sketch-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: var(--space-xl);
   overflow-y: auto;
   display: flex;
@@ -1032,6 +1054,7 @@ dialog.sketch-dialog[open]::backdrop {
 }
 
 .sketch-dialog-footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1134,9 +1157,10 @@ dialog.sketch-dialog[open]::backdrop {
 
 .sketch-chip[aria-pressed='true'],
 .sketch-chip[aria-selected='true'] {
-  background-color: var(--sketch-primary-fill);
-  color: var(--sketch-primary-text);
-  border-color: var(--sketch-primary-fill);
+  background-color: var(--sketch-ink-strong-wash);
+  color: var(--sketch-ink);
+  border-color: var(--sketch-ink-strong-border);
+  font-weight: 600;
 }
 
 .sketch-feedback {
@@ -1171,8 +1195,10 @@ dialog.sketch-dialog[open]::backdrop {
 .sketch-page-title {
   margin: 0;
   font-size: var(--text-overview-title);
-  font-weight: 700;
-  line-height: 1.2;
+  font-weight: 600;
+  line-height: 1.22;
+  letter-spacing: -0.018em;
+  text-wrap: pretty;
 }
 
 .sketch-page-subtitle {
@@ -1214,7 +1240,7 @@ dialog.sketch-dialog[open]::backdrop {
   position: fixed;
   right: 24px;
   bottom: 24px;
-  z-index: 60;
+  z-index: 120;
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -1416,6 +1442,18 @@ dialog.sketch-dialog[open]::backdrop {
   color: var(--sketch-ink-muted);
 }
 
+.sketch-runtime-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background-color: var(--sketch-ink-wash);
+  color: var(--sketch-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
 .sketch-today-header-actions {
   display: flex;
   align-items: center;
@@ -1459,8 +1497,12 @@ dialog.sketch-dialog[open]::backdrop {
   border-left: 1px solid color-mix(in srgb, var(--sketch-primary-text) 24%, transparent);
   background: transparent;
   color: inherit;
+  min-width: 28px;
   padding: 0 7px;
-  font-size: 11px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
   cursor: pointer;
   transition: opacity var(--duration-quick) ease;
@@ -1602,9 +1644,11 @@ dialog.sketch-dialog[open]::backdrop {
 }
 
 .sketch-brand-id-card[data-selected='true'] {
-  border-color: var(--sketch-brand-blue);
-  background-color: color-mix(in srgb, var(--sketch-brand-blue) 8%, var(--sketch-card-paper));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sketch-brand-blue) 32%, transparent);
+  border-color: var(--sketch-ink-strong-border);
+  background-color: var(--sketch-selection-bg);
+  box-shadow:
+    inset 2.5px 0 0 var(--sketch-brand-blue),
+    var(--shadow-card);
 }
 
 .sketch-brand-id-body {
@@ -1781,12 +1825,13 @@ dialog.sketch-dialog[open]::backdrop {
     box-shadow var(--duration-quick) ease;
 }
 
-.sketch-segmented-btn:hover:not([aria-pressed='true']) {
+.sketch-segmented-btn:hover:not([aria-pressed='true']):not([aria-selected='true']) {
   color: var(--sketch-ink);
   background-color: var(--sketch-ink-wash);
 }
 
-.sketch-segmented-btn[aria-pressed='true'] {
+.sketch-segmented-btn[aria-pressed='true'],
+.sketch-segmented-btn[aria-selected='true'] {
   background-color: var(--sketch-card-paper);
   color: var(--sketch-ink);
   font-weight: 600;
@@ -2193,7 +2238,7 @@ dialog.sketch-dialog[open]::backdrop {
 /* Apple HIG NSPopover: semitransient (no click-blocking backdrop), frosted vibrancy, directional arrow, zero nested boxes */
 .sketch-peek-popover {
   position: fixed;
-  z-index: 50;
+  z-index: 70;
   border-radius: var(--radius-popover);
   border: 0.5px solid var(--sketch-ink-strong-border);
   background-color: var(--sketch-vibrancy-bg);
@@ -2517,16 +2562,45 @@ dialog.sketch-dialog[open]::backdrop {
   display: block;
 }
 
-/* P0-01: Dark-mode dampening for bright inline SVG text-poster covers */
-:root[data-theme='dark'] .sketch-work-cover--svg-poster img,
-:root:not([data-theme])[data-system-theme='dark'] .sketch-work-cover--svg-poster img {
-  filter: invert(0.88) hue-rotate(180deg) saturate(0.75) brightness(0.88);
+/* Native Editorial Poster for text-only works (replaces crude dashed SVG boxes) */
+.sketch-work-cover--editorial {
+  background-color: var(--sketch-subtle-paper);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .sketch-work-cover--svg-poster img {
-    filter: invert(0.88) hue-rotate(180deg) saturate(0.75) brightness(0.88);
-  }
+.sketch-work-editorial-poster {
+  width: 100%;
+  height: 100%;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  background-color: color-mix(in srgb, var(--sketch-subtle-paper) 82%, var(--sketch-card-paper));
+}
+
+.sketch-work-editorial-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--sketch-ink-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sketch-work-editorial-headline {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: -0.01em;
+  color: var(--sketch-ink);
+  text-wrap: pretty;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* P0-10: macOS Overlay titlebar drag strip across right main viewport */
@@ -2562,12 +2636,142 @@ dialog.sketch-dialog[open]::backdrop {
   align-items: center;
   justify-content: center;
   background-color: var(--sketch-subtle-paper);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    transparent 0 5px,
-    var(--sketch-hatch-stroke) 5px 6px
-  );
   color: var(--sketch-ink-muted);
+  opacity: 0.85;
+}
+
+/* ── Creator Growth Bento Share Card Modal (Stage 7 Aha-Moment) ──── */
+dialog.sketch-share-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.sketch-bento-share-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  border-radius: 16px;
+  border: 1px solid var(--sketch-ink-border);
+  background-color: var(--sketch-card-paper);
+  box-shadow: var(--sketch-surface-specular), var(--shadow-card);
+}
+
+.sketch-bento-share-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-bento-share-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  color: var(--sketch-ink);
+}
+
+.sketch-bento-share-date {
+  font-size: 11.5px;
+}
+
+.sketch-bento-share-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sketch-bento-share-total {
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  color: var(--sketch-ink);
+}
+
+.sketch-bento-share-deltas {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sketch-bento-share-milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sketch-bento-share-milestone-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-bento-share-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sketch-bento-share-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background-color: var(--sketch-subtle-paper);
+}
+
+.sketch-bento-share-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.sketch-bento-share-cell-val {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--sketch-ink);
+}
+
+.sketch-bento-share-work {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--sketch-ink-faint);
+}
+
+.sketch-bento-share-work-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--sketch-ink-muted);
+}
+
+.sketch-bento-share-work-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--sketch-ink);
+}
+
+.sketch-bento-share-work-title {
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sketch-work-today-badge {
@@ -2753,6 +2957,8 @@ dialog.sketch-dialog[open]::backdrop {
 .sketch-badge {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 1px 7px;
   border-radius: 9999px;
   font-size: var(--text-caption);
@@ -3037,5 +3243,33 @@ dialog.sketch-palette-dialog {
   background-color: var(--sketch-sidebar-paper);
   font-size: 11px;
   color: var(--sketch-ink-muted);
+}
+
+/* ── Bridge-Isolated Demo Mode Banner (Wave 4-1) ─────────────────── */
+.sketch-demo-banner {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--sketch-ink-faint);
+  background-color: color-mix(in srgb, var(--sketch-brand-blue) 9%, var(--sketch-subtle-paper));
+  font-size: 12px;
+  color: var(--sketch-ink);
+}
+
+.sketch-demo-banner-text {
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.sketch-demo-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 

@@ -27,9 +27,11 @@ import {
   PlatformCardGrid,
   RecentWorksGrid,
   SystemHealthBar,
+  TodayShareCardModal,
 } from '../components/today';
 import {
   API_SUPPORTED_PLATFORMS,
+  NO_PUBLIC_VIEWS_PLATFORMS,
   ConfettiBurst,
   CreatorAvatar,
   DeltaBadge,
@@ -50,6 +52,8 @@ import { REFRESH_REQUEST_EVENT } from '../hooks/useDesktopWindowPolish';
 
 let cachedEnvReport: LocalEnvironmentReportDto | null = null;
 
+export const OPEN_SHARE_CARD_EVENT = 'inchwise:open-share-card';
+
 export function resetTodayEnvCacheForTest(): void {
   cachedEnvReport = null;
 }
@@ -64,8 +68,8 @@ interface BrandRosterItem {
 }
 
 export function TodayPage() {
-  const { snapshot, isTauri, refreshSnapshot } = useWorkspace();
-  const { navigateTo } = useNavigation();
+  const { snapshot, isTauri, isDemoMode, refreshSnapshot, enterDemoMode } = useWorkspace();
+  const { navigateTo, pendingOpenShareCard, clearPendingOpenShareCard } = useNavigation();
   const { preferences, updatePreferences, toggleHiddenPlatform } = useUiPreferences();
 
   const [todayDay, setTodayDay] = useState<string>(() => getLocalTodayDay());
@@ -86,6 +90,7 @@ export function TodayPage() {
   const [failedPlatforms, setFailedPlatforms] = useState<Set<string>>(() => new Set());
   const [showBrowserLoginShortcut, setShowBrowserLoginShortcut] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
+  const [shareCardOpen, setShareCardOpen] = useState(false);
   const mountedRef = useRef(true);
   const refreshMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -175,6 +180,75 @@ export function TodayPage() {
   );
 
   const works = useMemo(() => buildPublishedWorks(snapshot), [snapshot]);
+
+  useEffect(() => {
+    const onOpenShareCard = () => {
+      setShareCardOpen(true);
+    };
+    window.addEventListener(OPEN_SHARE_CARD_EVENT, onOpenShareCard);
+    return () => {
+      window.removeEventListener(OPEN_SHARE_CARD_EVENT, onOpenShareCard);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingOpenShareCard) return;
+    setShareCardOpen(true);
+    clearPendingOpenShareCard();
+  }, [pendingOpenShareCard, clearPendingOpenShareCard]);
+
+  const topWorkForShare = useMemo(() => {
+    const brandFilter = preferences.todayChartBrand?.trim() || null;
+    const platFilter = preferences.todayChartPlatform
+      ? normalizePlatformName(preferences.todayChartPlatform)
+      : null;
+    const hiddenSet = new Set(
+      (preferences.hiddenPlatforms ?? []).map((p) => normalizePlatformName(p)),
+    );
+    const scoped = works.filter((w) => {
+      const normPlat = normalizePlatformName(w.platform);
+      if (brandFilter && w.brand.trim() !== brandFilter) return false;
+      if (platFilter && normPlat !== platFilter) return false;
+      if (!platFilter && hiddenSet.has(normPlat)) return false;
+      return true;
+    });
+    if (scoped.length === 0) return null;
+
+    const cutoff30 = addDaysToCivilDay(todayDay, -29);
+    const inLast30 = scoped.filter(
+      (w) => w.publishedDay !== null && w.publishedDay >= cutoff30 && w.publishedDay <= todayDay,
+    );
+    const isWithin30Days = inLast30.length > 0;
+    const pool = isWithin30Days ? inLast30 : scoped;
+    const scoreWork = (w: (typeof pool)[number]): number => {
+      const plat = normalizePlatformName(w.platform);
+      if (!NO_PUBLIC_VIEWS_PLATFORMS.has(plat) && w.views !== null && w.views > 0) {
+        return w.views;
+      }
+      if (w.likes !== null && w.likes > 0) {
+        return w.likes;
+      }
+      return !NO_PUBLIC_VIEWS_PLATFORMS.has(plat) ? (w.views ?? -1) : -1;
+    };
+
+    let best = pool[0];
+    let bestScore = scoreWork(best);
+    for (let i = 1; i < pool.length; i++) {
+      const candidate = pool[i];
+      const s = scoreWork(candidate);
+      if (s > bestScore) {
+        best = candidate;
+        bestScore = s;
+      }
+    }
+    return { work: best, isWithin30Days };
+  }, [
+    works,
+    preferences.todayChartBrand,
+    preferences.todayChartPlatform,
+    preferences.hiddenPlatforms,
+    todayDay,
+  ]);
 
   const trend90 = useMemo(
     () =>
@@ -568,19 +642,42 @@ export function TodayPage() {
                 : ''}
             </span>
             <SystemHealthBar signals={healthSignals} onNavigate={navigateTo} />
+            <span
+              className={isTauri ? 'visually-hidden' : 'sketch-runtime-pill'}
+              title={
+                isTauri
+                  ? undefined
+                  : '当前处于独立 Web 预览环境（内存模拟工作区），未连接 Tauri 原生宿主。'
+              }
+              data-testid="runtime-status"
+            >
+              {isTauri ? (
+                `Tauri 原生宿主已连接 · state.json v2 (rev ${snapshot?.revision ?? 0})`
+              ) : (
+                <>
+                  <span aria-hidden="true">Web 预览环境</span>
+                  <span className="visually-hidden">
+                    当前处于独立 Web 预览环境（内存模拟工作区），未连接 Tauri 原生宿主。
+                  </span>
+                </>
+              )}
+            </span>
           </div>
-          <p
-            className={isTauri ? 'visually-hidden' : 'sketch-page-subtitle'}
-            data-testid="runtime-status"
-          >
-            {isTauri
-              ? `Tauri 原生宿主已连接 · state.json v2 (rev ${snapshot?.revision ?? 0})`
-              : '当前处于独立 Web 预览环境（内存模拟工作区），未连接 Tauri 原生宿主。'}
-          </p>
         </div>
 
         <div className="sketch-today-header-actions" ref={refreshMenuRef}>
-          <div className="sketch-split-refresh-wrap">
+          {accounts.length > 0 ? (
+            <>
+              <SketchButton
+                variant="quiet"
+                size="sm"
+                onClick={() => setShareCardOpen(true)}
+                title="生成今日创作者增长战报卡片（支持复制文字与导出高清 PNG）"
+                data-testid="today-share-card-btn"
+              >
+                生成战报
+              </SketchButton>
+              <div className="sketch-split-refresh-wrap">
             <div className="sketch-split-refresh">
               <button
                 type="button"
@@ -636,7 +733,21 @@ export function TodayPage() {
                 onClick={() => setRefreshMenuOpen((prev) => !prev)}
                 data-testid="today-refresh-menu-btn"
               >
-                ▾
+                <svg
+                  width="11"
+                  height="11"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2.75 4.5L6 7.75L9.25 4.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
             </div>
 
@@ -737,6 +848,8 @@ export function TodayPage() {
               </div>
             ) : null}
           </div>
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -826,6 +939,16 @@ export function TodayPage() {
               onClick: () => navigateTo({ tab: 'accounts' }),
               prominent: true,
             }}
+            secondaryAction={
+              !isDemoMode
+                ? {
+                    label: '先看示例工作区',
+                    onClick: () => void enterDemoMode(),
+                    prominent: false,
+                    testId: 'enter-demo-workspace-btn',
+                  }
+                : undefined
+            }
           />
         </SketchCard>
       ) : (
@@ -1119,6 +1242,34 @@ export function TodayPage() {
             refreshing={refreshing}
             onRefresh={() => void handleRefreshAll('forceWithWorks')}
             onNavigate={navigateTo}
+          />
+
+          <TodayShareCardModal
+            open={shareCardOpen}
+            onClose={() => setShareCardOpen(false)}
+            creatorLabel={
+              preferences.todayChartBrand
+                ? preferences.todayChartBrand
+                : brandRoster.length === 1
+                  ? brandRoster[0].brand
+                  : brandRoster.length > 1
+                    ? `${brandRoster[0].brand} 等 ${brandRoster.length} 个频道`
+                    : '我的频道'
+            }
+            creatorAvatarUrl={
+              preferences.todayChartBrand
+                ? resolveBrandAvatarUrl(accounts, preferences.todayChartBrand)
+                : brandRoster[0]?.avatarUrl ?? null
+            }
+            scopeTitle={
+              preferences.todayChartBrand ? '合计粉丝' : '全平台总粉丝'
+            }
+            dateLabel={headerDateText}
+            periodDays={preferences.todayPeriodDays}
+            trend={trend}
+            milestone={milestone}
+            topWork={topWorkForShare?.work ?? null}
+            topWorkIsWithin30Days={topWorkForShare?.isWithin30Days ?? true}
           />
         </>
       )}

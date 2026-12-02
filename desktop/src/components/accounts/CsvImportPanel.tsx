@@ -360,7 +360,7 @@ export function CsvImportPanel({
         </SketchButton>
         {preview ? (
           <SketchButton
-            variant="primaryInk"
+            variant="quiet"
             size="sm"
             onClick={() => void handleCommit()}
             disabled={busy || preview.willInsertCount + preview.willOverwriteCount === 0}

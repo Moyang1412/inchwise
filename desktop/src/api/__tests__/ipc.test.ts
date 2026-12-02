@@ -9,22 +9,27 @@ import {
   createAccount,
   getMediaPlaybackUrl,
   hideTrayCard,
+  isDemoBridgeActive,
   loadWorkComments,
   openAccountFromTray,
   openExternalUrl,
+  openTabFromTray,
   resetDefaultMockBridge,
   restoreBackup,
   saveCredentials,
   saveWorkComments,
+  setDemoBridge,
   setTrayVisible,
   showMainWindow,
   subscribeRefreshProgress,
   subscribeStateUpdated,
   subscribeSystemThemeChanged,
+  subscribeTrayNavigate,
   subscribeTrayNavigateAccount,
   testGatewayConnection,
   updateSchedulerSettings,
 } from '../index';
+import { sidecarCollect, sidecarDoctor } from '../sidecar';
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: vi.fn(),
@@ -43,13 +48,14 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 describe('Typed Tauri IPC contract & runtime isolation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setDemoBridge(null);
     delete window.__INCHWISE_MOCK_BRIDGE__;
     resetDefaultMockBridge();
   });
 
-  it('registers all 74 unique Tauri commands and 7 events', () => {
-    expect(ALL_TAURI_COMMAND_NAMES).toHaveLength(74);
-    expect(new Set(ALL_TAURI_COMMAND_NAMES).size).toBe(74);
+  it('registers all 76 unique Tauri commands and 8 events', () => {
+    expect(ALL_TAURI_COMMAND_NAMES).toHaveLength(76);
+    expect(new Set(ALL_TAURI_COMMAND_NAMES).size).toBe(76);
     expect(Object.values(TAURI_EVENTS)).toEqual([
       'workspace://state-updated',
       'gateway://refresh-progress',
@@ -57,6 +63,7 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
       'scheduler://refresh-status',
       'benchmark://transcribe-progress',
       'tray://navigate-account',
+      'tray://navigate',
       'system://theme-changed',
     ]);
   });
@@ -405,6 +412,7 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
       ['set_tray_visible', { visible: false }],
       ['show_main_window'],
       ['open_account_from_tray', { brand: 'B2', platform: 'B站', accountId: acc.id }],
+      ['open_tab_from_tray', { tab: 'schedule', brand: 'B2', day: '2026-12-02' }],
       ['hide_tray_card'],
       ['delete_benchmark_video', { videoId: bvid.id }],
       ['remove_benchmark_account', { id: bacc.id }],
@@ -477,5 +485,38 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
     expect(csvPreview.invalidRows).toHaveLength(0);
     expect(csvPreview.validRows).toHaveLength(1);
     expect(csvPreview.validRows[0].followers).toBe(1234);
+  });
+
+  it('strictly isolates Demo Bridge from Tauri IPC and sidecar even when isTauri() is true', async () => {
+    vi.mocked(tauriCore.isTauri).mockReturnValue(true);
+    const demoBridge = new InMemoryDesktopBridge();
+    setDemoBridge(demoBridge);
+    expect(isDemoBridgeActive()).toBe(true);
+
+    const events: Array<{ tab: string; brand: string | null; day: string | null }> = [];
+    const unlisten = await subscribeTrayNavigate((ev) => events.push(ev));
+
+    const created = await createAccount({
+      brand: '隔离演示',
+      platform: 'B站',
+      displayName: '演示号',
+    });
+    expect(created.brand).toBe('隔离演示');
+
+    await openTabFromTray({ tab: 'schedule', brand: '隔离演示', day: '2026-12-02' });
+    expect(events).toEqual([{ tab: 'schedule', brand: '隔离演示', day: '2026-12-02' }]);
+
+    const docRes = await sidecarDoctor({ brand: '隔离演示' });
+    expect(docRes.ok).toBe(true);
+    const collectRes = await sidecarCollect({ brand: '隔离演示' });
+    expect(collectRes.ok).toBe(true);
+
+    // Zero calls reached Tauri invoke or Tauri listen
+    expect(tauriCore.invoke).not.toHaveBeenCalled();
+    expect(tauriEvent.listen).not.toHaveBeenCalled();
+
+    unlisten();
+    setDemoBridge(null);
+    expect(isDemoBridgeActive()).toBe(false);
   });
 });

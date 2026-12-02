@@ -400,8 +400,22 @@ pub fn ranked_exact_first(
             rest.push(c);
         }
     }
+    exact.sort_by_key(|a| std::cmp::Reverse(a.followers.unwrap_or(-1)));
+    rest.sort_by_key(|a| std::cmp::Reverse(a.followers.unwrap_or(-1)));
     exact.extend(rest);
     exact
+}
+
+fn backfill_candidate_profile_urls(
+    platform: Platform,
+    mut candidates: Vec<GatewayCandidate>,
+) -> Vec<GatewayCandidate> {
+    for c in &mut candidates {
+        if c.profile_url.is_none() {
+            c.profile_url = canonical_profile_url(platform, &c.id, &c.handle);
+        }
+    }
+    candidates
 }
 
 pub fn canonical_profile_url(platform: Platform, id: &str, handle: &str) -> Option<String> {
@@ -766,7 +780,10 @@ pub async fn search_users_via_invoker(
     )
     .await?;
 
-    Ok(parse_account_candidates(platform, &payload))
+    Ok(backfill_candidate_profile_urls(
+        platform,
+        parse_account_candidates(platform, &payload),
+    ))
 }
 
 pub async fn fetch_work_detail_via_invoker(
@@ -1000,7 +1017,12 @@ pub async fn resolve_account_via_invoker(
                     ],
                     body: None,
                     is_homepage_resolve: false,
-                    select: |payload: &Value| parse_account_candidates(Platform::Bilibili, payload),
+                    select: |payload: &Value| {
+                        backfill_candidate_profile_urls(
+                            Platform::Bilibili,
+                            parse_account_candidates(Platform::Bilibili, payload),
+                        )
+                    },
                 },
             )
             .await
@@ -1110,7 +1132,10 @@ pub async fn resolve_account_via_invoker(
                     body: None,
                     is_homepage_resolve: false,
                     select: |payload: &Value| {
-                        parse_account_candidates(Platform::Xiaohongshu, payload)
+                        backfill_candidate_profile_urls(
+                            Platform::Xiaohongshu,
+                            parse_account_candidates(Platform::Xiaohongshu, payload),
+                        )
                     },
                 },
             )
@@ -1281,7 +1306,12 @@ pub async fn resolve_account_via_invoker(
                     ],
                     body: None,
                     is_homepage_resolve: false,
-                    select: |payload: &Value| parse_account_candidates(Platform::YouTube, payload),
+                    select: |payload: &Value| {
+                        backfill_candidate_profile_urls(
+                            Platform::YouTube,
+                            parse_account_candidates(Platform::YouTube, payload),
+                        )
+                    },
                 },
             )
             .await
@@ -1419,11 +1449,14 @@ async fn find_douyin(
                 body: None,
                 is_homepage_resolve: false,
                 select: |payload: &Value| {
-                    parse_account_candidates(Platform::Douyin, payload)
-                        .into_iter()
-                        .filter(|c| c.handle == c.id || c.handle.eq_ignore_ascii_case(unique_id))
-                        .take(1)
-                        .collect()
+                    backfill_candidate_profile_urls(
+                        Platform::Douyin,
+                        parse_account_candidates(Platform::Douyin, payload)
+                            .into_iter()
+                            .filter(|c| c.handle == c.id || c.handle.eq_ignore_ascii_case(unique_id))
+                            .take(1)
+                            .collect(),
+                    )
                 },
             },
         )
@@ -1450,7 +1483,10 @@ async fn find_douyin(
             body: Some(json!({ "keyword": keyword, "cursor": 0 })),
             is_homepage_resolve: false,
             select: |payload: &Value| {
-                ranked_exact_first(parse_account_candidates(Platform::Douyin, payload), keyword)
+                backfill_candidate_profile_urls(
+                    Platform::Douyin,
+                    ranked_exact_first(parse_account_candidates(Platform::Douyin, payload), keyword),
+                )
             },
         },
     )
@@ -1480,9 +1516,12 @@ async fn find_douyin(
                     })),
                     is_homepage_resolve: false,
                     select: |payload: &Value| {
-                        ranked_exact_first(
-                            parse_account_candidates(Platform::Douyin, payload),
-                            keyword,
+                        backfill_candidate_profile_urls(
+                            Platform::Douyin,
+                            ranked_exact_first(
+                                parse_account_candidates(Platform::Douyin, payload),
+                                keyword,
+                            ),
                         )
                     },
                 },
@@ -1507,9 +1546,12 @@ async fn find_douyin(
                     })),
                     is_homepage_resolve: false,
                     select: |payload: &Value| {
-                        ranked_exact_first(
-                            parse_account_candidates(Platform::Douyin, payload),
-                            keyword,
+                        backfill_candidate_profile_urls(
+                            Platform::Douyin,
+                            ranked_exact_first(
+                                parse_account_candidates(Platform::Douyin, payload),
+                                keyword,
+                            ),
                         )
                     },
                 },

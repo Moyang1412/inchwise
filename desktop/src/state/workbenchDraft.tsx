@@ -11,7 +11,7 @@ export interface ScheduleDraftPrefill {
   title: string;
   platforms: string[];
   notes: string;
-  benchmarkVideoId: string;
+  benchmarkVideoId?: string | null;
   brand?: string | null;
   scheduledDay?: string | null;
 }

@@ -10,6 +10,7 @@ import { TodayPage } from '../../pages/TodayPage';
 import { useAccountUndo } from '../../state/accountUndo';
 import { useNavigation } from '../../state/navigation';
 import { readUiPreferences, useUiPreferences, type NavTab } from '../../state/preferences';
+import { useToast } from '../../state/toast';
 import { useWorkspace } from '../../state/workspace';
 import { applyBackendSystemTheme, setThemeOverride } from '../../styles/theme';
 import { ByokWizardModal } from '../onboarding';
@@ -26,11 +27,18 @@ export function AppShell() {
     isSetupWizardOpen,
     isCommandPaletteOpen,
     closeCommandPalette,
+    navigateTo,
   } = useNavigation();
   const { preferences } = useUiPreferences();
-  const { refreshSnapshot } = useWorkspace();
+  const { refreshSnapshot, isDemoMode, exitDemoMode } = useWorkspace();
   const { pendingUndo, undoFeedback, undoing, performUndo, dismissUndo } = useAccountUndo();
+  const { toasts, dismissToast } = useToast();
   const hasSyncedTrayVisibilityRef = useRef(false);
+
+  const handleExitDemoToAccounts = async () => {
+    await exitDemoMode();
+    navigateTo({ tab: 'accounts' });
+  };
 
   const macOverlay = isMacOverlayRuntime();
   const viewportLayout = SPLIT_STUDIO_TABS.has(activeTab) ? 'split' : 'flow';
@@ -118,6 +126,35 @@ export function AppShell() {
               aria-hidden="true"
             />
           ) : null}
+          {isDemoMode ? (
+            <div
+              className="sketch-demo-banner"
+              role="status"
+              data-testid="demo-mode-banner"
+            >
+              <span className="sketch-demo-banner-text">
+                <strong>示例模式</strong> · 当前展示内置演示数据，所有编辑仅留存内存，不会写入你的本地工作区。
+              </span>
+              <div className="sketch-demo-banner-actions">
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={() => void handleExitDemoToAccounts()}
+                  data-testid="demo-connect-first-btn"
+                >
+                  + 连接我的首个账号
+                </SketchButton>
+                <SketchButton
+                  variant="inline"
+                  size="sm"
+                  onClick={() => void exitDemoMode()}
+                  data-testid="exit-demo-workspace-btn"
+                >
+                  退出示例
+                </SketchButton>
+              </div>
+            </div>
+          ) : null}
           <StartupDiagnosticBanner />
           <div key={activeTab} className="sketch-page-enter" data-layout={viewportLayout}>
             {renderPage()}
@@ -130,13 +167,56 @@ export function AppShell() {
         onClose={closeCommandPalette}
       />
 
-      {!isSetupWizardOpen && (pendingUndo || undoFeedback) ? (
+      {!isSetupWizardOpen && (pendingUndo || undoFeedback || toasts.length > 0) ? (
         <div
           className="sketch-toast-region"
           role="region"
           aria-label="操作通知"
           data-testid="global-undo-toast-region"
         >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`sketch-toast ${
+                toast.kind === 'error'
+                  ? 'sketch-toast--error'
+                  : toast.kind === 'success'
+                    ? 'sketch-toast--ok'
+                    : ''
+              }`}
+              role={toast.kind === 'error' ? 'alert' : 'status'}
+              aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
+              data-testid={`global-toast-${toast.kind}`}
+            >
+              <span className="sketch-toast-text">{toast.message}</span>
+              <div className="sketch-toast-actions">
+                {toast.actionLabel && toast.onAction ? (
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => {
+                      void Promise.resolve(toast.onAction?.()).finally(() =>
+                        dismissToast(toast.id),
+                      );
+                    }}
+                    data-testid="global-toast-action-btn"
+                  >
+                    {toast.actionLabel}
+                  </SketchButton>
+                ) : null}
+                <SketchButton
+                  variant="quiet"
+                  size="sm"
+                  onClick={() => dismissToast(toast.id)}
+                  aria-label="关闭通知"
+                  data-testid="global-toast-dismiss-btn"
+                >
+                  关闭
+                </SketchButton>
+              </div>
+            </div>
+          ))}
+
           {pendingUndo ? (
             <div
               className="sketch-toast"

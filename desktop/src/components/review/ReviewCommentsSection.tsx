@@ -198,7 +198,7 @@ export function ReviewCommentsSection({
                     本地词频分析
                   </SketchButton>
                   <SketchButton
-                    variant="primaryInk"
+                    variant={aiInsight ? 'quiet' : 'primaryInk'}
                     size="sm"
                     disabled={aiLoading}
                     onClick={() => void handleRunAiSummary()}

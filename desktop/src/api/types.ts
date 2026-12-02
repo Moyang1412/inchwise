@@ -712,7 +712,7 @@ export interface WorkspaceSnapshotDto {
   schedulerStatus: SchedulerStatusSnapshot | null;
 }
 
-// ── 5. Tauri Events (All 7) ─────────────────────────────────────────
+// ── 5. Tauri Events (All 8) ─────────────────────────────────────────
 
 export const TAURI_EVENTS = {
   STATE_UPDATED: 'workspace://state-updated',
@@ -721,6 +721,7 @@ export const TAURI_EVENTS = {
   SCHEDULER_STATUS: 'scheduler://refresh-status',
   TRANSCRIBE_PROGRESS: 'benchmark://transcribe-progress',
   TRAY_NAVIGATE_ACCOUNT: 'tray://navigate-account',
+  TRAY_NAVIGATE: 'tray://navigate',
   SYSTEM_THEME_CHANGED: 'system://theme-changed',
 } as const;
 
@@ -763,6 +764,18 @@ export interface OpenAccountFromTrayInput {
   accountId?: string | null;
 }
 
+export interface TrayNavigateEvent {
+  tab: string;
+  brand: string | null;
+  day: string | null;
+}
+
+export interface OpenTabFromTrayInput {
+  tab: string;
+  brand?: string | null;
+  day?: string | null;
+}
+
 export interface SystemThemeChangedEvent {
   theme: 'light' | 'dark';
   source: string;
@@ -775,5 +788,6 @@ export interface TauriEventMap {
   [TAURI_EVENTS.SCHEDULER_STATUS]: SchedulerStatusSnapshot;
   [TAURI_EVENTS.TRANSCRIBE_PROGRESS]: TranscribeProgressEvent;
   [TAURI_EVENTS.TRAY_NAVIGATE_ACCOUNT]: TrayNavigateAccountEvent;
+  [TAURI_EVENTS.TRAY_NAVIGATE]: TrayNavigateEvent;
   [TAURI_EVENTS.SYSTEM_THEME_CHANGED]: SystemThemeChangedEvent;
 }

@@ -63,7 +63,7 @@ export function KeySetupPrompt({
       </div>
       <div className="sketch-banner-actions">
         <SketchButton
-          variant="primaryInk"
+          variant="quiet"
           size="sm"
           onClick={handleClick}
           data-testid={testId}

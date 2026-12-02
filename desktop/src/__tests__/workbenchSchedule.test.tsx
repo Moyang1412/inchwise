@@ -1,11 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tauriCore from '@tauri-apps/api/core';
 import * as tauriEvent from '@tauri-apps/api/event';
 import { InMemoryDesktopBridge, resetDefaultMockBridge } from '../api';
 import App from '../App';
 import { addDaysToCivilDay, getLocalTodayDay } from '../domain/followerTrends';
-import { buildCalendarData } from '../domain/publishCalendar';
+import {
+  buildCalendarData,
+  computePublishingCadence,
+  selectUnscheduledBenchmarks,
+} from '../domain/publishCalendar';
 import { PREFERENCE_KEYS } from '../state/preferences';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -273,5 +277,183 @@ describe('FI-14b SchedulePage & ScheduleModal', () => {
     const cal = buildCalendarData(snap, today.slice(0, 7), null, today);
     const ordered = cal.dayMap.get(today) ?? [];
     expect(ordered.map((e) => e.title)).toEqual(['最高播放爆款', '中播视频', '低播视频']);
+  });
+
+  it('Wave 3: computes brand-scoped streak & 5-day gap cadence and schedules unscheduled benchmark ideas via pool click or bench: drag-drop', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    const today = getLocalTodayDay();
+    const acc = (await bridge.invoke('create_account', {
+      input: { brand: '连更主号', platform: 'B站', displayName: '主号B站' },
+    })) as { id: string };
+
+    // Publish in current week, -7d, and -14d -> 3-week publishing streak, 0 scheduled in next 5 days -> gap notice
+    bridge.seedFollowerWorks(acc.id, [
+      {
+        id: 'w-wk-0',
+        title: '本周更新',
+        url: null,
+        publishedAt: `${today}T10:00:00Z`,
+        fetchedAt: `${today}T12:00:00Z`,
+        views: 12000,
+        likes: 500,
+        comments: 30,
+        shares: 10,
+        collects: 80,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'w-wk-1',
+        title: '上周更新',
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -7)}T10:00:00Z`,
+        fetchedAt: `${today}T12:00:00Z`,
+        views: 11000,
+        likes: 400,
+        comments: 20,
+        shares: 8,
+        collects: 60,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      {
+        id: 'w-wk-2',
+        title: '上上周更新',
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -14)}T10:00:00Z`,
+        fetchedAt: `${today}T12:00:00Z`,
+        views: 10000,
+        likes: 350,
+        comments: 15,
+        shares: 5,
+        collects: 50,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+
+    bridge.seedBenchmarkVideos([
+      {
+        id: 'bv-pool-1',
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1pool0001',
+        canonicalId: 'BV1pool0001',
+        author: '选题作者',
+        title: '已拆解待排选题A',
+        summaryText: '',
+        publishedAt: null,
+        views: 50000,
+        likes: 2000,
+        comments: 100,
+        shares: 50,
+        collects: 400,
+        durationSeconds: 90,
+        localVideoFilename: null,
+        coverFilename: null,
+        playbackUrl: null,
+        coverUrl: null,
+        fileSizeBytes: null,
+        downloadState: 'pending',
+        downloadError: null,
+        notes: '[00:03] 强反差开场钩子',
+        transcript: '',
+        aiBreakdown: '',
+        sourceBenchmarkAccountId: null,
+        addedAt: `${today}T08:00:00Z`,
+        updatedAt: `${today}T09:00:00Z`,
+      },
+      {
+        id: 'bv-pool-empty',
+        platform: '抖音',
+        sourceUrl: 'https://www.douyin.com/video/70001',
+        canonicalId: '70001',
+        author: '未拆解',
+        title: '没写笔记不进储备池',
+        summaryText: '',
+        publishedAt: null,
+        views: null,
+        likes: 100,
+        comments: 0,
+        shares: 0,
+        collects: 0,
+        durationSeconds: 30,
+        localVideoFilename: null,
+        coverFilename: null,
+        playbackUrl: null,
+        coverUrl: null,
+        fileSizeBytes: null,
+        downloadState: 'pending',
+        downloadError: null,
+        notes: '',
+        transcript: '',
+        aiBreakdown: '',
+        sourceBenchmarkAccountId: null,
+        addedAt: `${today}T08:00:00Z`,
+        updatedAt: `${today}T08:00:00Z`,
+      },
+    ]);
+
+    const snap = bridge.buildWorkspaceSnapshot();
+    const cadence = computePublishingCadence(snap, '连更主号', today);
+    expect(cadence.streakWeeks).toBe(3);
+    expect(cadence.hasFiveDayGap).toBe(true);
+    expect(computePublishingCadence(snap, '其他空品牌', today).streakWeeks).toBe(0);
+
+    const ideas = selectUnscheduledBenchmarks(snap);
+    expect(ideas).toHaveLength(1);
+    expect(ideas[0].videoId).toBe('bv-pool-1');
+
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+    localStorage.setItem(PREFERENCE_KEYS.activeTab, JSON.stringify('schedule'));
+
+    render(<App />);
+    expect(await screen.findByTestId('schedule-streak-pill')).toHaveTextContent('已连续更新 3 周');
+    expect(screen.getByTestId('schedule-gap-notice')).toBeInTheDocument();
+    expect(screen.getByTestId('schedule-idea-card-bv-pool-1')).toBeInTheDocument();
+
+    // Click "排入当天" on idea card opens prefilled ScheduleModal for selected day
+    fireEvent.click(screen.getByTestId('schedule-idea-quick-add-bv-pool-1'));
+    const modal = screen.getByTestId('schedule-modal-dialog');
+    expect(modal).toHaveAttribute('open');
+    expect(
+      (screen.getByTestId('schedule-title-input') as HTMLInputElement).value,
+    ).toBe('已拆解待排选题A');
+    fireEvent.click(within(modal).getByText('取消'));
+    await waitFor(() => {
+      expect(modal).not.toHaveAttribute('open');
+    });
+
+    // Drag-drop `bench:bv-pool-1` onto tomorrow cell -> opens prefilled ScheduleModal for tomorrow -> submit!
+    const tomorrow = addDaysToCivilDay(today, 1);
+    const targetCell = screen.getByTestId(`calendar-cell-${tomorrow}`);
+    fireEvent.drop(targetCell, {
+      dataTransfer: {
+        getData: (t: string) => (t === 'text/plain' ? 'bench:bv-pool-1' : ''),
+      },
+    });
+    expect(await screen.findByTestId('schedule-modal-dialog')).toHaveAttribute('open');
+    expect(
+      (screen.getByTestId('schedule-day-input') as HTMLInputElement).value,
+    ).toBe(tomorrow);
+    fireEvent.click(screen.getByTestId('schedule-modal-submit'));
+
+    await waitFor(() => {
+      expect(
+        bridge
+          .buildWorkspaceSnapshot()
+          .publishSchedules.some(
+            (s) => s.benchmarkVideoId === 'bv-pool-1' && s.scheduledDay === tomorrow,
+          ),
+      ).toBe(true);
+    });
+    // Once scheduled, idea disappears from unscheduled pool & 5-day gap notice clears!
+    await waitFor(() => {
+      expect(screen.queryByTestId('schedule-idea-card-bv-pool-1')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('schedule-gap-notice')).not.toBeInTheDocument();
+    });
   });
 });

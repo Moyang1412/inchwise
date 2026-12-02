@@ -365,4 +365,39 @@ describe('TodayPage (FI-12a) comprehensive behavior', () => {
     expect(cardA).toHaveTextContent('1,200');
     expect(cardA).not.toHaveTextContent('999');
   });
+
+  it('opens Creator Growth Bento Share Card modal and copies plain-text summary', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    await seedRichWorkspace(bridge);
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, {
+      clipboard: { writeText: writeTextSpy },
+    });
+
+    render(<App />);
+    const shareBtn = await screen.findByTestId('today-share-card-btn');
+    fireEvent.click(shareBtn);
+
+    const modal = await screen.findByTestId('today-share-card-modal');
+    expect(modal).toHaveAttribute('open');
+    const preview = screen.getByTestId('today-share-bento-preview');
+    expect(preview).toHaveTextContent('积微主号 等 2 个频道 · 全平台总粉丝');
+    expect(preview).not.toHaveTextContent('积微 Inchwise · 全平台总粉丝');
+    expect(preview).toHaveTextContent('2.08 万');
+    expect(preview).toHaveTextContent('B站');
+
+    fireEvent.click(screen.getByTestId('today-share-copy-text-btn'));
+    await waitFor(() => {
+      expect(writeTextSpy).toHaveBeenCalledWith(
+        expect.stringContaining('【积微主号 等 2 个频道 · 增长战报】'),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('today-share-close-btn'));
+    await waitFor(() => {
+      expect(modal).not.toHaveAttribute('open');
+    });
+  });
 });

@@ -144,7 +144,10 @@ export function AccountWorksCard({
               </thead>
               <tbody>
                 {visibleWorks.map((work) => {
-                  const showCover = Boolean(work.coverUrl) && !failedCovers.has(work.id);
+                  const showCover =
+                    Boolean(work.coverUrl) &&
+                    !work.coverUrl?.startsWith('data:image/svg+xml') &&
+                    !failedCovers.has(work.id);
                   const pubDay = work.publishedAt ? work.publishedAt.slice(0, 10) : null;
                   return (
                     <tr

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   addBenchmarkVideo,
   checkLocalEnvironment,
@@ -44,7 +44,8 @@ import {
   formatClock,
   formatTimestampToken,
 } from '../domain/benchmark';
-import { getLocalTodayDay } from '../domain/followerTrends';
+import { addDaysToCivilDay, getLocalTodayDay } from '../domain/followerTrends';
+import { isMacOverlayRuntime } from '../hooks/useDesktopWindowPolish';
 import { isEditableElement, useNavigation } from '../state/navigation';
 import { useSchedulePrefill } from '../state/workbenchDraft';
 import { useWorkspace } from '../state/workspace';
@@ -98,7 +99,10 @@ export function BenchmarkPage() {
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [studyTab, setStudyTab] = useState<StudyTab>('notes');
   const [focusMode, setFocusMode] = useState(false);
+  const [theaterMode, setTheaterMode] = useState(false);
   const [playbackTime, setPlaybackTime] = useState(0);
+  const [stageDuration, setStageDuration] = useState(0);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
 
   const [notesDraft, setNotesDraft] = useState('');
   const [saveStatus, setSaveStatus] = useState<StudySaveStatus>('idle');
@@ -248,6 +252,44 @@ export function BenchmarkPage() {
       allVideos.find((v) => v.id === selectedVideoId) ?? filteredVideos[0] ?? null,
     [allVideos, filteredVideos, selectedVideoId],
   );
+
+  const macOverlay = isMacOverlayRuntime();
+  const isTheaterActive = theaterMode && sidebarTab === 'videos' && Boolean(selectedVideo);
+
+  useEffect(() => {
+    if (!selectedVideo || sidebarTab !== 'videos' || activeTab !== 'benchmarks') {
+      setTheaterMode(false);
+    }
+  }, [selectedVideo, sidebarTab, activeTab]);
+
+  useLayoutEffect(() => {
+    if (isTheaterActive) {
+      document.documentElement.dataset.benchmarkTheater = 'true';
+    } else {
+      delete document.documentElement.dataset.benchmarkTheater;
+    }
+    return () => {
+      delete document.documentElement.dataset.benchmarkTheater;
+    };
+  }, [isTheaterActive]);
+
+  useEffect(() => {
+    if (!theaterMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        document.querySelector(
+          'dialog[open], .wb-director-popover, .wb-selection-toolbar',
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setTheaterMode(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [theaterMode]);
 
   const selectedAccount = useMemo(
     () =>
@@ -549,6 +591,30 @@ export function BenchmarkPage() {
     [selectedVideo?.durationSeconds],
   );
 
+  const handleCreateScheduleFromSnippet = useCallback(
+    (hookText: string, clockLabel: string | null) => {
+      if (!selectedVideo) return;
+      const cleanHook = hookText.trim();
+      if (!cleanHook) return;
+      const prefix = clockLabel ? `[${clockLabel}] ` : '';
+      setSchedulePrefill({
+        title: cleanHook.length > 32 ? `${cleanHook.slice(0, 32)}…` : cleanHook,
+        platforms: [normalizePlatformName(selectedVideo.platform)],
+        notes: [
+          `【开头钩子摘录】${prefix}「${cleanHook}」`,
+          `来源对标：${fallbackBenchmarkTitle(selectedVideo)}`,
+          selectedVideo.sourceUrl.trim() ? `参考链接：${selectedVideo.sourceUrl.trim()}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        benchmarkVideoId: selectedVideo.id,
+        scheduledDay: addDaysToCivilDay(todayDay, 2),
+      });
+      navigateTo({ tab: 'schedule' });
+    },
+    [selectedVideo, setSchedulePrefill, todayDay, navigateTo],
+  );
+
   const handleConvertToSchedule = async () => {
     if (!selectedVideo) return;
     if (dirtyRef.current || saveStatus === 'error') {
@@ -655,6 +721,7 @@ export function BenchmarkPage() {
     <section
       className="wb-studio-page wb-split-studio"
       data-focus-mode={focusMode && sidebarTab === 'videos' && Boolean(selectedVideo) ? 'true' : 'false'}
+      data-theater-mode={isTheaterActive ? 'true' : 'false'}
       style={{ '--wb-left-pane-width': `${listPane.width}px` } as CSSProperties}
       aria-labelledby="benchmark-page-title"
       data-testid="benchmark-page"
@@ -671,7 +738,6 @@ export function BenchmarkPage() {
                 type="button"
                 role="tab"
                 aria-selected={sidebarTab === 'videos'}
-                aria-pressed={sidebarTab === 'videos'}
                 className="sketch-segmented-btn tabular-nums"
                 style={{ flex: 1 }}
                 onClick={() => void handleSidebarTabChange('videos')}
@@ -683,7 +749,6 @@ export function BenchmarkPage() {
                 type="button"
                 role="tab"
                 aria-selected={sidebarTab === 'bloggers'}
-                aria-pressed={sidebarTab === 'bloggers'}
                 className="sketch-segmented-btn tabular-nums"
                 style={{ flex: 1 }}
                 onClick={() => void handleSidebarTabChange('bloggers')}
@@ -711,7 +776,7 @@ export function BenchmarkPage() {
               />
               <SketchButton
                 type="submit"
-                variant="primaryInk"
+                variant={sidebarTab === 'videos' && !selectedVideo ? 'primaryInk' : 'quiet'}
                 size="sm"
                 disabled={quickAdding || !quickLinkInput.trim()}
                 data-testid="benchmark-quick-add-btn"
@@ -753,7 +818,7 @@ export function BenchmarkPage() {
           {sidebarTab === 'bloggers' ? (
             <div className="wb-toolbar-row">
               <SketchButton
-                variant="primaryInk"
+                variant="quiet"
                 size="sm"
                 onClick={() => setAccountModalOpen(true)}
                 data-testid="benchmark-add-blogger-btn"
@@ -788,11 +853,23 @@ export function BenchmarkPage() {
           {sidebarTab === 'videos' ? (
             filteredVideos.length === 0 ? (
               <div style={{ padding: '16px 8px' }}>
-                <LineArtEmptyState
-                  art="works"
-                  title="拉片库还是空的"
-                  subtitle="在上方粘贴视频链接，或先添加对标博主抓取代表作。"
-                />
+                {allVideos.length > 0 && platformFilter !== '全部平台' ? (
+                  <LineArtEmptyState
+                    art="works"
+                    title={`${platformFilter} 下暂无拉片视频`}
+                    subtitle="换个平台筛选，或切回全部平台查看已有拉片记录。"
+                    action={{
+                      label: '查看全部平台',
+                      onClick: () => setPlatformFilter('全部平台'),
+                    }}
+                  />
+                ) : (
+                  <LineArtEmptyState
+                    art="works"
+                    title="拉片库还是空的"
+                    subtitle="在上方粘贴视频链接，或先添加对标博主抓取代表作。"
+                  />
+                )}
               </div>
             ) : (
               filteredVideos.map((v) => {
@@ -842,16 +919,28 @@ export function BenchmarkPage() {
             )
           ) : filteredAccounts.length === 0 ? (
             <div style={{ padding: '16px 8px' }}>
-              <LineArtEmptyState
-                art="works"
-                title="还没有对标博主"
-                subtitle="添加同赛道优质创作者，持续追踪粉丝增长与爆款作品。"
-                action={{
-                  label: '添加对标博主',
-                  onClick: () => setAccountModalOpen(true),
-                  prominent: true,
-                }}
-              />
+              {allAccounts.length > 0 && platformFilter !== '全部平台' ? (
+                <LineArtEmptyState
+                  art="works"
+                  title={`${platformFilter} 下暂无对标博主`}
+                  subtitle="切回全部平台即可查看其他已关注的创作者。"
+                  action={{
+                    label: '查看全部平台',
+                    onClick: () => setPlatformFilter('全部平台'),
+                  }}
+                />
+              ) : (
+                <LineArtEmptyState
+                  art="works"
+                  title="还没有对标博主"
+                  subtitle="添加同赛道优质创作者，持续追踪粉丝增长与爆款作品。"
+                  action={{
+                    label: '添加对标博主',
+                    onClick: () => setAccountModalOpen(true),
+                    prominent: true,
+                  }}
+                />
+              )}
             </div>
           ) : (
             filteredAccounts.map((acc) => {
@@ -917,6 +1006,8 @@ export function BenchmarkPage() {
         selectedVideo ? (
           <section
             className="wb-benchmark-studio-right"
+            data-theater-mode={isTheaterActive ? 'true' : 'false'}
+            data-mac-overlay={macOverlay ? 'true' : 'false'}
             aria-label="对标视频拆解台"
             data-testid="benchmark-video-detail"
           >
@@ -929,7 +1020,7 @@ export function BenchmarkPage() {
                     style={{
                       margin: 0,
                       fontSize: '15.5px',
-                      fontWeight: 700,
+                      fontWeight: 600,
                       lineHeight: 1.35,
                       flex: '1 1 200px',
                     }}
@@ -938,28 +1029,50 @@ export function BenchmarkPage() {
                     {fallbackBenchmarkTitle(selectedVideo)}
                   </h2>
                   <div className="wb-inline-actions">
-                    {focusMode ? (
+                    {theaterMode ? (
                       <SketchButton
-                        variant="quiet"
+                        variant="primaryInk"
                         size="sm"
-                        onClick={() => setFocusMode(false)}
-                        data-testid="benchmark-expand-list-btn"
+                        onClick={() => setTheaterMode(false)}
+                        data-testid="benchmark-theater-exit-btn"
                       >
-                        ◫ 展开列表
+                        退出放大 (Esc)
                       </SketchButton>
                     ) : (
-                      <SketchButton
-                        variant="quiet"
-                        size="sm"
-                        aria-pressed={focusMode}
-                        onClick={() => setFocusMode(true)}
-                        data-testid="benchmark-focus-toggle"
-                      >
-                        专注拉片
-                      </SketchButton>
+                      <>
+                        {focusMode ? (
+                          <SketchButton
+                            variant="quiet"
+                            size="sm"
+                            onClick={() => setFocusMode(false)}
+                            data-testid="benchmark-expand-list-btn"
+                          >
+                            ◫ 展开列表
+                          </SketchButton>
+                        ) : (
+                          <SketchButton
+                            variant="quiet"
+                            size="sm"
+                            aria-pressed={focusMode}
+                            onClick={() => setFocusMode(true)}
+                            data-testid="benchmark-focus-toggle"
+                          >
+                            专注拉片
+                          </SketchButton>
+                        )}
+                        <SketchButton
+                          variant="quiet"
+                          size="sm"
+                          onClick={() => setTheaterMode(true)}
+                          title="放大视频并保留右侧打点与笔记区"
+                          data-testid="benchmark-theater-enter-btn"
+                        >
+                          放大拉片
+                        </SketchButton>
+                      </>
                     )}
                     <SketchButton
-                      variant="primaryInk"
+                      variant="quiet"
                       size="sm"
                       onClick={() => void handleConvertToSchedule()}
                       data-testid="benchmark-convert-schedule-btn"
@@ -980,6 +1093,7 @@ export function BenchmarkPage() {
                     <SketchButton
                       variant="inline"
                       size="sm"
+                      style={{ color: 'var(--sketch-ink-muted)' }}
                       onClick={() => setConfirmDeleteVideo(true)}
                       data-testid="benchmark-delete-video-btn"
                     >
@@ -997,7 +1111,7 @@ export function BenchmarkPage() {
                       <span>删除该对标视频记录（同时清理本地缓存视频与笔记）？</span>
                       <div className="wb-inline-actions">
                         <SketchButton
-                          variant="primaryInk"
+                          variant="quiet"
                           size="sm"
                           onClick={() => void handleDeleteVideo()}
                           data-testid="benchmark-confirm-delete-video-btn"
@@ -1044,9 +1158,13 @@ export function BenchmarkPage() {
                   !accountModalOpen &&
                   !isSetupWizardOpen
                 }
+                theaterMode={theaterMode}
+                onToggleTheaterMode={() => setTheaterMode((v) => !v)}
+                onDurationChange={setStageDuration}
                 onInsertTimestamp={handleInsertTimestamp}
                 onSeekToSeconds={handleSeekToSeconds}
                 onTimeChange={setPlaybackTime}
+                onPlayingChange={setIsVideoPlaying}
                 onClearDownloadProgress={(videoId) => {
                   setDownloadProgressMap((prev) => {
                     if (!(videoId in prev)) return prev;
@@ -1093,6 +1211,9 @@ export function BenchmarkPage() {
                   aiConfigured={aiConfigured}
                   transcribeProgress={transcribeProgressMap[selectedVideo.id] ?? null}
                   currentTime={playbackTime}
+                  mediaDuration={stageDuration > 0 ? stageDuration : selectedVideo.durationSeconds}
+                  isPlaying={isVideoPlaying}
+                  onCreateScheduleFromSnippet={handleCreateScheduleFromSnippet}
                 />
               </div>
             </div>

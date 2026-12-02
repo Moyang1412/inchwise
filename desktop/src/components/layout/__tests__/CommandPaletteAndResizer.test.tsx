@@ -3,6 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tauriCore from '@tauri-apps/api/core';
 import * as tauriEvent from '@tauri-apps/api/event';
 import { InMemoryDesktopBridge, resetDefaultMockBridge } from '../../../api';
+import {
+  RECENT_PALETTE_STORAGE_KEY,
+  parseChineseNumberSync,
+  parsePaletteCommand,
+  parseRelativeDateSync,
+} from '../../../domain/commandParser';
+import { addDaysToCivilDay, getLocalTodayDay } from '../../../domain/followerTrends';
 import { PREFERENCE_KEYS } from '../../../state/preferences';
 import App from '../../../App';
 
@@ -110,5 +117,142 @@ describe('CommandPalette (⌘K) & Resizable Split Shell', () => {
     const urlAction = await screen.findByTestId('palette-item-quick-add-url');
     expect(urlAction).toHaveTextContent('https://v.douyin.com/iRNB2X9/');
     expect(urlAction).not.toHaveTextContent('https://a/b');
+  });
+
+  it('Wave 3: disambiguates multi-account 记粉/jf with followersRaw + global toast, creates 排期/pq, opens 战报, and validates recent LRU', async () => {
+    const today = getLocalTodayDay();
+    const tomorrow = addDaysToCivilDay(today, 1);
+
+    expect(parseChineseNumberSync('1.28万')).toBe(12800);
+    expect(parseChineseNumberSync('8.5k')).toBe(8500);
+    expect(parseChineseNumberSync('-10')).toBeNull();
+    expect(parseRelativeDateSync('明天', today)?.day).toBe(tomorrow);
+    expect(parseRelativeDateSync('后天', today)?.day).toBe(addDaysToCivilDay(today, 2));
+
+    const bridge = new InMemoryDesktopBridge();
+    const acc1 = (await bridge.invoke('create_account', {
+      input: { brand: '品牌甲', platform: 'B站', displayName: '甲号B站' },
+    })) as { id: string };
+    const acc2 = (await bridge.invoke('create_account', {
+      input: { brand: '品牌乙', platform: 'B站', displayName: '乙号B站' },
+    })) as { id: string };
+    // Seed 1 valid recent account + 1 stale deleted account ID in localStorage LRU
+    localStorage.setItem(
+      RECENT_PALETTE_STORAGE_KEY,
+      JSON.stringify([
+        { kind: 'account', id: 'deleted-stale-id' },
+        { kind: 'account', id: acc2.id },
+      ]),
+    );
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+    await screen.findByTestId('runtime-status');
+
+    // Open ⌘K with empty query -> validated recent LRU shows acc2 and omits stale ID
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    expect(await screen.findByTestId(`palette-item-recent-acc-${acc2.id}`)).toBeInTheDocument();
+    expect(screen.queryByTestId('palette-item-recent-acc-deleted-stale-id')).not.toBeInTheDocument();
+
+    // Multi-account disambiguation: `记粉 B站 1.28万` must show BOTH B站 accounts!
+    const input = screen.getByTestId('command-palette-input');
+    fireEvent.change(input, { target: { value: '记粉 B站 1.28万' } });
+    expect(await screen.findByTestId(`palette-item-cmd-jf-${acc1.id}`)).toBeInTheDocument();
+    const secondOpt = screen.getByTestId(`palette-item-cmd-jf-${acc2.id}`);
+    expect(secondOpt).toHaveTextContent('12,800');
+
+    // Picking second account records snapshot ONLY on acc2 + fires global toast
+    fireEvent.click(secondOpt);
+    await waitFor(() => {
+      expect(screen.getByTestId('global-toast-success')).toHaveTextContent('12,800');
+    });
+    const snaps = bridge.buildWorkspaceSnapshot().accountSnapshots;
+    expect(snaps.some((s) => s.accountId === acc2.id && s.followers === 12800)).toBe(true);
+    expect(snaps.some((s) => s.accountId === acc1.id)).toBe(false);
+
+    // Parameterized schedule creation: `排期 明天 为什么90%的人剪辑太慢`
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    fireEvent.change(screen.getByTestId('command-palette-input'), {
+      target: { value: '排期 明天 为什么90%的人剪辑太慢' },
+    });
+    const pqDirect = await screen.findByTestId('palette-item-cmd-pq-direct');
+    expect(pqDirect).toHaveTextContent(tomorrow);
+    fireEvent.click(pqDirect);
+    await waitFor(() => {
+      expect(
+        bridge
+          .buildWorkspaceSnapshot()
+          .publishSchedules.some(
+            (s) => s.title === '为什么90%的人剪辑太慢' && s.scheduledDay === tomorrow,
+          ),
+      ).toBe(true);
+    });
+
+    // `战报` opens TodayShareCardModal reliably even when triggered from Schedule tab (TodayPage unmounted!)
+    fireEvent.click(screen.getByTestId('nav-item-schedule'));
+    expect(await screen.findByTestId('schedule-page')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    fireEvent.change(screen.getByTestId('command-palette-input'), {
+      target: { value: '战报' },
+    });
+    fireEvent.click(await screen.findByTestId('palette-item-cmd-open-share-card'));
+    await waitFor(() => {
+      expect(screen.getByTestId('today-share-card-modal')).toHaveAttribute('open');
+    });
+  });
+
+  it('handles commandParser edge cases: space before unit, negative/overflow numbers, year-end MM-DD rollover, and emoji titles', () => {
+    const sampleAccounts = [
+      {
+        id: 'a1',
+        brand: '主品牌',
+        platform: 'B站',
+        displayName: '同名主号',
+        url: '',
+        avatarUrl: null,
+        notes: '',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'a2',
+        brand: '副品牌',
+        platform: 'B站',
+        displayName: '同名主号',
+        url: '',
+        avatarUrl: null,
+        notes: '',
+        enabled: true,
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    // Space before unit: `记粉 B站 1.28 万` -> still lists BOTH duplicate-displayName accounts
+    const spaced = parsePaletteCommand('记粉 B站 1.28 万', sampleAccounts, '2026-12-28');
+    expect(spaced?.kind).toBe('recordFollowers');
+    if (spaced?.kind === 'recordFollowers') {
+      expect(spaced.previewCount).toBe(12800);
+      expect(spaced.followersRaw).toBe('1.28万');
+      expect(spaced.candidates).toHaveLength(2);
+    }
+
+    // Negative / overflow follower counts rejected
+    expect(parseChineseNumberSync('-500')).toBeNull();
+    expect(parseChineseNumberSync('9999999999999999')).toBeNull();
+
+    // Year-end MM-DD rollover: typing 01-05 on 2026-12-28 rolls forward to 2027-01-05
+    expect(parseRelativeDateSync('01-05', '2026-12-28')?.day).toBe('2027-01-05');
+    expect(parseRelativeDateSync('1月5日', '2026-12-28')?.day).toBe('2027-01-05');
+
+    // Non-BMP emoji schedule title preserved intact
+    const emojiCmd = parsePaletteCommand('排期 01-05 🚀 2026 创作者工具栈', sampleAccounts, '2026-12-28');
+    expect(emojiCmd).toMatchObject({
+      kind: 'createSchedule',
+      scheduledDay: '2027-01-05',
+      title: '🚀 2026 创作者工具栈',
+      incompleteHint: null,
+    });
   });
 });
