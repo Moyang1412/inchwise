@@ -1145,14 +1145,38 @@ describe('FI-14a ReviewPage & domain logic', () => {
       expect(screen.getByTestId('review-row-scroll-w-0')).toHaveAttribute('data-selected', 'true');
     });
 
-    // Scroll down the list and verify scrollTop stays at 600 and virtual window advances
-    list.scrollTop = 600;
+    // Small intra-row scroll stays stable without snapping back or churning rendered rows
+    const initialRowTestIds = Array.from(list.querySelectorAll('.wb-list-row')).map((el) =>
+      el.getAttribute('data-testid'),
+    );
+    list.scrollTop = 10;
+    fireEvent.scroll(list);
+    expect(list.scrollTop).toBe(10);
+    expect(
+      Array.from(list.querySelectorAll('.wb-list-row')).map((el) =>
+        el.getAttribute('data-testid'),
+      ),
+    ).toEqual(initialRowTestIds);
+
+    // Scroll down past overscan and verify scrollTop stays and virtual window advances
+    list.scrollTop = 2000;
     fireEvent.scroll(list);
 
     await waitFor(() => {
       expect(screen.queryByTestId('review-row-scroll-w-0')).toBeNull();
     });
-    expect(list.scrollTop).toBe(600);
+    expect(list.scrollTop).toBe(2000);
+
+    // Large drag to later section renders corresponding tail/mid-tail items cleanly
+    list.scrollTop = 5000;
+    fireEvent.scroll(list);
+    await waitFor(() => {
+      expect(screen.getByTestId('review-row-scroll-w-55')).toBeInTheDocument();
+    });
+    expect(list.scrollTop).toBe(5000);
+    const tailRenderedCount = list.querySelectorAll('.wb-list-row').length;
+    expect(tailRenderedCount).toBeGreaterThan(0);
+    expect(tailRenderedCount).toBeLessThan(45);
 
     // Keyboard navigation still advances selection
     fireEvent.keyDown(window, { key: 'j' });

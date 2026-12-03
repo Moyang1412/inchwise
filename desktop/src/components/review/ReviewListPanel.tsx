@@ -15,6 +15,10 @@ import {
   type ReviewWorkItem,
 } from '../../domain/workReview';
 
+const VIRTUAL_HEADER_HEIGHT = 28;
+const VIRTUAL_WORK_HEIGHT = 82;
+const VIRTUAL_ITEM_GAP = 5;
+
 export interface ReviewListPanelProps {
   brandWorks: ReviewWorkItem[];
   filteredWorks: ReviewWorkItem[];
@@ -118,15 +122,17 @@ export function ReviewListPanel({
   }, [groupedByDay, shouldVirtualize]);
 
   const getFlatItemHeight = useCallback(
-    (index: number) => (flatEntries[index]?.kind === 'header' ? 28 : 62),
+    (index: number) =>
+      (flatEntries[index]?.kind === 'header' ? VIRTUAL_HEADER_HEIGHT : VIRTUAL_WORK_HEIGHT) +
+      VIRTUAL_ITEM_GAP,
     [flatEntries],
   );
 
   const virtualList = useVirtualList({
     count: flatEntries.length,
-    estimateItemHeight: 58,
+    estimateItemHeight: VIRTUAL_WORK_HEIGHT + VIRTUAL_ITEM_GAP,
     getItemHeight: getFlatItemHeight,
-    overscan: 8,
+    overscan: 12,
     enabled: shouldVirtualize,
   });
 
@@ -368,7 +374,7 @@ export function ReviewListPanel({
             </div>
           )
         ) : virtualList.enabled ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
             {virtualList.paddingTop > 0 ? (
               <div style={{ height: virtualList.paddingTop, flexShrink: 0 }} aria-hidden="true" />
             ) : null}
@@ -377,7 +383,16 @@ export function ReviewListPanel({
               .map((entry) => {
                 if (entry.kind === 'header') {
                   return (
-                    <div key={entry.key} className="wb-day-group-label">
+                    <div
+                      key={entry.key}
+                      className="wb-day-group-label"
+                      style={{
+                        height: VIRTUAL_HEADER_HEIGHT,
+                        marginBottom: VIRTUAL_ITEM_GAP,
+                        boxSizing: 'border-box',
+                        flexShrink: 0,
+                      }}
+                    >
                       {entry.label}
                     </div>
                   );
@@ -397,6 +412,12 @@ export function ReviewListPanel({
                     key={work.id}
                     type="button"
                     className="wb-list-row"
+                    style={{
+                      height: VIRTUAL_WORK_HEIGHT,
+                      marginBottom: VIRTUAL_ITEM_GAP,
+                      boxSizing: 'border-box',
+                      flexShrink: 0,
+                    }}
                     data-selected={isSelected ? 'true' : 'false'}
                     data-testid={`review-row-${work.rawWorkId}`}
                     onClick={() => onSelectWork(work)}

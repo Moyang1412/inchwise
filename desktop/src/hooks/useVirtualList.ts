@@ -37,6 +37,30 @@ function findIndexForOffset(offsets: Float64Array, count: number, offset: number
   return Math.max(0, Math.min(count - 1, lo));
 }
 
+interface VirtualRange {
+  startIndex: number;
+  endIndex: number;
+}
+
+function computeRange(
+  offsets: Float64Array,
+  count: number,
+  scrollTop: number,
+  effectiveHeight: number,
+  overscan: number,
+): VirtualRange {
+  if (count <= 0) {
+    return { startIndex: 0, endIndex: -1 };
+  }
+  const safeTop = Math.max(0, scrollTop);
+  const rawStart = findIndexForOffset(offsets, count, safeTop);
+  const rawEnd = findIndexForOffset(offsets, count, safeTop + Math.max(1, effectiveHeight));
+  return {
+    startIndex: Math.max(0, rawStart - overscan),
+    endIndex: Math.min(count - 1, rawEnd + overscan),
+  };
+}
+
 export function useVirtualList({
   count,
   estimateItemHeight,
@@ -46,7 +70,6 @@ export function useVirtualList({
   fallbackViewportHeight = 640,
 }: UseVirtualListOptions): UseVirtualListResult {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(fallbackViewportHeight);
   const scrollTopRef = useRef(0);
   const viewportHeightRef = useRef(fallbackViewportHeight);
@@ -64,6 +87,12 @@ export function useVirtualList({
     return arr;
   }, [count, enabled, estimateItemHeight, getItemHeight]);
 
+  const [range, setRange] = useState<VirtualRange>(() =>
+    enabled && count > 0
+      ? computeRange(offsets, count, 0, fallbackViewportHeight, overscan)
+      : { startIndex: 0, endIndex: Math.max(-1, count - 1) },
+  );
+
   useEffect(() => {
     const el = containerRef.current;
     if (!enabled || !el) return;
@@ -71,7 +100,7 @@ export function useVirtualList({
       const measured = el.clientHeight;
       const nextHeight = measured > 0 ? measured : fallbackViewportHeight;
       viewportHeightRef.current = nextHeight;
-      setViewportHeight(nextHeight);
+      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
     };
     syncSize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -83,12 +112,37 @@ export function useVirtualList({
     return () => window.removeEventListener('resize', syncSize);
   }, [enabled, fallbackViewportHeight]);
 
+  useEffect(() => {
+    if (!enabled || count <= 0) {
+      const next: VirtualRange = { startIndex: 0, endIndex: Math.max(-1, count - 1) };
+      setRange((prev) =>
+        prev.startIndex === next.startIndex && prev.endIndex === next.endIndex ? prev : next,
+      );
+      return;
+    }
+    const el = containerRef.current;
+    if (el) {
+      scrollTopRef.current = el.scrollTop;
+    }
+    const effectiveHeight = viewportHeight > 0 ? viewportHeight : fallbackViewportHeight;
+    const next = computeRange(offsets, count, scrollTopRef.current, effectiveHeight, overscan);
+    setRange((prev) =>
+      prev.startIndex === next.startIndex && prev.endIndex === next.endIndex ? prev : next,
+    );
+  }, [enabled, count, offsets, viewportHeight, fallbackViewportHeight, overscan]);
+
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
-    if (!el || !enabled) return;
-    scrollTopRef.current = el.scrollTop;
-    setScrollTop(el.scrollTop);
-  }, [enabled]);
+    if (!el || !enabled || count <= 0) return;
+    const nextScrollTop = el.scrollTop;
+    scrollTopRef.current = nextScrollTop;
+    const effectiveHeight =
+      (el.clientHeight > 0 ? el.clientHeight : viewportHeightRef.current) || fallbackViewportHeight;
+    const next = computeRange(offsets, count, nextScrollTop, effectiveHeight, overscan);
+    setRange((prev) =>
+      prev.startIndex === next.startIndex && prev.endIndex === next.endIndex ? prev : next,
+    );
+  }, [enabled, count, offsets, fallbackViewportHeight, overscan]);
 
   const totalHeight = enabled && count > 0 ? offsets[count] : 0;
 
@@ -99,10 +153,12 @@ export function useVirtualList({
 
   if (enabled && count > 0) {
     const effectiveHeight = viewportHeight > 0 ? viewportHeight : fallbackViewportHeight;
-    const rawStart = findIndexForOffset(offsets, count, Math.max(0, scrollTop));
-    const rawEnd = findIndexForOffset(offsets, count, Math.max(0, scrollTop + effectiveHeight));
-    startIndex = Math.max(0, rawStart - overscan);
-    endIndex = Math.min(count - 1, rawEnd + overscan);
+    const hasValidRange = range.endIndex >= range.startIndex && range.startIndex < count;
+    const activeRange = hasValidRange
+      ? range
+      : computeRange(offsets, count, scrollTopRef.current, effectiveHeight, overscan);
+    startIndex = Math.max(0, Math.min(count - 1, activeRange.startIndex));
+    endIndex = Math.max(startIndex, Math.min(count - 1, activeRange.endIndex));
     paddingTop = offsets[startIndex];
     paddingBottom = Math.max(0, totalHeight - offsets[endIndex + 1]);
   }
@@ -134,10 +190,13 @@ export function useVirtualList({
           el.scrollTop = nextTop;
         }
         scrollTopRef.current = nextTop;
-        setScrollTop(nextTop);
+        const next = computeRange(offsets, count, nextTop, viewH, overscan);
+        setRange((prev) =>
+          prev.startIndex === next.startIndex && prev.endIndex === next.endIndex ? prev : next,
+        );
       }
     },
-    [count, enabled, fallbackViewportHeight, offsets],
+    [count, enabled, fallbackViewportHeight, offsets, overscan],
   );
 
   return {

@@ -172,6 +172,7 @@ export function CachedMediaImage({
       className={className}
       style={style}
       loading={loading}
+      decoding="async"
       referrerPolicy={referrerPolicy}
       data-testid={testId}
       onError={() => {
