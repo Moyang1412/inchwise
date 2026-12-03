@@ -6,11 +6,39 @@ use super::numeric::format_iso_utc_seconds;
 use super::{StateError, WorkspacePaths};
 use chrono::Utc;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+const AUTOSAVE_BACKUP_MIN_INTERVAL: Duration = Duration::from_secs(60);
+
+fn is_throttled_autosave_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "save_work_review" | "update_benchmark_video" | "update_publish_schedule"
+    )
+}
+
+fn should_create_backup_now(paths: &WorkspacePaths, reason: &str) -> bool {
+    static LAST_BACKUP_AT: OnceLock<Mutex<HashMap<PathBuf, Instant>>> = OnceLock::new();
+    let map_mutex = LAST_BACKUP_AT.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = Instant::now();
+    if let Ok(mut guard) = map_mutex.lock() {
+        if is_throttled_autosave_reason(reason) {
+            if let Some(prev) = guard.get(&paths.root_dir) {
+                if now.saturating_duration_since(*prev) < AUTOSAVE_BACKUP_MIN_INTERVAL {
+                    return false;
+                }
+            }
+        }
+        guard.insert(paths.root_dir.clone(), now);
+    }
+    true
+}
 
 pub(crate) fn ensure_dir_0700(dir: &Path) -> Result<(), StateError> {
     std::fs::create_dir_all(dir).map_err(|err| {
@@ -504,13 +532,19 @@ pub(crate) fn persist_state(
     next_state.snapshot.revision = revision;
     next_state.snapshot.hash = after_hash.clone();
 
-    let mut data = serde_json::to_vec_pretty(&Value::Object(next_state.raw.clone()))
+    let mut data = serde_json::to_vec_pretty(&next_state.raw)
         .map_err(|err| StateError::Io(format!("unable to serialize state JSON: {err}")))?;
     data.push(b'\n');
 
-    if args.recovery_base_hash.is_none() && paths.state_file.exists() {
+    let did_create_backup = if args.recovery_base_hash.is_none()
+        && paths.state_file.exists()
+        && should_create_backup_now(paths, args.reason)
+    {
         let _ = create_backup(paths)?;
-    }
+        true
+    } else {
+        false
+    };
 
     let event = json!({
         "id": format!("native-event:{}", Uuid::new_v4().hyphenated()),
@@ -583,6 +617,33 @@ pub(crate) fn persist_state(
         }
     }
 
-    let _ = prune_backups(paths);
+    if did_create_backup {
+        let _ = prune_backups(paths);
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn autosave_backup_throttling_limits_rapid_saves_for_same_workspace() {
+        let dir = tempdir().unwrap();
+        let paths = WorkspacePaths::new(dir.path());
+
+        assert!(is_throttled_autosave_reason("save_work_review"));
+        assert!(is_throttled_autosave_reason("update_benchmark_video"));
+        assert!(is_throttled_autosave_reason("update_publish_schedule"));
+        assert!(!is_throttled_autosave_reason("create_account"));
+
+        // First autosave for this root creates a backup, immediate repeat is throttled
+        assert!(should_create_backup_now(&paths, "save_work_review"));
+        assert!(!should_create_backup_now(&paths, "save_work_review"));
+        assert!(!should_create_backup_now(&paths, "update_publish_schedule"));
+
+        // Non-throttled structural mutation always takes a backup
+        assert!(should_create_backup_now(&paths, "create_account"));
+    }
 }

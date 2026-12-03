@@ -8,9 +8,11 @@ import {
   type RefreshMode,
 } from '../api';
 import { sidecarCollect } from '../api/sidecar';
+import { createPreloadableLazy } from '../hooks/usePreloadableLazy';
 import {
   addDaysToCivilDay,
   buildPublishedWorks,
+  computeBrandTodayFollowersSummary,
   computeFollowerMilestone,
   computeFollowerTrend,
   computeSystemHealth,
@@ -19,16 +21,18 @@ import {
   formatMonthDay,
   formatUpdateTimeLabel,
   getLocalTodayDay,
-  getSnapshotTrendIndex,
 } from '../domain/followerTrends';
-import {
-  FollowerGrowthChart,
-  FollowerMilestoneBar,
-  PlatformCardGrid,
-  RecentWorksGrid,
-  SystemHealthBar,
-  TodayShareCardModal,
-} from '../components/today';
+import { computeGoldenRadarItems } from '../domain/workReview';
+import { FollowerGrowthChart } from '../components/today/FollowerGrowthChart';
+import { FollowerMilestoneBar } from '../components/today/FollowerMilestoneBar';
+import { PlatformCardGrid } from '../components/today/PlatformCardGrid';
+import { RecentWorksGrid } from '../components/today/RecentWorksGrid';
+import { SystemHealthBar } from '../components/today/SystemHealthBar';
+
+const todayShareCardLazy = createPreloadableLazy(() =>
+  import('../components/today/TodayShareCardModal').then((m) => m.TodayShareCardModal),
+);
+const LazyTodayShareCardModal = todayShareCardLazy.Component;
 import {
   API_SUPPORTED_PLATFORMS,
   NO_PUBLIC_VIEWS_PLATFORMS,
@@ -53,6 +57,32 @@ import { REFRESH_REQUEST_EVENT } from '../hooks/useDesktopWindowPolish';
 let cachedEnvReport: LocalEnvironmentReportDto | null = null;
 
 export const OPEN_SHARE_CARD_EVENT = 'inchwise:open-share-card';
+const DISMISSED_GOLDEN_RADAR_KEY = 'inchwise.ui.dismissedGoldenRadarKeys';
+const MAX_DISMISSED_GOLDEN_RADAR_KEYS = 50;
+
+function readDismissedGoldenRadarKeys(): string[] {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_GOLDEN_RADAR_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string' && item.length > 0).slice(-MAX_DISMISSED_GOLDEN_RADAR_KEYS)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeDismissedGoldenRadarKeys(keys: string[]): void {
+  try {
+    window.localStorage.setItem(
+      DISMISSED_GOLDEN_RADAR_KEY,
+      JSON.stringify(keys.slice(-MAX_DISMISSED_GOLDEN_RADAR_KEYS)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function resetTodayEnvCacheForTest(): void {
   cachedEnvReport = null;
@@ -69,7 +99,13 @@ interface BrandRosterItem {
 
 export function TodayPage() {
   const { snapshot, isTauri, isDemoMode, refreshSnapshot, enterDemoMode } = useWorkspace();
-  const { navigateTo, pendingOpenShareCard, clearPendingOpenShareCard } = useNavigation();
+  const {
+    globalBrand,
+    setGlobalBrand,
+    navigateTo,
+    pendingOpenShareCard,
+    clearPendingOpenShareCard,
+  } = useNavigation();
   const { preferences, updatePreferences, toggleHiddenPlatform } = useUiPreferences();
 
   const [todayDay, setTodayDay] = useState<string>(() => getLocalTodayDay());
@@ -77,6 +113,9 @@ export function TodayPage() {
   const [envReport, setEnvReport] = useState<LocalEnvironmentReportDto | null>(cachedEnvReport);
   const [hoveredPlatform, setHoveredPlatform] = useState<string | null>(null);
   const [pinnedPlatform, setPinnedPlatform] = useState<string | null>(null);
+  const [dismissedRadarKeys, setDismissedRadarKeys] = useState<string[]>(() =>
+    readDismissedGoldenRadarKeys(),
+  );
 
   const [refreshing, setRefreshing] = useState(false);
   const [browserCollecting, setBrowserCollecting] = useState(false);
@@ -197,8 +236,26 @@ export function TodayPage() {
     clearPendingOpenShareCard();
   }, [pendingOpenShareCard, clearPendingOpenShareCard]);
 
+  const goldenRadarTop = useMemo(() => {
+    const dismissedSet = new Set(dismissedRadarKeys);
+    const items = computeGoldenRadarItems(snapshot, globalBrand).filter(
+      (item) => !dismissedSet.has(`${item.accountId}:${item.workId}`),
+    );
+    return items[0] ?? null;
+  }, [snapshot, globalBrand, dismissedRadarKeys]);
+
+  const dismissGoldenRadarItem = (accountId: string, workId: string) => {
+    const key = `${accountId}:${workId}`;
+    setDismissedRadarKeys((prev) => {
+      if (prev.includes(key)) return prev;
+      const next = [...prev, key].slice(-MAX_DISMISSED_GOLDEN_RADAR_KEYS);
+      writeDismissedGoldenRadarKeys(next);
+      return next;
+    });
+  };
+
   const topWorkForShare = useMemo(() => {
-    const brandFilter = preferences.todayChartBrand?.trim() || null;
+    const brandFilter = globalBrand?.trim() || null;
     const platFilter = preferences.todayChartPlatform
       ? normalizePlatformName(preferences.todayChartPlatform)
       : null;
@@ -244,7 +301,7 @@ export function TodayPage() {
     return { work: best, isWithin30Days };
   }, [
     works,
-    preferences.todayChartBrand,
+    globalBrand,
     preferences.todayChartPlatform,
     preferences.hiddenPlatforms,
     todayDay,
@@ -254,14 +311,14 @@ export function TodayPage() {
     () =>
       computeFollowerTrend(snapshot, {
         days: 90,
-        brand: preferences.todayChartBrand,
+        brand: globalBrand,
         platform: preferences.todayChartPlatform,
         hiddenPlatforms: preferences.hiddenPlatforms,
         today: todayDay,
       }),
     [
       snapshot,
-      preferences.todayChartBrand,
+      globalBrand,
       preferences.todayChartPlatform,
       preferences.hiddenPlatforms,
       todayDay,
@@ -274,7 +331,7 @@ export function TodayPage() {
         ? trend90
         : computeFollowerTrend(snapshot, {
             days: preferences.todayPeriodDays,
-            brand: preferences.todayChartBrand,
+            brand: globalBrand,
             platform: preferences.todayChartPlatform,
             hiddenPlatforms: preferences.hiddenPlatforms,
             today: todayDay,
@@ -283,22 +340,15 @@ export function TodayPage() {
       snapshot,
       trend90,
       preferences.todayPeriodDays,
-      preferences.todayChartBrand,
+      globalBrand,
       preferences.todayChartPlatform,
       preferences.hiddenPlatforms,
       todayDay,
     ],
   );
 
-  // Build A1 Brand Identity Cards across all enabled accounts (unaffected by active brand filter)
-  // Reuses cached SnapshotTrendIndex so Hero total and Brand Roster share one source of truth in O(A).
+  // Build A1 Brand Identity Cards across all enabled accounts using shared computeBrandTodayFollowersSummary
   const brandRoster = useMemo<BrandRosterItem[]>(() => {
-    const yesterdayDay = addDaysToCivilDay(todayDay, -1);
-    const { snapshotsByAccount, latestByAccount } = getSnapshotTrendIndex(
-      snapshot?.accountSnapshots,
-      todayDay,
-    );
-
     const brandOrder: string[] = [];
     const accountsByBrand = new Map<string, typeof accounts>();
     for (const acc of accounts) {
@@ -318,53 +368,33 @@ export function TodayPage() {
       const brandAccs = accountsByBrand.get(brand) ?? [];
       const platforms: string[] = [];
       const platSeen = new Set<string>();
-      let totalFollowers = 0;
-      let hasFollowers = false;
-      let todayDeltaSum = 0;
-      let hasTodayDelta = false;
-
       for (const acc of brandAccs) {
         const plat = normalizePlatformName(acc.platform);
         if (!platSeen.has(plat)) {
           platSeen.add(plat);
           platforms.push(plat);
         }
-        const latest = latestByAccount.get(acc.id);
-        if (latest) {
-          hasFollowers = true;
-          totalFollowers += latest.followers;
-          if (latest.date === todayDay) {
-            const ySnap = snapshotsByAccount.get(acc.id)?.get(yesterdayDay);
-            if (ySnap) {
-              todayDeltaSum += latest.followers - ySnap.followers;
-              hasTodayDelta = true;
-            }
-          }
-        }
       }
-
+      const summary = computeBrandTodayFollowersSummary(
+        accounts,
+        snapshot?.accountSnapshots,
+        brand,
+        todayDay,
+      );
       return {
         brand,
         avatarUrl: resolveBrandAvatarUrl(accounts, brand),
         platforms,
-        totalFollowers,
-        hasFollowers,
-        todayDelta: hasTodayDelta ? todayDeltaSum : null,
+        totalFollowers: summary.totalFollowers,
+        hasFollowers: summary.hasFollowers,
+        todayDelta: summary.todayDelta,
       };
     });
   }, [accounts, snapshot?.accountSnapshots, todayDay]);
 
-  // Auto-reset persisted filters if brands < 2 or selected platform is no longer visible
+  // Auto-reset persisted platform filter if selected platform is no longer visible
   useEffect(() => {
     if (!snapshot) return;
-    if (preferences.todayChartBrand && trend.availableBrands.length < 2) {
-      updatePreferences({ todayChartBrand: null });
-    } else if (
-      preferences.todayChartBrand &&
-      !trend.availableBrands.includes(preferences.todayChartBrand)
-    ) {
-      updatePreferences({ todayChartBrand: null });
-    }
     if (
       preferences.todayChartPlatform &&
       !trend.visiblePlatforms.includes(normalizePlatformName(preferences.todayChartPlatform))
@@ -373,9 +403,7 @@ export function TodayPage() {
     }
   }, [
     snapshot,
-    preferences.todayChartBrand,
     preferences.todayChartPlatform,
-    trend.availableBrands,
     trend.visiblePlatforms,
     updatePreferences,
   ]);
@@ -539,7 +567,7 @@ export function TodayPage() {
     setShowBrowserLoginShortcut(false);
 
     try {
-      const targetBrand = preferences.todayChartBrand ?? null;
+      const targetBrand = globalBrand ?? null;
       const res = await sidecarCollect(targetBrand ? { brand: targetBrand } : {});
       if (!mountedRef.current) return;
       if (res.problems.length > 0) {
@@ -606,8 +634,8 @@ export function TodayPage() {
       navigateTo({ tab: 'accounts', selectedBrand: brand });
       return;
     }
-    const next = preferences.todayChartBrand === brand ? null : brand;
-    updatePreferences({ todayChartBrand: next });
+    const next = globalBrand === brand ? null : brand;
+    setGlobalBrand(next);
   };
 
   return (
@@ -953,6 +981,87 @@ export function TodayPage() {
         </SketchCard>
       ) : (
         <>
+          {goldenRadarTop ? (
+            <div
+              className="sketch-feedback"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'nowrap',
+              }}
+              data-testid="today-golden-radar"
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                <span
+                  className="sketch-chip tabular-nums"
+                  style={{
+                    flexShrink: 0,
+                    color: goldenRadarTop.isHotWinner
+                      ? 'var(--sketch-delta-up)'
+                      : 'var(--sketch-ink)',
+                    fontWeight: 600,
+                  }}
+                >
+                  {goldenRadarTop.pillText}
+                </span>
+                <span
+                  title={`《${goldenRadarTop.title}》${goldenRadarTop.quadrantHint ? ` · ${goldenRadarTop.quadrantHint}` : ''}`}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    fontSize: 'var(--text-secondary)',
+                    color: 'var(--sketch-ink)',
+                  }}
+                >
+                  《{goldenRadarTop.title}》
+                  {goldenRadarTop.quadrantHint ? ` · ${goldenRadarTop.quadrantHint}` : ''}
+                </span>
+              </div>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <SketchButton
+                  variant="inline"
+                  size="sm"
+                  onClick={() =>
+                    navigateTo({
+                      tab: 'review',
+                      selectedAccountId: goldenRadarTop.accountId,
+                      selectedWorkId: goldenRadarTop.workId,
+                    })
+                  }
+                  data-testid="today-golden-radar-review-btn"
+                >
+                  去复盘 →
+                </SketchButton>
+                <SketchButton
+                  variant="inline"
+                  size="sm"
+                  aria-label="关闭这条新片提示"
+                  title="关闭这条新片提示"
+                  style={{ color: 'var(--sketch-ink-muted)', paddingInline: 6 }}
+                  onClick={() =>
+                    dismissGoldenRadarItem(goldenRadarTop.accountId, goldenRadarTop.workId)
+                  }
+                  data-testid="today-golden-radar-dismiss-btn"
+                >
+                  ×
+                </SketchButton>
+              </div>
+            </div>
+          ) : null}
+
           <div
             className="sketch-today-dashboard-stack"
             data-testid="today-follower-dashboard"
@@ -963,8 +1072,8 @@ export function TodayPage() {
                 <div className="sketch-today-hero-metrics">
                   <div className="sketch-today-hero-caption">
                     <span>
-                      {preferences.todayChartBrand
-                        ? `${preferences.todayChartBrand} · 合计粉丝`
+                      {globalBrand
+                        ? `${globalBrand} · 合计粉丝`
                         : '全平台总粉丝'}
                     </span>
                     {trend.laggingAccounts.length > 0 ? (
@@ -1022,7 +1131,7 @@ export function TodayPage() {
                     data-testid="today-brand-roster"
                   >
                     {brandRoster.map((item) => {
-                      const isSelected = preferences.todayChartBrand === item.brand;
+                      const isSelected = globalBrand === item.brand;
                       return (
                         <button
                           key={item.brand}
@@ -1123,12 +1232,8 @@ export function TodayPage() {
                     <select
                       className={brandRoster.length >= 2 ? 'visually-hidden' : 'sketch-select'}
                       aria-label="筛选品牌"
-                      value={preferences.todayChartBrand ?? ''}
-                      onChange={(e) =>
-                        updatePreferences({
-                          todayChartBrand: e.target.value || null,
-                        })
-                      }
+                      value={globalBrand ?? ''}
+                      onChange={(e) => setGlobalBrand(e.target.value || null)}
                       data-testid="today-brand-filter"
                     >
                       <option value="">全部账号</option>
@@ -1244,12 +1349,12 @@ export function TodayPage() {
             onNavigate={navigateTo}
           />
 
-          <TodayShareCardModal
+          <LazyTodayShareCardModal
             open={shareCardOpen}
             onClose={() => setShareCardOpen(false)}
             creatorLabel={
-              preferences.todayChartBrand
-                ? preferences.todayChartBrand
+              globalBrand
+                ? globalBrand
                 : brandRoster.length === 1
                   ? brandRoster[0].brand
                   : brandRoster.length > 1
@@ -1257,12 +1362,12 @@ export function TodayPage() {
                     : '我的频道'
             }
             creatorAvatarUrl={
-              preferences.todayChartBrand
-                ? resolveBrandAvatarUrl(accounts, preferences.todayChartBrand)
+              globalBrand
+                ? resolveBrandAvatarUrl(accounts, globalBrand)
                 : brandRoster[0]?.avatarUrl ?? null
             }
             scopeTitle={
-              preferences.todayChartBrand ? '合计粉丝' : '全平台总粉丝'
+              globalBrand ? '合计粉丝' : '全平台总粉丝'
             }
             dateLabel={headerDateText}
             periodDays={preferences.todayPeriodDays}

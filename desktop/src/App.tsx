@@ -1,5 +1,5 @@
 import './styles/workbench.css';
-import { AppShell } from './components/layout';
+import { AppShell } from './components/layout/AppShell';
 import { AccountUndoProvider } from './state/accountUndo';
 import { NavigationProvider } from './state/navigation';
 import { ToastProvider } from './state/toast';

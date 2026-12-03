@@ -135,6 +135,22 @@ export function getLocalTodayDay(now: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function extractLocalDateKey(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(trimmed)) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getLocalTodayDay(parsed);
+    }
+  }
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  return match ? match[1] : null;
+}
+
 export function addDaysToCivilDay(day: string, offsetDays: number): string {
   const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!parts) return day;
@@ -233,7 +249,7 @@ export function buildPublishedWorks(snapshot: WorkspaceSnapshotDto | null): Publ
       const dedupKey = `${accountId}::${work.id}`;
       if (seen.has(dedupKey)) continue;
       seen.add(dedupKey);
-      const dayMatch = work.publishedAt ? /^(\d{4}-\d{2}-\d{2})/.exec(work.publishedAt) : null;
+      const publishedDay = extractLocalDateKey(work.publishedAt);
       items.push({
         id: work.id,
         accountId,
@@ -243,7 +259,7 @@ export function buildPublishedWorks(snapshot: WorkspaceSnapshotDto | null): Publ
         title: work.title,
         url: work.url,
         publishedAt: work.publishedAt,
-        publishedDay: dayMatch ? dayMatch[1] : null,
+        publishedDay,
         fetchedAt: work.fetchedAt,
         views: work.views,
         likes: work.likes,
@@ -447,6 +463,75 @@ export function getSnapshotTrendIndex(
   }
   entry.byToday.set(today, built);
   return built;
+}
+
+export interface BrandTodayFollowersSummary {
+  brand: string;
+  totalFollowers: number;
+  hasFollowers: boolean;
+  todayDelta: number | null;
+}
+
+/**
+ * Shared brand-level follower total & today delta helper used by TodayPage and BrandAccountTree
+ * so both views apply the exact same carry-forward rule as `computeFollowerTrend`.
+ */
+export function computeBrandTodayFollowersSummary(
+  accounts: readonly AccountDto[],
+  snapshots: readonly AccountSnapshotDto[] | undefined,
+  brand: string,
+  todayDay: string = getLocalTodayDay(),
+): BrandTodayFollowersSummary {
+  const cleanBrand = brand.trim();
+  const brandAccounts = accounts.filter((a) => a.enabled && a.brand.trim() === cleanBrand);
+  if (brandAccounts.length === 0) {
+    return { brand: cleanBrand, totalFollowers: 0, hasFollowers: false, todayDelta: null };
+  }
+
+  const yesterdayDay = addDaysToCivilDay(todayDay, -1);
+  const { snapshotsByAccount, latestByAccount } = getSnapshotTrendIndex(snapshots, todayDay);
+
+  let totalFollowers = 0;
+  let hasFollowers = false;
+  let todaySum = 0;
+  let yesterdaySum = 0;
+  let hasAnyToday = false;
+
+  for (const acc of brandAccounts) {
+    const latest = latestByAccount.get(acc.id);
+    if (!latest) continue;
+    hasFollowers = true;
+    totalFollowers += latest.followers;
+
+    const accMap = snapshotsByAccount.get(acc.id);
+    const todaySnap = accMap?.get(todayDay);
+    let priorSnap = accMap?.get(yesterdayDay);
+    if (!priorSnap && accMap) {
+      let bestDay = '';
+      for (const [d, s] of accMap.entries()) {
+        if (d <= yesterdayDay && d > bestDay) {
+          bestDay = d;
+          priorSnap = s;
+        }
+      }
+    }
+
+    if (todaySnap) {
+      hasAnyToday = true;
+      todaySum += todaySnap.followers;
+      yesterdaySum += priorSnap ? priorSnap.followers : todaySnap.followers;
+    } else {
+      todaySum += latest.followers;
+      yesterdaySum += priorSnap ? priorSnap.followers : latest.followers;
+    }
+  }
+
+  return {
+    brand: cleanBrand,
+    totalFollowers,
+    hasFollowers,
+    todayDelta: hasAnyToday ? todaySum - yesterdaySum : null,
+  };
 }
 
 function computeRangeGain(

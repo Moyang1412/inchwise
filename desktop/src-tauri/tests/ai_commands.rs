@@ -431,6 +431,7 @@ fn local_comment_insights_wordlists_threshold_sort_and_file_security() {
         truncated: false,
         closed: Some(false),
         comments: comments.clone(),
+        ai_insight: None,
     };
     save_work_comments(dir.path(), &file).unwrap();
     let loaded = load_work_comments(dir.path(), "acct_1", "BV1xx").unwrap().unwrap();
@@ -1240,6 +1241,7 @@ async fn gateway_router_refresh_youtube_bundle_and_credential_masking() {
             ai_model: None,
             data_source: Some(DataSourcePreference::Auto),
             prefer_local_file: Some(true),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -2517,4 +2519,144 @@ async fn refresh_modes_fetch_and_skip_works_by_local_day() {
     assert!(!forced.skipped_works_today);
     assert_eq!(works_calls.load(Ordering::SeqCst), 2);
     assert_eq!(profile_calls.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn asr_silence_detect_elastic_split_and_resumable_wav_cache() {
+    use inchwise_desktop_lib::ai::asr::{
+        build_ffmpeg_asr_args_with_splits, choose_elastic_split_points,
+        parse_ffmpeg_duration_stderr, parse_silencedetect_stderr,
+        transcribe_video_file_with_ffmpeg_options,
+    };
+
+    let sample_stderr = "\
+  Duration: 00:03:50.50, start: 0.000000, bitrate: 800 kb/s
+[silencedetect @ 0x1] silence_start: 42.10
+[silencedetect @ 0x1] silence_end: 42.90 | silence_duration: 0.80
+[silencedetect @ 0x1] silence_start: 98.00
+[silencedetect @ 0x1] silence_end: 98.80 | silence_duration: 0.80
+[silencedetect @ 0x1] silence_start: 201.40
+[silencedetect @ 0x1] silence_end: 202.20 | silence_duration: 0.80
+";
+    let dur = parse_ffmpeg_duration_stderr(sample_stderr).unwrap();
+    assert!((dur - 230.5).abs() < 0.01);
+
+    let silences = parse_silencedetect_stderr(sample_stderr);
+    assert_eq!(silences.len(), 3);
+    let splits = choose_elastic_split_points(dur, &silences);
+    assert_eq!(splits.len(), 2);
+    assert!((splits[0] - 98.4).abs() < 0.05);
+    assert!((splits[1] - 201.8).abs() < 0.05);
+
+    let custom_args = build_ffmpeg_asr_args_with_splits(
+        Path::new("input.mp4"),
+        Path::new("/tmp/out"),
+        Some(&splits),
+    );
+    assert!(custom_args.windows(2).any(|w| w == ["-segment_times", "98.400,201.800"]));
+
+    // Resumable SHA-256 WAV chunk cache: chunk 1 fails on 1st attempt, succeeds on 2nd without re-uploading chunk 0
+    let dir = tempfile::tempdir().unwrap();
+    let mock_ffmpeg = compile_mock_ffmpeg(dir.path());
+    let video_file = dir.path().join("resumable.mp4");
+    std::fs::write(&video_file, b"resumable mp4 bytes").unwrap();
+    let cache_dir = dir.path().join("asr_cache");
+
+    let asr_calls = Arc::new(AtomicUsize::new(0));
+    let fail_second = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let asr_calls_srv = Arc::clone(&asr_calls);
+    let fail_second_srv = Arc::clone(&fail_second);
+    let (addr, recorded) = spawn_mock_http(move |_req| {
+        let count = asr_calls_srv.fetch_add(1, Ordering::SeqCst) + 1;
+        if count == 2 && fail_second_srv.swap(false, Ordering::SeqCst) {
+            return MockAiResponse::json(500, json!({ "error": "transient error" }));
+        }
+        MockAiResponse::json(200, json!({ "text": format!("缓存段{count}。") }))
+    })
+    .await;
+
+    let client = DeepSeekClient::new(
+        &format!("http://127.0.0.1:{}", addr.port()),
+        "deepseek-flash",
+        SecretString::new("sk-asr-cache-test".into()),
+    )
+    .unwrap();
+    let cancel = DownloadCancelToken::new();
+
+    let first_err = transcribe_video_file_with_ffmpeg_options(
+        &video_file,
+        &mock_ffmpeg,
+        &client,
+        &cancel,
+        false,
+        Some(&cache_dir),
+        |_, _| {},
+    )
+    .await;
+    assert!(first_err.is_err());
+    assert_eq!(asr_calls.load(Ordering::SeqCst), 2);
+
+    // Second run must skip HTTP call for cached chunk 0 (only chunk 1 calls HTTP -> total 3 requests)
+    let resumed = transcribe_video_file_with_ffmpeg_options(
+        &video_file,
+        &mock_ffmpeg,
+        &client,
+        &cancel,
+        false,
+        Some(&cache_dir),
+        |_, _| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(asr_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(recorded.lock().unwrap().len(), 3);
+    assert!(resumed.contains("缓存段1。"));
+    assert!(resumed.contains("缓存段3。"));
+}
+
+#[tokio::test]
+async fn benchmark_study_multimodal_falls_back_to_text_on_vision_rejection() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_srv = Arc::clone(&calls);
+    let (addr, recorded) = spawn_mock_http(move |req| {
+        calls_srv.fetch_add(1, Ordering::SeqCst);
+        let body_str = String::from_utf8_lossy(&req.body);
+        if body_str.contains("image_url") {
+            return MockAiResponse::json(400, json!({ "error": "vision not supported" }));
+        }
+        MockAiResponse::json(
+            200,
+            json!({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {
+                        "content": "{\"hookArchetype\":\"反常识前置\",\"visualHookNotes\":\"首帧字幕对比\",\"modules\":{\"hook\":\"强钩子\",\"pain\":\"直击痛点\",\"proof\":\"数据佐证\",\"turningPoint\":\"节奏反转\",\"cta\":\"评论区领清单\"}}"
+                    }
+                }]
+            }),
+        )
+    })
+    .await;
+
+    let client = DeepSeekClient::new(
+        &format!("http://127.0.0.1:{}", addr.port()),
+        "deepseek-flash",
+        SecretString::new("sk-vision-fallback".into()),
+    )
+    .unwrap();
+
+    let res = client
+        .generate_script_with_images(
+            "system prompt",
+            "user prompt",
+            &["data:image/jpeg;base64,/9j/4AAQSkZJRg==".to_string()],
+        )
+        .await
+        .unwrap();
+
+    assert!(calls.load(Ordering::SeqCst) >= 2);
+    let reqs = recorded.lock().unwrap();
+    assert!(String::from_utf8_lossy(&reqs[0].body).contains("image_url"));
+    assert!(!String::from_utf8_lossy(&reqs.last().unwrap().body).contains("image_url"));
+    assert!(res.contains("\"hookArchetype\":\"反常识前置\""));
 }

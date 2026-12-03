@@ -40,9 +40,13 @@ import type {
   PlatformBindingDto,
   PlatformEnum,
   PreviewCsvInput,
+  PrioritizePublishScheduleInput,
+  PrioritizePublishScheduleResult,
   PublishedWorkView,
   PublishScheduleDto,
+  PublishScheduleRollbackItem,
   ReconciledSchedulesResult,
+  RestorePublishSchedulesBatchInput,
   RecordSnapshotInput,
   RecordSnapshotResultDto,
   RefreshAccountResultDto,
@@ -67,6 +71,7 @@ import type {
   WorkCommentsResultDto,
   WorkGrowthSampleDto,
   WorkReviewNoteDto,
+  WorkspaceCorpusHitDto,
   WorkspaceSnapshotDto,
   WorkspaceStartupStatus,
 } from './types';
@@ -508,6 +513,16 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
   ];
   private backupStates = new Map<string, BackupSnapshotPayload>();
   private lastDeletedTombstone: TombstoneEntry | null = null;
+  private deletedBenchmarkAccounts: Array<{
+    stateId: string;
+    account: BenchmarkAccountDto;
+    snapshots?: BenchmarkSnapshotDto[];
+    works?: BenchmarkWorksCacheDto;
+  }> = [];
+  private deletedBenchmarkVideos: Array<{
+    stateId: string;
+    video: BenchmarkVideoDto;
+  }> = [];
   private queuedInboxBatches: QueuedInboxBatch[] = [];
   private stateId = 'mock-state-id';
   private revision = 1;
@@ -515,6 +530,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
   private monidKey: string | null = null;
   private tikhubKey: string | null = null;
   private aiKey: string | null = null;
+  private feishuWebhook: string | null = null;
   private monidSourceOverride: CredentialSource | null = null;
   private tikhubSourceOverride: CredentialSource | null = null;
   private aiSourceOverride: CredentialSource | null = null;
@@ -796,6 +812,11 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         model: this.aiModel,
         modelFromEnv: false,
       },
+      feishu: {
+        configured: Boolean(this.feishuWebhook),
+        source: this.feishuWebhook ? 'localFile' : 'unconfigured',
+        maskedPreview: this.feishuWebhook ? maskSecret(this.feishuWebhook) : null,
+      },
       dataSource: this.dataSource,
       dataSourceFromEnv: false,
       canPersist: true,
@@ -939,12 +960,16 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       dayDist: number;
     }
 
+    const activeSchedules = this.schedules.filter(
+      (sched) => sched.triageState !== 'inbox' && sched.triageState !== 'evergreen',
+    );
     const candidates: CandidateMatch[] = [];
-    for (const sched of this.schedules) {
+    for (const sched of activeSchedules) {
       const schedEpoch = civilDayToEpochDays(sched.scheduledDay);
-      const schedTitle = sched.title.trim().toLowerCase();
       for (const rawPlat of sched.platforms) {
         const platform = normalizeCanonicalPlatform(rawPlat);
+        const variantTitle = sched.platformVariants?.[platform]?.trim();
+        const schedTitle = (variantTitle || sched.title).trim().toLowerCase();
         for (const pw of publishedWorks) {
           if (pw.work.brand !== sched.brand || pw.work.platform !== platform) {
             continue;
@@ -1009,19 +1034,20 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
     }
 
     const calendarEntries: CalendarScheduleEntry[] = [];
-    for (const sched of this.schedules) {
+    for (const sched of activeSchedules) {
       for (const rawPlat of sched.platforms) {
         const platform = normalizeCanonicalPlatform(rawPlat);
         const slotKey = `${sched.id}::${platform}`;
         if (matchedSlotKeys.has(slotKey)) {
           continue;
         }
+        const variantTitle = sched.platformVariants?.[platform]?.trim();
         calendarEntries.push({
           day: sched.scheduledDay,
           accountId: null,
           brand: sched.brand,
           platform,
-          title: sched.title,
+          title: variantTitle || sched.title,
           state: 'scheduled',
           scheduleId: sched.id,
         });
@@ -1263,8 +1289,13 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           this.benchmarkVideos = deepClone(saved.benchmarkVideos);
           this.schedules = deepClone(saved.schedules);
           this.lastDeletedTombstone = null;
+          this.deletedBenchmarkAccounts = [];
+          this.deletedBenchmarkVideos = [];
         } else {
           this.worksFetchedDays = {};
+          this.lastDeletedTombstone = null;
+          this.deletedBenchmarkAccounts = [];
+          this.deletedBenchmarkVideos = [];
         }
         this.bumpRevision('restore_backup');
         return {
@@ -1278,6 +1309,177 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           backupsDir: '/mock/inchwise-preview/backups',
           isIsolatedRoot: true,
         } satisfies SafeDataDirDto;
+
+      case 'search_workspace_corpus': {
+        const query = String(args.query ?? '').trim();
+        if (Array.from(query).length < 2) return [];
+        const tokens = query
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean);
+        if (tokens.length === 0) return [];
+        const brandFilter =
+          typeof args.brand === 'string' && args.brand.trim() ? args.brand.trim() : null;
+        const limit =
+          typeof args.limit === 'number' && Number.isFinite(args.limit)
+            ? Math.max(1, Math.min(50, Math.round(args.limit)))
+            : 20;
+
+        const matchPos = (text: string): number => {
+          const lower = text.toLowerCase();
+          let best = -1;
+          for (const tok of tokens) {
+            const p = lower.indexOf(tok);
+            if (p === -1) return -1;
+            if (best === -1 || p < best) best = p;
+          }
+          return best;
+        };
+        const makeSnippet = (text: string, pos: number): string => {
+          const start = Math.max(0, pos - 24);
+          const end = Math.min(text.length, pos + 48);
+          const core = text.slice(start, end).replace(/[\r\n]+/g, ' ').trim();
+          return `${start > 0 ? '…' : ''}${core}${end < text.length ? '…' : ''}`;
+        };
+        const parseNearestTs = (text: string, pos: number): number | null => {
+          const prefix = text.slice(0, Math.min(text.length, pos + 48));
+          const re = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g;
+          let lastSec: number | null = null;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(prefix)) !== null) {
+            const hrs = m[1] ? Number(m[1]) : 0;
+            const mins = Number(m[2]);
+            const secs = Number(m[3]);
+            if (mins < 60 && secs < 60) {
+              const total = hrs * 3600 + mins * 60 + secs;
+              if (m.index <= pos || lastSec === null) lastSec = total;
+            }
+          }
+          return lastSec;
+        };
+
+        const accountById = new Map(this.accounts.map((a) => [a.id, a]));
+        const workMeta = new Map<string, { acc: AccountDto; title: string }>();
+        for (const acc of this.accounts) {
+          for (const w of this.followerWorks[acc.id] ?? []) {
+            workMeta.set(`${acc.id}:${w.id}`, { acc, title: w.title });
+            if (!workMeta.has(w.id)) workMeta.set(w.id, { acc, title: w.title });
+          }
+        }
+
+        const hits: WorkspaceCorpusHitDto[] = [];
+        for (const [key, rev] of Object.entries(this.workReviews)) {
+          const meta = workMeta.get(key);
+          if (brandFilter && meta?.acc.brand !== brandFilter) continue;
+          const combined = [rev.shortcomings, rev.improvements]
+            .filter(Boolean)
+            .join(' · ');
+          const pos = matchPos(combined);
+          if (pos === -1) continue;
+          hits.push({
+            id: `corpus:review:${key}`,
+            kind: 'reviewNote',
+            title: meta?.title ?? key,
+            subtitle: `${meta ? `${meta.acc.platform} · ` : ''}复盘笔记`,
+            snippet: makeSnippet(combined, pos),
+            brand: meta?.acc.brand ?? null,
+            platform: meta?.acc.platform ?? null,
+            targetTab: 'review',
+            accountId: meta?.acc.id ?? null,
+            workId: key,
+            benchmarkVideoId: null,
+            timestampSec: null,
+            focusSection: null,
+          });
+        }
+
+        for (const file of this.workComments.values()) {
+          const acc = accountById.get(file.accountId);
+          if (brandFilter && acc?.brand !== brandFilter) continue;
+          const workTitle =
+            workMeta.get(`${file.accountId}:${file.workId}`)?.title ?? file.workId;
+          if (file.aiInsight) {
+            const insightText = [
+              file.aiInsight.praisePoints.join('；'),
+              file.aiInsight.painPoints.join('；'),
+              file.aiInsight.topicIdeas.join('；'),
+              file.aiInsight.nextImprovement,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            const pos = matchPos(insightText);
+            if (pos !== -1) {
+              hits.push({
+                id: `corpus:cinsight:${file.accountId}:${file.workId}`,
+                kind: 'commentInsight',
+                title: workTitle,
+                subtitle: `${file.platform} · 评论区 AI 洞察`,
+                snippet: makeSnippet(insightText, pos),
+                brand: acc?.brand ?? null,
+                platform: file.platform,
+                targetTab: 'review',
+                accountId: file.accountId,
+                workId: `${file.accountId}:${file.workId}`,
+                benchmarkVideoId: null,
+                timestampSec: null,
+                focusSection: 'comments',
+              });
+            }
+          }
+          for (const c of (file.comments ?? []).slice(0, 300)) {
+            const cText = `${c.author}：${c.text}`;
+            const pos = matchPos(cText);
+            if (pos !== -1) {
+              hits.push({
+                id: `corpus:comment:${file.accountId}:${file.workId}:${c.id}`,
+                kind: 'comment',
+                title: workTitle,
+                subtitle: `${file.platform} · 评论（${c.author} · ${c.likes ?? 0} 赞）`,
+                snippet: makeSnippet(cText, pos),
+                brand: acc?.brand ?? null,
+                platform: file.platform,
+                targetTab: 'review',
+                accountId: file.accountId,
+                workId: `${file.accountId}:${file.workId}`,
+                benchmarkVideoId: null,
+                timestampSec: null,
+                focusSection: 'comments',
+              });
+              break;
+            }
+          }
+        }
+
+        for (const bv of this.benchmarkVideos) {
+          const title = bv.title.trim() || bv.author;
+          for (const [kind, label, text] of [
+            ['benchmarkNote', '对标笔记', bv.notes],
+            ['benchmarkTranscript', '对标逐字稿', bv.transcript],
+            ['benchmarkAi', '对标 AI 拆解', bv.aiBreakdown],
+          ] as const) {
+            if (!text) continue;
+            const pos = matchPos(text);
+            if (pos === -1) continue;
+            hits.push({
+              id: `corpus:${kind}:${bv.id}`,
+              kind,
+              title,
+              subtitle: `${bv.platform} · ${label}`,
+              snippet: makeSnippet(text, pos),
+              brand: null,
+              platform: bv.platform,
+              targetTab: 'benchmarks',
+              accountId: null,
+              workId: null,
+              benchmarkVideoId: bv.id,
+              timestampSec: parseNearestTs(text, pos),
+              focusSection: null,
+            });
+          }
+        }
+
+        return hits.slice(0, limit);
+      }
 
       case 'create_account': {
         const input = args.input as CreateAccountInput;
@@ -1863,6 +2065,23 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         if (platforms.length === 0) throw new Error('至少选择一个发布平台。');
 
         const now = new Date().toISOString();
+        const cleanClip =
+          Array.isArray(input.benchmarkClipRange) &&
+          input.benchmarkClipRange.length === 2 &&
+          Number.isFinite(input.benchmarkClipRange[0]) &&
+          Number.isFinite(input.benchmarkClipRange[1]) &&
+          input.benchmarkClipRange[0] >= 0 &&
+          input.benchmarkClipRange[1] >= input.benchmarkClipRange[0]
+            ? ([input.benchmarkClipRange[0], input.benchmarkClipRange[1]] as [number, number])
+            : null;
+        const cleanVariants =
+          input.platformVariants && typeof input.platformVariants === 'object'
+            ? Object.fromEntries(
+                Object.entries(input.platformVariants)
+                  .map(([k, v]) => [normalizeCanonicalPlatform(k), String(v ?? '').trim()])
+                  .filter(([k, v]) => k && v),
+              )
+            : null;
         const item: PublishScheduleDto = {
           id: this.nextId('sched'),
           title,
@@ -1873,6 +2092,12 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
           notes: input.notes ?? '',
           benchmarkVideoId: input.benchmarkVideoId?.trim() || null,
           linkedWorkId: input.linkedWorkId?.trim() || null,
+          originType: input.originType?.trim() || null,
+          benchmarkClipRange: cleanClip,
+          hookArchetype: input.hookArchetype?.trim() || null,
+          platformVariants:
+            cleanVariants && Object.keys(cleanVariants).length > 0 ? cleanVariants : null,
+          triageState: input.triageState?.trim() || null,
           createdAt: now,
           updatedAt: now,
         };
@@ -1904,9 +2129,140 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         if (input.notes != null) item.notes = input.notes;
         if (input.benchmarkVideoId !== undefined) item.benchmarkVideoId = input.benchmarkVideoId?.trim() || null;
         if (input.linkedWorkId !== undefined) item.linkedWorkId = input.linkedWorkId?.trim() || null;
+        if (input.originType !== undefined) item.originType = input.originType?.trim() || null;
+        if (input.benchmarkClipRange !== undefined) {
+          item.benchmarkClipRange =
+            Array.isArray(input.benchmarkClipRange) &&
+            input.benchmarkClipRange.length === 2 &&
+            Number.isFinite(input.benchmarkClipRange[0]) &&
+            Number.isFinite(input.benchmarkClipRange[1]) &&
+            input.benchmarkClipRange[0] >= 0 &&
+            input.benchmarkClipRange[1] >= input.benchmarkClipRange[0]
+              ? [input.benchmarkClipRange[0], input.benchmarkClipRange[1]]
+              : null;
+        }
+        if (input.hookArchetype !== undefined) item.hookArchetype = input.hookArchetype?.trim() || null;
+        if (input.platformVariants !== undefined) {
+          const cleanV =
+            input.platformVariants && typeof input.platformVariants === 'object'
+              ? Object.fromEntries(
+                  Object.entries(input.platformVariants)
+                    .map(([k, v]) => [normalizeCanonicalPlatform(k), String(v ?? '').trim()])
+                    .filter(([k, v]) => k && v),
+                )
+              : null;
+          item.platformVariants = cleanV && Object.keys(cleanV).length > 0 ? cleanV : null;
+        }
+        if (input.triageState !== undefined) item.triageState = input.triageState?.trim() || null;
         item.updatedAt = new Date().toISOString();
         this.bumpRevision('update_publish_schedule');
         return deepClone(item);
+      }
+      case 'prioritize_publish_schedule': {
+        const input = args.input as PrioritizePublishScheduleInput;
+        const targetDay = String(input.targetDay ?? '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDay)) {
+          throw new Error('预计发布日期无效，请使用 YYYY-MM-DD 格式。');
+        }
+        const now = new Date().toISOString();
+        const rollback: PublishScheduleRollbackItem[] = [];
+        let createdId: string | null = null;
+        let targetItem: PublishScheduleDto | undefined;
+
+        if (input.scheduleId?.trim()) {
+          targetItem = this.schedules.find((s) => s.id === input.scheduleId?.trim());
+          if (!targetItem) throw new Error('找不到这条待插队的排期记录。');
+          rollback.push({
+            id: targetItem.id,
+            scheduledDay: targetItem.scheduledDay,
+            status: targetItem.status,
+            triageState: targetItem.triageState ?? null,
+          });
+          targetItem.scheduledDay = targetDay;
+          targetItem.status = '已排期';
+          targetItem.triageState = 'scheduled';
+          targetItem.updatedAt = now;
+        } else if (input.create) {
+          const title = (input.create.title ?? '').trim();
+          const brand = (input.create.brand ?? '').trim();
+          const platforms = Array.from(
+            new Set((input.create.platforms ?? []).map(normalizeCanonicalPlatform).filter(Boolean)),
+          );
+          if (!title || !brand || platforms.length === 0) {
+            throw new Error('插队排期标题、品牌与平台不能为空。');
+          }
+          createdId = this.nextId('sched');
+          targetItem = {
+            id: createdId,
+            title,
+            brand,
+            platforms,
+            scheduledDay: targetDay,
+            status: '已排期',
+            notes: (input.create.notes ?? '').trim(),
+            benchmarkVideoId: input.create.benchmarkVideoId?.trim() || null,
+            linkedWorkId: null,
+            originType: input.create.originType?.trim() || null,
+            benchmarkClipRange: input.create.benchmarkClipRange ?? null,
+            hookArchetype: input.create.hookArchetype?.trim() || null,
+            platformVariants: input.create.platformVariants ?? null,
+            triageState: 'scheduled',
+            createdAt: now,
+            updatedAt: now,
+          };
+          this.schedules.push(targetItem);
+        } else {
+          throw new Error('请指定待插队排期或新建内容。');
+        }
+
+        const targetBrand = targetItem.brand.trim();
+        const toShift = this.schedules.filter(
+          (s) =>
+            s.id !== targetItem!.id &&
+            s.brand.trim() === targetBrand &&
+            s.status === '已排期' &&
+            s.triageState !== 'inbox' &&
+            s.triageState !== 'evergreen' &&
+            s.scheduledDay >= targetDay,
+        );
+        for (const s of toShift) {
+          rollback.push({
+            id: s.id,
+            scheduledDay: s.scheduledDay,
+            status: s.status,
+            triageState: s.triageState ?? null,
+          });
+          const dt = new Date(`${s.scheduledDay}T00:00:00Z`);
+          dt.setUTCDate(dt.getUTCDate() + 1);
+          s.scheduledDay = dt.toISOString().slice(0, 10);
+          s.updatedAt = now;
+        }
+        this.bumpRevision('prioritize_publish_schedule');
+        return {
+          prioritized: deepClone(targetItem),
+          createdId,
+          shiftedCount: toShift.length,
+          rollback,
+        } satisfies PrioritizePublishScheduleResult;
+      }
+      case 'restore_publish_schedules_batch': {
+        const input = args.input as RestorePublishSchedulesBatchInput;
+        const now = new Date().toISOString();
+        if (input.deleteId?.trim()) {
+          this.schedules = this.schedules.filter((s) => s.id !== input.deleteId?.trim());
+        }
+        const restored: PublishScheduleDto[] = [];
+        for (const rb of input.restore ?? []) {
+          const item = this.schedules.find((s) => s.id === rb.id);
+          if (!item) continue;
+          item.scheduledDay = rb.scheduledDay;
+          item.status = rb.status;
+          item.triageState = rb.triageState ?? null;
+          item.updatedAt = now;
+          restored.push(deepClone(item));
+        }
+        this.bumpRevision('restore_publish_schedules_batch');
+        return restored;
       }
       case 'delete_publish_schedule': {
         const id = String(args.id ?? '');
@@ -1953,14 +2309,54 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       }
       case 'remove_benchmark_account': {
         const id = String(args.id ?? '');
-        const before = this.benchmarkAccounts.length;
-        this.benchmarkAccounts = this.benchmarkAccounts.filter((b) => b.id !== id);
-        if (this.benchmarkAccounts.length === before) {
+        const target = this.benchmarkAccounts.find((b) => b.id === id);
+        if (!target) {
           return false;
         }
+        this.deletedBenchmarkAccounts = [
+          ...this.deletedBenchmarkAccounts.filter((item) => item.account.id !== id),
+          {
+            stateId: this.stateId,
+            account: deepClone(target),
+            snapshots: this.benchmarkSnapshots[id]
+              ? deepClone(this.benchmarkSnapshots[id])
+              : undefined,
+            works: this.benchmarkWorks[id] ? deepClone(this.benchmarkWorks[id]) : undefined,
+          },
+        ].slice(-10);
+        this.benchmarkAccounts = this.benchmarkAccounts.filter((b) => b.id !== id);
         delete this.benchmarkSnapshots[id];
         delete this.benchmarkWorks[id];
         this.bumpRevision('remove_benchmark_account');
+        return true;
+      }
+      case 'undo_remove_benchmark_account': {
+        if (this.deletedBenchmarkAccounts.length === 0) {
+          throw new Error('没有可撤销的对标博主移除操作。');
+        }
+        const requested = args.accountId ? String(args.accountId) : null;
+        const tomb = requested
+          ? [...this.deletedBenchmarkAccounts].reverse().find((item) => item.account.id === requested)
+          : this.deletedBenchmarkAccounts[this.deletedBenchmarkAccounts.length - 1];
+        if (!tomb) {
+          throw new Error('撤销目标已过期或不匹配。');
+        }
+        if (tomb.stateId !== this.stateId) {
+          throw new Error('工作区已切换或恢复备份，无法撤销先前的对标博主移除。');
+        }
+        if (!this.benchmarkAccounts.some((b) => b.id === tomb.account.id)) {
+          this.benchmarkAccounts.push(deepClone(tomb.account));
+        }
+        if (tomb.snapshots) {
+          this.benchmarkSnapshots[tomb.account.id] = deepClone(tomb.snapshots);
+        }
+        if (tomb.works) {
+          this.benchmarkWorks[tomb.account.id] = deepClone(tomb.works);
+        }
+        this.deletedBenchmarkAccounts = this.deletedBenchmarkAccounts.filter(
+          (item) => item.account.id !== tomb.account.id,
+        );
+        this.bumpRevision('undo_remove_benchmark_account');
         return true;
       }
       case 'add_benchmark_video': {
@@ -2088,12 +2484,63 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
       }
       case 'delete_benchmark_video': {
         const videoId = String(args.videoId ?? '');
-        const before = this.benchmarkVideos.length;
-        this.benchmarkVideos = this.benchmarkVideos.filter((v) => v.id !== videoId);
-        if (this.benchmarkVideos.length === before) {
+        const target = this.benchmarkVideos.find((v) => v.id === videoId);
+        if (!target) {
           return false;
         }
+        const deleteNow = args.deleteLocalFiles !== false;
+        if (deleteNow) {
+          this.deletedBenchmarkVideos = this.deletedBenchmarkVideos.filter(
+            (item) => item.video.id !== videoId,
+          );
+        } else {
+          this.deletedBenchmarkVideos = [
+            ...this.deletedBenchmarkVideos.filter((item) => item.video.id !== videoId),
+            {
+              stateId: this.stateId,
+              video: deepClone(target),
+            },
+          ].slice(-10);
+        }
+        this.benchmarkVideos = this.benchmarkVideos.filter((v) => v.id !== videoId);
         this.bumpRevision('delete_benchmark_video');
+        return true;
+      }
+      case 'undo_delete_benchmark_video': {
+        if (this.deletedBenchmarkVideos.length === 0) {
+          throw new Error('没有可撤销的对标视频删除操作。');
+        }
+        const requested = args.videoId ? String(args.videoId) : null;
+        const tomb = requested
+          ? [...this.deletedBenchmarkVideos].reverse().find((item) => item.video.id === requested)
+          : this.deletedBenchmarkVideos[this.deletedBenchmarkVideos.length - 1];
+        if (!tomb) {
+          throw new Error('撤销目标已过期或不匹配。');
+        }
+        if (tomb.stateId !== this.stateId) {
+          throw new Error('工作区已切换或恢复备份，无法撤销先前的对标视频删除。');
+        }
+        const restored = deepClone(tomb.video);
+        if (!this.benchmarkVideos.some((v) => v.id === restored.id)) {
+          this.benchmarkVideos.push(deepClone(restored));
+        }
+        this.deletedBenchmarkVideos = this.deletedBenchmarkVideos.filter(
+          (item) => item.video.id !== restored.id,
+        );
+        this.bumpRevision('undo_delete_benchmark_video');
+        return restored;
+      }
+      case 'finalize_benchmark_video_delete': {
+        const requested = args.videoId ? String(args.videoId) : null;
+        const target = requested
+          ? [...this.deletedBenchmarkVideos].reverse().find((item) => item.video.id === requested)
+          : this.deletedBenchmarkVideos[this.deletedBenchmarkVideos.length - 1];
+        if (!target) {
+          return false;
+        }
+        this.deletedBenchmarkVideos = this.deletedBenchmarkVideos.filter(
+          (item) => item.video.id !== target.video.id,
+        );
         return true;
       }
 
@@ -2266,6 +2713,7 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         this.monidKey = applySecret(input.monidApiKey, this.monidKey);
         this.tikhubKey = applySecret(input.tikhubApiKey, this.tikhubKey);
         this.aiKey = applySecret(input.aiApiKey, this.aiKey);
+        this.feishuWebhook = applySecret(input.feishuWebhook, this.feishuWebhook);
         if (changed(input.monidApiKey)) this.monidSourceOverride = null;
         if (changed(input.tikhubApiKey)) this.tikhubSourceOverride = null;
         if (changed(input.aiApiKey)) this.aiSourceOverride = null;
@@ -2273,6 +2721,19 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         this.aiModel = applyText(input.aiModel, this.aiModel, 'deepseek-flash');
         if (input.dataSource) this.dataSource = input.dataSource;
         return this.buildCredentialsStatus();
+      }
+      case 'send_feishu_notification': {
+        if (!this.feishuWebhook) {
+          throw new Error('请先在「设置 → 团队飞书机器人通知」填写并保存 Webhook 地址。');
+        }
+        const input = (args.input ?? {}) as { title?: string; body?: string };
+        if (!String(input.title ?? '').trim() && !String(input.body ?? '').trim()) {
+          throw new Error('通知标题和正文不能同时为空。');
+        }
+        return {
+          sent: true,
+          message: '已发送飞书交互战报卡片',
+        };
       }
       case 'migrate_keychain_credentials': {
         const migratedProviders: CredentialProvider[] = [];
@@ -2347,14 +2808,19 @@ export class InMemoryDesktopBridge implements DesktopMockBridge {
         if (!file || !(file.comments?.length)) {
           throw new Error('暂无已拉取的评论数据。');
         }
-        return {
+        const insight: AiCommentInsight = {
           praisePoints: ['结构清晰', '案例具体好落地'],
           painPoints: ['开头略慢', '字幕偏小'],
           topicIdeas: ['续集实战对比', '常见踩坑清单'],
           nextImprovement: '前 3 秒直接抛出核心结论，并用对照案例收尾',
           analyzedCommentCount: file.comments.length,
           generatedAt: new Date().toISOString(),
-        } satisfies AiCommentInsight;
+        };
+        this.workComments.set(key, {
+          ...file,
+          aiInsight: insight,
+        });
+        return insight;
       }
       case 'transcribe_benchmark_video': {
         const videoId = String(args.videoId ?? '');

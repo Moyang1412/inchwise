@@ -11,6 +11,7 @@ import {
   type PlatformBindingDto,
 } from '../../api';
 import {
+  CachedMediaImage,
   formatCompactNumber,
   KeySetupPrompt,
   normalizePlatformName,
@@ -459,10 +460,11 @@ export function BenchmarkAccountModal({
                       >
                         {showAvatar ? (
                           <span className="sketch-avatar-badge" style={{ width: 36, height: 36 }}>
-                            <img
-                              src={cand.avatarUrl!}
+                            <CachedMediaImage
+                              src={cand.avatarUrl}
+                              folder="avatars"
+                              cacheKey={`bm_cand_${cand.id}`}
                               alt={cand.name}
-                              referrerPolicy="no-referrer"
                               onError={() =>
                                 setFailedAvatarIds((prev) => new Set(prev).add(cand.id))
                               }

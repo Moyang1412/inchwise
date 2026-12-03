@@ -116,6 +116,8 @@ pub struct WorkCommentFile {
     pub closed: Option<bool>,
     #[serde(default)]
     pub comments: Vec<WorkComment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_insight: Option<crate::ai::comment_insights_ai::AiCommentInsight>,
 }
 
 fn parse_flexible_utc(val: &Value) -> Option<DateTime<Utc>> {
@@ -472,5 +474,42 @@ impl LocalCommentInsights {
             complaints,
             summary,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::comment_insights_ai::AiCommentInsight;
+
+    #[test]
+    fn work_comment_file_persists_ai_insight_and_reads_legacy_without_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_json = r#"{
+            "platform": "B站",
+            "accountId": "acc-1",
+            "workId": "w-1",
+            "fetchedAt": "2026-11-20T10:00:00Z",
+            "comments": [{"id": "c-1", "author": "读者A", "text": "讲得很清楚", "likes": 5}]
+        }"#;
+        let parsed_legacy: WorkCommentFile = serde_json::from_str(legacy_json).unwrap();
+        assert!(parsed_legacy.ai_insight.is_none());
+
+        let insight = AiCommentInsight {
+            praise_points: vec!["节奏紧凑".into()],
+            pain_points: vec!["案例略少".into()],
+            topic_ideas: vec!["实操续集".into()],
+            next_improvement: "开头直接给对照结果".into(),
+            analyzed_comment_count: 1,
+            generated_at: "2026-11-20T10:05:00Z".into(),
+        };
+        let mut with_ai = parsed_legacy;
+        with_ai.ai_insight = Some(insight.clone());
+        save_work_comments(dir.path(), &with_ai).unwrap();
+
+        let reloaded = load_work_comments(dir.path(), "acc-1", "w-1")
+            .unwrap()
+            .expect("comment file should exist");
+        assert_eq!(reloaded.ai_insight, Some(insight));
     }
 }

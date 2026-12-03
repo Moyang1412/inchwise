@@ -4,6 +4,7 @@ import {
   type WorkGrowthSampleDto,
   type WorkspaceSnapshotDto,
 } from '../../api';
+import { createPreloadableLazy } from '../../hooks/usePreloadableLazy';
 import {
   formatCompactNumber,
   LineArtEmptyState,
@@ -24,8 +25,12 @@ import {
 import { ReviewCommentsSection } from './ReviewCommentsSection';
 import { ReviewGrowthChart } from './ReviewGrowthChart';
 import { ReviewNoteEditors, type ReviewSaveStatus } from './ReviewNoteEditors';
-import { ReviewShareCardModal } from './ReviewShareCardModal';
 import { ReviewVideoStage, type ReviewVideoStageHandle } from './ReviewVideoStage';
+
+const reviewShareCardLazy = createPreloadableLazy(() =>
+  import('./ReviewShareCardModal').then((m) => m.ReviewShareCardModal),
+);
+const LazyReviewShareCardModal = reviewShareCardLazy.Component;
 
 export interface ReviewDetailPanelProps {
   work: ReviewWorkItem | null;
@@ -213,7 +218,7 @@ export function ReviewDetailPanel({
   const verdictTone: -1 | 0 | 1 = comparison.versus?.tone ?? 0;
   const verdictAccent =
     verdictTone === 1
-      ? 'var(--sketch-positive-green)'
+      ? 'var(--sketch-delta-up)'
       : verdictTone === -1
         ? 'var(--sketch-warning-amber)'
         : 'var(--sketch-brand-blue)';
@@ -602,7 +607,7 @@ export function ReviewDetailPanel({
                       y1={trackY}
                       x2={stripWidth - stripPad}
                       y2={trackY}
-                      stroke="color-mix(in srgb, var(--sketch-positive-green) 38%, transparent)"
+                      stroke="color-mix(in srgb, var(--sketch-delta-up) 38%, transparent)"
                       strokeWidth="2.5"
                       strokeLinecap="round"
                     />
@@ -698,7 +703,7 @@ export function ReviewDetailPanel({
                     ratio <= 0.8
                       ? 'color-mix(in srgb, var(--sketch-warning-amber) 38%, transparent)'
                       : ratio >= 1.2
-                        ? 'color-mix(in srgb, var(--sketch-positive-green) 42%, transparent)'
+                        ? 'color-mix(in srgb, var(--sketch-delta-up) 42%, transparent)'
                         : 'color-mix(in srgb, var(--sketch-ink) 22%, transparent)';
 
                   return (
@@ -828,7 +833,7 @@ export function ReviewDetailPanel({
                           style={{
                             fontSize: 'var(--text-caption)',
                             marginLeft: 6,
-                            color: 'var(--sketch-positive-green)',
+                            color: 'var(--sketch-delta-up)',
                           }}
                         >
                           {tile.deltaText}
@@ -922,12 +927,13 @@ export function ReviewDetailPanel({
 
         {/* Comments & AI Insight */}
         <ReviewCommentsSection
+          key={work.id}
           work={work}
           aiConfigured={aiConfigured}
           onFillImprovement={handleFillAiImprovement}
         />
 
-        <ReviewShareCardModal
+        <LazyReviewShareCardModal
           open={shareModalOpen}
           onClose={() => setShareModalOpen(false)}
           work={work}

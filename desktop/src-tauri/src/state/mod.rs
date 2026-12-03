@@ -1,4 +1,5 @@
 pub mod backups;
+pub mod benchmark_texts;
 pub mod canonical;
 pub mod lock;
 pub mod model;
@@ -20,9 +21,10 @@ pub use model::{
 pub use mutations::{
     compute_review_checklist, is_platform_without_public_plays, local_civil_day,
     normalize_platform_name, parse_snapshot_time, AgentInboxScanReport, CalendarScheduleEntry,
-    CsvImportPreview, CsvInvalidRow, CsvPreviewRow, DeletedAccountTombstone, DelimitedRow,
-    DelimitedTable, PendingSnapshotView, PublishedWorkView, ReconciledSchedulesResult,
-    RecordSnapshotOutcome, RecordSnapshotParams, ReviewStepStatus, WorkReviewChecklist,
+    CsvImportPreview, CsvInvalidRow, CsvPreviewRow, DeletedAccountTombstone,
+    DeletedBenchmarkVideoTombstone, DelimitedRow, DelimitedTable, PendingSnapshotView,
+    PrioritizePublishCreateInput, PrioritizePublishScheduleOutcome, PublishScheduleRollbackItem, PublishedWorkView, ReconciledSchedulesResult, RecordSnapshotOutcome, RecordSnapshotParams,
+    RemovedBenchmarkAccountTombstone, ReviewStepStatus, WorkReviewChecklist,
     BENCHMARK_ACCOUNT_LIMIT, BENCHMARK_VIDEO_LIMIT, FOLLOWER_WORKS_KEPT,
 };
 pub use numeric::{ChineseNumberParser, MetricCeiling};

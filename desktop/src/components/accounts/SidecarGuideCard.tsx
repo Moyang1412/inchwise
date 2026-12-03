@@ -22,7 +22,7 @@ import {
   recordDoctorPlatformStates,
   useSidecarHealthMap,
 } from '../../state/sidecarHealth';
-import { PlatformLogo, SketchButton, SketchCard, normalizePlatformName } from '../sketchbook';
+import { PlatformLogo, QrCodeSvg, SketchButton, SketchCard, normalizePlatformName } from '../sketchbook';
 
 export interface SidecarFeedback {
   kind: 'info' | 'error';
@@ -61,6 +61,8 @@ export function SidecarGuideCard({
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedDepCmd, setCopiedDepCmd] = useState<string | null>(null);
   const [widgetStatus, setWidgetStatus] = useState<SidecarWidgetStatus | null>(null);
+  const [qrInstallUrl, setQrInstallUrl] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
   const [envReport, setEnvReport] = useState<LocalEnvironmentReportDto | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const initialPropFeedback = normalizeFeedbackProp(initialFeedback);
@@ -315,6 +317,9 @@ export function SidecarGuideCard({
     void runAction('widget-copy', async () => {
       const res = await sidecarWidgetControl({ action: 'copyInstallUrl' });
       setWidgetStatus(res.status);
+      if (res.installUrl) {
+        setQrInstallUrl(res.installUrl);
+      }
       if (res.installUrl && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(res.installUrl);
       }
@@ -325,9 +330,25 @@ export function SidecarGuideCard({
       });
     });
 
+  const handleToggleQr = () => {
+    if (showQr) {
+      setShowQr(false);
+      return;
+    }
+    void runAction('widget-qr', async () => {
+      const res = await sidecarWidgetControl({ action: 'copyInstallUrl' });
+      setWidgetStatus(res.status);
+      if (res.installUrl) {
+        setQrInstallUrl(res.installUrl);
+        setShowQr(true);
+      }
+    });
+  };
+
   const handleScanInbox = () =>
     void runAction('scan-inbox', async () => {
       const report = await scanAgentInbox();
+      window.dispatchEvent(new CustomEvent('inchwise:inbox-scanned', { detail: report }));
       await onStateChanged?.();
       const parts = [`扫描投递完成：导入 ${report.importedCount} 条待审快照`];
       if (report.rejectedFiles.length > 0) {
@@ -586,12 +607,65 @@ export function SidecarGuideCard({
             variant="quiet"
             size="sm"
             disabled={isBusy}
+            onClick={handleToggleQr}
+            data-testid="sidecar-widget-qr-btn"
+          >
+            {showQr ? '收起二维码' : '扫码安装'}
+          </SketchButton>
+          <SketchButton
+            variant="quiet"
+            size="sm"
+            disabled={isBusy}
             onClick={handleScanInbox}
             data-testid="sidecar-scan-inbox-btn"
           >
             扫描外部投递
           </SketchButton>
         </div>
+        {showQr && qrInstallUrl ? (
+          <div
+            data-testid="sidecar-widget-qr-panel"
+            style={{
+              marginTop: '10px',
+              padding: '10px 12px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--sketch-subtle-paper)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <QrCodeSvg
+              value={qrInstallUrl}
+              size={140}
+              data-testid="sidecar-widget-qr-svg"
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: '1 1 180px' }}>
+              <strong style={{ fontSize: '12px', color: 'var(--sketch-ink)' }}>
+                iPhone 相机扫码直达安装页
+              </strong>
+              <span className="sketch-mono" style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)', wordBreak: 'break-all' }}>
+                {(() => {
+                  try {
+                    return `${new URL(qrInstallUrl).origin}/widget`;
+                  } catch {
+                    return widgetStatus?.baseUrl ?? '';
+                  }
+                })()}
+              </span>
+              {qrInstallUrl.includes('127.0.0.1') || qrInstallUrl.includes('localhost') ? (
+                <span style={{ fontSize: '11px', color: 'var(--sketch-warning-amber)' }}>
+                  当前未检测到局域网地址，手机扫码前请先接入同一 Wi-Fi 或启用外网隧道。
+                </span>
+              ) : (
+                <span style={{ fontSize: '11px', color: 'var(--sketch-ink-muted)' }}>
+                  请确保 iPhone 与当前 Mac 在同一局域网，或已开启公网隧道。
+                </span>
+              )}
+            </div>
+          </div>
+        ) : null}
       </details>
 
       {feedback ? (

@@ -337,7 +337,7 @@ impl ManagedSidecarState {
             return Err(clean_err);
         }
 
-        let base_url = format!("http://127.0.0.1:{}", cfg.port);
+        let base_url = resolve_widget_base_url(cfg.port, Some(paths), None);
         let msg = format!("iPhone 只读小组件网关运行中：{base_url}");
         self.set_last_message(&msg);
 
@@ -1391,11 +1391,55 @@ pub fn local_lan_host() -> String {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let mut buf = [0u8; 256];
+        // SAFETY: `buf` is a stack-allocated fixed buffer with valid length passed to `gethostname`.
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast::<libc::c_char>(), buf.len()) };
+        if rc == 0 {
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            if let Ok(raw) = std::str::from_utf8(&buf[..end]) {
+                let host = raw.trim();
+                if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+                    return if host.ends_with(".local") {
+                        host.to_string()
+                    } else {
+                        format!("{host}.local")
+                    };
+                }
+            }
+        }
+    }
     "127.0.0.1".to_string()
 }
 
-pub fn build_install_url(port: u16, widget_token: &str) -> String {
-    let host = local_lan_host();
+pub fn read_tunnel_url_from_db_dir(db_path: &Path) -> Option<String> {
+    let tunnel_path = db_path.parent()?.join("tunnel.json");
+    let raw = std::fs::read_to_string(tunnel_path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let url = val.get("url")?.as_str()?.trim();
+    if url.starts_with("https://") || url.starts_with("http://") {
+        Some(url.trim_end_matches('/').to_string())
+    } else {
+        None
+    }
+}
+
+pub fn resolve_widget_base_url(
+    port: u16,
+    paths: Option<&SidecarPaths>,
+    public_url: Option<&str>,
+) -> String {
+    if let Some(pub_url) = public_url.map(str::trim).filter(|s| !s.is_empty()) {
+        return pub_url.trim_end_matches('/').to_string();
+    }
+    if let Some(tunnel_url) = paths.and_then(|p| read_tunnel_url_from_db_dir(&p.db_path)) {
+        return tunnel_url;
+    }
+    format!("http://{}:{port}", local_lan_host())
+}
+
+pub fn build_install_url_with_base(base_url: &str, widget_token: &str) -> String {
     let encoded: String = widget_token
         .bytes()
         .flat_map(|b| {
@@ -1406,7 +1450,12 @@ pub fn build_install_url(port: u16, widget_token: &str) -> String {
             }
         })
         .collect();
-    format!("http://{host}:{port}/widget?t={encoded}")
+    format!("{}/widget?t={encoded}", base_url.trim_end_matches('/'))
+}
+
+pub fn build_install_url(port: u16, widget_token: &str) -> String {
+    let host = local_lan_host();
+    build_install_url_with_base(&format!("http://{host}:{port}"), widget_token)
 }
 
 pub(crate) fn configure_subprocess_platform(cmd: &mut Command) {

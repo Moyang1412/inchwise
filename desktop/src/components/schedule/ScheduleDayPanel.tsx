@@ -1,5 +1,7 @@
+import type { PublishScheduleDto } from '../../api';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  CachedMediaImage,
   formatCompactNumber,
   LineArtEmptyState,
   PlatformLogo,
@@ -18,10 +20,17 @@ export interface ScheduleDayPanelProps {
   daySummary: CalendarDaySummary;
   todayDay: string;
   unscheduledIdeas?: UnscheduledBenchmarkIdea[];
+  triageSchedules?: PublishScheduleDto[];
   resizer?: ReactNode;
   onSelectDay: (day: string) => void;
   onCreateOnDay: (day: string) => void;
   onScheduleBenchmarkIdea?: (videoId: string, day: string) => void;
+  onHotspotBenchmarkIdea?: (videoId: string, day: string) => Promise<void> | void;
+  onPromoteTriageSchedule?: (
+    scheduleId: string,
+    day: string,
+    action: 'schedule' | 'evergreen' | 'hotspot',
+  ) => Promise<void> | void;
   onOpenPublishedInReview: (accountId: string, workId: string) => void;
   onEditSchedule: (entry: CalendarScheduledItem) => void;
   onDeleteSchedule: (scheduleId: string) => Promise<void>;
@@ -31,10 +40,13 @@ export function ScheduleDayPanel({
   daySummary,
   todayDay,
   unscheduledIdeas = [],
+  triageSchedules = [],
   resizer,
   onSelectDay,
   onCreateOnDay,
   onScheduleBenchmarkIdea,
+  onHotspotBenchmarkIdea,
+  onPromoteTriageSchedule,
   onOpenPublishedInReview,
   onEditSchedule,
   onDeleteSchedule,
@@ -115,10 +127,11 @@ export function ScheduleDayPanel({
         >
           {showThumb ? (
             <span className="wb-entry-thumb" aria-hidden="true">
-              <img
-                src={entry.coverUrl!}
+              <CachedMediaImage
+                src={entry.coverUrl}
+                folder="workCovers"
+                cacheKey={`${entry.accountId}_${entry.workId}`}
                 alt=""
-                referrerPolicy="no-referrer"
                 onError={() => setFailedThumbs((prev) => new Set(prev).add(entry.id))}
               />
             </span>
@@ -342,10 +355,10 @@ export function ScheduleDayPanel({
           </div>
         )}
 
-        {unscheduledIdeas.length > 0 ? (
+        {unscheduledIdeas.length > 0 || triageSchedules.length > 0 ? (
           <section
             className="wb-idea-pool"
-            aria-label="已拆解待排对标选题"
+            aria-label="待分流选题储备池"
             data-testid="schedule-idea-pool"
           >
             <button
@@ -355,15 +368,92 @@ export function ScheduleDayPanel({
               onClick={() => setIdeaPoolOpen((v) => !v)}
               data-testid="schedule-idea-pool-toggle"
             >
-              <span>已拆解待排选题 ({unscheduledIdeas.length})</span>
+              <span>
+                待分流选题 ({triageSchedules.length + unscheduledIdeas.length})
+              </span>
               <span aria-hidden="true">{ideaPoolOpen ? '▾' : '▸'}</span>
             </button>
             {ideaPoolOpen ? (
               <div className="wb-idea-pool-list">
+                {triageSchedules.map((sched) => {
+                  const isEvergreen = sched.triageState === 'evergreen';
+                  const plat = sched.platforms[0] ?? 'B站';
+                  return (
+                    <div
+                      key={sched.id}
+                      className="wb-idea-card"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        const k = e.key.toLowerCase();
+                        if (k === 'enter' || k === 't') {
+                          e.preventDefault();
+                          void onPromoteTriageSchedule?.(sched.id, daySummary.day, 'schedule');
+                        } else if (k === 'e') {
+                          e.preventDefault();
+                          void onPromoteTriageSchedule?.(sched.id, daySummary.day, 'evergreen');
+                        } else if (k === 'h') {
+                          e.preventDefault();
+                          void onPromoteTriageSchedule?.(sched.id, daySummary.day, 'hotspot');
+                        }
+                      }}
+                      title="快捷键：T/Enter 排入当天 · E 常青储备 · H 突发热点插队"
+                      data-testid={`schedule-triage-card-${sched.id}`}
+                    >
+                      <div className="wb-idea-card-head">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                          <PlatformLogo platform={plat} size={13} />
+                          <strong className="wb-idea-card-title">{sched.title}</strong>
+                        </span>
+                        <span style={{ fontSize: 10, color: 'var(--sketch-ink-muted)', flexShrink: 0 }}>
+                          {isEvergreen ? '常青储备' : sched.originType === 'commentQuestion' ? '高赞追问' : '待分流'}
+                        </span>
+                      </div>
+                      {sched.notes ? (
+                        <div className="wb-idea-card-excerpt">{sched.notes.slice(0, 80)}</div>
+                      ) : null}
+                      <div className="wb-inline-actions" style={{ gap: 6, marginTop: 4 }}>
+                        <SketchButton
+                          variant="inline"
+                          size="sm"
+                          onClick={() =>
+                            void onPromoteTriageSchedule?.(sched.id, daySummary.day, 'schedule')
+                          }
+                          data-testid={`schedule-triage-assign-${sched.id}`}
+                        >
+                          排入当天
+                        </SketchButton>
+                        {!isEvergreen ? (
+                          <SketchButton
+                            variant="inline"
+                            size="sm"
+                            onClick={() =>
+                              void onPromoteTriageSchedule?.(sched.id, daySummary.day, 'evergreen')
+                            }
+                            data-testid={`schedule-triage-evergreen-${sched.id}`}
+                          >
+                            常青
+                          </SketchButton>
+                        ) : null}
+                        <SketchButton
+                          variant="inline"
+                          size="sm"
+                          onClick={() =>
+                            void onPromoteTriageSchedule?.(sched.id, daySummary.day, 'hotspot')
+                          }
+                          data-testid={`schedule-triage-hotspot-${sched.id}`}
+                        >
+                          热点插队
+                        </SketchButton>
+                      </div>
+                    </div>
+                  );
+                })}
                 {unscheduledIdeas.map((idea) => (
                   <div
                     key={idea.videoId}
                     className="wb-idea-card"
+                    tabIndex={0}
                     draggable
                     onDragStart={(e) => {
                       try {
@@ -373,7 +463,18 @@ export function ScheduleDayPanel({
                         // ignore in jsdom
                       }
                     }}
-                    title="拖到左侧任意日期格排期，或点击右侧「排入当天」"
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      const k = e.key.toLowerCase();
+                      if (k === 'enter' || k === 't') {
+                        e.preventDefault();
+                        onScheduleBenchmarkIdea?.(idea.videoId, daySummary.day);
+                      } else if (k === 'h') {
+                        e.preventDefault();
+                        void onHotspotBenchmarkIdea?.(idea.videoId, daySummary.day);
+                      }
+                    }}
+                    title="拖到左侧任意日期格排期，或快捷键 T 排入当天 / H 热点插队"
                     data-testid={`schedule-idea-card-${idea.videoId}`}
                   >
                     <div className="wb-idea-card-head">
@@ -381,14 +482,26 @@ export function ScheduleDayPanel({
                         <PlatformLogo platform={idea.platform} size={13} />
                         <strong className="wb-idea-card-title">{idea.title}</strong>
                       </span>
-                      <SketchButton
-                        variant="inline"
-                        size="sm"
-                        onClick={() => onScheduleBenchmarkIdea?.(idea.videoId, daySummary.day)}
-                        data-testid={`schedule-idea-quick-add-${idea.videoId}`}
-                      >
-                        排入当天
-                      </SketchButton>
+                      <div className="wb-inline-actions" style={{ gap: 6 }}>
+                        <SketchButton
+                          variant="inline"
+                          size="sm"
+                          onClick={() => onScheduleBenchmarkIdea?.(idea.videoId, daySummary.day)}
+                          data-testid={`schedule-idea-quick-add-${idea.videoId}`}
+                        >
+                          排入当天
+                        </SketchButton>
+                        {onHotspotBenchmarkIdea ? (
+                          <SketchButton
+                            variant="inline"
+                            size="sm"
+                            onClick={() => void onHotspotBenchmarkIdea(idea.videoId, daySummary.day)}
+                            data-testid={`schedule-idea-hotspot-${idea.videoId}`}
+                          >
+                            热点插队
+                          </SketchButton>
+                        ) : null}
+                      </div>
                     </div>
                     {idea.excerpt ? (
                       <div className="wb-idea-card-excerpt">{idea.excerpt}</div>

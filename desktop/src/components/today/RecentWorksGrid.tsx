@@ -6,11 +6,25 @@ import {
 } from '../../domain/followerTrends';
 import type { NavigationTarget } from '../../state/navigation';
 import {
+  CachedMediaImage,
   LineArtEmptyState,
   PlatformLogo,
   SketchButton,
   formatCompactNumber,
 } from '../sketchbook';
+
+function formatTodayBadgeTime(publishedAt: string | null): string {
+  if (!publishedAt || !/[T ]\d{2}:\d{2}/.test(publishedAt)) {
+    return '今天';
+  }
+  const parsed = new Date(publishedAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return '今天';
+  }
+  const hh = String(parsed.getHours()).padStart(2, '0');
+  const mm = String(parsed.getMinutes()).padStart(2, '0');
+  return `今天 · ${hh}:${mm}`;
+}
 
 export interface RecentWorksGridProps {
   works: PublishedWorkItem[];
@@ -103,7 +117,23 @@ export function RecentWorksGrid({
               const showCover = Boolean(work.coverUrl) && !failedCovers.has(coverKey);
               const isSvgPoster =
                 showCover && Boolean(work.coverUrl?.startsWith('data:image/svg+xml'));
+              const useQuoteCard = !showCover || isSvgPoster;
               const isToday = work.publishedDay === todayDay;
+
+              const renderQuotePoster = (withPlaceholderTestId: boolean) => (
+                <div
+                  className="sketch-work-editorial-poster"
+                  data-testid={
+                    withPlaceholderTestId ? `work-cover-placeholder-${work.id}` : undefined
+                  }
+                >
+                  <div className="sketch-work-editorial-eyebrow" aria-hidden="true">
+                    <PlatformLogo platform={work.platform} size={14} />
+                    <span>{work.accountName || work.platform}</span>
+                  </div>
+                  <div className="sketch-work-editorial-headline">{work.title}</div>
+                </div>
+              );
 
               return (
                 <button
@@ -121,43 +151,28 @@ export function RecentWorksGrid({
                 >
                   <div
                     className={
-                      isSvgPoster
+                      useQuoteCard
                         ? 'sketch-work-cover sketch-work-cover--editorial'
                         : 'sketch-work-cover'
                     }
                   >
                     {showCover && !isSvgPoster ? (
-                      <img
-                        src={work.coverUrl!}
+                      <CachedMediaImage
+                        src={work.coverUrl}
+                        folder="workCovers"
+                        cacheKey={`${work.accountId}_${work.id}`}
                         alt={work.title}
-                        referrerPolicy="no-referrer"
+                        fallback={renderQuotePoster(false)}
                         onError={() =>
                           setFailedCovers((prev) => new Set(prev).add(coverKey))
                         }
                       />
-                    ) : isSvgPoster ? (
-                      <div className="sketch-work-editorial-poster">
-                        <div className="sketch-work-editorial-eyebrow" aria-hidden="true">
-                          <PlatformLogo platform={work.platform} size={14} />
-                          <span>{work.accountName || work.platform}</span>
-                        </div>
-                        <div className="sketch-work-editorial-headline">
-                          {work.title}
-                        </div>
-                      </div>
                     ) : (
-                      <div
-                        className="sketch-work-cover-placeholder"
-                        data-testid={`work-cover-placeholder-${work.id}`}
-                        aria-hidden="true"
-                      >
-                        <PlatformLogo platform={work.platform} size={22} />
-                      </div>
+                      renderQuotePoster(!showCover)
                     )}
-                    {isToday ? <span className="sketch-work-today-badge">今天</span> : null}
                   </div>
 
-                  {!isSvgPoster ? (
+                  {!useQuoteCard ? (
                     <div
                       style={{
                         fontSize: '12px',
@@ -195,8 +210,12 @@ export function RecentWorksGrid({
                             : work.accountName}
                       </span>
                     </span>
-                    <span>
-                      {work.publishedDay ? formatMonthDay(work.publishedDay) : '日期未知'}
+                    <span className="tabular-nums">
+                      {isToday
+                        ? formatTodayBadgeTime(work.publishedAt)
+                        : work.publishedDay
+                          ? formatMonthDay(work.publishedDay)
+                          : '日期未知'}
                     </span>
                   </div>
                 </button>

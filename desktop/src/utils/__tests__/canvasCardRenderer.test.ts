@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  renderMediaKitCanvas,
   resolvePlatformHexColor,
   sampleThemeTokens,
   wrapCjkText,
@@ -78,5 +79,59 @@ describe('canvasCardRenderer', () => {
     document.documentElement.removeAttribute('data-delta-scheme');
     document.documentElement.style.removeProperty('--sketch-positive-green');
     document.documentElement.style.removeProperty('--sketch-delta-up');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('renders Live Media Kit canvas with verified KPIs and top works', () => {
+    const drawnTexts: string[] = [];
+    const ctxStub = {
+      scale: vi.fn(),
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      arcTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      measureText: vi.fn((t: string) => ({ width: t.length * 10 })),
+      fillText: vi.fn((text: string) => {
+        drawnTexts.push(text);
+      }),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+    } as unknown as CanvasRenderingContext2D;
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctxStub);
+
+    const canvas = renderMediaKitCanvas({
+      creatorLabel: '测试品牌',
+      scopeTitle: '全网矩阵',
+      dateLabel: '2026-12-03',
+      totalFollowers: 125_000,
+      thirtyDayDelta: 8_400,
+      medianViews: 45_000,
+      medianEngagementPct: 6.4,
+      sampleWorkCount: 10,
+      platforms: [
+        { platform: 'B站', followers: 80_000, periodDelta: 5_000 },
+        { platform: '小红书', followers: 45_000, periodDelta: 3_400 },
+      ],
+      topWorks: [
+        { platform: 'B站', title: '爆款对比拆解', metricLabel: '12.0 万 播放' },
+      ],
+    });
+
+    expect(canvas).not.toBeNull();
+    expect(drawnTexts.some((t) => t.includes('LIVE MEDIA KIT'))).toBe(true);
+    expect(drawnTexts.some((t) => t.includes('测试品牌 · 全网矩阵'))).toBe(true);
+    expect(drawnTexts.some((t) => t.includes('6.4%'))).toBe(true);
+    expect(drawnTexts.some((t) => t.includes('爆款对比拆解'))).toBe(true);
   });
 });

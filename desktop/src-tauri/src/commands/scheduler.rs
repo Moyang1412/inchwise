@@ -11,16 +11,22 @@ use crate::scheduler::{
 };
 use crate::state::WorkspaceStore;
 use crate::{ManagedScheduler, ManagedWorkspaceStore};
-use chrono::Utc;
-use std::collections::HashSet;
+use chrono::{DateTime, Utc};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
+
+const GOLDEN_FAST_WINDOW_SECS: i64 = 2 * 3_600;
+const GOLDEN_RAMP_WINDOW_SECS: i64 = 24 * 3_600;
+const GOLDEN_FAST_PROBE_SECS: i64 = 15 * 60;
+const GOLDEN_RAMP_PROBE_SECS: i64 = 2 * 3_600;
 
 pub struct DesktopRefreshExecutor<R: tauri::Runtime> {
     app_handle: tauri::AppHandle<R>,
     router: Arc<GatewayRouter>,
     image_cache: Arc<RemoteImageCache>,
     works_synced_in_cycle: Mutex<HashSet<String>>,
+    golden_probe_times: Mutex<HashMap<String, DateTime<Utc>>>,
 }
 
 impl<R: tauri::Runtime> DesktopRefreshExecutor<R> {
@@ -34,6 +40,7 @@ impl<R: tauri::Runtime> DesktopRefreshExecutor<R> {
             router,
             image_cache,
             works_synced_in_cycle: Mutex::new(HashSet::new()),
+            golden_probe_times: Mutex::new(HashMap::new()),
         }
     }
 
@@ -41,6 +48,53 @@ impl<R: tauri::Runtime> DesktopRefreshExecutor<R> {
         let managed = self.app_handle.state::<ManagedWorkspaceStore>();
         bound_accounts_from_mutex(&managed.store)
     }
+}
+
+pub fn select_golden_window_accounts(
+    store: &WorkspaceStore,
+    now: DateTime<Utc>,
+    last_probe_times: &HashMap<String, DateTime<Utc>>,
+) -> Vec<String> {
+    let eligible = eligible_bound_account_ids(store);
+    let mut selected = Vec::new();
+    for account_id in eligible {
+        let works = store.state().follower_works(&account_id);
+        let mut required_interval: Option<i64> = None;
+        let mut newest_fetched_at: Option<DateTime<Utc>> = None;
+        for w in &works {
+            if let Some(fetched) = w.fetched_at {
+                if newest_fetched_at.is_none_or(|prev| fetched > prev) {
+                    newest_fetched_at = Some(fetched);
+                }
+            }
+            let Some(pub_at) = w.work.published_at else {
+                continue;
+            };
+            let age_secs = now.signed_duration_since(pub_at).num_seconds();
+            if age_secs < 0 {
+                continue;
+            }
+            if age_secs < GOLDEN_FAST_WINDOW_SECS {
+                required_interval = Some(GOLDEN_FAST_PROBE_SECS);
+            } else if age_secs < GOLDEN_RAMP_WINDOW_SECS && required_interval.is_none() {
+                required_interval = Some(GOLDEN_RAMP_PROBE_SECS);
+            }
+        }
+        let Some(interval_secs) = required_interval else {
+            continue;
+        };
+        let last_at = last_probe_times
+            .get(&account_id)
+            .copied()
+            .or(newest_fetched_at);
+        let due = last_at.is_none_or(|prev| {
+            now.signed_duration_since(prev).num_seconds() >= interval_secs
+        });
+        if due {
+            selected.push(account_id);
+        }
+    }
+    selected
 }
 
 fn bound_accounts_from_mutex(store_mutex: &Mutex<Option<WorkspaceStore>>) -> Vec<String> {
@@ -256,6 +310,41 @@ impl<R: tauri::Runtime> DailyRefreshExecutor for DesktopRefreshExecutor<R> {
         Box::pin(async move { self.bound_accounts_snapshot() })
     }
 
+    fn golden_window_account_ids(&self, now: DateTime<Utc>) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            if !self.router.is_golden_probe_allowed() {
+                return Vec::new();
+            }
+            let managed = self.app_handle.state::<ManagedWorkspaceStore>();
+            let last_probes = self
+                .golden_probe_times
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let accounts = managed
+                .with_store(|store| {
+                    if store.is_isolated_root() {
+                        return Ok(Vec::new());
+                    }
+                    Ok(select_golden_window_accounts(store, now, &last_probes))
+                })
+                .unwrap_or_default();
+            if !accounts.is_empty() {
+                if let Ok(mut guard) = self.golden_probe_times.lock() {
+                    for id in &accounts {
+                        guard.insert(id.clone(), now);
+                    }
+                }
+                if let Ok(mut synced) = self.works_synced_in_cycle.lock() {
+                    for id in &accounts {
+                        synced.remove(id);
+                    }
+                }
+            }
+            accounts
+        })
+    }
+
     fn has_benchmark_accounts(&self) -> BoxFuture<'_, bool> {
         Box::pin(async move {
             let managed = self.app_handle.state::<ManagedWorkspaceStore>();
@@ -372,4 +461,74 @@ pub async fn trigger_daily_refresh<R: tauri::Runtime>(
         emit_state_updated(&app, "trigger_daily_refresh", rev);
     }
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{FollowerWork, WorkspaceStore, WorksListState};
+    use chrono::Duration;
+
+    #[test]
+    fn select_golden_window_accounts_scans_all_accounts_without_early_break() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        let mut store = WorkspaceStore::open(dir.path(), true).unwrap();
+
+        let a1 = store
+            .create_account(
+                "品牌一",
+                "B站",
+                "一号",
+                Some("https://space.bilibili.com/1"),
+                Some(""),
+                Some("1001"),
+            )
+            .unwrap();
+        let a2 = store
+            .create_account(
+                "品牌二",
+                "B站",
+                "二号",
+                Some("https://space.bilibili.com/2"),
+                Some(""),
+                Some("1002"),
+            )
+            .unwrap();
+
+        let seed = |store: &mut WorkspaceStore, acc_id: &str, wid: &str, uid: &str| {
+            store.state_mut().merge_follower_works(
+                acc_id,
+                "B站",
+                uid,
+                None,
+                vec![FollowerWork {
+                    id: wid.into(),
+                    title: "2小时黄金窗口测试".into(),
+                    url: None,
+                    published_at: Some(now - Duration::minutes(40)),
+                    views: Some(300),
+                    likes: Some(15),
+                    comments: Some(2),
+                    shares: Some(1),
+                    collects: Some(3),
+                }],
+                WorksListState {
+                    binding: uid.into(),
+                    seen: vec![wid.into()],
+                    seen_count_hint: Some(1),
+                    complete: true,
+                    resume: None,
+                    retry_after: None,
+                },
+                now - Duration::minutes(20),
+            );
+        };
+        seed(&mut store, &a1.id, "w_a1", "1001");
+        seed(&mut store, &a2.id, "w_a2", "1002");
+
+        let selected = select_golden_window_accounts(&store, now, &HashMap::new());
+        assert!(selected.contains(&a1.id));
+        assert!(selected.contains(&a2.id));
+    }
 }

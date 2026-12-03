@@ -28,6 +28,7 @@ import {
   formatUpdateTimeLabel,
   getLocalTodayDay,
 } from '../domain/followerTrends';
+import { computeGoldenRadarItems } from '../domain/workReview';
 import {
   readUiPreferences,
   useUiPreferences,
@@ -227,6 +228,11 @@ export function TrayApp() {
       ? selectedBrand
       : null;
 
+  const goldenRadarTop = useMemo(() => {
+    const items = computeGoldenRadarItems(snapshot, activeBrand);
+    return items[0] ?? null;
+  }, [snapshot, activeBrand]);
+
   const partialTodayDelta = useMemo(() => {
     const partials: number[] = [];
     for (const series of trend.platformSeries) {
@@ -305,9 +311,14 @@ export function TrayApp() {
   const todayScheduleSummary = useMemo(() => {
     const entries = snapshot?.reconciledSchedules?.calendarEntries ?? [];
     if (entries.length === 0) return null;
-    const skippedIds = new Set(
+    const excludedIds = new Set(
       (snapshot?.publishSchedules ?? [])
-        .filter((s) => s.status === 'skipped')
+        .filter(
+          (s) =>
+            s.status === 'skipped' ||
+            s.triageState === 'inbox' ||
+            s.triageState === 'evergreen',
+        )
         .map((s) => s.id),
     );
     const seen = new Set<string>();
@@ -316,7 +327,7 @@ export function TrayApp() {
 
     for (const ce of entries) {
       if (ce.day !== todayDay) continue;
-      if (skippedIds.has(ce.scheduleId)) continue;
+      if (excludedIds.has(ce.scheduleId)) continue;
       if (activeBrand && ce.brand.trim() !== activeBrand) continue;
       const existing = byId.get(ce.scheduleId);
       if (existing) {
@@ -513,6 +524,34 @@ export function TrayApp() {
               ) : null}
             </div>
           </section>
+
+          {goldenRadarTop ? (
+            <button
+              type="button"
+              className="tray-golden-radar-bar"
+              onClick={() =>
+                void openTabFromTray({
+                  tab: 'review',
+                  brand: activeBrand,
+                })
+              }
+              title={goldenRadarTop.quadrantHint ?? goldenRadarTop.title}
+              data-testid="tray-golden-radar"
+            >
+              <span
+                className="tray-golden-radar-badge tabular-nums"
+                data-winner={goldenRadarTop.isHotWinner ? 'true' : 'false'}
+              >
+                {goldenRadarTop.pillText}
+              </span>
+              <span className="tray-today-schedule-title">
+                {goldenRadarTop.quadrantHint ?? goldenRadarTop.title}
+              </span>
+              <span className="tray-today-schedule-arrow" aria-hidden="true">
+                →
+              </span>
+            </button>
+          ) : null}
 
           {todayScheduleSummary ? (
             <button

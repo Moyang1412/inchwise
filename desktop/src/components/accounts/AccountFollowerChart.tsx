@@ -54,7 +54,7 @@ export function AccountFollowerChart({
       <SketchCard variant="raised" data-testid="account-chart-single">
         <h3 style={{ margin: '0 0 6px', fontSize: '14px', fontWeight: 600 }}>粉丝趋势</h3>
         <p style={{ margin: 0, fontSize: '12px', color: 'var(--sketch-ink-muted)' }}>
-          当前仅有 1 个节点（{only.date}：
+          当前仅有 1 天记录（{only.date}：
           <strong style={{ color: 'var(--sketch-ink)' }}>
             <TabularNumber value={only.followers} format="integer" />
           </strong>{' '}
@@ -109,7 +109,7 @@ export function AccountFollowerChart({
         }}
       >
         <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 600 }}>
-          粉丝趋势（{ordered.length} 个节点）
+          粉丝趋势（{ordered.length} 天记录）
         </h3>
         {hovered ? (
           <span style={{ fontSize: '12px', color: 'var(--sketch-ink-muted)' }} className="tabular-nums">

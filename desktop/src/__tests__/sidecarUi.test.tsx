@@ -203,11 +203,18 @@ describe('Sidecar API & UI integration (FI-15b)', () => {
     fireEvent.click(screen.getByTestId('sidecar-widget-copy-btn'));
     await waitFor(() => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-        'http://127.0.0.1:8787/widget?t=mock_secret_widget_token_abcdef1234567890',
+        'http://192.168.1.88:8787/widget?t=mock_secret_widget_token_abcdef1234567890',
       );
     });
     expect(document.body.textContent).not.toContain('mock_secret_widget_token_abcdef1234567890');
     expect(screen.queryByTestId('sidecar-widget-token-mask')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidecar-widget-qr-btn'));
+    const qrPanel = await screen.findByTestId('sidecar-widget-qr-panel');
+    expect(qrPanel).toBeInTheDocument();
+    expect(screen.getByTestId('sidecar-widget-qr-svg')).toBeInTheDocument();
+    expect(qrPanel.textContent).toContain('http://192.168.1.88:8787/widget');
+    expect(document.body.textContent).not.toContain('mock_secret_widget_token_abcdef1234567890');
 
     fireEvent.click(screen.getByTestId('sidecar-widget-toggle-btn'));
     await waitFor(() => {

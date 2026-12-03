@@ -53,9 +53,9 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
     resetDefaultMockBridge();
   });
 
-  it('registers all 76 unique Tauri commands and 8 events', () => {
-    expect(ALL_TAURI_COMMAND_NAMES).toHaveLength(76);
-    expect(new Set(ALL_TAURI_COMMAND_NAMES).size).toBe(76);
+  it('registers all 83 unique Tauri commands and 8 events', () => {
+    expect(ALL_TAURI_COMMAND_NAMES).toHaveLength(83);
+    expect(new Set(ALL_TAURI_COMMAND_NAMES).size).toBe(83);
     expect(Object.values(TAURI_EVENTS)).toEqual([
       'workspace://state-updated',
       'gateway://refresh-progress',
@@ -200,7 +200,7 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
     stopTheme();
   });
 
-  it('uses window.__INCHWISE_MOCK_BRIDGE__ when !isTauri(), and InMemoryDesktopBridge handles all 74 commands', async () => {
+  it('uses window.__INCHWISE_MOCK_BRIDGE__ when !isTauri(), and InMemoryDesktopBridge handles all 83 commands', async () => {
     vi.mocked(tauriCore.isTauri).mockReturnValue(false);
 
     const injectedInvoke = vi.fn().mockResolvedValue('custom-pong');
@@ -236,7 +236,7 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
     stopProgress();
   });
 
-  it('implements every one of the 74 commands in InMemoryDesktopBridge without Unknown command errors', async () => {
+  it('implements every one of the 83 commands in InMemoryDesktopBridge without Unknown command errors', async () => {
     const bridge = new InMemoryDesktopBridge();
     const acc = (await bridge.invoke('create_account', {
       input: { brand: 'B', platform: 'B站', displayName: 'UP' },
@@ -288,6 +288,7 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
       ['create_backup'],
       ['restore_backup', { fileName: 'state-2026-11-26-090000.json' }],
       ['get_safe_data_dir'],
+      ['search_workspace_corpus', { query: '节奏' }],
       ['update_account', { input: { id: acc.id, notes: 'note' } }],
       ['set_account_enabled', { id: acc.id, enabled: false }],
       ['rename_brand', { from: 'B', to: 'B2' }],
@@ -360,6 +361,8 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
       ['load_work_comments', { accountId: acc.id, workId: 'w1' }],
       ['get_work_growth_history', { accountId: acc.id }],
       ['update_publish_schedule', { input: { id: sched.id, benchmarkVideoId: '' } }],
+      ['prioritize_publish_schedule', { input: { scheduleId: sched.id, targetDay: '2026-11-28' } }],
+      ['restore_publish_schedules_batch', { input: { restore: [{ id: sched.id, scheduledDay: '2026-11-27', status: '已排期', triageState: null }] } }],
       ['reconcile_publish_schedules'],
       ['delete_publish_schedule', { id: sched.id }],
       ['update_benchmark_video', { input: { id: bvid.id, notes: '拆解' } }],
@@ -395,6 +398,10 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
       ['download_benchmark_video', { videoId: bvid.id }],
       ['cancel_benchmark_download', { videoId: bvid.id }],
       ['get_media_playback_url', { relativePath: 'benchmarks/videos/a.mp4' }],
+      [
+        'export_png_to_downloads',
+        { fileName: 'report.png', pngBase64: 'iVBORw0KGgo=' },
+      ],
       ['get_scheduler_status'],
       [
         'update_scheduler_settings',
@@ -413,8 +420,15 @@ describe('Typed Tauri IPC contract & runtime isolation', () => {
       ['show_main_window'],
       ['open_account_from_tray', { brand: 'B2', platform: 'B站', accountId: acc.id }],
       ['open_tab_from_tray', { tab: 'schedule', brand: 'B2', day: '2026-12-02' }],
+      ['save_credentials', { input: { feishuWebhook: { action: 'set', value: 'https://open.feishu.cn/open-apis/bot/v2/hook/mock1234' } } }],
+      ['send_feishu_notification', { input: { kind: 'test', title: '测试战报', body: '今日新增 +120' } }],
       ['hide_tray_card'],
-      ['delete_benchmark_video', { videoId: bvid.id }],
+      ['delete_benchmark_video', { videoId: bvid.id, deleteLocalFiles: false }],
+      ['undo_delete_benchmark_video', { videoId: bvid.id }],
+      ['delete_benchmark_video', { videoId: bvid.id, deleteLocalFiles: false }],
+      ['finalize_benchmark_video_delete', { videoId: bvid.id }],
+      ['remove_benchmark_account', { id: bacc.id }],
+      ['undo_remove_benchmark_account', { accountId: bacc.id }],
       ['remove_benchmark_account', { id: bacc.id }],
       ['delete_account', { id: acc.id }],
       ['undo_delete_account', {}],

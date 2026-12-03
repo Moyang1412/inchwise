@@ -1,5 +1,7 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useVirtualList } from '../../hooks/useVirtualList';
 import {
+  CachedMediaImage,
   formatCompactNumber,
   LineArtEmptyState,
   PlatformLogo,
@@ -96,6 +98,55 @@ export function ReviewListPanel({
     }
     return groups;
   }, [filteredWorks, todayDay]);
+
+  type FlatListEntry =
+    | { kind: 'header'; key: string; label: string }
+    | { kind: 'work'; key: string; work: ReviewWorkItem };
+
+  const shouldVirtualize = filteredWorks.length > 60;
+
+  const flatEntries = useMemo<FlatListEntry[]>(() => {
+    if (!shouldVirtualize) return [];
+    const entries: FlatListEntry[] = [];
+    for (const group of groupedByDay) {
+      entries.push({ kind: 'header', key: `hdr:${group.dayKey}`, label: group.label });
+      for (const work of group.items) {
+        entries.push({ kind: 'work', key: work.id, work });
+      }
+    }
+    return entries;
+  }, [groupedByDay, shouldVirtualize]);
+
+  const getFlatItemHeight = useCallback(
+    (index: number) => (flatEntries[index]?.kind === 'header' ? 28 : 62),
+    [flatEntries],
+  );
+
+  const virtualList = useVirtualList({
+    count: flatEntries.length,
+    estimateItemHeight: 58,
+    getItemHeight: getFlatItemHeight,
+    overscan: 8,
+    enabled: shouldVirtualize,
+  });
+
+  useEffect(() => {
+    if (!selectedWorkId) return;
+    if (virtualList.enabled) {
+      const idx = flatEntries.findIndex(
+        (entry) => entry.kind === 'work' && entry.work.id === selectedWorkId,
+      );
+      if (idx >= 0) {
+        virtualList.scrollToIndex(idx, 'nearest');
+      }
+      return;
+    }
+    const container = virtualList.containerRef.current;
+    const selectedEl = container?.querySelector('[data-selected="true"]');
+    if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
+      selectedEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [selectedWorkId, flatEntries, virtualList.enabled, virtualList.scrollToIndex]);
 
   const hasActiveFilters =
     Boolean(platformFilter) ||
@@ -254,7 +305,13 @@ export function ReviewListPanel({
         </div>
       </div>
 
-      <div className="wb-studio-list-scroll sketch-scrollable" data-testid="review-work-list">
+      <div
+        ref={virtualList.containerRef}
+        onScroll={virtualList.handleScroll}
+        className="wb-studio-list-scroll sketch-scrollable"
+        data-testid="review-work-list"
+        data-virtualized={virtualList.enabled ? 'true' : 'false'}
+      >
         {allWorks.length === 0 ? (
           <div style={{ padding: '16px 8px' }}>
             <LineArtEmptyState
@@ -302,6 +359,116 @@ export function ReviewListPanel({
               </SketchButton>
             </div>
           )
+        ) : virtualList.enabled ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {virtualList.paddingTop > 0 ? (
+              <div style={{ height: virtualList.paddingTop, flexShrink: 0 }} aria-hidden="true" />
+            ) : null}
+            {flatEntries
+              .slice(virtualList.startIndex, virtualList.endIndex + 1)
+              .map((entry) => {
+                if (entry.kind === 'header') {
+                  return (
+                    <div key={entry.key} className="wb-day-group-label">
+                      {entry.label}
+                    </div>
+                  );
+                }
+                const work = entry.work;
+                const isSelected = work.id === selectedWorkId;
+                const pace = computeReviewPace(work, allWorks);
+                const hhmm = formatWorkTimeHHmm(work.publishedAt);
+                const isCelebrating = recentlyCompletedId === work.id;
+                const metricText =
+                  work.basisValue !== null
+                    ? `${work.basis === '播放' ? '▶' : '♥'} ${formatCompactNumber(work.basisValue)}`
+                    : '';
+
+                return (
+                  <button
+                    key={work.id}
+                    type="button"
+                    className="wb-list-row"
+                    data-selected={isSelected ? 'true' : 'false'}
+                    data-testid={`review-row-${work.rawWorkId}`}
+                    onClick={() => onSelectWork(work)}
+                  >
+                    <span
+                      className="wb-review-mark"
+                      data-done={work.hasReview ? 'true' : 'false'}
+                      data-celebrate={isCelebrating ? 'true' : 'false'}
+                      aria-label={work.hasReview ? '已复盘' : '待复盘'}
+                    >
+                      {work.hasReview ? '✓' : ''}
+                    </span>
+
+                    {work.coverUrl &&
+                    !work.coverUrl.startsWith('data:image/svg+xml') &&
+                    !failedCovers.has(work.id) ? (
+                      <span className="wb-list-thumb" aria-hidden="true">
+                        <CachedMediaImage
+                          src={work.coverUrl}
+                          folder="workCovers"
+                          cacheKey={`${work.accountId}_${work.rawWorkId}`}
+                          alt=""
+                          onError={() =>
+                            setFailedCovers((prev) => new Set(prev).add(work.id))
+                          }
+                        />
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: 24,
+                          height: 24,
+                          borderRadius: 6,
+                          backgroundColor: 'var(--sketch-subtle-paper)',
+                          flexShrink: 0,
+                          marginTop: 1,
+                        }}
+                      >
+                        <PlatformLogo platform={work.platform} size={15} />
+                      </span>
+                    )}
+
+                    <div className="wb-list-row-body">
+                      <span className="wb-list-row-title">{work.title}</span>
+                      <div className="wb-list-row-sub">
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            minWidth: 0,
+                          }}
+                        >
+                          <PlatformLogo platform={work.platform} size={13} />
+                          <span className="tabular-nums">
+                            {metricText || work.platform}
+                            {hhmm ? ` · ${hhmm}` : ''}
+                          </span>
+                        </span>
+                        {pace ? (
+                          <span
+                            className="wb-pace-pill tabular-nums"
+                            data-tone={pace.tone > 0 ? 'up' : 'down'}
+                          >
+                            {pace.label}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            {virtualList.paddingBottom > 0 ? (
+              <div style={{ height: virtualList.paddingBottom, flexShrink: 0 }} aria-hidden="true" />
+            ) : null}
+          </div>
         ) : (
           groupedByDay.map((group) => (
             <div key={group.dayKey} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -338,10 +505,11 @@ export function ReviewListPanel({
                     !work.coverUrl.startsWith('data:image/svg+xml') &&
                     !failedCovers.has(work.id) ? (
                       <span className="wb-list-thumb" aria-hidden="true">
-                        <img
+                        <CachedMediaImage
                           src={work.coverUrl}
+                          folder="workCovers"
+                          cacheKey={`${work.accountId}_${work.rawWorkId}`}
                           alt=""
-                          referrerPolicy="no-referrer"
                           onError={() =>
                             setFailedCovers((prev) => new Set(prev).add(work.id))
                           }

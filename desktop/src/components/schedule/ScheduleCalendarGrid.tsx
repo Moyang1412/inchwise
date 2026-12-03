@@ -7,10 +7,11 @@ import {
 } from 'react';
 import { formatCompactNumber, PlatformLogo } from '../sketchbook';
 import { addDaysToCivilDay } from '../../domain/followerTrends';
-import type {
-  CalendarDayEntry,
-  CalendarPageData,
-  MonthGridCell,
+import {
+  stripRedundantPlatformPrefix,
+  type CalendarDayEntry,
+  type CalendarPageData,
+  type MonthGridCell,
 } from '../../domain/publishCalendar';
 
 const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const;
@@ -33,15 +34,24 @@ function groupDayMasterTopics(entries: CalendarDayEntry[]): MasterTopicChip[] {
   const indexByKey = new Map<string, number>();
 
   for (const entry of entries) {
-    const normTitle = entry.title.trim().toLowerCase();
-    const key = `${entry.kind}::${normTitle}`;
+    const displayTitle = stripRedundantPlatformPrefix(entry.title);
+    const normTitle = displayTitle.trim().toLowerCase();
+    const key =
+      entry.kind === 'scheduled'
+        ? `sched::${entry.scheduleId}`
+        : entry.reconciledScheduleId
+          ? `pub-sched::${entry.reconciledScheduleId}`
+          : `${entry.kind}::${normTitle}`;
     const existingIdx = indexByKey.get(key);
     if (existingIdx === undefined) {
       indexByKey.set(key, groups.length);
       groups.push({
         key: entry.id,
         kind: entry.kind,
-        title: entry.title,
+        title:
+          entry.kind === 'scheduled'
+            ? stripRedundantPlatformPrefix(entry.schedule.title)
+            : displayTitle,
         platforms: [entry.platform],
         primaryEntry: entry,
         entries: [entry],

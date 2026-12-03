@@ -344,3 +344,63 @@ export function recordRecentPaletteEntry(entry: RecentPaletteEntry): RecentPalet
   }
   return next;
 }
+
+const TRAILING_SHARE_PUNCT = /[.,!?;:'"]+$/;
+
+function isValidShareHostname(hostname: string): boolean {
+  if (!hostname) return false;
+  if (hostname === 'localhost') return true;
+  if (hostname.startsWith('[') && hostname.endsWith(']')) return true;
+  if (hostname.startsWith('.') || hostname.endsWith('.') || !hostname.includes('.')) {
+    return false;
+  }
+  const labels = hostname.split('.');
+  return labels.every(
+    (label) =>
+      label.length > 0 &&
+      !label.startsWith('-') &&
+      !label.endsWith('-') &&
+      /^[a-z0-9-]+$/i.test(label),
+  );
+}
+
+const SHARE_URL_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/gi;
+
+/**
+ * Extracts the first valid HTTP(S) URL from raw input or Chinese platform share text
+ * (e.g. `7.43 复制打开抖音… https://v.douyin.com/xxx/，复制打开`), stopping before
+ * whitespace or non-ASCII CJK text, preserving balanced parentheses inside URLs,
+ * stripping unmatched trailing delimiters and punctuation, and skipping malformed URL-like tokens.
+ */
+export function extractShareUrl(raw: string): string | null {
+  for (const m of raw.matchAll(SHARE_URL_RE)) {
+    let cleaned = m[0];
+    while (cleaned.length > 0) {
+      const prev = cleaned;
+      cleaned = cleaned.replace(TRAILING_SHARE_PUNCT, '');
+      if (cleaned.endsWith(')')) {
+        const opens = (cleaned.match(/\(/g) ?? []).length;
+        const closes = (cleaned.match(/\)/g) ?? []).length;
+        if (closes > opens) cleaned = cleaned.slice(0, -1);
+      }
+      if (cleaned.endsWith(']')) {
+        const opens = (cleaned.match(/\[/g) ?? []).length;
+        const closes = (cleaned.match(/\]/g) ?? []).length;
+        if (closes > opens) cleaned = cleaned.slice(0, -1);
+      }
+      if (cleaned === prev) break;
+    }
+    try {
+      const parsed = new URL(cleaned);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        isValidShareHostname(parsed.hostname)
+      ) {
+        return cleaned;
+      }
+    } catch {
+      // Continue scanning subsequent matches in multi-URL text
+    }
+  }
+  return null;
+}

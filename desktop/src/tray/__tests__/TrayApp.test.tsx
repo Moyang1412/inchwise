@@ -456,4 +456,58 @@ describe('TrayCard (FI-13) TrayApp, TraySparkline & Cross-Window Integration', (
     });
     expect(screen.getByTestId('tray-update-time')).toHaveTextContent('采集完成');
   });
+
+  it('displays Golden 2h Radar strip in tray card when <48h new work beats baseline peers', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    const acc = (await bridge.invoke('create_account', {
+      input: { brand: '赛马号', platform: 'B站', displayName: '托盘赛马' },
+    })) as { id: string };
+    const today = getLocalTodayDay();
+    await bridge.invoke('record_account_snapshot', {
+      input: { accountId: acc.id, date: today, followers: 9500 },
+    });
+    bridge.seedFollowerWorks(acc.id, [
+      {
+        id: 'tray-fresh-1',
+        title: '托盘新片实测',
+        url: null,
+        publishedAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+        fetchedAt: new Date().toISOString(),
+        views: 8000,
+        likes: 650,
+        comments: 40,
+        shares: 25,
+        collects: 140,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+      ...[500, 700, 900, 1100].map((v, idx) => ({
+        id: `tray-hist-${idx}`,
+        title: `历史${idx}`,
+        url: null,
+        publishedAt: `${addDaysToCivilDay(today, -3 - idx)}T10:00:00Z`,
+        fetchedAt: `${addDaysToCivilDay(today, -3 - idx)}T10:00:00Z`,
+        views: v,
+        likes: 20,
+        comments: 2,
+        shares: 1,
+        collects: 5,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      })),
+    ]);
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(
+      <WorkspaceProvider>
+        <TrayApp />
+      </WorkspaceProvider>,
+    );
+
+    const radar = await screen.findByTestId('tray-golden-radar');
+    expect(radar).toHaveTextContent('P100');
+    expect(radar).toHaveAttribute('title', expect.stringContaining('双高爆发期'));
+  });
 });

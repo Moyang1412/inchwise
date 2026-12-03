@@ -1,13 +1,15 @@
 use super::emit_state_updated;
 use crate::sidecar::{
-    build_install_url, ensure_brand_profile, ensure_sidecar_config, locate_node, mask_token,
-    parse_collect_report, parse_comments_report, probe_browser_ready, redact_token,
-    resolve_inchwise_bin_for_sidecar, resolve_sidecar_dir, run_hub_command, ManagedSidecarState,
-    NodeLocateOutcome, SidecarPaths,
+    build_install_url_with_base, ensure_brand_profile, ensure_sidecar_config, locate_node,
+    mask_token, parse_collect_report, parse_comments_report, probe_browser_ready, redact_token,
+    resolve_inchwise_bin_for_sidecar, resolve_sidecar_dir, resolve_widget_base_url,
+    run_hub_command, ManagedSidecarState, NodeLocateOutcome, SidecarPaths,
 };
-use crate::{AppConfig, ManagedWorkspaceStore};
+use crate::gateway::parser::redact_sensitive;
+use crate::{AppConfig, ManagedCredentialStore, ManagedWorkspaceStore};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 use tauri::Manager;
@@ -572,7 +574,7 @@ pub async fn build_widget_status_impl(
     let sidecar_ready = sidecar_dir_res.is_ok();
 
     let mut port = 8787u16;
-    let mut base_url = "http://127.0.0.1:8787".to_string();
+    let mut base_url = resolve_widget_base_url(port, None, None);
     let mut masked_token = String::new();
     let mut token_configured = false;
     let mut config_path_str = None;
@@ -582,7 +584,7 @@ pub async fn build_widget_status_impl(
         let inchwise_bin = resolve_inchwise_bin_for_sidecar();
         if let Ok(cfg) = ensure_sidecar_config(&paths, sdir, &inchwise_bin) {
             port = cfg.port;
-            base_url = format!("http://127.0.0.1:{port}");
+            base_url = resolve_widget_base_url(port, Some(&paths), None);
             masked_token = mask_token(&cfg.widget_token);
             token_configured = !cfg.widget_token.is_empty();
             config_path_str = Some(cfg.config_path.to_string_lossy().into_owned());
@@ -658,7 +660,8 @@ pub async fn run_widget_control_impl(
             let paths = SidecarPaths::resolve(&app_config.paths, &sidecar_dir);
             let inchwise_bin = resolve_inchwise_bin_for_sidecar();
             let cfg = ensure_sidecar_config(&paths, &sidecar_dir, &inchwise_bin)?;
-            let install_url = build_install_url(cfg.port, &cfg.widget_token);
+            let base_url = resolve_widget_base_url(cfg.port, Some(&paths), None);
+            let install_url = build_install_url_with_base(&base_url, &cfg.widget_token);
             let msg = format!(
                 "已生成 iPhone Scriptable 小组件安装地址（端口 {}，只读口令 {}）",
                 cfg.port,
@@ -785,6 +788,169 @@ pub async fn sidecar_widget_control<R: tauri::Runtime>(
     .await
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendFeishuNotificationInput {
+    #[serde(default)]
+    pub kind: Option<String>,
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub brand: Option<String>,
+    #[serde(default)]
+    pub web_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendFeishuNotificationResult {
+    pub sent: bool,
+    pub message: String,
+}
+
+fn feishu_header_template(kind: Option<&str>, title: &str) -> &'static str {
+    match kind.unwrap_or("").trim() {
+        "milestone" | "winner" | "success" => "green",
+        "warning" | "alert" => "orange",
+        "weekly" => "turquoise",
+        "test" => "blue",
+        _ => {
+            if title.contains("突破") || title.contains("完成") || title.contains("战报") {
+                "green"
+            } else {
+                "blue"
+            }
+        }
+    }
+}
+
+pub fn build_feishu_interactive_card(input: &SendFeishuNotificationInput) -> Value {
+    let clean_title = if input.title.trim().is_empty() {
+        "积微创作者战报".to_string()
+    } else {
+        input.title.trim().chars().take(80).collect()
+    };
+    let head_title = match input.brand.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(brand) if !clean_title.contains(brand) => format!("{clean_title} · [{brand}]"),
+        _ => clean_title,
+    };
+    let mut elements = vec![
+        json!({
+            "tag": "markdown",
+            "content": input.body.trim(),
+        }),
+        json!({ "tag": "hr" }),
+        json!({
+            "tag": "note",
+            "elements": [{
+                "tag": "plain_text",
+                "content": format!("积微 Inchwise · {}", Utc::now().format("%Y-%m-%d %H:%M UTC"))
+            }]
+        }),
+    ];
+    if let Some(url) = input.web_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        elements.push(json!({
+            "tag": "action",
+            "actions": [{
+                "tag": "button",
+                "text": { "tag": "plain_text", "content": "打开积微看板" },
+                "type": "primary",
+                "url": url,
+            }]
+        }));
+    }
+    json!({
+        "config": { "wide_screen_mode": true },
+        "header": {
+            "template": feishu_header_template(input.kind.as_deref(), &head_title),
+            "title": { "tag": "plain_text", "content": head_title }
+        },
+        "elements": elements
+    })
+}
+
+pub async fn send_feishu_notification_with_url(
+    webhook_url: &str,
+    input: &SendFeishuNotificationInput,
+) -> Result<SendFeishuNotificationResult, String> {
+    if input.body.trim().is_empty() && input.title.trim().is_empty() {
+        return Err("通知标题和正文不能同时为空。".into());
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("初始化 HTTP 客户端失败：{}", redact_sensitive(&e.to_string(), &[webhook_url])))?;
+
+    let card = build_feishu_interactive_card(input);
+    let payload = json!({
+        "msg_type": "interactive",
+        "card": card,
+    });
+    let resp = client
+        .post(webhook_url)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("发送飞书通知失败：{}", redact_sensitive(&e.to_string(), &[webhook_url])))?;
+
+    let status = resp.status();
+    if status.is_redirection() {
+        return Err("飞书机器人地址发生了非预期重定向，已中止发送。".into());
+    }
+    let body_bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取飞书返回失败：{}", redact_sensitive(&e.to_string(), &[webhook_url])))?;
+    if !status.is_success() {
+        return Err(format!("飞书服务返回 HTTP {}", status.as_u16()));
+    }
+    if let Ok(parsed) = serde_json::from_slice::<Value>(&body_bytes) {
+        if parsed.get("code").and_then(|v| v.as_i64()).unwrap_or(0) != 0 {
+            // Fallback to plain text message when card schema is rejected by custom bot
+            let text_payload = json!({
+                "msg_type": "text",
+                "content": { "text": format!("{}\n{}", input.title.trim(), input.body.trim()) },
+            });
+            let fb_resp = client
+                .post(webhook_url)
+                .json(&text_payload)
+                .send()
+                .await
+                .map_err(|e| format!("飞书文本回退发送失败：{}", redact_sensitive(&e.to_string(), &[webhook_url])))?;
+            if !fb_resp.status().is_success() {
+                return Err(format!("飞书服务返回 HTTP {}", fb_resp.status().as_u16()));
+            }
+            return Ok(SendFeishuNotificationResult {
+                sent: true,
+                message: "已通过文本模式发送至飞书群机器人".into(),
+            });
+        }
+    }
+    Ok(SendFeishuNotificationResult {
+        sent: true,
+        message: "已发送飞书交互战报卡片".into(),
+    })
+}
+
+#[tauri::command]
+pub async fn send_feishu_notification(
+    cred_store: tauri::State<'_, ManagedCredentialStore>,
+    input: SendFeishuNotificationInput,
+) -> Result<SendFeishuNotificationResult, String> {
+    let secret = cred_store
+        .inner()
+        .inner()
+        .resolve_feishu_webhook()
+        .map_err(|err| match err {
+            crate::credentials::CredentialError::MissingKey(_) => {
+                "请先在「设置 → 团队飞书机器人通知」填写并保存 Webhook 地址。".to_string()
+            }
+            other => other.to_string(),
+        })?;
+    send_feishu_notification_with_url(secret.expose_secret(), &input).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,5 +995,51 @@ YouTube: ❌ 未登录
                 },
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn send_feishu_notification_posts_interactive_card_to_mock_server() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let captured_clone = std::sync::Arc::clone(&captured);
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = stream.read(&mut buf).await.unwrap();
+            *captured_clone.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = br#"{"code":0,"msg":"ok"}"#;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            stream.write_all(body).await.unwrap();
+        });
+
+        let url = format!("http://127.0.0.1:{}/hook/test-123", addr.port());
+        let out = send_feishu_notification_with_url(
+            &url,
+            &SendFeishuNotificationInput {
+                kind: Some("milestone".into()),
+                title: "突破 10 万粉里程碑".into(),
+                body: "全网总粉丝达到 100,240".into(),
+                brand: None,
+                web_url: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        server.await.unwrap();
+        assert!(out.sent);
+        let raw_req = captured.lock().unwrap().clone();
+        assert!(raw_req.starts_with("POST /hook/test-123 HTTP/1.1"));
+        assert!(raw_req.contains(r#""msg_type":"interactive""#));
+        assert!(raw_req.contains("突破 10 万粉里程碑"));
     }
 }

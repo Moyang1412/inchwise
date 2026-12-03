@@ -8,6 +8,7 @@ import {
 import { platformToSidecarSlug } from '../../api/sidecar';
 import {
   addDaysToCivilDay,
+  computeBrandTodayFollowersSummary,
   getLocalTodayDay,
 } from '../../domain/followerTrends';
 import { makeSidecarHealthKey, useSidecarHealthMap } from '../../state/sidecarHealth';
@@ -68,7 +69,6 @@ export function BrandAccountTree({
   const sidecarHealthMap = useSidecarHealthMap();
 
   const today = getLocalTodayDay();
-  const yesterday = addDaysToCivilDay(today, -1);
   const staleCutoff = addDaysToCivilDay(today, -3);
 
   const brandOrder: string[] = [];
@@ -82,7 +82,6 @@ export function BrandAccountTree({
   }
 
   const latestMap = new Map<string, AccountSnapshotDto>();
-  const yesterdayMap = new Map<string, AccountSnapshotDto>();
   for (const snap of snapshots) {
     if (snap.status !== 'active') continue;
     const prevLatest = latestMap.get(snap.accountId);
@@ -92,12 +91,6 @@ export function BrandAccountTree({
       (snap.date === prevLatest.date && snap.capturedAt > prevLatest.capturedAt)
     ) {
       latestMap.set(snap.accountId, snap);
-    }
-    if (snap.date === yesterday) {
-      const prevY = yesterdayMap.get(snap.accountId);
-      if (!prevY || snap.capturedAt > prevY.capturedAt) {
-        yesterdayMap.set(snap.accountId, snap);
-      }
     }
   }
 
@@ -176,26 +169,16 @@ export function BrandAccountTree({
       <div className="wb-studio-list-scroll sketch-scrollable">
         {brandOrder.map((brand) => {
           const brandAccs = accounts.filter((a) => a.brand.trim() === brand);
-          const enabledAccs = brandAccs.filter((a) => a.enabled);
-          let totalFollowers = 0;
-          let hasFollowers = false;
-          let todayDeltaSum = 0;
-          let hasTodayDelta = false;
-
-          for (const acc of enabledAccs) {
-            const latest = latestMap.get(acc.id);
-            if (latest) {
-              hasFollowers = true;
-              totalFollowers += latest.followers;
-              if (latest.date === today) {
-                const ySnap = yesterdayMap.get(acc.id);
-                if (ySnap) {
-                  todayDeltaSum += latest.followers - ySnap.followers;
-                  hasTodayDelta = true;
-                }
-              }
-            }
-          }
+          const brandSummary = computeBrandTodayFollowersSummary(
+            accounts,
+            snapshots,
+            brand,
+            today,
+          );
+          const totalFollowers = brandSummary.totalFollowers;
+          const hasFollowers = brandSummary.hasFollowers;
+          const todayDeltaSum = brandSummary.todayDelta ?? 0;
+          const hasTodayDelta = brandSummary.todayDelta !== null;
 
           const isBrandSelected = selectedBrand === brand;
           const isEditing = renamingBrand === brand;

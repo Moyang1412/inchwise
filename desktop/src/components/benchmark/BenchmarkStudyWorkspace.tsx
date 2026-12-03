@@ -262,6 +262,74 @@ export function parseAiModules(aiBreakdown: string): ParsedAiModule[] {
   const trimmed = aiBreakdown.trim();
   if (!trimmed) return [];
 
+  // Support Sprint 2 structured JSON output (stripping optional markdown fences) while staying 100% backwards-compatible
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/i, '')
+    .trim();
+  if (unfenced.startsWith('{')) {
+    try {
+      const obj = JSON.parse(unfenced) as {
+        hookArchetype?: string | null;
+        visualHookNotes?: string | null;
+        modules?: Array<{
+          moduleNumber?: number;
+          heading?: string;
+          timeRange?: string | null;
+          body?: string;
+        }>;
+      };
+      if (obj && Array.isArray(obj.modules)) {
+        const parsedModules: ParsedAiModule[] = [];
+        for (let i = 0; i < obj.modules.length; i++) {
+          const item = obj.modules[i];
+          if (!item || typeof item !== 'object') continue;
+          const num =
+            typeof item.moduleNumber === 'number' &&
+            item.moduleNumber >= 1 &&
+            item.moduleNumber <= 5
+              ? item.moduleNumber
+              : i + 1;
+          if (num < 1 || num > 5) continue;
+          const heading = String(item.heading ?? '').trim() || `模块 ${num}`;
+          let body = String(item.body ?? '').trim();
+          if (num === 1) {
+            const extraParts: string[] = [];
+            if (obj.hookArchetype?.trim()) {
+              extraParts.push(`钩子原型：${obj.hookArchetype.trim()}`);
+            }
+            if (obj.visualHookNotes?.trim() && !body.includes(obj.visualHookNotes.trim())) {
+              extraParts.push(`画面开场：${obj.visualHookNotes.trim()}`);
+            }
+            if (extraParts.length > 0) {
+              body = body ? `${extraParts.join(' · ')}\n${body}` : extraParts.join(' · ');
+            }
+          }
+          if (!heading && !body) continue;
+          const isChecklist = num === 5 || /借鉴清单|可迁移|行动清单/.test(heading);
+          const rangeSrc = `${item.timeRange ?? ''} ${heading} ${body.split(/\r?\n/, 1)[0] ?? ''}`;
+          const anchor = isChecklist
+            ? { startSeconds: null, endSeconds: null }
+            : extractTimeRangeAnchor(rangeSrc);
+          parsedModules.push({
+            moduleNumber: num,
+            indexLabel: `0${num}`,
+            heading,
+            body,
+            startSeconds: anchor.startSeconds,
+            endSeconds: anchor.endSeconds,
+            isTimelineBand: !isChecklist,
+          });
+        }
+        if (parsedModules.length >= 2) {
+          return parsedModules.sort((a, b) => a.moduleNumber - b.moduleNumber);
+        }
+      }
+    } catch {
+      // Fall through cleanly to legacy numbered markdown parser
+    }
+  }
+
   const lines = trimmed.split(/\r?\n/);
   const headingLineRe = /^\s{0,1}(?:#{1,3}\s*)?(?:\*\*)?([1-5])[.、．]\s*(.+)$/;
   const sections: Array<{
@@ -338,7 +406,18 @@ export interface BenchmarkStudyWorkspaceProps {
   currentTime?: number;
   mediaDuration?: number | null;
   isPlaying?: boolean;
-  onCreateScheduleFromSnippet?: (hookText: string, clockLabel: string | null) => void;
+  onCreateScheduleFromSnippet?: (
+    hookText: string,
+    clockLabel: string | null,
+    clipRange?: [number, number] | null,
+  ) => void;
+}
+
+function parseClockSeconds(label: string | null): number | null {
+  if (!label) return null;
+  const m = /^(\d{1,3}):(\d{2})$/.exec(label.trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
 }
 
 interface SelectionToolbarState {
@@ -715,11 +794,39 @@ export function BenchmarkStudyWorkspace({
 
   const handleSelectionToSchedule = useCallback(() => {
     if (!selectionToolbar) return;
-    const { text, clockLabel } = selectionToolbar;
+    const { text, clockLabel, lineIdx } = selectionToolbar;
+    let clipRange: [number, number] | null = null;
+    const startSec =
+      lineIdx !== null && transcriptLines[lineIdx]?.seconds !== null
+        ? transcriptLines[lineIdx].seconds!
+        : parseClockSeconds(clockLabel);
+    if (startSec !== null && Number.isFinite(startSec)) {
+      const cleanStart = Math.max(0, Math.round(startSec));
+      const nextSec =
+        lineIdx !== null
+          ? transcriptLines
+              .slice(lineIdx + 1)
+              .find((l) => l.seconds !== null && l.seconds > cleanStart)?.seconds ?? null
+          : null;
+      const cap =
+        effectiveMediaDuration && effectiveMediaDuration > cleanStart
+          ? effectiveMediaDuration
+          : cleanStart + 15;
+      const endSec = Math.max(
+        cleanStart + 1,
+        Math.round(Math.min(cap, nextSec ?? cleanStart + 15)),
+      );
+      clipRange = [cleanStart, endSec];
+    }
     setSelectionToolbar(null);
     window.getSelection?.()?.removeAllRanges?.();
-    onCreateScheduleFromSnippet?.(text, clockLabel);
-  }, [selectionToolbar, onCreateScheduleFromSnippet]);
+    onCreateScheduleFromSnippet?.(text, clockLabel, clipRange);
+  }, [
+    selectionToolbar,
+    transcriptLines,
+    effectiveMediaDuration,
+    onCreateScheduleFromSnippet,
+  ]);
 
   const hasLocalVideo =
     video.downloadState === 'ready' &&
@@ -919,9 +1026,6 @@ export function BenchmarkStudyWorkspace({
                     data-testid={`timestamp-pill-${ts.clock}`}
                   >
                     <span className="wb-timestamp-pill-clock">▶ {ts.clock}</span>
-                    {ts.snippet ? (
-                      <span className="wb-timestamp-pill-snippet">{ts.snippet}</span>
-                    ) : null}
                   </button>
                 ))}
               </div>

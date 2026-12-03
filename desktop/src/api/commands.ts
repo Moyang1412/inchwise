@@ -36,6 +36,8 @@ import type {
   MigrateKeychainResult,
   PendingSnapshotDto,
   PreviewCsvInput,
+  PrioritizePublishScheduleInput,
+  PrioritizePublishScheduleResult,
   PublishScheduleDto,
   ReconciledSchedulesResult,
   RecordSnapshotInput,
@@ -45,10 +47,13 @@ import type {
   RefreshBenchmarksResultDto,
   RefreshMode,
   RestoreBackupResult,
+  RestorePublishSchedulesBatchInput,
   SafeDataDirDto,
   SaveCredentialsInput,
   SaveWorkReviewInput,
   SchedulerStatusSnapshot,
+  SendFeishuNotificationInput,
+  SendFeishuNotificationResult,
   TestAiConnectionInput,
   TestAiConnectionResult,
   TikHubBudgetUsageDto,
@@ -60,6 +65,7 @@ import type {
   WorkCommentsResultDto,
   WorkGrowthSampleDto,
   WorkReviewNoteDto,
+  WorkspaceCorpusHitDto,
   WorkspaceSnapshotDto,
   WorkspaceStartupStatus,
 } from './types';
@@ -96,6 +102,18 @@ export function restoreBackup(fileName: string): Promise<RestoreBackupResult> {
 
 export function getSafeDataDir(): Promise<SafeDataDirDto> {
   return invokeIpc<SafeDataDirDto>('get_safe_data_dir');
+}
+
+export function searchWorkspaceCorpus(args: {
+  query: string;
+  brand?: string | null;
+  limit?: number | null;
+}): Promise<WorkspaceCorpusHitDto[]> {
+  return invokeIpc<WorkspaceCorpusHitDto[]>('search_workspace_corpus', {
+    query: args.query,
+    brand: args.brand ?? null,
+    limit: args.limit ?? null,
+  });
 }
 
 // ── B. Accounts & Bindings (8 commands) ─────────────────────────────
@@ -254,6 +272,18 @@ export function updatePublishSchedule(
   return invokeIpc<PublishScheduleDto>('update_publish_schedule', { input });
 }
 
+export function prioritizePublishSchedule(
+  input: PrioritizePublishScheduleInput,
+): Promise<PrioritizePublishScheduleResult> {
+  return invokeIpc<PrioritizePublishScheduleResult>('prioritize_publish_schedule', { input });
+}
+
+export function restorePublishSchedulesBatch(
+  input: RestorePublishSchedulesBatchInput,
+): Promise<PublishScheduleDto[]> {
+  return invokeIpc<PublishScheduleDto[]>('restore_publish_schedules_batch', { input });
+}
+
 export function deletePublishSchedule(id: string): Promise<boolean> {
   return invokeIpc<boolean>('delete_publish_schedule', { id });
 }
@@ -272,6 +302,14 @@ export function addBenchmarkAccount(
 
 export function removeBenchmarkAccount(id: string): Promise<boolean> {
   return invokeIpc<boolean>('remove_benchmark_account', { id });
+}
+
+export function undoRemoveBenchmarkAccount(
+  accountId?: string | null,
+): Promise<boolean> {
+  return invokeIpc<boolean>('undo_remove_benchmark_account', {
+    accountId: accountId ?? null,
+  });
 }
 
 export function addBenchmarkVideo(
@@ -311,6 +349,22 @@ export function deleteBenchmarkVideo(
   return invokeIpc<boolean>('delete_benchmark_video', {
     videoId,
     deleteLocalFiles: deleteLocalFiles ?? null,
+  });
+}
+
+export function undoDeleteBenchmarkVideo(
+  videoId?: string | null,
+): Promise<BenchmarkVideoDto> {
+  return invokeIpc<BenchmarkVideoDto>('undo_delete_benchmark_video', {
+    videoId: videoId ?? null,
+  });
+}
+
+export function finalizeBenchmarkVideoDelete(
+  videoId?: string | null,
+): Promise<boolean> {
+  return invokeIpc<boolean>('finalize_benchmark_video_delete', {
+    videoId: videoId ?? null,
   });
 }
 
@@ -407,6 +461,14 @@ export function testAiConnection(
 ): Promise<TestAiConnectionResult> {
   return invokeIpc<TestAiConnectionResult>('test_ai_connection', {
     input: input ?? null,
+  });
+}
+
+export function sendFeishuNotification(
+  input: SendFeishuNotificationInput,
+): Promise<SendFeishuNotificationResult> {
+  return invokeIpc<SendFeishuNotificationResult>('send_feishu_notification', {
+    input,
   });
 }
 
@@ -552,6 +614,7 @@ export const ALL_TAURI_COMMAND_NAMES = [
   'create_backup',
   'restore_backup',
   'get_safe_data_dir',
+  'search_workspace_corpus',
   'create_account',
   'update_account',
   'set_account_enabled',
@@ -577,15 +640,20 @@ export const ALL_TAURI_COMMAND_NAMES = [
   'get_work_growth_history',
   'create_publish_schedule',
   'update_publish_schedule',
+  'prioritize_publish_schedule',
+  'restore_publish_schedules_batch',
   'delete_publish_schedule',
   'reconcile_publish_schedules',
   'add_benchmark_account',
   'remove_benchmark_account',
+  'undo_remove_benchmark_account',
   'add_benchmark_video',
   'update_benchmark_video',
   'attach_local_benchmark_video',
   'remove_benchmark_video_local_file',
   'delete_benchmark_video',
+  'undo_delete_benchmark_video',
+  'finalize_benchmark_video_delete',
   'search_gateway_users',
   'resolve_gateway_account',
   'refresh_account_data',
@@ -620,4 +688,5 @@ export const ALL_TAURI_COMMAND_NAMES = [
   'open_account_from_tray',
   'open_tab_from_tray',
   'hide_tray_card',
+  'send_feishu_notification',
 ] as const;

@@ -839,7 +839,7 @@
 }
 
 .wb-brand-platform-row-wrap[data-selected='true'] {
-  background-color: color-mix(in srgb, var(--sketch-brand-blue) 12%, var(--sketch-ink-wash));
+  background-color: var(--sketch-selection-bg);
 }
 
 .wb-brand-platform-row {
@@ -1138,11 +1138,11 @@
 }
 
 .wb-pace-pill[data-tone='up'] {
-  color: var(--sketch-positive-green);
+  color: var(--sketch-delta-up);
 }
 
 .wb-pace-pill[data-tone='down'] {
-  color: var(--sketch-negative-red);
+  color: var(--sketch-delta-down);
 }
 
 /* ── Review Detail: Checklist, Verdict, Metrics, Growth, Notes ───── */
@@ -1236,7 +1236,7 @@ button.wb-check-step:hover {
   font-size: var(--text-body);
   line-height: 1.66;
   letter-spacing: 0.01em;
-  resize: vertical;
+  resize: none;
 }
 
 .wb-textarea:focus {
@@ -1891,7 +1891,7 @@ button.wb-check-step:hover {
 
 .wb-pipeline-day-row[data-selected='true'] {
   border-color: var(--sketch-brand-blue);
-  background-color: color-mix(in srgb, var(--sketch-brand-blue) 7%, var(--sketch-card-paper));
+  background-color: var(--sketch-selection-bg);
 }
 
 .wb-pipeline-day-row[data-drop-target='true'] {
@@ -2098,7 +2098,7 @@ button.wb-check-step:hover {
 }
 
 .wb-sibling-pill-pace[data-tone='up'] {
-  color: var(--sketch-positive-green);
+  color: var(--sketch-delta-up);
   font-weight: 600;
 }
 
@@ -2191,7 +2191,7 @@ button.wb-check-step:hover {
 }
 
 .wb-rate-diag-fill[data-tone='strong'] {
-  background-color: var(--sketch-positive-green);
+  background-color: var(--sketch-delta-up);
 }
 
 .wb-rate-diag-fill[data-tone='weak'] {

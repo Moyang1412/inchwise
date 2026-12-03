@@ -13,15 +13,19 @@ import {
   downloadBenchmarkVideo,
   parseBenchmarkVideoLink,
   recordAccountSnapshot,
+  searchWorkspaceCorpus,
   type AccountDto,
+  type WorkspaceCorpusHitDto,
 } from '../../api';
 import { fallbackBenchmarkTitle } from '../../domain/benchmark';
 import {
+  extractShareUrl,
   parsePaletteCommand,
   readRecentPaletteEntries,
   recordRecentPaletteEntry,
   type RecentPaletteEntry,
 } from '../../domain/commandParser';
+export { extractShareUrl };
 import { buildPublishedWorks, getLocalTodayDay } from '../../domain/followerTrends';
 import { REFRESH_REQUEST_EVENT, useModalDialog } from '../../hooks/useDesktopWindowPolish';
 import { useNavigation } from '../../state/navigation';
@@ -53,69 +57,9 @@ export interface CommandPaletteModalProps {
   onClose: () => void;
 }
 
-const TRAILING_SHARE_PUNCT = /[.,!?;:'"]+$/;
-
-function isValidShareHostname(hostname: string): boolean {
-  if (!hostname) return false;
-  if (hostname === 'localhost') return true;
-  if (hostname.startsWith('[') && hostname.endsWith(']')) return true;
-  if (hostname.startsWith('.') || hostname.endsWith('.') || !hostname.includes('.')) {
-    return false;
-  }
-  const labels = hostname.split('.');
-  return labels.every(
-    (label) =>
-      label.length > 0 &&
-      !label.startsWith('-') &&
-      !label.endsWith('-') &&
-      /^[a-z0-9-]+$/i.test(label),
-  );
-}
-
-const SHARE_URL_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/gi;
-
-/**
- * Extracts the first valid HTTP(S) URL from raw input or Chinese platform share text
- * (e.g. `7.43 复制打开抖音… https://v.douyin.com/xxx/，复制打开`), stopping before
- * whitespace or non-ASCII CJK text, preserving balanced parentheses inside URLs,
- * stripping unmatched trailing delimiters and punctuation, and skipping malformed URL-like tokens.
- */
-export function extractShareUrl(raw: string): string | null {
-  for (const m of raw.matchAll(SHARE_URL_RE)) {
-    let cleaned = m[0];
-    while (cleaned.length > 0) {
-      const prev = cleaned;
-      cleaned = cleaned.replace(TRAILING_SHARE_PUNCT, '');
-      if (cleaned.endsWith(')')) {
-        const opens = (cleaned.match(/\(/g) ?? []).length;
-        const closes = (cleaned.match(/\)/g) ?? []).length;
-        if (closes > opens) cleaned = cleaned.slice(0, -1);
-      }
-      if (cleaned.endsWith(']')) {
-        const opens = (cleaned.match(/\[/g) ?? []).length;
-        const closes = (cleaned.match(/\]/g) ?? []).length;
-        if (closes > opens) cleaned = cleaned.slice(0, -1);
-      }
-      if (cleaned === prev) break;
-    }
-    try {
-      const parsed = new URL(cleaned);
-      if (
-        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-        isValidShareHostname(parsed.hostname)
-      ) {
-        return cleaned;
-      }
-    } catch {
-      // Continue scanning subsequent matches in multi-URL text
-    }
-  }
-  return null;
-}
-
 export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps) {
   const { snapshot, refreshSnapshot } = useWorkspace();
-  const { navigateTo, openSetupWizard } = useNavigation();
+  const { globalBrand, navigateTo, openSetupWizard } = useNavigation();
   const { preferences, updatePreferences } = useUiPreferences();
   const { setSchedulePrefill } = useSchedulePrefill();
   const { showToast } = useToast();
@@ -130,6 +74,8 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [recentEntries, setRecentEntries] = useState<RecentPaletteEntry[]>([]);
+  const [corpusHits, setCorpusHits] = useState<WorkspaceCorpusHitDto[]>([]);
+  const corpusSeqRef = useRef(0);
 
   useModalDialog(dialogRef, open);
 
@@ -139,6 +85,7 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
     setActiveIndex(0);
     setBusyMessage(null);
     setErrorMessage(null);
+    setCorpusHits([]);
     setRecentEntries(readRecentPaletteEntries());
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
@@ -150,6 +97,34 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
   const benchmarkVideos = snapshot?.benchmarkVideos ?? [];
 
   const trimmedQuery = query.trim();
+
+  useEffect(() => {
+    const seq = ++corpusSeqRef.current;
+    if (!open || Array.from(trimmedQuery).length < 2) {
+      setCorpusHits([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void searchWorkspaceCorpus({
+        query: trimmedQuery,
+        brand: globalBrand,
+        limit: 12,
+      })
+        .then((res) => {
+          if (corpusSeqRef.current === seq) {
+            setCorpusHits(res);
+          }
+        })
+        .catch(() => {
+          if (corpusSeqRef.current === seq) {
+            setCorpusHits([]);
+          }
+        });
+    }, 60);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [open, trimmedQuery, globalBrand]);
   const extractedUrl = useMemo(() => extractShareUrl(trimmedQuery), [trimmedQuery]);
   const parsedCommand = useMemo(
     () => (open ? parsePaletteCommand(trimmedQuery, accounts, todayDay) : null),
@@ -670,6 +645,40 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
       });
     }
 
+    for (const hit of corpusHits) {
+      const plat = hit.platform ? normalizePlatformName(hit.platform) : undefined;
+      const shortcutText =
+        typeof hit.timestampSec === 'number' && Number.isFinite(hit.timestampSec)
+          ? `${String(Math.floor(hit.timestampSec / 60)).padStart(2, '0')}:${String(Math.floor(hit.timestampSec % 60)).padStart(2, '0')}`
+          : undefined;
+      list.push({
+        id: hit.id,
+        group: '全库金句 / 评论 / 笔记命中',
+        title: `${hit.title} · ${hit.snippet}`,
+        subtitle: hit.subtitle,
+        shortcut: shortcutText,
+        platform: plat,
+        navTab: hit.targetTab === 'benchmarks' ? 'benchmarks' : 'review',
+        onSelect: () => {
+          onClose();
+          if (hit.targetTab === 'benchmarks' && hit.benchmarkVideoId) {
+            navigateTo({
+              tab: 'benchmarks',
+              selectedBenchmarkVideoId: hit.benchmarkVideoId,
+              selectedBenchmarkTimestampSec: hit.timestampSec ?? null,
+            });
+          } else {
+            navigateTo({
+              tab: 'review',
+              selectedAccountId: hit.accountId ?? undefined,
+              selectedWorkId: hit.workId ?? undefined,
+              reviewFocusSection: hit.focusSection === 'comments' ? 'comments' : null,
+            });
+          }
+        },
+      });
+    }
+
     for (const act of coreActions) {
       if (matchesQuery(act.title, act.subtitle, act.group)) {
         list.push(act);
@@ -680,6 +689,7 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
   }, [
     accounts,
     benchmarkVideos,
+    corpusHits,
     extractedUrl,
     handleOpenPrefilledScheduleModal,
     handleOpenShareCard,
@@ -821,7 +831,13 @@ export function CommandPaletteModal({ open, onClose }: CommandPaletteModalProps)
           </div>
         ) : (
           grouped.map(([groupName, entries]) => (
-            <div key={groupName} className="sketch-palette-group">
+            <div
+              key={groupName}
+              className="sketch-palette-group"
+              data-testid={
+                groupName === '全库金句 / 评论 / 笔记命中' ? 'cmdk-corpus-group' : undefined
+              }
+            >
               <div className="sketch-palette-group-title">{groupName}</div>
               {entries.map(({ item, flatIndex }) => {
                 const selected = flatIndex === activeIndex;

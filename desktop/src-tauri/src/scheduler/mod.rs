@@ -164,6 +164,9 @@ pub trait DailyRefreshExecutor: Send + Sync {
     }
     fn has_pending_followers(&self) -> BoxFuture<'_, bool>;
     fn bound_account_ids(&self) -> BoxFuture<'_, Vec<String>>;
+    fn golden_window_account_ids(&self, _now: DateTime<Utc>) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
     fn has_benchmark_accounts(&self) -> BoxFuture<'_, bool>;
     fn refresh_followers(&self) -> BoxFuture<'_, FollowersRefreshOutcome>;
     fn refresh_works(&self, account_ids: Vec<String>) -> BoxFuture<'_, WorksRefreshOutcome>;
@@ -542,9 +545,16 @@ impl DailyRefreshScheduler {
             benchmarks: _,
         } = decision
         else {
+            if state.settings.enabled {
+                let golden_ids = self.executor.golden_window_account_ids(now).await;
+                if !golden_ids.is_empty() {
+                    let _ = self.executor.refresh_works(golden_ids).await;
+                }
+            }
             return RefreshDecision::Wait;
         };
 
+        let settings_enabled = state.settings.enabled;
         self.execute_refresh(
             now,
             &today,
@@ -555,6 +565,13 @@ impl DailyRefreshScheduler {
             has_benchmarks,
         )
         .await;
+
+        if !works && settings_enabled {
+            let golden_ids = self.executor.golden_window_account_ids(now).await;
+            if !golden_ids.is_empty() {
+                let _ = self.executor.refresh_works(golden_ids).await;
+            }
+        }
 
         decision
     }

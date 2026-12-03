@@ -147,7 +147,8 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
       target: { value: '[00:06] 反常识开场提问直击痛点留人' },
     });
     const pill = screen.getByTestId('timestamp-pill-00:06');
-    expect(pill).toHaveTextContent('反常识开场提问直击痛点留人');
+    expect(pill).toHaveTextContent('▶ 00:06');
+    expect(pill).toHaveAttribute('title', expect.stringContaining('反常识开场提问直击痛点留人'));
     fireEvent.click(pill);
 
     // Wait 800ms autosave using blur or fake timers
@@ -1037,10 +1038,14 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
     window.__INCHWISE_MOCK_BRIDGE__ = bridge;
     render(<App />);
 
-    // 1. Cover overlay renders with no-referrer & hides on play
+    // 1. Cover overlay renders with cached inchwise-media:// URL & no-referrer, and hides on play
     const coverBtn = await screen.findByTestId('benchmark-video-cover');
-    const coverImg = coverBtn.querySelector('img')!;
-    expect(coverImg).toHaveAttribute('src', 'https://i0.hdslb.com/bfs/archive/mock-chili-cover.jpg');
+    const coverImg = await waitFor(() => {
+      const img = coverBtn.querySelector('img');
+      expect(img).not.toBeNull();
+      return img!;
+    });
+    expect(coverImg.getAttribute('src')).toMatch(/^inchwise-media:\/\/localhost\/workCovers\//);
     expect(coverImg).toHaveAttribute('referrerpolicy', 'no-referrer');
 
     const videoEl = screen.getByTestId('benchmark-video-player') as HTMLVideoElement;
@@ -1129,5 +1134,247 @@ describe('FI-14c BenchmarkPage, BenchmarkAccountModal & Cross-Page Schedule Pref
     expect(videoEl.volume).toBeCloseTo(0.9, 2);
     fireEvent.keyDown(window, { key: 'ArrowUp' });
     expect(videoEl.volume).toBeCloseTo(1, 2);
+
+    // 5. Delete benchmark video -> Cmd+Z restores it losslessly (preserving original ID & local playbackUrl)
+    fireEvent.click(screen.getByTestId('benchmark-delete-video-btn'));
+    fireEvent.click(await screen.findByTestId('benchmark-confirm-delete-video-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('benchmark-video-detail')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByTestId('account-undo-toast')).toHaveTextContent('已删除对标视频');
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    expect(await screen.findByTestId('account-undo-feedback')).toHaveTextContent('已恢复对标视频');
+    expect(await screen.findByTestId('benchmark-video-detail')).toBeInTheDocument();
+    const restoredSnap = bridge.buildWorkspaceSnapshot();
+    const restoredVideo = restoredSnap.benchmarkVideos.find((v) => v.id === 'bv-cover-legacy');
+    expect(restoredVideo).toBeDefined();
+    expect(restoredVideo?.localVideoFilename).toBe('bv-cover-legacy.mp4');
+    expect(restoredVideo?.playbackUrl).toBe('blob:http://localhost/mock-chili.mp4');
+  });
+
+  it('losslessly restores removed benchmark blogger (with snapshots & works) and multi-deleted videos in LIFO order via Cmd+Z', async () => {
+    const { bridge } = await setupBenchmarkWorkspace();
+    const blogger = (await bridge.invoke('add_benchmark_account', {
+      input: {
+        platform: 'B站',
+        binding: '98765432',
+        name: '标杆UP主',
+        url: 'https://space.bilibili.com/98765432',
+      },
+    })) as { id: string };
+    await bridge.invoke('refresh_benchmarks', {});
+
+    const beforeBloggerSnap = bridge.buildWorkspaceSnapshot();
+    const initialSnapshotsLen = (beforeBloggerSnap.benchmarkSnapshots[blogger.id] ?? []).length;
+    const initialWorksLen = (beforeBloggerSnap.benchmarkWorks[blogger.id]?.works ?? []).length;
+    expect(initialSnapshotsLen).toBeGreaterThan(0);
+    expect(initialWorksLen).toBeGreaterThan(0);
+
+    bridge.seedBenchmarkVideos([
+      {
+        id: 'bv-seq-1',
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1seq00001',
+        canonicalId: 'BV1seq00001',
+        author: '作者A',
+        title: '顺序删除一',
+        summaryText: '',
+        publishedAt: '2026-11-30T10:00:00Z',
+        durationSeconds: 30,
+        views: 1000,
+        likes: 50,
+        comments: 5,
+        collects: 10,
+        shares: 2,
+        localVideoFilename: 'bv-seq-1.mp4',
+        playbackUrl: 'blob:http://localhost/seq-1.mp4',
+        coverUrl: null,
+        coverFilename: null,
+        fileSizeBytes: 1024,
+        downloadState: 'ready',
+        downloadError: null,
+        notes: '笔记一',
+        transcript: '',
+        aiBreakdown: '',
+        sourceBenchmarkAccountId: blogger.id,
+        addedAt: '2026-12-01T09:00:00Z',
+        updatedAt: '2026-12-01T09:00:00Z',
+      },
+      {
+        id: 'bv-seq-2',
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1seq00002',
+        canonicalId: 'BV1seq00002',
+        author: '作者B',
+        title: '顺序删除二',
+        summaryText: '',
+        publishedAt: '2026-11-30T11:00:00Z',
+        durationSeconds: 45,
+        views: 2000,
+        likes: 90,
+        comments: 8,
+        collects: 20,
+        shares: 3,
+        localVideoFilename: 'bv-seq-2.mp4',
+        playbackUrl: 'blob:http://localhost/seq-2.mp4',
+        coverUrl: null,
+        coverFilename: null,
+        fileSizeBytes: 2048,
+        downloadState: 'ready',
+        downloadError: null,
+        notes: '笔记二',
+        transcript: '',
+        aiBreakdown: '',
+        sourceBenchmarkAccountId: blogger.id,
+        addedAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-01T10:00:00Z',
+      },
+    ]);
+
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    render(<App />);
+
+    // 1. Delete two videos sequentially -> Cmd+Z twice restores B then A cleanly
+    fireEvent.click(await screen.findByTestId('benchmark-video-row-bv-seq-1'));
+    fireEvent.click(await screen.findByTestId('benchmark-delete-video-btn'));
+    fireEvent.click(await screen.findByTestId('benchmark-confirm-delete-video-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('benchmark-video-row-bv-seq-1')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(await screen.findByTestId('benchmark-video-row-bv-seq-2'));
+    fireEvent.click(await screen.findByTestId('benchmark-delete-video-btn'));
+    fireEvent.click(await screen.findByTestId('benchmark-confirm-delete-video-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('benchmark-video-row-bv-seq-2')).not.toBeInTheDocument();
+    });
+
+    // Undo #1 -> restores bv-seq-2
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    expect(await screen.findByTestId('benchmark-video-row-bv-seq-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('benchmark-video-row-bv-seq-1')).not.toBeInTheDocument();
+
+    // Undo #2 -> restores bv-seq-1
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    expect(await screen.findByTestId('benchmark-video-row-bv-seq-1')).toBeInTheDocument();
+    const afterVideoUndo = bridge.buildWorkspaceSnapshot().benchmarkVideos;
+    expect(afterVideoUndo.find((v) => v.id === 'bv-seq-1')?.playbackUrl).toBe('blob:http://localhost/seq-1.mp4');
+    expect(afterVideoUndo.find((v) => v.id === 'bv-seq-2')?.playbackUrl).toBe('blob:http://localhost/seq-2.mp4');
+
+    // 2. Remove benchmark blogger -> Cmd+Z restores original ID, snapshots, and works cache
+    fireEvent.click(screen.getByTestId('benchmark-tab-bloggers'));
+    expect(await screen.findByTestId('benchmark-blogger-detail')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('blogger-remove-btn'));
+    fireEvent.click(await screen.findByTestId('blogger-confirm-remove-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('benchmark-blogger-detail')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByTestId('account-undo-toast')).toHaveTextContent('已移除对标博主');
+
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    expect(await screen.findByTestId('account-undo-feedback')).toHaveTextContent('已恢复对标博主');
+    const restoredBloggerSnap = bridge.buildWorkspaceSnapshot();
+    expect(restoredBloggerSnap.benchmarkAccounts.some((b) => b.id === blogger.id)).toBe(true);
+    expect((restoredBloggerSnap.benchmarkSnapshots[blogger.id] ?? []).length).toBe(initialSnapshotsLen);
+    expect((restoredBloggerSnap.benchmarkWorks[blogger.id]?.works ?? []).length).toBe(initialWorksLen);
+  });
+
+  it('parses structured JSON AI breakdown with hookArchetype & visualHookNotes and falls back to legacy markdown', async () => {
+    const jsonBreakdown = JSON.stringify({
+      hookArchetype: '反常识前置',
+      visualHookNotes: '前3秒特写红字对比旧方案成本',
+      modules: [
+        { moduleNumber: 1, heading: '前 3 秒钩子（Hook）', timeRange: '00:00–00:08', body: '00:00 提出反常识结论' },
+        { moduleNumber: 2, heading: '痛点共鸣（Pain）', timeRange: '00:08–00:25', body: '00:08 指出常见试错坑' },
+        { moduleNumber: 3, heading: '权威与事实证明（Proof）', timeRange: '00:25–00:50', body: '00:25 给出三组实测数字' },
+        { moduleNumber: 4, heading: '节奏转折与收口（Turning Point）', timeRange: '00:50–01:20', body: '00:50 转折引入新工作流' },
+        { moduleNumber: 5, heading: '我方复用清单（CTA）', body: '引导评论区自测' },
+      ],
+    });
+    const parsedJson = parseAiModules(jsonBreakdown);
+    expect(parsedJson[0]?.body).toContain('钩子原型：反常识前置');
+    expect(parsedJson[0]?.body).toContain('画面开场：前3秒特写红字对比');
+    expect(parsedJson[0]?.body).toContain('反常识结论');
+
+    const legacyMd = `1. 前 3 秒钩子（Hook）\n用反问开场\n2. 痛点共鸣（Pain）\n剪辑慢`;
+    const parsedLegacy = parseAiModules(legacyMd);
+    expect(parsedLegacy[0]?.body).toContain('用反问开场');
+    expect(parsedLegacy[0]?.body).not.toContain('钩子原型');
+
+    // Proven benchmark win rate renders cleanly on benchmark page
+    const bridge = new InMemoryDesktopBridge();
+    const acc = (await bridge.invoke('create_account', {
+      input: { brand: '主品牌', platform: 'B站', displayName: '主号' },
+    })) as { id: string };
+    const today = getLocalTodayDay();
+    const matureDays = [-3, -4, -5, -6, -7].map((d) => `${addDaysToCivilDay(today, d)}T10:00:00Z`);
+    bridge.seedFollowerWorks(
+      acc.id,
+      [1000, 1100, 1200, 1300, 15000].map((views, idx) => ({
+        id: `w-${idx}`,
+        title: idx === 4 ? '爆款验证作品' : `普通作品${idx}`,
+        url: null,
+        publishedAt: matureDays[idx],
+        fetchedAt: matureDays[idx],
+        views,
+        likes: Math.round(views * 0.05),
+        comments: 10,
+        shares: 5,
+        collects: 20,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      })),
+    );
+    bridge.seedBenchmarkVideos([
+      {
+        id: 'bv-win-1',
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1win111111',
+        canonicalId: 'BV1win111111',
+        author: '对标大V',
+        title: '高胜率拆解样本',
+        summaryText: '',
+        publishedAt: '2026-11-20T10:00:00Z',
+        durationSeconds: 60,
+        views: 50000,
+        likes: 3000,
+        comments: 120,
+        collects: 800,
+        shares: 200,
+        localVideoFilename: null,
+        coverFilename: null,
+        playbackUrl: null,
+        coverUrl: null,
+        fileSizeBytes: null,
+        downloadState: 'pending',
+        downloadError: null,
+        notes: '',
+        transcript: '',
+        aiBreakdown: jsonBreakdown,
+        sourceBenchmarkAccountId: null,
+        addedAt: '2026-11-21T00:00:00Z',
+        updatedAt: '2026-11-21T00:00:00Z',
+      },
+    ]);
+    await bridge.invoke('create_publish_schedule', {
+      input: {
+        brand: '主品牌',
+        title: '爆款验证作品',
+        platforms: ['B站'],
+        scheduledDay: addDaysToCivilDay(today, -7),
+        benchmarkVideoId: 'bv-win-1',
+        status: '已排期',
+        hookArchetype: '反常识前置',
+      },
+    });
+    await bridge.invoke('reconcile_publish_schedules');
+
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+    localStorage.setItem(PREFERENCE_KEYS.activeTab, JSON.stringify('benchmarks'));
+    render(<App />);
+    const row = await screen.findByTestId('benchmark-video-row-bv-win-1');
+    expect(row).toHaveTextContent('实盘胜率 100%');
   });
 });

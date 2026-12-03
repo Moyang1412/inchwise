@@ -9,6 +9,7 @@ import {
   buildCalendarData,
   computePublishingCadence,
   selectUnscheduledBenchmarks,
+  stripRedundantPlatformPrefix,
 } from '../domain/publishCalendar';
 import { PREFERENCE_KEYS } from '../state/preferences';
 
@@ -173,6 +174,16 @@ describe('FI-14b SchedulePage & ScheduleModal', () => {
     fireEvent.click(confirmBtns[0]);
     await waitFor(() => {
       expect(screen.queryByTestId(`day-scheduled-${futureSched.id}`)).not.toBeInTheDocument();
+    });
+
+    // Global Cmd+Z restores deleted schedule
+    expect(await screen.findByTestId('account-undo-toast')).toHaveTextContent('已删除排期');
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    expect(await screen.findByTestId('account-undo-feedback')).toHaveTextContent('已恢复排期');
+    await waitFor(() => {
+      expect(
+        bridge.buildWorkspaceSnapshot().publishSchedules.some((s) => s.title === '明日待拍脚本'),
+      ).toBe(true);
     });
 
     // Clicking published work navigates to ReviewPage
@@ -454,6 +465,254 @@ describe('FI-14b SchedulePage & ScheduleModal', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('schedule-idea-card-bv-pool-1')).not.toBeInTheDocument();
       expect(screen.queryByTestId('schedule-gap-notice')).not.toBeInTheDocument();
+    });
+  });
+
+  it('merges cross-platform variants by scheduleId, supports hotspot +1 day shift with Cmd+Z undo, and previews benchmark clip range', async () => {
+    expect(stripRedundantPlatformPrefix('YouTube Shorts：效率工作流实测')).toBe(
+      '效率工作流实测',
+    );
+    expect(stripRedundantPlatformPrefix('B站: 深度对比评测')).toBe('深度对比评测');
+
+    const bridge = new InMemoryDesktopBridge();
+    const today = getLocalTodayDay();
+    const tomorrow = addDaysToCivilDay(today, 1);
+
+    const accB = (await bridge.invoke('create_account', {
+      input: { brand: '矩阵号', platform: 'B站', displayName: '主站B' },
+    })) as { id: string };
+    const accYt = (await bridge.invoke('create_account', {
+      input: { brand: '矩阵号', platform: 'YouTube', displayName: '主站YT' },
+    })) as { id: string };
+
+    bridge.seedFollowerWorks(accB.id, [
+      {
+        id: 'pub-b-1',
+        title: 'B站：母稿深度横版',
+        url: null,
+        publishedAt: `${today}T09:00:00Z`,
+        fetchedAt: `${today}T10:00:00Z`,
+        views: 3200,
+        likes: 150,
+        comments: 12,
+        shares: 4,
+        collects: 30,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+    bridge.seedFollowerWorks(accYt.id, [
+      {
+        id: 'pub-yt-1',
+        title: 'YouTube Shorts：母稿横屏短切',
+        url: null,
+        publishedAt: `${today}T09:30:00Z`,
+        fetchedAt: `${today}T10:00:00Z`,
+        views: 4800,
+        likes: 220,
+        comments: 15,
+        shares: 8,
+        collects: 40,
+        previousValues: null,
+        pageIndex: 0,
+        coverUrl: null,
+      },
+    ]);
+
+    bridge.seedBenchmarkVideos([
+      {
+        id: 'bv-clip-preview',
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1clip999',
+        canonicalId: 'BV1clip999',
+        author: '参照UP',
+        title: '切片源视频',
+        summaryText: '',
+        publishedAt: `${today}T08:00:00Z`,
+        durationSeconds: 90,
+        views: 10000,
+        likes: 400,
+        comments: 20,
+        collects: 100,
+        shares: 15,
+        localVideoFilename: 'clip.mp4',
+        coverFilename: null,
+        playbackUrl: 'blob:http://localhost/clip-src.mp4',
+        coverUrl: null,
+        fileSizeBytes: 1024,
+        downloadState: 'ready',
+        downloadError: null,
+        notes: '',
+        transcript: '[00:12] 这里是关键转折',
+        aiBreakdown: '',
+        sourceBenchmarkAccountId: null,
+        addedAt: `${today}T08:00:00Z`,
+        updatedAt: `${today}T08:00:00Z`,
+      },
+    ]);
+
+    // 1. Multi-platform schedule with differing platformVariants reconciles & merges into ONE master chip
+    const masterSched = (await bridge.invoke('create_publish_schedule', {
+      input: {
+        brand: '矩阵号',
+        title: 'B站：母稿深度横版',
+        platforms: ['B站', 'YouTube'],
+        scheduledDay: today,
+        platformVariants: {
+          YouTube: 'YouTube Shorts：母稿横屏短切',
+        },
+        status: '已排期',
+      },
+    })) as { id: string };
+    const reconciledMaster = (await bridge.invoke('reconcile_publish_schedules')) as {
+      reconciled: Record<string, Record<string, { workId: string }>>;
+    };
+    expect(Object.keys(reconciledMaster.reconciled[masterSched.id] ?? {})).toEqual(
+      expect.arrayContaining(['B站', 'YouTube']),
+    );
+
+    // 2. Scheduled entry with benchmarkClipRange on today (will be shifted to tomorrow by hotspot cut-in)
+    const existingSched = (await bridge.invoke('create_publish_schedule', {
+      input: {
+        brand: '矩阵号',
+        title: '常规原排期条目',
+        platforms: ['B站'],
+        scheduledDay: today,
+        benchmarkVideoId: 'bv-clip-preview',
+        originType: 'benchmarkClip',
+        benchmarkClipRange: [12, 28],
+        hookArchetype: '反常识前置',
+        status: '已排期',
+      },
+    })) as { id: string };
+
+    // 3. Triage inbox card for keyboard 'H' hotspot cut-in
+    const triageInbox = (await bridge.invoke('create_publish_schedule', {
+      input: {
+        brand: '矩阵号',
+        title: '突发热点快反选题',
+        platforms: ['B站'],
+        scheduledDay: today,
+        originType: 'commentQuestion',
+        triageState: 'inbox',
+        status: '待写稿',
+      },
+    })) as { id: string };
+
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+    localStorage.setItem(PREFERENCE_KEYS.activeTab, JSON.stringify('schedule'));
+
+    render(<App />);
+    const cell = await screen.findByTestId(`calendar-cell-${today}`);
+    await waitFor(() => {
+      expect(cell.querySelectorAll('[data-master-topic="true"]').length).toBe(1);
+    });
+
+    // Open Edit modal on existingSched -> verify clip range badge + toggle video player preview
+    fireEvent.click(await screen.findByTestId(`edit-schedule-${existingSched.id}`));
+    expect(await screen.findByTestId('schedule-clip-anchor-field')).toHaveTextContent('00:12');
+    fireEvent.click(screen.getByTestId('schedule-clip-preview-btn'));
+    expect(await screen.findByTestId('schedule-clip-preview-player')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByTestId('schedule-modal-dialog')).getByText('取消'));
+
+    // Trigger keyboard 'h' hotspot cut-in on triage card -> today's scheduled shifts to tomorrow -> Cmd+Z restores!
+    const triageCard = await screen.findByTestId(`schedule-triage-card-${triageInbox.id}`);
+    fireEvent.keyDown(triageCard, { key: 'h' });
+
+    await waitFor(() => {
+      const snap = bridge.buildWorkspaceSnapshot().publishSchedules;
+      expect(snap.find((s) => s.id === triageInbox.id)?.triageState).toBe('scheduled');
+      expect(snap.find((s) => s.id === triageInbox.id)?.scheduledDay).toBe(today);
+      expect(snap.find((s) => s.id === existingSched.id)?.scheduledDay).toBe(tomorrow);
+    });
+
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    await waitFor(() => {
+      const snap = bridge.buildWorkspaceSnapshot().publishSchedules;
+      expect(snap.find((s) => s.id === triageInbox.id)?.triageState).toBe('inbox');
+      expect(snap.find((s) => s.id === existingSched.id)?.scheduledDay).toBe(today);
+    });
+  });
+
+  it('excludes triage inbox/evergreen from calendar cells & executes hotspot cut-in + undo via single-transaction IPC', async () => {
+    const bridge = new InMemoryDesktopBridge();
+    await bridge.invoke('create_account', {
+      input: { brand: '单事务号', platform: 'B站', displayName: '单事务B站' },
+    });
+    const today = getLocalTodayDay();
+    const tomorrow = addDaysToCivilDay(today, 1);
+
+    const regular = (await bridge.invoke('create_publish_schedule', {
+      input: {
+        brand: '单事务号',
+        title: '原排期作品',
+        platforms: ['B站'],
+        scheduledDay: today,
+        status: '已排期',
+        triageState: 'scheduled',
+      },
+    })) as { id: string };
+
+    const inboxHidden = (await bridge.invoke('create_publish_schedule', {
+      input: {
+        brand: '单事务号',
+        title: '储备收件箱不占日历格',
+        platforms: ['B站'],
+        scheduledDay: today,
+        status: '已排期',
+        triageState: 'inbox',
+      },
+    })) as { id: string };
+
+    const evergreenHidden = (await bridge.invoke('create_publish_schedule', {
+      input: {
+        brand: '单事务号',
+        title: '常青储备不占日历格',
+        platforms: ['B站'],
+        scheduledDay: today,
+        status: '已排期',
+        triageState: 'evergreen',
+      },
+    })) as { id: string };
+
+    const invokeSpy = vi.spyOn(bridge, 'invoke');
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+    localStorage.setItem(PREFERENCE_KEYS.activeTab, JSON.stringify('schedule'));
+
+    render(<App />);
+    const cell = await screen.findByTestId(`calendar-cell-${today}`);
+    await waitFor(() => {
+      expect(cell).toHaveTextContent('原排期作品');
+    });
+    expect(cell).not.toHaveTextContent('储备收件箱不占日历格');
+    expect(cell).not.toHaveTextContent('常青储备不占日历格');
+    expect(screen.queryByTestId(`edit-schedule-${inboxHidden.id}`)).toBeNull();
+    expect(screen.queryByTestId(`edit-schedule-${evergreenHidden.id}`)).toBeNull();
+
+    invokeSpy.mockClear();
+    const card = await screen.findByTestId(`schedule-triage-card-${inboxHidden.id}`);
+    fireEvent.keyDown(card, { key: 'h' });
+
+    await waitFor(() => {
+      const prioritizeCalls = invokeSpy.mock.calls.filter(([cmd]) => cmd === 'prioritize_publish_schedule');
+      expect(prioritizeCalls).toHaveLength(1);
+      expect(
+        bridge.buildWorkspaceSnapshot().publishSchedules.find((s) => s.id === regular.id)?.scheduledDay,
+      ).toBe(tomorrow);
+    });
+    const updateCalls = invokeSpy.mock.calls.filter(([cmd]) => cmd === 'update_publish_schedule');
+    expect(updateCalls).toHaveLength(0);
+
+    fireEvent.keyDown(window, { key: 'z', metaKey: true });
+    await waitFor(() => {
+      const restoreCalls = invokeSpy.mock.calls.filter(([cmd]) => cmd === 'restore_publish_schedules_batch');
+      expect(restoreCalls).toHaveLength(1);
+      expect(
+        bridge.buildWorkspaceSnapshot().publishSchedules.find((s) => s.id === regular.id)?.scheduledDay,
+      ).toBe(today);
     });
   });
 });

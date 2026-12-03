@@ -35,6 +35,8 @@ import { useWorkspace } from '../state/workspace';
 export function AccountsPage() {
   const { snapshot, refreshSnapshot } = useWorkspace();
   const {
+    globalBrand,
+    setGlobalBrand,
     selectedBrand,
     selectedAccountId,
     accountsFocus,
@@ -43,7 +45,12 @@ export function AccountsPage() {
   const { showToast } = useToast();
   const treePane = useResizablePaneWidth('accountsTree', 276, 228, 400);
 
-  const accounts = snapshot?.accounts ?? [];
+  const allAccounts = snapshot?.accounts ?? [];
+  const accounts = useMemo(() => {
+    if (!globalBrand) return allAccounts;
+    const matched = allAccounts.filter((a) => a.brand.trim() === globalBrand);
+    return matched.length > 0 ? matched : allAccounts;
+  }, [allAccounts, globalBrand]);
   const bindings = snapshot?.platformBindings ?? {};
   const snapshots = snapshot?.accountSnapshots ?? [];
   const creds = snapshot?.credentialsStatus;
@@ -155,6 +162,9 @@ export function AccountsPage() {
 
   const handleBrandRenamed = async (oldBrand: string, newBrand: string) => {
     await refreshSnapshot();
+    if (globalBrand === oldBrand) {
+      setGlobalBrand(newBrand);
+    }
     if (selectedBrand === oldBrand || activeBrand === oldBrand) {
       navigateTo({
         tab: 'accounts',

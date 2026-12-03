@@ -61,6 +61,21 @@ export function usePendingReviewController(
     void loadPending();
   }, [loadPending, revision]);
 
+  useEffect(() => {
+    if (revision < 0) return;
+    const onInboxScanned = (event: Event) => {
+      const report = (event as CustomEvent<AgentInboxScanReport>).detail;
+      if (report) {
+        setScanReport(report);
+      }
+      void loadPending();
+    };
+    window.addEventListener('inchwise:inbox-scanned', onInboxScanned);
+    return () => {
+      window.removeEventListener('inchwise:inbox-scanned', onInboxScanned);
+    };
+  }, [loadPending, revision]);
+
   const handleScanInbox = async () => {
     if (scanningRef.current || scanning) return;
     scanningRef.current = true;
@@ -261,16 +276,15 @@ export function PendingReviewSection({
     accountMap.set(acc.id, acc);
   }
 
+  if (isQuietEmpty) {
+    return null;
+  }
+
   return (
     <SketchCard
-      variant={isQuietEmpty ? 'plain' : 'raised'}
+      variant="raised"
       selected={highlightPending && items.length > 0}
-      className={isQuietEmpty ? 'wb-pending-quiet-bar' : undefined}
-      style={
-        isQuietEmpty
-          ? undefined
-          : { display: 'flex', flexDirection: 'column', gap: '10px' }
-      }
+      style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
       data-testid="pending-review-section"
     >
       <div
@@ -280,31 +294,14 @@ export function PendingReviewSection({
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '8px',
-          width: isQuietEmpty ? '100%' : undefined,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <h2
-            style={
-              isQuietEmpty
-                ? {
-                    margin: 0,
-                    fontSize: '11.5px',
-                    fontWeight: 500,
-                    color: 'var(--sketch-ink-muted)',
-                  }
-                : { margin: 0, fontSize: '14px', fontWeight: 600 }
-            }
-          >
-            {isQuietEmpty ? '外部投递队列空闲' : '待审快照队列'}
+          <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 600 }}>
+            待确认数据
           </h2>
           <span
             className={`sketch-badge ${items.length > 0 ? 'sketch-badge--warn' : 'sketch-badge--muted'}`}
-            style={
-              isQuietEmpty
-                ? { border: 0, padding: '0 2px', fontWeight: 400, opacity: 0.78 }
-                : undefined
-            }
             data-testid="pending-count-badge"
           >
             待确认 {items.length} 条
@@ -313,7 +310,7 @@ export function PendingReviewSection({
 
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           <SketchButton
-            variant={isQuietEmpty ? 'inline' : 'quiet'}
+            variant="quiet"
             size="sm"
             onClick={() => void handleScanInbox()}
             disabled={scanning}

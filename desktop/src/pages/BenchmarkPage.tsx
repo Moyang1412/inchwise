@@ -4,12 +4,14 @@ import {
   checkLocalEnvironment,
   deleteBenchmarkVideo,
   downloadBenchmarkVideo,
+  finalizeBenchmarkVideoDelete,
   openExternalUrl,
   parseBenchmarkVideoLink,
   refreshBenchmarks,
   subscribeDownloadProgress,
   subscribeRefreshProgress,
   subscribeTranscribeProgress,
+  undoDeleteBenchmarkVideo,
   updateBenchmarkVideo,
   type BenchmarkVideoDto,
   type GatewayRefreshProgressEvent,
@@ -25,8 +27,9 @@ import {
   type StudyTab,
 } from '../components/benchmark/BenchmarkStudyWorkspace';
 import { BenchmarkVideoStage } from '../components/benchmark/BenchmarkVideoStage';
-import { extractShareUrl } from '../components/layout/CommandPaletteModal';
+import { extractShareUrl } from '../domain/commandParser';
 import {
+  CachedMediaImage,
   formatCompactNumber,
   LineArtEmptyState,
   normalizePlatformName,
@@ -44,8 +47,10 @@ import {
   formatClock,
   formatTimestampToken,
 } from '../domain/benchmark';
-import { addDaysToCivilDay, getLocalTodayDay } from '../domain/followerTrends';
+import { addDaysToCivilDay, extractLocalDateKey, getLocalTodayDay } from '../domain/followerTrends';
+import { computeHookAndBenchmarkWinRates } from '../domain/workReview';
 import { isMacOverlayRuntime } from '../hooks/useDesktopWindowPolish';
+import { useAccountUndo } from '../state/accountUndo';
 import { isEditableElement, useNavigation } from '../state/navigation';
 import { useSchedulePrefill } from '../state/workbenchDraft';
 import { useWorkspace } from '../state/workspace';
@@ -76,11 +81,15 @@ export function BenchmarkPage() {
   const { snapshot } = useWorkspace();
   const {
     activeTab,
+    globalBrand,
     isSetupWizardOpen,
     selectedBenchmarkVideoId,
+    pendingBenchmarkTimestampSec,
+    clearPendingBenchmarkTimestampSec,
     navigateTo,
   } = useNavigation();
   const { setSchedulePrefill } = useSchedulePrefill();
+  const { registerUndoAction } = useAccountUndo();
   const listPane = useResizablePaneWidth('benchmarkList', 292, 240, 420);
 
   const todayDay = getLocalTodayDay();
@@ -251,6 +260,11 @@ export function BenchmarkPage() {
     () =>
       allVideos.find((v) => v.id === selectedVideoId) ?? filteredVideos[0] ?? null,
     [allVideos, filteredVideos, selectedVideoId],
+  );
+
+  const winRates = useMemo(
+    () => computeHookAndBenchmarkWinRates(snapshot),
+    [snapshot],
   );
 
   const macOverlay = isMacOverlayRuntime();
@@ -591,8 +605,28 @@ export function BenchmarkPage() {
     [selectedVideo?.durationSeconds],
   );
 
+  useEffect(() => {
+    if (pendingBenchmarkTimestampSec === null) return;
+    if (!selectedVideo) return;
+    if (selectedBenchmarkVideoId && selectedVideo.id !== selectedBenchmarkVideoId) return;
+    if (selectedVideo.transcript.trim()) {
+      setStudyTab('transcript');
+    }
+    const raf = window.requestAnimationFrame(() => {
+      handleSeekToSeconds(pendingBenchmarkTimestampSec);
+      clearPendingBenchmarkTimestampSec();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    pendingBenchmarkTimestampSec,
+    selectedBenchmarkVideoId,
+    selectedVideo,
+    handleSeekToSeconds,
+    clearPendingBenchmarkTimestampSec,
+  ]);
+
   const handleCreateScheduleFromSnippet = useCallback(
-    (hookText: string, clockLabel: string | null) => {
+    (hookText: string, clockLabel: string | null, clipRange?: [number, number] | null) => {
       if (!selectedVideo) return;
       const cleanHook = hookText.trim();
       if (!cleanHook) return;
@@ -608,6 +642,8 @@ export function BenchmarkPage() {
           .filter(Boolean)
           .join('\n'),
         benchmarkVideoId: selectedVideo.id,
+        originType: 'benchmarkClip',
+        benchmarkClipRange: clipRange ?? null,
         scheduledDay: addDaysToCivilDay(todayDay, 2),
       });
       navigateTo({ tab: 'schedule' });
@@ -639,6 +675,7 @@ export function BenchmarkPage() {
       platforms: [normalizePlatformName(selectedVideo.platform)],
       notes: parts.join('\n\n'),
       benchmarkVideoId: selectedVideo.id,
+      originType: 'benchmarkClip',
       scheduledDay: todayDay,
     });
     navigateTo({ tab: 'schedule' });
@@ -647,9 +684,28 @@ export function BenchmarkPage() {
   const handleDeleteVideo = async () => {
     if (!selectedVideo || deletingVideoRef.current) return;
     deletingVideoRef.current = true;
+    const target = { ...selectedVideo };
     try {
-      await deleteBenchmarkVideo(selectedVideo.id, true);
+      const deleted = await deleteBenchmarkVideo(target.id, false);
       setConfirmDeleteVideo(false);
+      if (deleted) {
+        registerUndoAction({
+          id: `benchmarkVideo:${target.id}:${Date.now()}`,
+          kind: 'benchmarkVideo',
+          toastText: `已删除对标视频「${fallbackBenchmarkTitle(target)}」`,
+          successMessage: `已恢复对标视频「${fallbackBenchmarkTitle(target)}」。`,
+          onUndo: async () => {
+            const restored = await undoDeleteBenchmarkVideo(target.id);
+            return {
+              tab: 'benchmarks',
+              selectedBenchmarkVideoId: restored.id,
+            };
+          },
+          onDiscard: () => {
+            void finalizeBenchmarkVideoDelete(target.id).catch(() => {});
+          },
+        });
+      }
     } catch (err) {
       setQuickStatusError(true);
       setQuickStatusLabel(err instanceof Error ? err.message : String(err));
@@ -886,10 +942,11 @@ export function BenchmarkPage() {
                   >
                     {v.coverUrl && !failedThumbIds.has(v.id) ? (
                       <span className="wb-list-thumb" aria-hidden="true">
-                        <img
+                        <CachedMediaImage
                           src={v.coverUrl}
+                          folder="workCovers"
+                          cacheKey={`bm_video_${v.id}`}
                           alt=""
-                          referrerPolicy="no-referrer"
                           onError={() =>
                             setFailedThumbIds((prev) => new Set(prev).add(v.id))
                           }
@@ -908,6 +965,16 @@ export function BenchmarkPage() {
                           {v.durationSeconds ? ` · ${formatClock(v.durationSeconds)}` : ''}
                         </span>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          {winRates.benchmarkWinRates[v.id]?.wins ? (
+                            <span
+                              className="tabular-nums"
+                              style={{ color: 'var(--sketch-delta-up)', fontWeight: 600 }}
+                              data-testid={`benchmark-winrate-${v.id}`}
+                              title={`关联成片 ${winRates.benchmarkWinRates[v.id].total} 期中有 ${winRates.benchmarkWinRates[v.id].wins} 期进入同号近 10 期 P75+`}
+                            >
+                              实盘胜率 {Math.round(winRates.benchmarkWinRates[v.id].winRate * 100)}%
+                            </span>
+                          ) : null}
                           <span className="wb-status-dot" data-state={status.dot} />
                           <span>{status.text}</span>
                         </span>
@@ -1038,38 +1105,25 @@ export function BenchmarkPage() {
                       >
                         退出放大 (Esc)
                       </SketchButton>
+                    ) : focusMode ? (
+                      <SketchButton
+                        variant="quiet"
+                        size="sm"
+                        onClick={() => setFocusMode(false)}
+                        data-testid="benchmark-expand-list-btn"
+                      >
+                        ◫ 展开列表
+                      </SketchButton>
                     ) : (
-                      <>
-                        {focusMode ? (
-                          <SketchButton
-                            variant="quiet"
-                            size="sm"
-                            onClick={() => setFocusMode(false)}
-                            data-testid="benchmark-expand-list-btn"
-                          >
-                            ◫ 展开列表
-                          </SketchButton>
-                        ) : (
-                          <SketchButton
-                            variant="quiet"
-                            size="sm"
-                            aria-pressed={focusMode}
-                            onClick={() => setFocusMode(true)}
-                            data-testid="benchmark-focus-toggle"
-                          >
-                            专注拉片
-                          </SketchButton>
-                        )}
-                        <SketchButton
-                          variant="quiet"
-                          size="sm"
-                          onClick={() => setTheaterMode(true)}
-                          title="放大视频并保留右侧打点与笔记区"
-                          data-testid="benchmark-theater-enter-btn"
-                        >
-                          放大拉片
-                        </SketchButton>
-                      </>
+                      <SketchButton
+                        variant="quiet"
+                        size="sm"
+                        aria-pressed={focusMode}
+                        onClick={() => setFocusMode(true)}
+                        data-testid="benchmark-focus-toggle"
+                      >
+                        专注拉片
+                      </SketchButton>
                     )}
                     <SketchButton
                       variant="quiet"
@@ -1137,7 +1191,16 @@ export function BenchmarkPage() {
                     {selectedVideo.author ? <span>· {selectedVideo.author}</span> : null}
                     {selectedVideo.publishedAt ? (
                       <span className="tabular-nums">
-                        · {selectedVideo.publishedAt.slice(0, 10)}
+                        · {extractLocalDateKey(selectedVideo.publishedAt) ?? selectedVideo.publishedAt.slice(0, 10)}
+                      </span>
+                    ) : null}
+                    {winRates.benchmarkWinRates[selectedVideo.id]?.wins ? (
+                      <span
+                        className="sketch-chip tabular-nums"
+                        style={{ color: 'var(--sketch-delta-up)', fontWeight: 600 }}
+                        data-testid="benchmark-detail-winrate"
+                      >
+                        实盘验证胜率 {Math.round(winRates.benchmarkWinRates[selectedVideo.id].winRate * 100)}%（{winRates.benchmarkWinRates[selectedVideo.id].wins}/{winRates.benchmarkWinRates[selectedVideo.id].total} 期进 P75）
                       </span>
                     ) : null}
                   </div>
@@ -1236,7 +1299,12 @@ export function BenchmarkPage() {
               account={selectedAccount}
               snapshots={snapshot?.benchmarkSnapshots?.[selectedAccount.id] ?? []}
               worksCache={snapshot?.benchmarkWorks?.[selectedAccount.id]}
-              ownAccounts={snapshot?.accounts ?? []}
+              ownAccounts={(() => {
+                const allOwn = snapshot?.accounts ?? [];
+                if (!globalBrand) return allOwn;
+                const matched = allOwn.filter((a) => a.brand.trim() === globalBrand);
+                return matched.length > 0 ? matched : allOwn;
+              })()}
               ownWorksMap={snapshot?.followerWorks ?? {}}
               benchmarkVideos={allVideos}
               gatewayConfigured={gatewayConfigured}

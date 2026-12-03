@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'r
 import {
   createPublishSchedule,
   deletePublishSchedule,
+  prioritizePublishSchedule,
+  restorePublishSchedulesBatch,
   updatePublishSchedule,
   type PublishScheduleDto,
 } from '../api';
@@ -18,6 +20,7 @@ import {
 } from '../components/sketchbook';
 import { fallbackBenchmarkTitle } from '../domain/benchmark';
 import { addDaysToCivilDay, getLocalTodayDay } from '../domain/followerTrends';
+import { computeHookAndBenchmarkWinRates } from '../domain/workReview';
 import {
   buildCalendarData,
   computePublishingCadence,
@@ -25,49 +28,32 @@ import {
   formatSelectedDayHeading,
   formatYearMonthTitle,
   getYearMonth,
+  selectTriageSchedules,
   selectUnscheduledBenchmarks,
   shiftYearMonth,
   type CalendarDayEntry,
   type CalendarScheduledItem,
 } from '../domain/publishCalendar';
+import { useAccountUndo } from '../state/accountUndo';
 import { useNavigation } from '../state/navigation';
 import { useToast } from '../state/toast';
 import { useSchedulePrefill, type ScheduleDraftPrefill } from '../state/workbenchDraft';
 import { useWorkspace } from '../state/workspace';
 
-const SCHEDULE_BRAND_KEY = 'inchwise.ui.scheduleBrand';
 type ScheduleViewMode = 'month' | 'pipeline';
-
-function readScheduleBrandPref(): string | null {
-  try {
-    const v = window.localStorage.getItem(SCHEDULE_BRAND_KEY);
-    return v && v.trim() ? v.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeScheduleBrandPref(brand: string | null): void {
-  try {
-    if (brand) {
-      window.localStorage.setItem(SCHEDULE_BRAND_KEY, brand);
-    } else {
-      window.localStorage.removeItem(SCHEDULE_BRAND_KEY);
-    }
-  } catch {
-    // ignore
-  }
-}
 
 export function SchedulePage() {
   const { snapshot, refreshSnapshot } = useWorkspace();
   const {
+    globalBrand,
+    setGlobalBrand,
     navigateTo,
     pendingScheduleFocus,
     clearPendingScheduleFocus,
   } = useNavigation();
   const { schedulePrefill, clearSchedulePrefill } = useSchedulePrefill();
   const { showToast } = useToast();
+  const { registerUndoAction } = useAccountUndo();
   const rightPane = useResizablePaneWidth('scheduleDayPane', 308, 250, 440);
 
   const [todayDay, setTodayDay] = useState<string>(() => getLocalTodayDay());
@@ -89,9 +75,7 @@ export function SchedulePage() {
   const [yearMonth, setYearMonth] = useState<string>(currentMonth);
   const [selectedDay, setSelectedDay] = useState<string>(todayDay);
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('month');
-  const [brandFilter, setBrandFilter] = useState<string | null>(() =>
-    readScheduleBrandPref(),
-  );
+  const brandFilter = globalBrand;
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
@@ -113,11 +97,10 @@ export function SchedulePage() {
     }
     if (pendingScheduleFocus.brand !== undefined) {
       const clean = pendingScheduleFocus.brand?.trim() || null;
-      setBrandFilter(clean);
-      writeScheduleBrandPref(clean);
+      setGlobalBrand(clean);
     }
     clearPendingScheduleFocus();
-  }, [pendingScheduleFocus, clearPendingScheduleFocus]);
+  }, [pendingScheduleFocus, clearPendingScheduleFocus, setGlobalBrand]);
 
   // Consume cross-page "转为排期选题" prefill draft
   useEffect(() => {
@@ -158,6 +141,16 @@ export function SchedulePage() {
 
   const unscheduledIdeas = useMemo(
     () => selectUnscheduledBenchmarks(snapshot, 8),
+    [snapshot],
+  );
+
+  const triageSchedules = useMemo(
+    () => selectTriageSchedules(snapshot, effectiveBrand),
+    [snapshot, effectiveBrand],
+  );
+
+  const winRates = useMemo(
+    () => computeHookAndBenchmarkWinRates(snapshot),
     [snapshot],
   );
 
@@ -257,6 +250,7 @@ export function SchedulePage() {
         platforms: [normPlat],
         notes,
         benchmarkVideoId: video.id,
+        originType: 'benchmarkClip',
         scheduledDay: targetDay,
       });
       setEditingSchedule(null);
@@ -271,6 +265,130 @@ export function SchedulePage() {
       calendarData.availableBrands,
       handleSelectDay,
       refreshSnapshot,
+      showToast,
+    ],
+  );
+
+  const handlePromoteTriageSchedule = useCallback(
+    async (
+      scheduleId: string,
+      targetDay: string,
+      action: 'schedule' | 'evergreen' | 'hotspot',
+    ) => {
+      const existing = snapshot?.publishSchedules?.find((s) => s.id === scheduleId);
+      if (!existing) return;
+      try {
+        if (action === 'evergreen') {
+          await updatePublishSchedule({
+            id: existing.id,
+            triageState: 'evergreen',
+          });
+          await refreshSnapshot();
+          showToast({ kind: 'info', message: `已将「${existing.title}」归入常青储备` });
+          return;
+        }
+        if (action === 'hotspot') {
+          const outcome = await prioritizePublishSchedule({
+            scheduleId: existing.id,
+            targetDay,
+          });
+          await refreshSnapshot();
+          handleSelectDay(targetDay);
+          registerUndoAction({
+            id: `hotspot:${existing.id}:${Date.now()}`,
+            kind: 'schedule',
+            toastText: `已插队「${existing.title}」并顺延后续 ${outcome.shiftedCount} 条已排期内容`,
+            successMessage: `已撤销「${existing.title}」插队并还原顺延日期。`,
+            onUndo: async () => {
+              await restorePublishSchedulesBatch({
+                restore: outcome.rollback,
+              });
+              return { tab: 'schedule', selectedScheduleDay: targetDay };
+            },
+          });
+          return;
+        }
+        await updatePublishSchedule({
+          id: existing.id,
+          scheduledDay: targetDay,
+          status: '制作中',
+          triageState: 'scheduled',
+        });
+        await refreshSnapshot();
+        handleSelectDay(targetDay);
+        showToast({ kind: 'success', message: `已将「${existing.title}」排入 ${targetDay}` });
+      } catch (err) {
+        showToast({
+          kind: 'error',
+          message: `分流失败：${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    },
+    [
+      snapshot?.publishSchedules,
+      refreshSnapshot,
+      showToast,
+      handleSelectDay,
+      registerUndoAction,
+    ],
+  );
+
+  const handleHotspotBenchmarkIdea = useCallback(
+    async (videoId: string, targetDay: string) => {
+      const video = snapshot?.benchmarkVideos?.find((v) => v.id === videoId);
+      if (!video) return;
+      const title = fallbackBenchmarkTitle(video);
+      const normPlat = normalizePlatformName(video.platform);
+      const brand =
+        effectiveBrand ??
+        calendarData.availableBrands[0] ??
+        snapshot?.accounts?.[0]?.brand ??
+        '默认频道';
+      try {
+        const outcome = await prioritizePublishSchedule({
+          targetDay,
+          create: {
+            title,
+            brand,
+            platforms: [normPlat],
+            scheduledDay: targetDay,
+            status: '已排期',
+            notes: video.notes.trim() || video.sourceUrl.trim(),
+            benchmarkVideoId: video.id,
+            originType: 'benchmarkClip',
+            triageState: 'scheduled',
+          },
+        });
+        await refreshSnapshot();
+        handleSelectDay(targetDay);
+        registerUndoAction({
+          id: `hotspot-bench:${outcome.prioritized.id}:${Date.now()}`,
+          kind: 'schedule',
+          toastText: `已热点插队「${title}」并顺延后续 ${outcome.shiftedCount} 条已排期内容`,
+          successMessage: `已撤销「${title}」热点插队并还原顺延日期。`,
+          onUndo: async () => {
+            await restorePublishSchedulesBatch({
+              deleteId: outcome.createdId ?? outcome.prioritized.id,
+              restore: outcome.rollback,
+            });
+            return { tab: 'schedule', selectedScheduleDay: targetDay };
+          },
+        });
+      } catch (err) {
+        showToast({
+          kind: 'error',
+          message: `热点插队失败：${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    },
+    [
+      snapshot?.benchmarkVideos,
+      snapshot?.accounts,
+      effectiveBrand,
+      calendarData.availableBrands,
+      refreshSnapshot,
+      handleSelectDay,
+      registerUndoAction,
       showToast,
     ],
   );
@@ -309,7 +427,37 @@ export function SchedulePage() {
   };
 
   const handleDeleteSchedule = async (scheduleId: string) => {
+    const existing = snapshot?.publishSchedules?.find((s) => s.id === scheduleId) ?? null;
     await deletePublishSchedule(scheduleId);
+    if (existing) {
+      registerUndoAction({
+        id: `schedule:${existing.id}:${Date.now()}`,
+        kind: 'schedule',
+        toastText: `已删除排期「${existing.title}」`,
+        successMessage: `已恢复排期「${existing.title}」。`,
+        onUndo: async () => {
+          await createPublishSchedule({
+            title: existing.title,
+            brand: existing.brand,
+            platforms: existing.platforms,
+            scheduledDay: existing.scheduledDay,
+            status: existing.status,
+            notes: existing.notes,
+            benchmarkVideoId: existing.benchmarkVideoId,
+            linkedWorkId: existing.linkedWorkId,
+            originType: existing.originType,
+            benchmarkClipRange: existing.benchmarkClipRange,
+            hookArchetype: existing.hookArchetype,
+            platformVariants: existing.platformVariants,
+            triageState: existing.triageState,
+          });
+          return {
+            tab: 'schedule',
+            selectedScheduleDay: existing.scheduledDay,
+          };
+        },
+      });
+    }
   };
 
   const showTodayBtn = yearMonth !== currentMonth || selectedDay !== todayDay;
@@ -416,8 +564,7 @@ export function SchedulePage() {
                   value={brandFilter ?? ''}
                   onChange={(e) => {
                     const next = e.target.value || null;
-                    setBrandFilter(next);
-                    writeScheduleBrandPref(next);
+                    setGlobalBrand(next);
                   }}
                   data-testid="schedule-brand-filter"
                 >
@@ -469,8 +616,7 @@ export function SchedulePage() {
                   variant="inline"
                   size="sm"
                   onClick={() => {
-                    setBrandFilter(null);
-                    writeScheduleBrandPref(null);
+                    setGlobalBrand(null);
                   }}
                   data-testid="schedule-clear-brand-filter-btn"
                 >
@@ -608,9 +754,12 @@ export function SchedulePage() {
         daySummary={daySummary}
         todayDay={todayDay}
         unscheduledIdeas={unscheduledIdeas}
+        triageSchedules={triageSchedules}
         onScheduleBenchmarkIdea={(videoId, day) => {
           void handleDropBenchmarkIdea(videoId, day, false);
         }}
+        onHotspotBenchmarkIdea={handleHotspotBenchmarkIdea}
+        onPromoteTriageSchedule={handlePromoteTriageSchedule}
         resizer={
           <SplitPaneResizer
             width={rightPane.width}
@@ -650,6 +799,7 @@ export function SchedulePage() {
         prefill={activePrefill}
         accounts={snapshot?.accounts ?? []}
         availableBrands={calendarData.availableBrands}
+        hookWinRates={winRates.hookWinRates}
         onClose={() => {
           setModalOpen(false);
           setActivePrefill(null);

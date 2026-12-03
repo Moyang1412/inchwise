@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { isTauriRuntime, setTrayVisible, subscribeSystemThemeChanged } from '../../api';
+import {
+  isTauriRuntime,
+  openLocalDirectory,
+  setTrayVisible,
+  subscribeSystemThemeChanged,
+} from '../../api';
 import { isMacOverlayRuntime, useDesktopWindowPolish } from '../../hooks/useDesktopWindowPolish';
-import { AccountsPage } from '../../pages/AccountsPage';
-import { BenchmarkPage } from '../../pages/BenchmarkPage';
-import { ReviewPage } from '../../pages/ReviewPage';
-import { SchedulePage } from '../../pages/SchedulePage';
-import { SettingsPage } from '../../pages/SettingsPage';
+import { createPreloadableLazy } from '../../hooks/usePreloadableLazy';
 import { TodayPage } from '../../pages/TodayPage';
 import { useAccountUndo } from '../../state/accountUndo';
 import { useNavigation } from '../../state/navigation';
@@ -13,11 +14,55 @@ import { readUiPreferences, useUiPreferences, type NavTab } from '../../state/pr
 import { useToast } from '../../state/toast';
 import { useWorkspace } from '../../state/workspace';
 import { applyBackendSystemTheme, setThemeOverride } from '../../styles/theme';
-import { ByokWizardModal } from '../onboarding';
 import { PageBackdrop, SketchButton } from '../sketchbook';
-import { CommandPaletteModal } from './CommandPaletteModal';
 import { Sidebar } from './Sidebar';
 import { StartupDiagnosticBanner } from './StartupDiagnosticBanner';
+
+const scheduleLazy = createPreloadableLazy(() =>
+  import('../../pages/SchedulePage').then((m) => m.SchedulePage),
+);
+const reviewLazy = createPreloadableLazy(() =>
+  import('../../pages/ReviewPage').then((m) => m.ReviewPage),
+);
+const accountsLazy = createPreloadableLazy(() =>
+  import('../../pages/AccountsPage').then((m) => m.AccountsPage),
+);
+const benchmarkLazy = createPreloadableLazy(() =>
+  import('../../pages/BenchmarkPage').then((m) => m.BenchmarkPage),
+);
+const settingsLazy = createPreloadableLazy(() =>
+  import('../../pages/SettingsPage').then((m) => m.SettingsPage),
+);
+const byokWizardLazy = createPreloadableLazy(() =>
+  import('../onboarding/ByokWizardModal').then((m) => m.ByokWizardModal),
+);
+const commandPaletteLazy = createPreloadableLazy(() =>
+  import('./CommandPaletteModal').then((m) => m.CommandPaletteModal),
+);
+
+const LazySchedulePage = scheduleLazy.Component;
+const LazyReviewPage = reviewLazy.Component;
+const LazyAccountsPage = accountsLazy.Component;
+const LazyBenchmarkPage = benchmarkLazy.Component;
+const LazySettingsPage = settingsLazy.Component;
+const LazyByokWizardModal = byokWizardLazy.Component;
+const LazyCommandPaletteModal = commandPaletteLazy.Component;
+
+let hasPreheatedChunks = false;
+
+export function preloadWorkbenchChunks(): void {
+  if (hasPreheatedChunks) return;
+  hasPreheatedChunks = true;
+  void Promise.allSettled([
+    scheduleLazy.preload(),
+    reviewLazy.preload(),
+    accountsLazy.preload(),
+    benchmarkLazy.preload(),
+    settingsLazy.preload(),
+    byokWizardLazy.preload(),
+    commandPaletteLazy.preload(),
+  ]);
+}
 
 const SPLIT_STUDIO_TABS = new Set<NavTab>(['schedule', 'review', 'accounts', 'benchmarks']);
 
@@ -31,8 +76,8 @@ export function AppShell() {
   } = useNavigation();
   const { preferences } = useUiPreferences();
   const { refreshSnapshot, isDemoMode, exitDemoMode } = useWorkspace();
-  const { pendingUndo, undoFeedback, undoing, performUndo, dismissUndo } = useAccountUndo();
-  const { toasts, dismissToast } = useToast();
+  const { activeUndo, undoFeedback, undoing, performUndo, dismissUndo } = useAccountUndo();
+  const { toasts, exportNotice, dismissToast, dismissExportNotice } = useToast();
   const hasSyncedTrayVisibilityRef = useRef(false);
 
   const handleExitDemoToAccounts = async () => {
@@ -84,6 +129,28 @@ export function AppShell() {
     };
   }, []);
 
+  // Idle-preheat non-first-paint tab & modal chunks after initial paint completes
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => {
+        preloadWorkbenchChunks();
+      }, { timeout: 600 });
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      preloadWorkbenchChunks();
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   // Cold-start onboarding is non-blocking (rendered as a calm inline bar on TodayPage);
   // users can open ByokWizardModal on demand via "去配置密钥…" or Settings.
 
@@ -92,15 +159,15 @@ export function AppShell() {
       case 'today':
         return <TodayPage />;
       case 'schedule':
-        return <SchedulePage />;
+        return <LazySchedulePage />;
       case 'review':
-        return <ReviewPage />;
+        return <LazyReviewPage />;
       case 'accounts':
-        return <AccountsPage />;
+        return <LazyAccountsPage />;
       case 'benchmarks':
-        return <BenchmarkPage />;
+        return <LazyBenchmarkPage />;
       case 'settings':
-        return <SettingsPage />;
+        return <LazySettingsPage />;
     }
   };
 
@@ -161,19 +228,81 @@ export function AppShell() {
           </div>
         </PageBackdrop>
       </main>
-      <ByokWizardModal />
-      <CommandPaletteModal
+      <LazyByokWizardModal />
+      <LazyCommandPaletteModal
         open={isCommandPaletteOpen && !isSetupWizardOpen}
         onClose={closeCommandPalette}
       />
 
-      {!isSetupWizardOpen && (pendingUndo || undoFeedback || toasts.length > 0) ? (
+      {!isSetupWizardOpen &&
+      (activeUndo || undoFeedback || toasts.length > 0 || Boolean(exportNotice)) ? (
         <div
           className="sketch-toast-region"
           role="region"
           aria-label="操作通知"
           data-testid="global-undo-toast-region"
         >
+          {exportNotice ? (
+            <div
+              className="sketch-toast sketch-toast--ok sketch-export-floating-card"
+              role="status"
+              aria-live="polite"
+              data-testid="export-floating-card"
+            >
+              {exportNotice.thumbnailDataUrl ? (
+                <img
+                  src={exportNotice.thumbnailDataUrl}
+                  alt={exportNotice.fileName}
+                  className="sketch-export-floating-thumb"
+                />
+              ) : null}
+              <div className="sketch-export-floating-body">
+                <div className="sketch-export-floating-title">已导出 · {exportNotice.fileName}</div>
+                {exportNotice.savedPath ? (
+                  <div className="sketch-export-floating-path" title={exportNotice.savedPath}>
+                    {exportNotice.savedPath}
+                  </div>
+                ) : null}
+                <div className="sketch-toast-actions">
+                  {exportNotice.savedPath ? (
+                    <SketchButton
+                      variant="quiet"
+                      size="sm"
+                      data-testid="export-floating-open-dir-btn"
+                      onClick={() => {
+                        const dir = exportNotice.savedPath?.replace(/[/\\][^/\\]+$/, '') || '';
+                        if (dir) {
+                          void openLocalDirectory(dir);
+                        }
+                      }}
+                    >
+                      打开所在文件夹
+                    </SketchButton>
+                  ) : null}
+                  {exportNotice.onRecopy ? (
+                    <SketchButton
+                      variant="quiet"
+                      size="sm"
+                      data-testid="export-floating-recopy-btn"
+                      onClick={() => {
+                        void exportNotice.onRecopy?.();
+                      }}
+                    >
+                      再次复制
+                    </SketchButton>
+                  ) : null}
+                  <SketchButton
+                    variant="quiet"
+                    size="sm"
+                    data-testid="export-floating-close-btn"
+                    onClick={dismissExportNotice}
+                  >
+                    关闭
+                  </SketchButton>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {toasts.map((toast) => (
             <div
               key={toast.id}
@@ -217,16 +346,14 @@ export function AppShell() {
             </div>
           ))}
 
-          {pendingUndo ? (
+          {activeUndo ? (
             <div
               className="sketch-toast"
               role="status"
               aria-live="polite"
               data-testid="account-undo-toast"
             >
-              <span className="sketch-toast-text">
-                已删除账号「{pendingUndo.displayName}」及其关联快照
-              </span>
+              <span className="sketch-toast-text">{activeUndo.toastText}</span>
               <div className="sketch-toast-actions">
                 <SketchButton
                   variant="primaryInk"

@@ -13,6 +13,7 @@ import {
 import {
   addDaysToCivilDay,
   comparePublishedWorksDesc,
+  extractLocalDateKey,
   getLocalTodayDay,
   getSnapshotTrendIndex,
 } from './followerTrends';
@@ -206,7 +207,7 @@ export function buildReviewWorkItems(
       seen.add(dedupKey);
 
       const { title, caption } = splitWorkTitle(work.title, platform);
-      const dayMatch = work.publishedAt ? /^(\d{4}-\d{2}-\d{2})/.exec(work.publishedAt) : null;
+      const publishedDay = extractLocalDateKey(work.publishedAt);
       const isHiddenPlaysPlatform = NO_PUBLIC_VIEWS_PLATFORMS.has(platform);
       const basis: ReviewBasis =
         (isHiddenPlaysPlatform || work.views === null || work.views === 0) &&
@@ -233,7 +234,7 @@ export function buildReviewWorkItems(
         caption,
         url: work.url,
         publishedAt: work.publishedAt,
-        publishedDay: dayMatch ? dayMatch[1] : null,
+        publishedDay,
         fetchedAt: work.fetchedAt,
         views: work.views,
         likes: work.likes,
@@ -1533,4 +1534,237 @@ export function formatWorkTimeHHmm(iso: string | null): string | null {
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return null;
   return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+}
+
+export interface GoldenRadarItem {
+  accountId: string;
+  workId: string;
+  brand: string;
+  platform: string;
+  title: string;
+  ageHours: number;
+  ageLabel: string;
+  peerCount: number;
+  viewsPercentile: number;
+  engagementPercentile: number | null;
+  pillText: string;
+  quadrantHint: string | null;
+  isHotWinner: boolean;
+}
+
+export interface WinRateSummary {
+  wins: number;
+  total: number;
+  winRate: number;
+}
+
+export interface HookBenchmarkWinRatesResult {
+  hookWinRates: Record<string, WinRateSummary>;
+  benchmarkWinRates: Record<string, WinRateSummary>;
+}
+
+function workEngagementRate(w: {
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  collects: number | null;
+}): number | null {
+  if (w.views === null || !Number.isFinite(w.views) || w.views <= 0) return null;
+  const totalEng =
+    (w.likes ?? 0) + (w.comments ?? 0) + (w.shares ?? 0) + (w.collects ?? 0);
+  return totalEng / w.views;
+}
+
+function percentileBeat(own: number, peerValues: number[]): number {
+  if (peerValues.length === 0) return 0;
+  let beat = 0;
+  for (const v of peerValues) {
+    if (own >= v) beat += 1;
+  }
+  return Math.round((beat / peerValues.length) * 100);
+}
+
+function formatRadarAgeLabel(ageHours: number): string {
+  if (ageHours < 1) {
+    return `${Math.max(1, Math.round(ageHours * 60))}min`;
+  }
+  if (ageHours < 3) {
+    return `${Math.round(ageHours * 60)}min`;
+  }
+  return `${Math.round(ageHours)}h`;
+}
+
+export function computeGoldenRadarItems(
+  snapshot: WorkspaceSnapshotDto | null,
+  brandFilter: string | null = null,
+  nowMs: number = Date.now(),
+): GoldenRadarItem[] {
+  if (!snapshot) return [];
+  const accountById = new Map(snapshot.accounts.map((a) => [a.id, a]));
+  const out: GoldenRadarItem[] = [];
+
+  for (const [accountId, rawWorks] of Object.entries(snapshot.followerWorks ?? {})) {
+    const acc = accountById.get(accountId);
+    if (!acc || !acc.enabled) continue;
+    if (brandFilter && acc.brand.trim() !== brandFilter.trim()) continue;
+    const works = (rawWorks ?? []).filter((w) => {
+      if (!w.publishedAt) return false;
+      const ms = Date.parse(w.publishedAt);
+      return Number.isFinite(ms);
+    });
+    if (works.length < 5) continue;
+
+    const sortedByTime = [...works].sort(
+      (a, b) => Date.parse(b.publishedAt!) - Date.parse(a.publishedAt!),
+    );
+    for (const work of sortedByTime) {
+      const pubMs = Date.parse(work.publishedAt!);
+      const ageHours = (nowMs - pubMs) / 3_600_000;
+      if (ageHours < 0 || ageHours >= 48) continue;
+
+      const ownPrimary =
+        work.views !== null && Number.isFinite(work.views)
+          ? work.views
+          : work.likes !== null && Number.isFinite(work.likes)
+            ? work.likes
+            : null;
+      if (ownPrimary === null) continue;
+
+      const peers = sortedByTime
+        .filter((other) => other.id !== work.id)
+        .slice(0, 10);
+      if (peers.length < 4) continue;
+
+      const peerPrimaries = peers
+        .map((p) => (work.views !== null ? p.views : p.likes))
+        .filter((v): v is number => v !== null && Number.isFinite(v));
+      if (peerPrimaries.length < 4) continue;
+
+      const viewsPercentile = percentileBeat(ownPrimary, peerPrimaries);
+      const ownEng = workEngagementRate(work);
+      const peerEngs = peers
+        .map(workEngagementRate)
+        .filter((v): v is number => v !== null);
+      const engagementPercentile =
+        ownEng !== null && peerEngs.length >= 4
+          ? percentileBeat(ownEng, peerEngs)
+          : null;
+
+      let quadrantHint: string | null = null;
+      if (
+        viewsPercentile <= 25 &&
+        engagementPercentile !== null &&
+        engagementPercentile >= 75
+      ) {
+        quadrantHint = '内容留存佳但包装吃亏，建议黄金窗口切换备选封面/前12字标题';
+      } else if (
+        viewsPercentile >= 75 &&
+        engagementPercentile !== null &&
+        engagementPercentile >= 75
+      ) {
+        quadrantHint = '双高爆发期，建议置顶引导关注并承接评论区高赞追问';
+      } else if (
+        viewsPercentile >= 75 &&
+        engagementPercentile !== null &&
+        engagementPercentile <= 25
+      ) {
+        quadrantHint = '曝光冲高但互动偏弱，可在置顶评论补设互动问题';
+      } else if (
+        viewsPercentile <= 25 &&
+        engagementPercentile !== null &&
+        engagementPercentile <= 25
+      ) {
+        quadrantHint = '点击与互动双低，建议复盘前 3 秒钩子与题材切入角度';
+      }
+
+      const ageLabel = formatRadarAgeLabel(ageHours);
+      const pillText = `新片 ${ageLabel} · 跑赢本号近 ${peerPrimaries.length} 期 P${viewsPercentile}`;
+      out.push({
+        accountId,
+        workId: work.id,
+        brand: acc.brand,
+        platform: normalizePlatformName(acc.platform),
+        title: work.title,
+        ageHours,
+        ageLabel,
+        peerCount: peerPrimaries.length,
+        viewsPercentile,
+        engagementPercentile,
+        pillText,
+        quadrantHint,
+        isHotWinner: viewsPercentile >= 75,
+      });
+    }
+  }
+
+  return out.sort(
+    (a, b) =>
+      b.viewsPercentile - a.viewsPercentile || a.ageHours - b.ageHours,
+  );
+}
+
+export function computeHookAndBenchmarkWinRates(
+  snapshot: WorkspaceSnapshotDto | null,
+  nowMs: number = Date.now(),
+): HookBenchmarkWinRatesResult {
+  const hookWinRates: Record<string, WinRateSummary> = {};
+  const benchmarkWinRates: Record<string, WinRateSummary> = {};
+  if (!snapshot) return { hookWinRates, benchmarkWinRates };
+
+  const reconciled = snapshot.reconciledSchedules?.reconciled ?? {};
+  const accountSortedWorks = new Map<string, Array<{ id: string; metric: number; pubMs: number }>>();
+  for (const [accountId, works] of Object.entries(snapshot.followerWorks ?? {})) {
+    const valid = (works ?? [])
+      .filter((w) => w.publishedAt && Number.isFinite(Date.parse(w.publishedAt)))
+      .map((w) => ({
+        id: w.id,
+        metric: w.views ?? w.likes ?? -1,
+        pubMs: Date.parse(w.publishedAt!),
+      }))
+      .filter((w) => w.metric >= 0)
+      .sort((a, b) => b.pubMs - a.pubMs);
+    accountSortedWorks.set(accountId, valid);
+  }
+
+  const recordOutcome = (
+    target: Record<string, WinRateSummary>,
+    key: string,
+    isWin: boolean,
+  ) => {
+    const prev = target[key] ?? { wins: 0, total: 0, winRate: 0 };
+    const wins = prev.wins + (isWin ? 1 : 0);
+    const total = prev.total + 1;
+    target[key] = { wins, total, winRate: wins / total };
+  };
+
+  for (const sched of snapshot.publishSchedules ?? []) {
+    const arch = sched.hookArchetype?.trim() || '';
+    const benchId = sched.benchmarkVideoId?.trim() || '';
+    if (!arch && !benchId) continue;
+
+    const platMap = reconciled[sched.id];
+    if (!platMap) continue;
+
+    for (const pw of Object.values(platMap)) {
+      if (!pw.publishedAt) continue;
+      const pubMs = Date.parse(pw.publishedAt);
+      if (!Number.isFinite(pubMs) || nowMs - pubMs < 48 * 3_600_000) continue;
+
+      const ownMetric = pw.views ?? pw.likes ?? null;
+      if (ownMetric === null) continue;
+      const peers = (accountSortedWorks.get(pw.accountId) ?? [])
+        .filter((item) => item.id !== pw.workId && item.id !== pw.id)
+        .slice(0, 10)
+        .map((item) => item.metric);
+      if (peers.length < 4) continue;
+
+      const pct = percentileBeat(ownMetric, peers);
+      const isWin = pct >= 75;
+      if (arch) recordOutcome(hookWinRates, arch, isWin);
+      if (benchId) recordOutcome(benchmarkWinRates, benchId, isWin);
+    }
+  }
+
+  return { hookWinRates, benchmarkWinRates };
 }

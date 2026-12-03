@@ -169,3 +169,7 @@ export function useWorkspace(): WorkspaceContextValue {
   }
   return ctx;
 }
+
+export function useOptionalWorkspace(): WorkspaceContextValue | null {
+  return useContext(WorkspaceContext);
+}

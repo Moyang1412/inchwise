@@ -16,6 +16,7 @@ import { useWorkspace } from '../../state/workspace';
 import {
   ALL_SUPPORTED_PLATFORMS,
   API_SUPPORTED_PLATFORMS,
+  CachedMediaImage,
   KeySetupPrompt,
   PlatformLogo,
   SketchButton,
@@ -773,10 +774,11 @@ export function AccountConnectModal({
                     {selectedCandidate.avatarUrl &&
                     !failedCandidateAvatars.has(selectedCandidate.id) ? (
                       <div className="sketch-avatar-badge">
-                        <img
+                        <CachedMediaImage
                           src={selectedCandidate.avatarUrl}
+                          folder="avatars"
+                          cacheKey={`cand_${selectedCandidate.id}`}
                           alt={selectedCandidate.name}
-                          referrerPolicy="no-referrer"
                           onError={() =>
                             setFailedCandidateAvatars((prev) =>
                               new Set(prev).add(selectedCandidate.id),

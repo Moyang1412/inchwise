@@ -5,7 +5,7 @@ use crate::credentials::{
 use crate::gateway::parser::redact_sensitive;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::redirect::Policy;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fmt;
 use std::time::Duration;
@@ -121,14 +121,56 @@ impl DeepSeekClient {
     }
 
     pub async fn generate_script(&self, system: &str, user: &str) -> Result<String, AiError> {
-        let url = self.endpoint_url("/chat/completions")?;
-        let secrets = [self.api_key.expose_secret()];
-
         let mut messages = Vec::new();
         if !system.trim().is_empty() {
             messages.push(json!({ "role": "system", "content": system }));
         }
         messages.push(json!({ "role": "user", "content": user }));
+        self.post_chat_completions_messages(messages).await
+    }
+
+    pub async fn generate_script_with_images(
+        &self,
+        system: &str,
+        user: &str,
+        image_data_urls: &[String],
+    ) -> Result<String, AiError> {
+        if image_data_urls.is_empty() {
+            return self.generate_script(system, user).await;
+        }
+        let mut content_parts = vec![json!({ "type": "text", "text": user })];
+        for url in image_data_urls {
+            if !url.trim().is_empty() {
+                content_parts.push(json!({
+                    "type": "image_url",
+                    "image_url": { "url": url }
+                }));
+            }
+        }
+        if content_parts.len() == 1 {
+            return self.generate_script(system, user).await;
+        }
+
+        let mut messages = Vec::new();
+        if !system.trim().is_empty() {
+            messages.push(json!({ "role": "system", "content": system }));
+        }
+        messages.push(json!({ "role": "user", "content": Value::Array(content_parts) }));
+
+        match self.post_chat_completions_messages(messages).await {
+            Ok(text) => Ok(text),
+            Err(AiError::HttpStatus {
+                status: 400 | 404 | 415 | 422 | 500,
+                ..
+            }) => self.generate_script(system, user).await,
+            Err(AiError::MalformedResponse(_)) => self.generate_script(system, user).await,
+            Err(other) => Err(other),
+        }
+    }
+
+    async fn post_chat_completions_messages(&self, messages: Vec<Value>) -> Result<String, AiError> {
+        let url = self.endpoint_url("/chat/completions")?;
+        let secrets = [self.api_key.expose_secret()];
 
         let first_payload = json!({
             "model": self.model,
@@ -477,14 +519,14 @@ struct ChatMessage {
     content: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AsrSegment {
     pub start: f64,
     pub end: Option<f64>,
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AsrTranscription {
     pub text: String,
     pub segments: Vec<AsrSegment>,

@@ -255,4 +255,47 @@ describe('CommandPalette (⌘K) & Resizable Split Shell', () => {
       incompleteHint: null,
     });
   });
+
+  it('searches workspace corpus in ⌘K (cmdk-corpus-group) and jumps to benchmark timestamp', async () => {
+    vi.mocked(tauriCore.isTauri).mockReturnValue(false);
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+
+    const bridge = new InMemoryDesktopBridge();
+    const bv = (await bridge.invoke('add_benchmark_video', {
+      input: {
+        platform: 'B站',
+        sourceUrl: 'https://www.bilibili.com/video/BV1cmdk999',
+        canonicalId: 'BV1cmdk999',
+        author: '拆解君',
+        title: '冷文本检索对标片',
+        durationSeconds: 180,
+      },
+    })) as { id: string };
+    await bridge.invoke('update_benchmark_video', {
+      input: {
+        id: bv.id,
+        notes: '手动笔记',
+        transcript: '[01:15] 独特黄金反转钩子切入',
+        aiBreakdown: 'AI 五步拆解',
+      },
+    });
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+
+    render(<App />);
+    await screen.findByTestId('runtime-status');
+
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const input = screen.getByTestId('command-palette-input');
+    fireEvent.change(input, { target: { value: '黄金反转钩子' } });
+
+    const corpusGroup = await screen.findByTestId('cmdk-corpus-group');
+    expect(corpusGroup).toHaveTextContent('冷文本检索对标片');
+    expect(corpusGroup).toHaveTextContent('01:15');
+
+    const corpusBtn = corpusGroup.querySelector('button');
+    expect(corpusBtn).not.toBeNull();
+    fireEvent.click(corpusBtn!);
+
+    expect(await screen.findByTestId('benchmark-page')).toBeInTheDocument();
+  });
 });

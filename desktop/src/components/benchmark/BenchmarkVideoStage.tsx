@@ -17,7 +17,12 @@ import {
   type BenchmarkVideoDto,
   type MediaDownloadProgressEvent,
 } from '../../api';
-import { SketchButton, SketchCard, normalizePlatformName } from '../sketchbook';
+import {
+  CachedMediaImage,
+  SketchButton,
+  SketchCard,
+  normalizePlatformName,
+} from '../sketchbook';
 import {
   formatClock,
   formatFileSize,
@@ -1253,11 +1258,12 @@ export function BenchmarkVideoStage({
                   onClick={togglePlayPause}
                   data-testid="benchmark-video-cover"
                 >
-                  <img
-                    src={video.coverUrl!}
+                  <CachedMediaImage
+                    src={video.coverUrl}
+                    folder="workCovers"
+                    cacheKey={`bm_video_${video.id}`}
                     alt={video.title}
                     className="wb-stage-cover-img"
-                    referrerPolicy="no-referrer"
                     onError={() => setCoverFailed(true)}
                   />
                   <span className="wb-stage-cover-play" aria-hidden="true">

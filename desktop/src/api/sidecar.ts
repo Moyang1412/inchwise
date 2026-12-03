@@ -153,6 +153,7 @@ export function sidecarSlugToLabel(slug: string): string {
 export class InMemorySidecarMock implements SidecarMockDriver {
   private running = false;
   private port = 8787;
+  private host = '192.168.1.88';
   private lastMessage: string | null = null;
   public nodeReady = true;
   public nodeVersion: string | null = 'v22.14.0';
@@ -163,7 +164,7 @@ export class InMemorySidecarMock implements SidecarMockDriver {
     return {
       running: this.running,
       port: this.port,
-      baseUrl: `http://127.0.0.1:${this.port}`,
+      baseUrl: `http://${this.host}:${this.port}`,
       maskedToken: MOCK_MASKED_TOKEN,
       tokenConfigured: true,
       sidecarReady: true,
@@ -262,7 +263,7 @@ export class InMemorySidecarMock implements SidecarMockDriver {
   async widgetControl(input: SidecarWidgetControlInput): Promise<SidecarWidgetControlResult> {
     if (input.action === 'start') {
       this.running = true;
-      this.lastMessage = `iPhone 只读小组件网关运行中：http://127.0.0.1:${this.port}（端口 ${this.port}）`;
+      this.lastMessage = `iPhone 只读小组件网关运行中：http://${this.host}:${this.port}（端口 ${this.port}）`;
       return {
         running: true,
         message: this.lastMessage,
@@ -280,7 +281,7 @@ export class InMemorySidecarMock implements SidecarMockDriver {
         status: this.snapshotStatus(),
       };
     }
-    const installUrl = `http://127.0.0.1:${this.port}/widget?t=${MOCK_RAW_TOKEN}`;
+    const installUrl = `http://${this.host}:${this.port}/widget?t=${MOCK_RAW_TOKEN}`;
     this.lastMessage = `已生成 iPhone Scriptable 小组件安装地址（端口 ${this.port}，只读口令 ${MOCK_MASKED_TOKEN}）`;
     return {
       running: this.running,

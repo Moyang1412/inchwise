@@ -401,3 +401,184 @@ export async function exportCanvasPng(
   a.click();
   return { savedPath: null, method: 'browser' };
 }
+
+export interface MediaKitPlatformRow {
+  platform: string;
+  followers: number | null;
+  periodDelta: number | null;
+}
+
+export interface MediaKitWorkItem {
+  platform: string;
+  title: string;
+  metricLabel: string;
+}
+
+export interface MediaKitCardData {
+  creatorLabel: string;
+  scopeTitle: string;
+  dateLabel: string;
+  totalFollowers: number | null;
+  thirtyDayDelta: number | null;
+  medianViews: number | null;
+  medianEngagementPct: number | null;
+  sampleWorkCount: number;
+  platforms: MediaKitPlatformRow[];
+  topWorks: MediaKitWorkItem[];
+}
+
+function formatCompactCanvasNumber(num: number | null): string {
+  if (num === null || !Number.isFinite(num)) return '—';
+  const abs = Math.abs(num);
+  if (abs >= 10_000) return `${(num / 10_000).toFixed(1)} 万`;
+  return Math.round(num).toLocaleString('zh-CN');
+}
+
+export function renderMediaKitCanvas(data: MediaKitCardData): HTMLCanvasElement | null {
+  const tokens = sampleThemeTokens();
+  const w = 640;
+  const h = 480;
+  const dpr = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.scale(dpr, dpr);
+
+  ctx.fillStyle = tokens.paper;
+  ctx.fillRect(0, 0, w, h);
+
+  drawRoundedRect(ctx, 22, 20, w - 44, h - 40, 14);
+  ctx.fillStyle = tokens.cardPaper;
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = tokens.inkBorder;
+  ctx.stroke();
+
+  // Header
+  ctx.fillStyle = tokens.brandBlue;
+  ctx.font = `600 11px ${tokens.fontSans}`;
+  ctx.fillText('LIVE MEDIA KIT · 本机历史快照核验', 44, 48);
+
+  ctx.fillStyle = tokens.ink;
+  ctx.font = `600 18px ${tokens.fontSans}`;
+  ctx.fillText(`${data.creatorLabel} · ${data.scopeTitle}`, 44, 74);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = tokens.inkMuted;
+  ctx.font = `500 12px ${tokens.fontMono}`;
+  ctx.fillText(data.dateLabel, w - 44, 48);
+  ctx.textAlign = 'left';
+
+  // Core KPIs row (4 metrics)
+  const kpiTop = 94;
+  const cardW = (w - 88 - 24) / 3;
+  const kpis = [
+    {
+      label: '全网矩阵粉丝',
+      val: formatCompactCanvasNumber(data.totalFollowers),
+      sub:
+        data.thirtyDayDelta !== null
+          ? `近 30 天 ${data.thirtyDayDelta >= 0 ? '+' : ''}${formatCompactCanvasNumber(data.thirtyDayDelta)}`
+          : '跨平台核验口径',
+    },
+    {
+      label: `近 ${Math.max(1, data.sampleWorkCount)} 期中位播放`,
+      val: formatCompactCanvasNumber(data.medianViews),
+      sub: '同号自然流量稳定水位',
+    },
+    {
+      label: `近 ${Math.max(1, data.sampleWorkCount)} 期中位互动率`,
+      val: data.medianEngagementPct !== null ? `${data.medianEngagementPct.toFixed(1)}%` : '—',
+      sub: '赞评转藏 / 播放均值基准',
+    },
+  ];
+  kpis.forEach((k, idx) => {
+    const x = 44 + idx * (cardW + 12);
+    drawRoundedRect(ctx, x, kpiTop, cardW, 74, 10);
+    ctx.fillStyle = tokens.subtlePaper;
+    ctx.fill();
+    ctx.strokeStyle = tokens.inkFaint;
+    ctx.stroke();
+
+    ctx.fillStyle = tokens.inkMuted;
+    ctx.font = `500 11px ${tokens.fontSans}`;
+    ctx.fillText(k.label, x + 12, kpiTop + 20);
+
+    ctx.fillStyle = tokens.ink;
+    ctx.font = `600 21px ${tokens.fontMono}`;
+    ctx.fillText(k.val, x + 12, kpiTop + 46);
+
+    ctx.fillStyle = tokens.inkMuted;
+    ctx.font = `400 10.5px ${tokens.fontSans}`;
+    ctx.fillText(k.sub, x + 12, kpiTop + 63);
+  });
+
+  // Platform matrix (up to 4)
+  const platTop = 184;
+  ctx.fillStyle = tokens.inkMuted;
+  ctx.font = `600 11px ${tokens.fontSans}`;
+  ctx.fillText('核心平台矩阵粉丝', 44, platTop);
+  const shownPlats = data.platforms.slice(0, 4);
+  if (shownPlats.length > 0) {
+    const pW = (w - 88 - (shownPlats.length - 1) * 10) / shownPlats.length;
+    shownPlats.forEach((p, idx) => {
+      const px = 44 + idx * (pW + 10);
+      const py = platTop + 10;
+      drawRoundedRect(ctx, px, py, pW, 56, 8);
+      ctx.fillStyle = tokens.subtlePaper;
+      ctx.fill();
+      ctx.strokeStyle = tokens.inkFaint;
+      ctx.stroke();
+
+      ctx.fillStyle = resolvePlatformHexColor(p.platform, tokens.isDark);
+      ctx.fillRect(px + 10, py + 8, 22, 3);
+
+      ctx.fillStyle = tokens.inkMuted;
+      ctx.font = `500 11px ${tokens.fontSans}`;
+      ctx.fillText(p.platform, px + 10, py + 26);
+
+      ctx.fillStyle = tokens.ink;
+      ctx.font = `600 14px ${tokens.fontMono}`;
+      ctx.fillText(formatCompactCanvasNumber(p.followers), px + 10, py + 45);
+    });
+  }
+
+  // Top 3 representative works
+  const worksTop = 272;
+  ctx.fillStyle = tokens.inkMuted;
+  ctx.font = `600 11px ${tokens.fontSans}`;
+  ctx.fillText('TOP 3 代表作实测表现', 44, worksTop);
+  const top3 = data.topWorks.slice(0, 3);
+  top3.forEach((wk, idx) => {
+    const ry = worksTop + 12 + idx * 44;
+    drawRoundedRect(ctx, 44, ry, w - 88, 38, 8);
+    ctx.fillStyle = tokens.subtlePaper;
+    ctx.fill();
+    ctx.strokeStyle = tokens.inkFaint;
+    ctx.stroke();
+
+    ctx.fillStyle = tokens.inkMuted;
+    ctx.font = `600 11px ${tokens.fontSans}`;
+    ctx.fillText(`0${idx + 1} · ${wk.platform}`, 56, ry + 23);
+
+    const lines = wrapCjkText(ctx, wk.title, w - 300, 1);
+    ctx.fillStyle = tokens.ink;
+    ctx.font = `500 12px ${tokens.fontSans}`;
+    ctx.fillText(lines[0] ?? wk.title, 134, ry + 23);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = tokens.brandBlue;
+    ctx.font = `600 12px ${tokens.fontMono}`;
+    ctx.fillText(wk.metricLabel, w - 56, ry + 23);
+    ctx.textAlign = 'left';
+  });
+
+  // Footer
+  ctx.fillStyle = tokens.inkMuted;
+  ctx.font = `500 11px ${tokens.fontSans}`;
+  ctx.fillText('数据口径：本机历史快照 & 作品回溯核验 · 积微 Inchwise', 44, h - 34);
+
+  return canvas;
+}

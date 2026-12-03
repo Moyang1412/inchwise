@@ -22,6 +22,7 @@ import {
 } from '../../domain/followerTrends';
 import type { NavigationTarget } from '../../state/navigation';
 import {
+  CachedMediaImage,
   DeltaBadge,
   PlatformLogo,
   SketchButton,
@@ -628,10 +629,11 @@ export function PlatformPeekPopover({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                     <div className="sketch-avatar-badge" aria-hidden="true">
                       {showAvatar ? (
-                        <img
-                          src={acc.avatarUrl!}
+                        <CachedMediaImage
+                          src={acc.avatarUrl}
+                          folder="avatars"
+                          cacheKey={acc.id}
                           alt={acc.displayName}
-                          referrerPolicy="no-referrer"
                           onError={() =>
                             setFailedAvatars((prev) => new Set(prev).add(acc.id))
                           }

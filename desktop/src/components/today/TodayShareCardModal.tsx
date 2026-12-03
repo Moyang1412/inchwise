@@ -6,13 +6,17 @@ import {
   type PublishedWorkItem,
 } from '../../domain/followerTrends';
 import { useModalDialog } from '../../hooks/useDesktopWindowPolish';
+import { useToast } from '../../state/toast';
+import { useOptionalWorkspace } from '../../state/workspace';
 import {
   copyCanvasPngToClipboard,
   drawRoundedRect,
   exportCanvasPng,
+  renderMediaKitCanvas,
   resolvePlatformHexColor,
   sampleThemeTokens,
   wrapCjkText,
+  type MediaKitCardData,
 } from '../../utils/canvasCardRenderer';
 import {
   CreatorAvatar,
@@ -78,6 +82,10 @@ export function TodayShareCardModal({
     : `${resolvedCreatorLabel} · ${scopeTitle}`;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
+  const workspace = useOptionalWorkspace();
+  const snapshot = workspace?.snapshot ?? null;
+  const { showExportNotice } = useToast();
+  const [template, setTemplate] = useState<'daily' | 'mediakit'>('daily');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -96,6 +104,7 @@ export function TodayShareCardModal({
     if (!open) {
       setStatusMessage(null);
       setExporting(false);
+      setTemplate('daily');
     }
   }, [open]);
 
@@ -133,7 +142,170 @@ export function TodayShareCardModal({
     [open, trend.platformSeries],
   );
 
+  const mediaKitData = useMemo<MediaKitCardData>(() => {
+    const computeMedian = (nums: number[]): number | null => {
+      if (nums.length === 0) return null;
+      const sorted = [...nums].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 === 1
+        ? sorted[mid]!
+        : (sorted[mid - 1]! + sorted[mid]!) / 2;
+    };
+
+    const allowedPlatforms = new Set(
+      trend.platformSeries.map((series) => normalizePlatformName(series.platform)),
+    );
+    const collected: Array<{
+      platform: string;
+      title: string;
+      publishedAt: string | null;
+      views: number | null;
+      likes: number | null;
+      comments: number | null;
+      shares: number | null;
+      collects: number | null;
+    }> = [];
+
+    if (snapshot) {
+      for (const account of snapshot.accounts) {
+        if (
+          allowedPlatforms.size > 0 &&
+          !allowedPlatforms.has(normalizePlatformName(account.platform))
+        ) {
+          continue;
+        }
+        const brandLabel = account.brand?.trim() || '';
+        if (
+          creatorLabel &&
+          creatorLabel.trim() &&
+          creatorLabel !== '全部品牌' &&
+          creatorLabel !== '我的频道' &&
+          brandLabel &&
+          brandLabel !== creatorLabel.trim()
+        ) {
+          continue;
+        }
+        const works = snapshot.followerWorks[account.id] ?? [];
+        for (const w of works) {
+          collected.push({
+            platform: account.platform,
+            title: w.title,
+            publishedAt: w.publishedAt ?? w.fetchedAt ?? null,
+            views: w.views,
+            likes: w.likes,
+            comments: w.comments,
+            shares: w.shares,
+            collects: w.collects,
+          });
+        }
+      }
+    }
+
+    if (collected.length === 0 && topWork) {
+      collected.push({
+        platform: topWork.platform,
+        title: topWork.title,
+        publishedAt: topWork.publishedAt ?? null,
+        views: topWork.views,
+        likes: topWork.likes,
+        comments: topWork.comments,
+        shares: topWork.shares,
+        collects: topWork.collects,
+      });
+    }
+
+    collected.sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''));
+    const recentSample = collected.slice(0, 10);
+
+    const viewsSamples = recentSample
+      .map((w) => w.views)
+      .filter((v): v is number => v !== null && v > 0);
+    const engagementSamples = recentSample
+      .filter((w) => w.views !== null && w.views > 0)
+      .map((w) => {
+        const interactions =
+          (w.likes ?? 0) + (w.comments ?? 0) + (w.shares ?? 0) + (w.collects ?? 0);
+        return (interactions / Math.max(1, w.views!)) * 100;
+      });
+
+    const topWorks = [...recentSample]
+      .sort(
+        (a, b) =>
+          (b.views ?? 0) + (b.likes ?? 0) * 15 - ((a.views ?? 0) + (a.likes ?? 0) * 15),
+      )
+      .slice(0, 3)
+      .map((w) => {
+        const metricLabel =
+          !NO_PUBLIC_VIEWS_PLATFORMS.has(normalizePlatformName(w.platform)) &&
+          w.views !== null &&
+          w.views > 0
+            ? `${formatCompactNumber(w.views)} 播放`
+            : w.likes !== null && w.likes > 0
+              ? `${formatCompactNumber(w.likes)} 赞`
+              : '表现稳定';
+        return {
+          platform: w.platform,
+          title: w.title,
+          metricLabel,
+        };
+      });
+
+    return {
+      creatorLabel: resolvedCreatorLabel,
+      scopeTitle,
+      dateLabel,
+      totalFollowers: trend.currentFollowers,
+      thirtyDayDelta: periodDelta,
+      medianViews: computeMedian(viewsSamples),
+      medianEngagementPct: computeMedian(engagementSamples),
+      sampleWorkCount: recentSample.length,
+      platforms: topPlatforms.map((s) => ({
+        platform: s.platform,
+        followers: s.currentFollowers,
+        periodDelta: s.periodDelta,
+      })),
+      topWorks,
+    };
+  }, [
+    creatorLabel,
+    dateLabel,
+    periodDelta,
+    resolvedCreatorLabel,
+    scopeTitle,
+    snapshot,
+    topPlatforms,
+    topWork,
+    trend.currentFollowers,
+    trend.platformSeries,
+  ]);
+
   const buildPlainTextSummary = (): string => {
+    if (template === 'mediakit') {
+      const lines: string[] = [
+        `【Live Media Kit · ${resolvedCreatorLabel}】${dateLabel}`,
+        `全网矩阵粉丝：${heroTotalText}${
+          periodDelta !== null ? `（近 ${periodDays} 天 ${formatSignedDelta(periodDelta)}）` : ''
+        }`,
+      ];
+      if (mediaKitData.medianViews !== null) {
+        lines.push(
+          `近 ${Math.max(1, mediaKitData.sampleWorkCount)} 期中位播放：${formatCompactNumber(
+            mediaKitData.medianViews,
+          )}`,
+        );
+      }
+      if (mediaKitData.medianEngagementPct !== null) {
+        lines.push(`近 ${Math.max(1, mediaKitData.sampleWorkCount)} 期中位互动率：${mediaKitData.medianEngagementPct.toFixed(1)}%`);
+      }
+      if (mediaKitData.topWorks.length > 0) {
+        lines.push(
+          `近期高光：\n${mediaKitData.topWorks
+            .map((w, idx) => `${idx + 1}. [${w.platform}] ${w.title} · ${w.metricLabel}`)
+            .join('\n')}`,
+        );
+      }
+      return lines.join('\n');
+    }
     const lines: string[] = [
       `【${resolvedCreatorLabel} · 增长战报】${dateLabel}`,
       `${headerLabel}：${heroTotalText}`,
@@ -168,6 +340,9 @@ export function TodayShareCardModal({
   };
 
   const renderCardCanvas = (): HTMLCanvasElement | null => {
+    if (template === 'mediakit') {
+      return renderMediaKitCanvas(mediaKitData);
+    }
     const tokens = sampleThemeTokens();
     const w = 640;
     const h = 440;
@@ -372,10 +547,23 @@ export function TodayShareCardModal({
         flashStatus('当前环境不支持生成图片');
         return;
       }
-      const outcome = await exportCanvasPng(
-        canvas,
-        `inchwise-card-${dateLabel.replace(/\s+/g, '-')}.png`,
-      );
+      const fileName =
+        template === 'mediakit'
+          ? `inchwise-mediakit-${dateLabel.replace(/\s+/g, '-')}.png`
+          : `inchwise-card-${dateLabel.replace(/\s+/g, '-')}.png`;
+      const outcome = await exportCanvasPng(canvas, fileName);
+      let thumbnailDataUrl: string | null = null;
+      try {
+        thumbnailDataUrl = canvas.toDataURL('image/png');
+      } catch {
+        thumbnailDataUrl = null;
+      }
+      showExportNotice({
+        fileName,
+        savedPath: outcome.savedPath,
+        thumbnailDataUrl,
+        onRecopy: handleCopyImage,
+      });
       flashStatus(
         outcome.savedPath
           ? '已保存 2x 高清 PNG 至「下载」文件夹 ✓'
@@ -426,7 +614,143 @@ export function TodayShareCardModal({
             </button>
           </div>
 
-          <div className="sketch-dialog-body">
+          <div className="sketch-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div className="sketch-share-template-tabs" role="group" aria-label="战报模板">
+                <button
+                  type="button"
+                  className="sketch-share-template-btn"
+                  aria-pressed={template === 'daily'}
+                  data-testid="share-template-daily"
+                  onClick={() => setTemplate('daily')}
+                >
+                  每日战报
+                </button>
+                <button
+                  type="button"
+                  className="sketch-share-template-btn"
+                  aria-pressed={template === 'mediakit'}
+                  data-testid="share-template-mediakit"
+                  onClick={() => setTemplate('mediakit')}
+                >
+                  商单报价卡 Media Kit
+                </button>
+              </div>
+              <span style={{ fontSize: '11.5px', color: 'var(--sketch-ink-muted)' }}>
+                {template === 'mediakit' ? '基于近 10 期历史快照核验' : '适合发群同步今日涨粉进展'}
+              </span>
+            </div>
+
+            {template === 'mediakit' ? (
+              <div
+                className="sketch-bento-share-card sketch-media-kit-card"
+                data-testid="today-share-mediakit-preview"
+              >
+                <div className="sketch-bento-share-top">
+                  <span className="sketch-bento-share-brand">
+                    <CreatorAvatar
+                      label={resolvedCreatorLabel}
+                      avatarUrl={creatorAvatarUrl}
+                      size={20}
+                    />
+                    <span>LIVE MEDIA KIT · {headerLabel}</span>
+                  </span>
+                  <span className="sketch-bento-share-date tabular-nums">{dateLabel}</span>
+                </div>
+
+                <div className="sketch-media-kit-kpis">
+                  <div className="sketch-media-kit-kpi">
+                    <span className="sketch-media-kit-kpi-label">全网矩阵粉丝</span>
+                    <span className="sketch-media-kit-kpi-val tabular-nums">{heroTotalText}</span>
+                    <span className="sketch-media-kit-kpi-sub tabular-nums">
+                      {periodDelta !== null
+                        ? `近 ${periodDays} 天 ${formatSignedDelta(periodDelta)}`
+                        : '跨平台核验口径'}
+                    </span>
+                  </div>
+                  <div className="sketch-media-kit-kpi">
+                    <span className="sketch-media-kit-kpi-label">
+                      近 {Math.max(1, mediaKitData.sampleWorkCount)} 期中位播放
+                    </span>
+                    <span className="sketch-media-kit-kpi-val tabular-nums">
+                      {mediaKitData.medianViews !== null
+                        ? formatCompactNumber(mediaKitData.medianViews)
+                        : '—'}
+                    </span>
+                    <span className="sketch-media-kit-kpi-sub">自然流量稳定水位</span>
+                  </div>
+                  <div className="sketch-media-kit-kpi">
+                    <span className="sketch-media-kit-kpi-label">
+                      近 {Math.max(1, mediaKitData.sampleWorkCount)} 期中位互动率
+                    </span>
+                    <span className="sketch-media-kit-kpi-val tabular-nums">
+                      {mediaKitData.medianEngagementPct !== null
+                        ? `${mediaKitData.medianEngagementPct.toFixed(1)}%`
+                        : '—'}
+                    </span>
+                    <span className="sketch-media-kit-kpi-sub">赞评转藏 / 播放均值</span>
+                  </div>
+                </div>
+
+                {topPlatforms.length > 0 ? (
+                  <div className="sketch-bento-share-grid">
+                    {topPlatforms.map((plat) => (
+                      <div
+                        key={plat.platform}
+                        className="sketch-bento-share-cell"
+                        style={{
+                          borderTop: `2px solid ${getPlatformChartColor(plat.platform)}`,
+                        }}
+                      >
+                        <div className="sketch-bento-share-cell-head">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <PlatformLogo platform={plat.platform} size={14} />
+                            <strong>{plat.platform}</strong>
+                          </span>
+                          {plat.periodDelta !== null && plat.periodDelta !== 0 ? (
+                            <DeltaBadge delta={plat.periodDelta} variant="inline" />
+                          ) : null}
+                        </div>
+                        <div className="sketch-bento-share-cell-val tabular-nums">
+                          {plat.currentFollowers !== null
+                            ? plat.currentFollowers.toLocaleString('zh-CN')
+                            : '—'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {mediaKitData.topWorks.length > 0 ? (
+                  <div className="sketch-bento-share-work" data-testid="today-share-mediakit-works">
+                    <span className="sketch-bento-share-work-label">近期 Top {mediaKitData.topWorks.length} 代表作品</span>
+                    {mediaKitData.topWorks.map((work, idx) => (
+                      <div key={`${work.platform}-${work.title}-${idx}`} className="sketch-bento-share-work-row">
+                        <span className="sketch-bento-share-work-title">
+                          [{work.platform}] {work.title}
+                        </span>
+                        <span className="tabular-nums" style={{ flexShrink: 0 }}>
+                          {work.metricLabel}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: '11px',
+                    color: 'var(--sketch-ink-muted)',
+                    opacity: 0.8,
+                  }}
+                >
+                  <span>本机历史快照核验 · 非人工改图</span>
+                  <span>积微 Inchwise</span>
+                </div>
+              </div>
+            ) : (
             <div className="sketch-bento-share-card" data-testid="today-share-bento-preview">
               <div className="sketch-bento-share-top">
                 <span className="sketch-bento-share-brand">
@@ -532,6 +856,7 @@ export function TodayShareCardModal({
                 <span>积微 Inchwise</span>
               </div>
             </div>
+            )}
           </div>
 
           <div className="sketch-dialog-footer">

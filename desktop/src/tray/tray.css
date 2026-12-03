@@ -180,10 +180,10 @@ body.tray-body #root {
 }
 
 .tray-brand-pill[aria-pressed='true'] {
-  background-color: var(--sketch-primary-fill);
-  border-color: var(--sketch-primary-fill);
-  color: var(--sketch-primary-text);
-  font-weight: 500;
+  background-color: var(--sketch-selection-bg);
+  border-color: var(--sketch-ink-strong-border);
+  color: var(--sketch-ink);
+  font-weight: 600;
 }
 
 .tray-divider {
@@ -282,6 +282,37 @@ body.tray-body #root {
 .tray-today-schedule-arrow {
   flex-shrink: 0;
   color: var(--sketch-ink-muted);
+}
+
+.tray-golden-radar-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 0.5px solid var(--sketch-ink-faint);
+  border-radius: 8px;
+  background-color: var(--sketch-subtle-paper);
+  color: var(--sketch-ink);
+  font-size: 11px;
+  text-align: left;
+  flex-shrink: 0;
+  transition: background-color var(--duration-quick) ease;
+}
+
+.tray-golden-radar-bar:hover {
+  background-color: var(--sketch-ink-wash);
+}
+
+.tray-golden-radar-badge {
+  flex-shrink: 0;
+  font-weight: 600;
+  font-size: 10.5px;
+  color: var(--sketch-ink);
+}
+
+.tray-golden-radar-badge[data-winner='true'] {
+  color: var(--sketch-delta-up);
 }
 
 .tray-hero-empty-badge {

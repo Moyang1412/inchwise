@@ -15,6 +15,7 @@ import {
   computeFollowerMilestone,
   computeFollowerTrend,
   computeSystemHealth,
+  extractLocalDateKey,
   milestoneStepForCount,
 } from '../followerTrends';
 import {
@@ -740,7 +741,7 @@ describe('Property-Based Tests & Formal Invariants (Desktop Domain)', () => {
       caption: null,
       url: null,
       publishedAt,
-      publishedDay: publishedAt ? publishedAt.slice(0, 10) : null,
+      publishedDay: extractLocalDateKey(publishedAt),
       fetchedAt: '2026-12-01T00:00:00Z',
       views: 1000,
       likes: 100,
