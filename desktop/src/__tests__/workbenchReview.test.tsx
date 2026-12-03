@@ -1103,4 +1103,61 @@ describe('FI-14a ReviewPage & domain logic', () => {
     expect(renderedComments).toBeGreaterThan(0);
     expect(renderedComments).toBeLessThan(35);
   });
+
+  it('does not snap scrollTop back to top when scrolling down a virtualized review list with top item selected', async () => {
+    const { bridge } = await setupReviewWorkspace();
+    const acc = (await bridge.invoke('create_account', {
+      input: { brand: '滚动回归品牌', platform: 'B站', displayName: '滚动主号' },
+    })) as { id: string };
+    const today = getLocalTodayDay();
+
+    const manyWorks = Array.from({ length: 120 }, (_, i) => ({
+      id: `scroll-w-${i}`,
+      title: `滚动测试作品_${i}`,
+      url: null,
+      publishedAt: `${addDaysToCivilDay(today, -Math.floor(i / 10))}T${String(23 - (i % 10)).padStart(2, '0')}:00:00Z`,
+      fetchedAt: `${today}T09:00:00Z`,
+      views: 500 + i,
+      likes: 20,
+      comments: 3,
+      shares: 1,
+      collects: 2,
+      previousValues: null,
+      pageIndex: 0,
+      coverUrl: null,
+    }));
+    bridge.seedFollowerWorks(acc.id, manyWorks);
+
+    window.__INCHWISE_MOCK_BRIDGE__ = bridge;
+    localStorage.setItem(PREFERENCE_KEYS.onboardingCompleted, 'true');
+    localStorage.setItem(PREFERENCE_KEYS.activeTab, JSON.stringify('review'));
+
+    render(<App />);
+    const list = await screen.findByTestId('review-work-list');
+    await waitFor(() => {
+      expect(list).toHaveAttribute('data-virtualized', 'true');
+    });
+
+    // Explicitly select the top item
+    const firstRow = await screen.findByTestId('review-row-scroll-w-0');
+    fireEvent.click(firstRow);
+    await waitFor(() => {
+      expect(screen.getByTestId('review-row-scroll-w-0')).toHaveAttribute('data-selected', 'true');
+    });
+
+    // Scroll down the list and verify scrollTop stays at 600 and virtual window advances
+    list.scrollTop = 600;
+    fireEvent.scroll(list);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('review-row-scroll-w-0')).toBeNull();
+    });
+    expect(list.scrollTop).toBe(600);
+
+    // Keyboard navigation still advances selection
+    fireEvent.keyDown(window, { key: 'j' });
+    await waitFor(() => {
+      expect(screen.getByTestId('review-row-scroll-w-1')).toHaveAttribute('data-selected', 'true');
+    });
+  });
 });

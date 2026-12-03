@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVirtualList } from '../../hooks/useVirtualList';
 import {
   CachedMediaImage,
@@ -130,14 +130,21 @@ export function ReviewListPanel({
     enabled: shouldVirtualize,
   });
 
+  const lastScrolledWorkIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!selectedWorkId) return;
+    if (!selectedWorkId) {
+      lastScrolledWorkIdRef.current = null;
+      return;
+    }
+    if (lastScrolledWorkIdRef.current === selectedWorkId) return;
     if (virtualList.enabled) {
       const idx = flatEntries.findIndex(
         (entry) => entry.kind === 'work' && entry.work.id === selectedWorkId,
       );
       if (idx >= 0) {
         virtualList.scrollToIndex(idx, 'nearest');
+        lastScrolledWorkIdRef.current = selectedWorkId;
       }
       return;
     }
@@ -145,6 +152,7 @@ export function ReviewListPanel({
     const selectedEl = container?.querySelector('[data-selected="true"]');
     if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
       selectedEl.scrollIntoView({ block: 'nearest' });
+      lastScrolledWorkIdRef.current = selectedWorkId;
     }
   }, [selectedWorkId, flatEntries, virtualList.enabled, virtualList.scrollToIndex]);
 

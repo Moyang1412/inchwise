@@ -48,6 +48,8 @@ export function useVirtualList({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(fallbackViewportHeight);
+  const scrollTopRef = useRef(0);
+  const viewportHeightRef = useRef(fallbackViewportHeight);
 
   const offsets = useMemo(() => {
     const arr = new Float64Array(count + 1);
@@ -67,7 +69,9 @@ export function useVirtualList({
     if (!enabled || !el) return;
     const syncSize = () => {
       const measured = el.clientHeight;
-      setViewportHeight(measured > 0 ? measured : fallbackViewportHeight);
+      const nextHeight = measured > 0 ? measured : fallbackViewportHeight;
+      viewportHeightRef.current = nextHeight;
+      setViewportHeight(nextHeight);
     };
     syncSize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -82,6 +86,7 @@ export function useVirtualList({
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
     if (!el || !enabled) return;
+    scrollTopRef.current = el.scrollTop;
     setScrollTop(el.scrollTop);
   }, [enabled]);
 
@@ -108,8 +113,10 @@ export function useVirtualList({
       const el = containerRef.current;
       const top = offsets[index];
       const bottom = offsets[index + 1];
-      const viewH = (el && el.clientHeight > 0 ? el.clientHeight : viewportHeight) || fallbackViewportHeight;
-      const currentTop = el ? el.scrollTop : scrollTop;
+      const viewH =
+        (el && el.clientHeight > 0 ? el.clientHeight : viewportHeightRef.current) ||
+        fallbackViewportHeight;
+      const currentTop = el ? el.scrollTop : scrollTopRef.current;
       let nextTop = currentTop;
 
       if (block === 'center') {
@@ -126,10 +133,11 @@ export function useVirtualList({
         if (el) {
           el.scrollTop = nextTop;
         }
+        scrollTopRef.current = nextTop;
         setScrollTop(nextTop);
       }
     },
-    [count, enabled, fallbackViewportHeight, offsets, scrollTop, viewportHeight],
+    [count, enabled, fallbackViewportHeight, offsets],
   );
 
   return {
